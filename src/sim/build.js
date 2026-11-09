@@ -19,6 +19,7 @@ function supported(state, tower, excludedId = null) {
 }
 
 function losesTowerSupport(state, target) {
+  if (state.castle) return false;
   return state.structures.some(s => !s.destroyed && s.hp > 0 && s.type === 'tower' && tileAt(s.x, s.y, state) !== 'C' &&
     supported(state, s) && !supported(state, s, target.id));
 }
@@ -88,6 +89,7 @@ export function blockedRoadTiles(state) {
 export function price(state, type) {
   const def = CONFIG.structures[type];
   if (!def) return 0;
+  if (state?.castle && CONFIG.castle.prices[type] != null) return CONFIG.castle.prices[type];
   return def.cost;
 }
 
@@ -113,15 +115,15 @@ export function placement(state, type, x, y, { line = false } = {}) {
   const interchangeable = existing && existing.type !== type && def.family &&
     def.family === CONFIG.structures[existing.type]?.family;
   if (interchangeable || wallToTower) {
-    if(state.stageId==='frontier'&&existing.autoGate&&type==='wall'&&
+    if(state.stageId==='frontier'&&!state.castle&&existing.autoGate&&type==='wall'&&
       !hasTradeRoad(state,{type,x,y,w:def.w,h:def.h,hp:classAMaxHp(state,type,def.hp)})) {
       return failure('Keep a friendly access route before replacing this road gate',cost);
     }
-    if (wallToTower && tileAt(x, y, state) !== 'C' && !supported(state, { x, y }, existing.id)) {
+    if (wallToTower && !state.castle && tileAt(x, y, state) !== 'C' && !supported(state, { x, y }, existing.id)) {
       return failure('Canyon towers must adjoin a supporting wall', cost);
     }
     if (!def.supportsTower && losesTowerSupport(state, existing)) return failure('Would leave a canyon tower unsupported', cost);
-    const refund = refundValue(existing), netCost = def.cost - refund;
+    const refund = refundValue(existing), netCost = price(state, type) - refund;
     return { ...(state.gold < netCost ? failure('Not enough gold', netCost) :
       { valid: true, ok: true, reason: '', cost: netCost }), replacement: true,
       replacedId: existing.id, replacedType: existing.type, refund };
@@ -137,11 +139,12 @@ export function placement(state, type, x, y, { line = false } = {}) {
   for (let dy = 0; dy < def.h; dy++) for (let dx = 0; dx < def.w; dx++) {
     const tx = x + dx, ty = y + dy;
     if (stageFor(state).id==='canyon' ? tx < CONFIG.spawnSafeColumns : stageFor(state).map.spawns.some(s=>
-      state.frontierMap?Math.max(Math.abs(s.x-tx),Math.abs(s.y-ty))<CONFIG.spawnSafeColumns:Math.abs(s.x-tx)<CONFIG.spawnSafeColumns)) return failure('Keep the spawn approach clear', cost);
-    if (!'.C'.includes(tileAt(tx, ty, state))) return failure('Build on canyon or castle floor', cost);
+      state.frontierMap||state.castle?Math.max(Math.abs(s.x-tx),Math.abs(s.y-ty))<CONFIG.spawnSafeColumns:Math.abs(s.x-tx)<CONFIG.spawnSafeColumns)) return failure('Keep the spawn approach clear', cost);
+    if (!(state.castle ? '.Ch' : '.C').includes(tileAt(tx, ty, state))) return failure(state.castle ? 'Build on open ground or highland' : 'Build on canyon or castle floor', cost);
     if (structureAt(state, tx, ty)) return failure('Another structure occupies this tile', cost);
   }
-  if (type === 'tower' && tileAt(x, y, state) !== 'C' && !supported(state, { x, y })) {
+  // Castle Builder towers stand alone; elsewhere they need a supporting wall.
+  if (type === 'tower' && !state.castle && tileAt(x, y, state) !== 'C' && !supported(state, { x, y })) {
     return failure('Canyon towers must adjoin a supporting wall', def.cost);
   }
   if (state.gold < cost) return failure('Not enough gold', cost);
@@ -165,7 +168,7 @@ export function place(state, type, x, y, options) {
   } else {
     const maxHp=classAMaxHp(state,type,def.hp);
     structure = { id, type, x, y, w: def.w, h: def.h, hp: maxHp,
-      maxHp, cost: def.cost, paidCost: check.replacement ? def.cost : check.cost, destroyed: false };
+      maxHp, cost: price(state, type), paidCost: check.replacement ? price(state, type) : check.cost, destroyed: false };
     if(options?.autoGate) structure.autoGate=true;
     initializeMechanism(structure, options);
     if (check.replacement) state.structures.splice(state.structures.findIndex(s => s.id === check.replacedId), 1, structure);
@@ -190,6 +193,7 @@ export function lineTiles(x0, y0, x1, y1) {
 }
 
 function lineType(state,type,x,y) {
+  if(state.castle) return state.phase==='prep'&&['wall','highwall'].includes(type)&&state.castle.roads[`${x},${y}`]?'gate':type;
   return state.stageId==='frontier'&&state.phase==='prep'&&type==='wall'&&
     stageFor(state).map.roads?.some(p=>p.x===x&&p.y===y)?'gate':type;
 }
@@ -289,6 +293,10 @@ export function capacity(state) {
 }
 
 export function readiness(state) {
+  if(state.castle) {
+    const keep=state.structures.find(s=>s.type==='keep'&&!s.destroyed&&s.hp>0);
+    return [{id:'keep',ok:!!keep,message:keep?'Keep placed':'Place the keep in the central construction zone'}];
+  }
   if(state.stageId==='frontier') return friendlyRoadRoutes(state).map(route=>({
     id:'tradeRoad',keepId:route.keepId,exit:route.exit,ok:route.ok,
     message:`Mandatory route: ${route.keep.label??route.keepId} to road exit${route.exit?` (${route.exit.x}, ${route.exit.y})`:''} — ${route.ok?'accessible':'inaccessible to friendly units. Install a gate.'}`,

@@ -2,6 +2,7 @@ import { CONFIG } from '../config.js';
 import { KEEP } from '../data/map.js';
 import { stageFor } from '../data/stages.js';
 import { isWalkable, tileAt, structureAt, blocksStructure } from './grid.js';
+import { castlePathCost } from './castle/modifiers.js';
 
 const directions = [[1,0],[0,1],[-1,0],[0,-1]];
 const index = (x,y,width) => y * width + x;
@@ -9,7 +10,7 @@ function cost(state,x,y,enemyType) {
   const structure = structureAt(state,x,y);
   const weights=state.stageId==='frontier'?CONFIG.frontier.breachWeights[enemyType??'foot']:null;
   const breach=weights?.hp??CONFIG.breachCostPerHp;
-  return CONFIG.floorMovementCost + (blocksStructure(structure) && structure.type !== 'keep' ?
+  return CONFIG.floorMovementCost + castlePathCost(state,x,y,structure) + (blocksStructure(structure) && structure.type !== 'keep' ?
     structure.hp * breach * (structure.type==='gate'?(weights?.gate??1):1) : 0);
 }
 

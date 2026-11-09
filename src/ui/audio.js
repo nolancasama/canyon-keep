@@ -12,6 +12,13 @@ export class Audio {
     if(e.type==='golemSlam'){this.tone(75,.25,'sine',.09,30);this.noise(.18,.055,550);return;}
     if(e.type==='golemCrumble'){this.noise(.4,.08,850);return;}
     if(e.type==='spikeHit'){this.tone(900,.045,'triangle',.012,450);return;}
+    if(e.type==='rally'){this.tone(147,.9,'sawtooth',.06,147);setTimeout(()=>this.tone(196,1.1,'sawtooth',.06,196),380);setTimeout(()=>this.tone(220,1.4,'triangle',.05,220),820);return;}
+    if(e.type==='castleFront'){this.tone(110,1.2,'sawtooth',.035,98);return;}
+    if(e.type==='oilPour'){this.noise(.9,.05,1400);return;}
+    if(e.type==='oilSplash'){this.noise(1.1,.14,2400);this.tone(90,.35,'sine',.08,40);return;}
+    if(e.type==='murderHoles'){this.noise(.25,.12,500);this.tone(70,.3,'sine',.12,30);return;}
+    if(e.type==='supplyCutoff'){this.tone(440,.12,'square',.02,330);return;}
+    if(e.type==='supplyDelivered'){this.tone(760,.05,'triangle',.012,900);return;}
     switch(e.type){case'arrow':this.tone(680,.1,'triangle',.025,150);break;case'chisel':this.tone(1600,.04,'square',.013,800);break;case'explosion':this.noise(.5,.23,850);this.tone(85,.4,'sine',.2,24);break;case'pendulumRelease':this.tone(90,.7,'sawtooth',.06,230);this.noise(.8,.06,300);break;case'pendulumHit':case'pendulumImpact':this.tone(65,.55,'sine',.23,20);this.noise(.4,.12,900);break;case'bossSlam':this.tone(55,.4,'sine',.16,20);this.noise(.3,.09,500);break;case'bossSpawn':this.tone(110,1.6,'sawtooth',.045,92);this.tone(165,1.3,'triangle',.07,138);break;case'victory':this.tone(262,.4,'triangle',.08);setTimeout(()=>this.tone(330,.45,'triangle',.08),140);setTimeout(()=>this.tone(392,.7,'triangle',.08),280);break;case'defeat':this.tone(180,.6,'triangle',.08,120);setTimeout(()=>this.tone(110,.8,'triangle',.08,65),220);break;}
   }
   toggle(){this.muted=!this.muted;return this.muted;}

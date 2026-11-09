@@ -7,6 +7,7 @@ import { damageEnemy } from '../enemies.js';
 import { stepArchers } from './archers.js';
 import { stepCavalry } from './cavalry.js';
 import { initializeInfirmaries, stepInfirmaries } from './infirmary.js';
+import { friendlySpeedFactor, unitDamageFactor, resistsRetreat } from '../castle/modifiers.js';
 
 const directions=[[1,0],[0,1],[-1,0],[0,-1]],key=(x,y)=>`${x},${y}`;
 const alive=unit=>unit.hp>0&&!unit.destroyed;
@@ -141,6 +142,7 @@ export function reachableWithin(state,from,to,limit,friendly=true) {
   return seen.has(goal);
 }
 export function travel(state,unit,x,y,distance,friendly=true) {
+  if(friendly) distance*=friendlySpeedFactor(state,unit);
   const path=route(state,unit,x,y,friendly);
   if(!path) return 'blocked';
   while(distance>0&&path.length) {
@@ -203,7 +205,7 @@ function stepDefender(state,unit,dt) {
   const militia=unit.type==='militia',rules=CONFIG.frontier[militia?'militia':'guards'];
   unit.attackCooldown=Math.max(0,unit.attackCooldown-dt);
   const keep=nearestKeep(state,unit);
-  if(militia&&(unit.retreating||unit.hp<unit.maxHp*rules.retreatFraction)) {
+  if(militia&&!resistsRetreat(state,unit)&&(unit.retreating||unit.hp<unit.maxHp*rules.retreatFraction)) {
     unit.retreating=true;unit.targetId=null;
     const result=travel(state,unit,keep.x+.5,keep.y+.5,rules.speed*dt);
     unit.status=result==='blocked'?'sheltering':result==='arrived'?'sheltered':'retreating';unit.sheltered=result==='arrived';return;
@@ -215,7 +217,7 @@ function stepDefender(state,unit,dt) {
   if(target) {
     unit.targetId=target.id;unit.status='engaging';
     if(Math.hypot(target.x-unit.x,target.y-unit.y)<=CONFIG.combat.attackRange) {
-      if(unit.attackCooldown<=0) {damageEnemy(state,target,rules.damage);unit.attackCooldown=rules.interval;}
+      if(unit.attackCooldown<=0) {damageEnemy(state,target,rules.damage*unitDamageFactor(state,unit));unit.attackCooldown=rules.interval;}
     } else travel(state,unit,target.x,target.y,rules.speed*dt);
   } else {
     unit.targetId=null;const result=travel(state,unit,unit.postX,unit.postY,rules.speed*dt);
@@ -246,7 +248,7 @@ export function nearestKeep(state,unit) {
 // people. Canyon's original inhabitant chase remains in enemies.js unchanged.
 export function engageFrontierNpc(state,enemy,speed,dt) {
   const soldiers=enemy.type==='boss'?[...(state.archers??[]),...(state.cavalry??[])]:militaryUnits(state);
-  const candidates=[...soldiers,...(enemy.type==='boss'?[]:state.inhabitants)].filter(unit=>alive(unit)&&!unit.sheltered&&!unit.wallNodeId&&
+  const candidates=[...soldiers,...(enemy.type==='boss'?[]:[...state.inhabitants,...(state.porters??[])])].filter(unit=>alive(unit)&&!unit.sheltered&&!unit.wallNodeId&&
     Math.hypot(unit.x-enemy.x,unit.y-enemy.y)<=CONFIG.inhabitants.chaseRadius);
   candidates.sort((a,b)=>Math.hypot(a.x-enemy.x,a.y-enemy.y)-Math.hypot(b.x-enemy.x,b.y-enemy.y)||String(a.id).localeCompare(String(b.id)));
   // The bounded check rejects defenders behind walls cheaply; an unbounded
@@ -261,7 +263,7 @@ export function engageFrontierNpc(state,enemy,speed,dt) {
       target.attacked=true;(state.attackMarkers??=[]).push({x:target.x,y:target.y,t:state.time});
       emit(state,target.type?'defenderAttacked':'inhabitantAttacked',{id:target.id,x:target.x,y:target.y});
     }
-    if(target.hp<=0) {target.status='dead';emit(state,'npcDeath',{id:target.id,npcType:target.type??'civilian',x:target.x,y:target.y});}
+    if(target.hp<=0&&target.status!=='dead') {target.status='dead';emit(state,'npcDeath',{id:target.id,npcType:target.type??'civilian',x:target.x,y:target.y});}
   } else {enemy.attackPhase='moving';travel(state,enemy,target.x,target.y,speed*dt,false);}
   return true;
 }

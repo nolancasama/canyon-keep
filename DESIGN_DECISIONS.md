@@ -1053,3 +1053,73 @@ Golems (Frontier)
 - Balance probe (seed 1, weighted towers + two golem walls, release at
   3 tiles): compact/outpost victories with 1 release, 1 reform and golem slams
   each; twin saw no contact at those walls. All three were victories.
+
+## 2026-11-09 — Castle Builder — Your Fortress (new third mode)
+
+Source: the user's "Castle Builder: a living fortress" plan, reviewed by
+Claude (asked to accept, reject, modify or add at its discretion; implemented
+directly by Claude at the user's request, without the worker router). Rules
+are in SPEC §14.
+
+- **Run on the Frontier simulation, not a fourth engine.** Castle state is
+  `stageId:'frontier'` plus a `castle` object; `stageFor` returns
+  `STAGES.castle`. Garrisons, archers, cavalry, militia, infirmary, reusable
+  golem walls, Class B battle construction and the damage-free repair rule
+  come for free. Rejected: a new `stageId` (≈90 `stageId==='frontier'` checks
+  would each need a third branch) and a rewrite.
+- **Separate screen, renderer and camera.** `#castle-app` with its own canvas,
+  `CastleInterface` and `CastleRenderer extends Renderer`. The classic UI only
+  gained guards and a title card. Rejected: threading zoom/pan through the
+  1280-px fixed classic renderer and its 300-line interface.
+- **Camera:** the world draws offscreen at 20 px/tile and blits through one
+  transform; hit-testing is the exact inverse. Overview = 0.625 (whole map),
+  default 1.0, 1.25 after placing the keep; nothing is ever shrunk to fit.
+- **Castle-only prices** (`CONFIG.castle.prices`) override shared structures so
+  walls are cheap enough to build a real castle without touching Canyon or
+  Frontier balance.
+- **Logistics is real but bounded.** Three resources only (ammunition, repair
+  materials, food as a rate). Porters follow cached reverse-Dijkstra fields on
+  a two-layer ground/battlement graph instead of re-planning per tick; fields
+  refresh with structure revisions and 2-s danger buckets. Rejected: per-porter
+  A* every tick, and individual-arrow hauling.
+- **Danger is reachability, not radius.** First version used a 3-tile radius,
+  which marked porters behind an intact wall "in danger" from attackers outside
+  and could never cut off short routes; now danger spreads 3 steps through
+  ground enemies can actually walk, and >3 danger tiles = cut off.
+- **Wall-mounted posts are supplied from the battlement only**, so porters
+  never walk outside the curtain to hand up oil; repairs may work from either
+  side.
+- **Heights are a line-of-sight rule, not HP:** eye = standing height + 1, a
+  blocker hides only if as tall as the eye. Low walls are climbable
+  (non-blocking, 35% speed) rather than another HP tier.
+- **Murder holes are a gate upgrade, oil a wall piece.** Both need targets
+  beneath them before they fire (no wasted charges); both are fed by porters.
+- **Keep last stand added:** the keep shoots from its reserve and takes 55%
+  enemy damage. Without it a brute that slipped through killed the keep in
+  ~12 s regardless of layout.
+- **Anti-maze rule:** houses are cheap to breach (120 HP), foot raiders commit
+  to nearby settlement buildings, and chiselers sap exposed towers/oil/
+  launchers; every building must keep one door tile. Clever mazes stay
+  possible but not invulnerable. Rejected: forbidding dense layouts.
+- **Sappers and wall towers** were added after the balance probe showed
+  towers-only castles beating every walled castle: towers joined to a wall
+  get +1.5 range, and chiselers go for exposed towers.
+- **Defeat = exact retry** of the siege (same as other modes) rather than a
+  ruined-castle continuation; the save is taken between sieges.
+- **Deferred:** the plan's §12 roster (extra buildings, advanced walls and
+  machinery, Assault Colossus, negotiation, factions, eras), plus a dedicated
+  Porter Station building (stables adjacency covers the cart bonus).
+
+Balance probe (headless, scripted active play — rally/oil/holes when ready —
+start 2000 G, between-siege repairs and recruits):
+
+| Layout | S1 | S2 | S3 |
+| --- | --- | --- | --- |
+| Open courtyard ring + 4 wall towers | win, keep 2200 | win, 2200 | win, 2200 |
+| Street maze (houses) + same ring | win, 2200 | win, 2200 | win, 1628 |
+| Towers only, no walls | win, 2200 | win, 2200 | win, 1628 |
+| Low outer ring + inner ring | win, 2200 | win, 1056 | loss |
+| Deliberate "strong" plan, maze variant | win | win | loss (keep fell at 68/77) |
+
+S3 losses traced to towers running dry and the second brute arriving
+unopposed — logistics decide the late game, as intended. Not human-playtested.

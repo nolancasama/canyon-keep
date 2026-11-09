@@ -5,6 +5,7 @@ import { queueExplosion } from './explosions.js';
 import { stageFor, siegeFor } from '../data/stages.js';
 import { engageFrontierNpc, militaryUnits } from './frontier/npcs.js';
 import { awardFrontierBounty } from './frontier/economy.js';
+import { enemySpeedFactor } from './castle/modifiers.js';
 
 export const isAlive = enemy => enemy.hp > 0;
 
@@ -152,7 +153,8 @@ export function stepEnemies(state,dt) {
     enemy.slamCooldown=Math.max(0,(enemy.slamCooldown||0)-dt);
     if(enemy.stunRemaining>0) {enemy.attackPhase='stunned';continue;}
     const speed=CONFIG.enemies[enemy.type].speed*(enemy.slowRemaining>0?CONFIG.pendulum.slowFactor:1)*
-      (state.stageId==='frontier'&&enemy.caltropSlowRemaining>0?CONFIG.frontier.caltrops.slowFactor:1);
+      (state.stageId==='frontier'&&enemy.caltropSlowRemaining>0?CONFIG.frontier.caltrops.slowFactor:1)*
+      enemySpeedFactor(state,enemy)*(enemy.burnSlow>0?.8:1);
     const keepOnly=stageFor(state).flags.contractPayment&&enemy.type==='boss';
     const golem=!keepOnly&&(state.golems??[]).find(unit=>unit.status==='active' && Math.hypot(unit.x-enemy.x,unit.y-enemy.y)<=CONFIG.golem.chaseRadius && canReachGolem(state,enemy,unit));
     if(golem) {

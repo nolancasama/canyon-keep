@@ -3,6 +3,7 @@ import { stageFor } from '../../data/stages.js';
 import { structureAt } from '../grid.js';
 import { damageEnemy } from '../enemies.js';
 import { npcWalkable, route, travel, clearRoute, nearestKeep } from './npcs.js';
+import { unitDamageFactor, resistsRetreat } from '../castle/modifiers.js';
 
 const directions=[[1,0],[0,1],[-1,0],[0,-1]];
 const alive=unit=>unit.hp>0&&!unit.destroyed;
@@ -89,7 +90,7 @@ function followWaypoints(state,unit,dt) {
 function attack(state,unit,target) {
   if(unit.attackCooldown>0||distance(unit,target)>CONFIG.combat.attackRange||path(state,unit,target)===null) return false;
   const rules=CONFIG.frontier.cavalry,dense=groupSize(state,target)>=rules.maxGroup;
-  const damage=(rules.damage+(unit.chargeReady?rules.chargeDamage:0))*terrainFactor(state,unit)*(dense?rules.denseFactor:1);
+  const damage=(rules.damage+(unit.chargeReady?rules.chargeDamage:0))*terrainFactor(state,unit)*(dense?rules.denseFactor:1)*unitDamageFactor(state,unit);
   damageEnemy(state,target,damage);unit.attackCooldown=rules.interval;unit.chargeReady=false;
   return true;
 }
@@ -137,7 +138,7 @@ export function stepCavalry(state,dt) {
     if(['sortie','engage'].includes(unit.status)) {
       unit.sortieRemaining=(unit.sortieRemaining??rules.sortieDuration)-dt;
       const crowded=state.enemies.filter(e=>alive(e)&&distance(e,unit)<=rules.groupRadius).length>=rules.outnumbered;
-      if(unit.hp<=unit.maxHp*rules.retreatFraction||crowded||unit.sortieRemaining<=0||!target) {
+      if((!resistsRetreat(state,unit)&&(unit.hp<=unit.maxHp*rules.retreatFraction||crowded))||unit.sortieRemaining<=0||!target) {
         unit.status='retreat';unit.targetId=null;unit.chargeReady=false;clearRoute(unit);continue;
       }
     }

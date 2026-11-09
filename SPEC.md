@@ -21,7 +21,9 @@ Section 1 specifies the shared technical contract. Sections 2–12 specify the
 **Canyon campaign**, including its map, balance, construction restrictions,
 three-siege progression, civilian behavior and treasury. Section 13 specifies
 **The Frontier Commission** and explicitly overrides shared behavior only for
-that stage. The 2026-10-24 frozen design decision governs Frontier's scope.
+that stage. Section 14 specifies **Castle Builder — Your Fortress**, which
+overrides the engineer-for-hire premise for that mode only: there the player
+owns and builds the whole settlement. The 2026-10-24 frozen design decision governs Frontier's scope.
 Shared grid, structures, combat, mechanisms, rendering and snapshot machinery
 are reused through stage descriptors; Frontier career storage is UI-owned.
 
@@ -846,3 +848,139 @@ Headless balance fixtures cover unaffordable equal defense (district curtains
 and the full map edge), scout-weighted tower plans that win and beat an
 equal-cost even ring on a multi-front seed for every archetype, the keep/property tradeoff of guard reassignment, and a
 negotiated outlying promise worth more than its dedicated paid defenses.
+
+## 14. Castle Builder — Your Fortress (2026-11-09)
+
+A third title-screen mode. Canyon and Frontier are unchanged. The player owns
+everything: keep, houses, farms, workshops, roads, walls and machinery, and
+keeps the same castle through successive sieges.
+
+**Architecture.** Castle state is a Frontier-simulation state (`stageId:
+'frontier'`) with a `castle` object; `stageFor` returns `STAGES.castle`. This
+reuses garrisons, archers, cavalry, militia, infirmary, golem walls, emergency
+Class B construction and the repair damage-free rule. Castle-only behaviour is
+behind `state.castle` checks or in `src/sim/castle/` (`castle.js` lifecycle,
+placement, economy, persistence; `logistics.js` navigation, porters, supplies,
+overlay; `defenses.js` murder holes, oil, rally; `modifiers.js` terrain speed,
+heights, damage factors; `targeting.js` raiders and sappers). UI:
+`src/ui/castle-interface.js` and `src/render/castle-renderer.js` own a separate
+screen (`#castle-app`) with its own canvas and camera. All values live in
+`CONFIG.castle` (castle prices override shared structure prices only here).
+
+**Map.** One handcrafted 64×64 map (`src/data/castle/map.js`); no generator.
+Glyphs: `.` ground, `h` buildable highland, `T` forest (walkable, slow,
+unbuildable), `#` rock, `W` river (impassable), `B` bridge, `F` ford (slow),
+`S` entries. A river covers only the east, crossed by a bridge and a ford;
+eight entries cover all four sides. Old dirt tracks are pre-laid roads. A
+16×16 central zone is marked for the keep.
+
+**Keep and settlement.** The keep (3×3, 2200 HP, takes 55% enemy damage) must
+be placed first, inside the zone, and is permanent. It shelters civilians, is
+the infirmary, holds a 40-ammo/20-repair reserve, shoots from that reserve
+(range 6, 1.5 shots/s) and houses 2 footmen + 2 archers. Buildings occupy real
+footprints, refuse overlap, rock/water/forest, roads (clear them first) and the
+3-tile entry clearance; farms need flat `.` ground; every building must keep at
+least one walkable door tile. Houses (2×2) hold 4 people and pay rent; farms
+(2×2) feed 9; barracks (3×2) room 4 footmen + 2 archers; stables (3×2) room 3
+cavalry; armory (2×2) makes ammunition (150 cap, 0.9/s in battle, +120 between
+sieges); blacksmith (2×2) makes repair materials; depot (2×2) stores both.
+
+**Roads.** Dirt (2 G), paved (5 G) and courtyard (4 G) tiles speed friendly
+units ×1.2/×1.4/×1.35 and attackers less (×1.1/×1.15). Roads are optional.
+Walls dragged across a road become gates; the road stays under the gate.
+
+**Walls and height.** Heights: ground 0, farm 0, low wall 1, wall/house/oil 2,
+high wall/tower/keep 3. An archer's eye is its standing height + 1; a blocking
+structure hides a target only if it is at least as tall as that eye. Low walls
+(5 G, 90 HP) do not block movement: attackers climb them at 35% speed (+4
+breach-flow cost), defenders shoot over them, and they have no battlement.
+Standard walls carry archers. High walls (35 G, 420 HP) take 60% enemy damage,
+give archers on them +2 range and join the battlement network. Towers joined to
+a wall piece gain +1.5 range; highland gives +1. Stairs (8 G) are explicit
+battlement access points (as well as towers, gate-flanking walls and walls
+touching the keep). A breach never ends the battle; only losing the keep does.
+
+**Porters and logistics.** Porters (1 per 4 civilians, 2–12) are visible NPCs
+that carry batches (15 ammo / 10 repair) from the keep, armory, blacksmith or a
+depot to consumers: towers (30 ammo), stairs arrow caches (40), murder-hole
+gates (12), oil stations (18 = 3 charges), and depots (fed only by producers).
+A request opens at the consumer's threshold; every 0.5 s the dispatcher picks
+the supplier/porter pair with the lowest travel time. Routes are reverse
+Dijkstra fields over a two-layer graph — ground tiles (gates and keep
+friendly-passable) and battlement nodes — joined only at real access points;
+wall-mounted posts are served from the battlement only. Costs include terrain,
+roads, narrow streets, low-wall climbs, and danger: ground an enemy could reach
+within 3 steps (walls stop it). Fields are cached per structure revision and
+2-second danger bucket. A route crossing more than 3 danger tiles, or none at
+all, marks the destination **cut off** with a reason. Narrow tiles slow porters
+squeezing past one another. Towers with no ammunition stop firing; archers
+draw arrows from towers and stairs caches on their own connected battlement
+(or ground stores) and fire at one third of the rate when their quiver is empty.
+
+**Adjacency** (edge-touching or one-tile gap): armory/blacksmith beside a depot
+feed it directly at 2/s with no porter; stables beside a supplier give its
+porters carts (speed 3.1, ×1.5 loads); barracks beside an armory start archers
+with 36 arrows instead of 24; workshop loading is faster beside a depot.
+
+**Overlay.** Selecting a supplier in preparation draws its routes to every
+consumer, coloured fast (≤10 s) / slow (≤20 s) / far / unreachable, with ETA
+labels, battlement segments, shared narrow bottlenecks and its stocks.
+
+**Attackers.** Foot raiders commit to one settlement building within 6 tiles,
+then rejoin the assault (houses are cheap to breach, so street mazes invite
+raids). Chiselers are sappers: they commit to the nearest tower, oil station or
+launcher within 6 tiles. Brutes slam walls and the keep as elsewhere.
+
+**Special defenses.** Murder holes (70 G) fit a gate flanked by wall pieces on
+opposite sides (+60 HP); in battle they deal 45 to enemies within 1.25 tiles of
+the gate, cost 3 ammo, 6 s cooldown. Boiling-oil stations (70 G wall pieces)
+pour on enemies within 1.7 tiles: 0.9 s visible pour, then 70 damage and 10/s
+burn for 3 s with a slow; 6 ammo per charge (3 charges), 8 s cooldown; refused
+with no enemy beneath. Rally the Keep: once per siege, available when an enemy
+is within 9 tiles of the keep or the keep is below 60%; for 25 s rallied units
+ignore retreat thresholds and deal ×1.25, footmen regroup on the keep perimeter;
+no healing or revival. Golem walls, launchers, sensors, retractables, spiked
+walls, barricades and caltrops remain available.
+
+**Garrison and food.** The roster persists; survivors carry over and empty
+beds are filled by Recruit (15/20/35 G per footman/archer/rider). Militia: one
+per two houses (max 6). Food supply (keep 6 + 9 per farm) against demand
+(population + garrison) gives a supply factor; underfed soldiers start at
+60–100% HP and deal 70–100% damage. Footmen hold gates nearest the keep, then
+the keep; archers mount walls autonomously; cavalry sortie through gates.
+
+**Sieges and progression.** Three authored sieges (22 / 49 / 77 attackers;
+0 / 1 / 2 brutes; 3 / 6 / 8 directions) then generated larger sieges with
+rotated fronts. Each new front is announced. Victory pays 400 G + 8 per
+surviving civilian + 15 per standing house (bounties are paid live) and one
+engineering point (Structural, Field, Mechanical). Damage, ruins, stocks and
+layout persist; preparation repairs cost 50% of the paid price pro-rata and
+ruins rebuild for 60%. Defeat offers an exact retry of the siege.
+
+**Persistence.** `api.saveCastle()` serializes the preparation state (no
+caches/events); `loadCastle(text)` restores it. The UI autosaves to
+`localStorage` (`canyonKeep.castle.v1`) between sieges, and the title offers
+Continue.
+
+**Camera.** World 1280×1280 px drawn offscreen and blitted through one
+transform to a 1280×800 view; hit-testing is its exact inverse. Wheel/pinch
+zoom 0.625 (overview, whole map) to 2.5, right/middle/Space-drag or one-finger
+pan, WASD/arrows, V toggles overview. Off-screen attackers are counted at the
+view edge.
+
+**Tests.** `test/castle*.test.js`: map size/connectivity/exposure, keep rules,
+placement/collisions/access, roads and auto-gates, save/load, siege-to-siege
+persistence, escalation, open vs maze delivery time, battlement and stair
+routes, gates and sealing, replenishment, cut-off and recovery, adjacency
+effects, wall height sight/range/damage, low-wall climbing, raids, breaches,
+murder holes, oil, rally limits, autonomous garrison and hunger, a full S1
+victory, and Canyon/Frontier price isolation.
+
+**Deferred (documented, not implemented):** stonemason, monastery, tavern,
+bard's hall, alchemist, poison orchard, sheep farm, menagerie, noble gallery,
+mechanical workshop; revolving walls, rolling stones, overpasses, lifts,
+special gatehouses, incendiary/poison ammunition, anti-air; the Assault
+Colossus; negotiation/bribes, factions, troop equipment, starvation blockades
+and later technology eras. Expected hooks: new building types in
+`CONFIG.structures` + `CONFIG.castle.categories`, new consumers/resources in
+`logistics.js`, new devices in `defenses.js`, and new enemies via `spawnEnemy`.

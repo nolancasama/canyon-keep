@@ -36,6 +36,11 @@ export class Effects {
         this.bounties=this.bounties.slice(-config.maxLabels);
       }
       if(e.type==='bossSpawn'){this.banner=4;this.bannerText='THE BRUTE APPROACHES';}
+      // Castle Builder events; other modes never emit them.
+      if(e.type==='murderHoles'){this.burst(x,y,14,'#cfc6aa',70);this.burst(x,y,6,'#6b6a5c',110);this.rings.push({x,y,age:0,radius:1.25,kind:'dust'});this.shakeAt(2.5);}
+      if(e.type==='oilSplash'){this.burst(x,y,24,'#ffae4a',80,'cloud');this.burst(x,y,12,'#5a3a1a',60);this.rings.push({x,y,age:0,radius:e.radius??1.7,kind:'blast'});this.shakeAt(3);}
+      if(e.type==='rally'){this.rings.push({x,y,age:0,radius:e.radius??10,kind:'emerge'});this.banner=3.5;this.bannerText='THE KEEP RALLIES — HOLD THE LINE';}
+      if(e.type==='castleFront'){this.banner=3;this.bannerText=`ASSAULT FROM THE ${String(e.name).toUpperCase()}`;}
       if(e.type==='keepReached'){this.banner=3;this.bannerText='THE KEEP IS UNDER ATTACK';}
     }
     this.cursor=events.length;this.rings=this.rings.slice(-20);this.scorches=this.scorches.slice(-32);

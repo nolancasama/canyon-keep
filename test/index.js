@@ -29,3 +29,6 @@ import './frontier-balance.test.js';
 import './frontier-fronts.test.js';
 import './frontier-budget.test.js';
 import './frontier-scouting.test.js';
+import './castle.test.js';
+import './castle-logistics.test.js';
+import './castle-defenses.test.js';

@@ -16,6 +16,7 @@ import { startFrontierConstruction, stepFrontierConstruction } from './frontier/
 import { objectiveMet } from './frontier/contract.js';
 import { startFrontierRepairs, stepFrontierRepairs } from './frontier/repair.js';
 import { resetFrontierGolems } from './frontier/golems.js';
+import { stepCastle } from './castle/castle.js';
 
 export function createSiegeState(state) {
   state.phase = 'siege';
@@ -58,12 +59,14 @@ export function stepSiege(state, dt = SIM_DT) {
   stepGolems(state, dt);
   stepMechanisms(state, dt);
   if(state.stageId==='frontier') stepFrontierRepairs(state,dt);
+  if(state.castle) stepCastle(state,dt);
   state.stats.inhabitantsLost = state.inhabitants.filter(i => i.hp <= 0).length;
   // Process newly killed carriers on the following tick, preserving their delay.
   const keep = state.structures.find(s => s.type === 'keep');
   const living = state.inhabitants.filter(i => i.hp > 0);
   const contractFailed=state.contract?.mandatoryObjectives.some(goal=>!objectiveMet(state,goal));
-  if (!keep || keep.hp <= 0 || contractFailed || (!stageFor(state).flags.contractPayment && living.length === 0)) {
+  // Castle Builder is lost only with its keep; empty houses are not a defeat.
+  if (!keep || keep.hp <= 0 || contractFailed || (!state.castle && !stageFor(state).flags.contractPayment && living.length === 0)) {
     state.phase = 'defeat';
     emit(state, 'defeat');
   } else if (state.spawnIndex === state.schedule.length && !state.enemies.some(e => e.hp > 0) && state.explosions.length === 0) {

@@ -1,6 +1,7 @@
 import { CONFIG } from '../../config.js';
 import { militaryUnits, nearestKeep, route, travel, clearRoute, reachableWithin } from './npcs.js';
 import { dismountArcher, archerCanReachKeep } from './archers.js';
+import { resistsRetreat } from '../castle/modifiers.js';
 
 const functioning=s=>s?.type==='keep'&&s.hp>0&&!s.destroyed;
 const inside=(u,s)=>u.x>=s.x&&u.x<s.x+s.w&&u.y>=s.y&&u.y<s.y+s.h;
@@ -32,7 +33,7 @@ export function stepInfirmaries(state,dt) {
     unit.healRetry=Math.max(0,(unit.healRetry??0)-dt);
     if(unit.healingJourney&&unit.hp>=unit.maxHp*recover) {release(unit);continue;}
     if(!unit.healingJourney) {
-      if(unit.hp>unit.maxHp*(rules.retreatFraction??config.retreatFraction)||unit.healRetry>0) continue;
+      if(unit.hp>unit.maxHp*(rules.retreatFraction??config.retreatFraction)||unit.healRetry>0||resistsRetreat(state,unit)) continue;
       // Riders finish the gate-based return before becoming infirmary patients.
       if(unit.type==='cavalry'&&!['waiting','rest','cooldown'].includes(unit.status)) continue;
       const preferred=nearestKeep(state,unit);

@@ -1,15 +1,30 @@
 import { CONFIG, SIM_DT } from '../../config.js';
 import { structureAt, blocksStructure, isWalkable, emit } from '../grid.js';
 import { npcWalkable, route, travel, clearRoute, nearestKeep } from './npcs.js';
+import { structureHeight, unitDamageFactor, tileGlyph } from '../castle/modifiers.js';
+import { refillQuiver } from '../castle/logistics.js';
 
 const directions=[[1,0],[0,1],[-1,0],[0,-1]];
 const key=(x,y)=>`${x},${y}`;
 const alive=s=>s.hp>0&&!s.destroyed;
-const wallTypes=['wall','gate','spiked','golem'];
+// Castle high walls and oil stations are battlements too; Frontier never builds them.
+const wallTypes=['wall','gate','spiked','golem','highwall','oil'];
 const distance=(a,b)=>Math.hypot(a.x-b.x,a.y-b.y);
 
 // A separate, read-only topology: ground collision and enemy flows never use it.
 export function wallNetwork(state) {
+  // Castle Builder caches the network per structure revision (all of its
+  // structure changes bump flowRevision); Frontier recomputes as before.
+  if(state.castle) {
+    const cache=state.castleWallNetwork;
+    if(cache&&cache.revision===state.flowRevision&&cache.structures===state.structures&&cache.count===state.structures.length) return cache.nodes;
+    const nodes=buildWallNetwork(state);
+    Object.defineProperty(state,'castleWallNetwork',{value:{revision:state.flowRevision,structures:state.structures,count:state.structures.length,nodes},writable:true,configurable:true,enumerable:false});
+    return nodes;
+  }
+  return buildWallNetwork(state);
+}
+function buildWallNetwork(state) {
   const structures=state.structures.filter(alive),walls=structures.filter(s=>wallTypes.includes(s.type)&&!s.awakened);
   const towers=structures.filter(s=>s.type==='tower'&&walls.some(w=>Math.abs(w.x-s.x)+Math.abs(w.y-s.y)===1));
   const nodes=[...walls,...towers].map(s=>({id:key(s.x,s.y),x:s.x,y:s.y,structureId:s.id,type:s.type,
@@ -20,9 +35,12 @@ export function wallNetwork(state) {
     const byGate=node.type!=='gate'&&node.neighbors.some(id=>byId.get(id).type==='gate');
     const byKeep=keeps.some(k=>directions.some(([dx,dy])=>node.x+dx>=k.x&&node.x+dx<k.x+k.w&&
       node.y+dy>=k.y&&node.y+dy<k.y+k.h));
-    node.access=node.type==='tower'||byGate||byKeep;
-    if(node.access) node.groundAccess=directions.map(([dx,dy])=>({x:node.x+dx,y:node.y+dy}))
-      .filter(p=>npcWalkable(state,p.x,p.y));
+    // Castle stairs are explicit, buildable access points beside a wall.
+    const stairs=state.castle?structures.filter(s=>s.type==='stairs'&&Math.abs(s.x-node.x)+Math.abs(s.y-node.y)===1):[];
+    node.access=node.type==='tower'||byGate||byKeep||stairs.length>0;
+    node.stairs=stairs.length>0;
+    if(node.access) node.groundAccess=(state.castle&&stairs.length&&!(node.type==='tower'||byGate||byKeep)?stairs.map(s=>({x:s.x,y:s.y})):
+      directions.map(([dx,dy])=>({x:node.x+dx,y:node.y+dy}))).filter(p=>npcWalkable(state,p.x,p.y));
   }
   let component=0;
   for(const node of nodes) if(node.component===null) {
@@ -122,13 +140,18 @@ export function dismountArcher(state,unit,dt=SIM_DT) {
 // The shooter's own battlement is the only solid tile exempted.
 export function archerLineOfSight(state,unit,target) {
   let x=Math.floor(unit.x),y=Math.floor(unit.y);
+  // Castle Builder: a blocker hides the target only when it is at least as
+  // tall as the shooter's eye (standing height + 1). Ground archers see over
+  // low walls and fields; battlement archers see over ordinary walls.
+  const eye=state.castle?structureHeight(structureAt(state,x,y)??null)+1:Infinity;
   const endX=Math.floor(target.x),endY=Math.floor(target.y),start=key(x,y);
   const dx=target.x-unit.x,dy=target.y-unit.y,sx=Math.sign(dx),sy=Math.sign(dy);
   const deltaX=dx?Math.abs(1/dx):Infinity,deltaY=dy?Math.abs(1/dy):Infinity;
   let nextX=dx?((sx>0?x+1-unit.x:unit.x-x)/Math.abs(dx)):Infinity;
   let nextY=dy?((sy>0?y+1-unit.y:unit.y-y)/Math.abs(dy)):Infinity;
   const blocked=(tx,ty)=>key(tx,ty)!==start&&!(tx===endX&&ty===endY)&&
-    (!isWalkable(tx,ty,state)||blocksStructure(structureAt(state,tx,ty)));
+    (!isWalkable(tx,ty,state)&&!(state.castle&&tileGlyph(tx,ty)==='W')||blocksStructure(structureAt(state,tx,ty))&&
+      (eye===Infinity||structureHeight(structureAt(state,tx,ty))>=eye));
   while(x!==endX||y!==endY) {
     if(Math.abs(nextX-nextY)<1e-10) {
       if(blocked(x+sx,y)||blocked(x,y+sy)) return false;
@@ -195,14 +218,27 @@ export function stepArchers(state,dt) {
         travel(state,unit,keep.x+.5,keep.y+.5,rules.speed*dt);unit.status='returning';
       } else unit.status='ground_guard';
     }
-    const targets=enemies.filter(e=>alive(e)&&distance(unit,e)<=rules.range&&archerLineOfSight(state,unit,e));
+    const range=rules.range+castleRangeBonus(state,unit);
+    const targets=enemies.filter(e=>alive(e)&&distance(unit,e)<=range&&archerLineOfSight(state,unit,e));
     targets.sort((a,b)=>distance(unit,a)-distance(unit,b)||a.id-b.id);
     const target=targets[0];unit.targetId=target?.id??null;
+    if(state.castle) refillQuiver(state,unit,nodes);
     if(target&&unit.attackCooldown<=0) {
-      unit.attackCooldown=rules.interval;
+      // An empty quiver slows fire to scavenged arrows; it never stops it.
+      const empty=state.castle&&(unit.quiver??0)<1;
+      unit.attackCooldown=rules.interval*(empty?CONFIG.castle.emptyQuiverInterval:1);
+      if(state.castle&&!empty) unit.quiver--;
       (state.arrows??=[]).push({id:state.nextId++,sourceId:unit.id,x:unit.x,y:unit.y,targetId:target.id,
-        damage:rules.damage,projectileSpeed:rules.projectileSpeed});
+        damage:rules.damage*unitDamageFactor(state,unit),projectileSpeed:rules.projectileSpeed});
       emit(state,'arrow',{x:unit.x,y:unit.y,targetId:target.id,sourceId:unit.id});
     }
   }
+}
+
+// Height advantage: high walls and towers add range; highland adds a little.
+export function castleRangeBonus(state,unit) {
+  if(!state.castle) return 0;
+  const x=Math.floor(unit.x),y=Math.floor(unit.y),standing=unit.wallNodeId?structureAt(state,x,y):null;
+  return (standing&&['highwall','tower'].includes(standing.type)?CONFIG.castle.highRange:0)+
+    (tileGlyph(x,y)==='h'?CONFIG.castle.hillRange:0);
 }

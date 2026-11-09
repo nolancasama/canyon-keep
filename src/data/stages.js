@@ -2,9 +2,13 @@ import * as canyonMap from './map.js';
 import { SIEGES, expandSchedule } from './sieges.js';
 import { FRONTIER_MAP } from './frontier/map.js';
 import { FRONTIER_SIEGE } from './frontier/siege.js';
+import { CASTLE_MAP } from './castle/map.js';
+import { castleSiege } from './castle/sieges.js';
 import { choosePropertyTarget } from '../sim/frontier/targeting.js';
+import { chooseCastleTarget } from '../sim/castle/targeting.js';
 
 const tools=['wall','gate','barricade','tower','spiked','golem','sensor','launcher','retractable'];
+const castleSieges=new Proxy({},{get:(_,index)=>castleSiege(Number(index))});
 export const STAGES = {
   canyon: { id:'canyon',name:'Canyon Keep Campaign',map:{map:canyonMap.MAP,keep:canyonMap.KEEP,spawns:canyonMap.SPAWNS,sites:canyonMap.SITES},
     settlement:'campaign',sieges:SIEGES,rewardModel:'campaign',allowedTools:[...tools,'pendulum'],
@@ -13,8 +17,16 @@ export const STAGES = {
     settlement:'frontier',sieges:{1:FRONTIER_SIEGE},rewardModel:'contract',allowedTools:[...tools,'palisade','caltrops'],
     targeting:choosePropertyTarget,
     flags:{battleConstruction:true,contractPayment:true,npcDefenders:true,growth:false} },
+  // Castle Builder runs on the Frontier simulation (stageId 'frontier' plus
+  // state.castle) so garrisons, archers, cavalry, repairs and golems carry over.
+  castle: { id:'castle',name:'Castle Builder — Your Fortress',map:CASTLE_MAP,
+    settlement:'castle',sieges:castleSieges,rewardModel:'castle',
+    allowedTools:[...tools,'palisade','caltrops','lowwall','highwall','oil','stairs'],
+    targeting:chooseCastleTarget,
+    flags:{battleConstruction:true,contractPayment:false,npcDefenders:true,growth:false} },
 };
-export const stageFor = state => state?.stageId==='frontier'&&state.frontierMap?
+export const stageFor = state => state?.castle?STAGES.castle:
+  state?.stageId==='frontier'&&state.frontierMap?
   {...STAGES.frontier,map:state.frontierMap,sieges:{1:state.frontierSiege??FRONTIER_SIEGE}}:STAGES[state?.stageId]??STAGES.canyon;
 export const siegeFor = state => stageFor(state).sieges[state.siegeIndex??1];
 export function scheduleFor(state) {

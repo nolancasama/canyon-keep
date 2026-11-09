@@ -15,6 +15,10 @@ import { emergencyRepairCheck, startEmergencyRepair, cancelEmergencyRepair } fro
 import { releaseGolem, setGolemMode } from './frontier/golems.js';
 import { frontierSeed } from './frontier/generator.js';
 import { advancedScoutingStatus, purchaseAdvancedScouting, scoutingReport } from './frontier/fronts.js';
+import * as castle from './castle/castle.js';
+import { supplyRoutes, requestRepair, adjacencyBonuses } from './castle/logistics.js';
+import { activateOil, activateMurderHoles, bestDevice, rallyKeep, rallyStatus, oilStatus, murderHoleStatus } from './castle/defenses.js';
+import { castleSiege } from '../data/castle/sieges.js';
 
 export function calculateResults(state) {
   const rules=CONFIG.rewards, before=state.snapshot;
@@ -75,17 +79,20 @@ export function createCampaignState(seed = CONFIG.seed) {
 export function createGame(seed = CONFIG.seed) {
   const options=typeof seed==='object'?seed:{};
   seed=options.seed??(typeof seed==='number'?seed:CONFIG.seed);
-  let frontierOptions={...options},frontierSession=options.stage==='frontier'?1:0;
+  let frontierOptions={...options},frontierSession=options.stage==='frontier'?1:0,castleOptions={...options};
   const makeState = stageId => {
     const next=createCampaignState(stageId==='frontier'?frontierSeed(frontierOptions.seed??seed):seed);
     if(stageId==='frontier') {initializeFrontier(next,frontierOptions);startFrontierConstruction(next);}
+    if(stageId==='castle') castle.initializeCastle(next,castleOptions);
     return next;
   };
+  const inCastle=()=>!!state.castle;
   let state = makeState(options.stage??'canyon');
   const step = () => {
     stepSiege(state, SIM_DT);
     if ((state.phase==='victory'||state.phase==='defeat')&&!state.results) {
-      if(stageFor(state).flags.contractPayment) finalizeContract(state);
+      if(state.castle) state.results=castle.castleResults(state);
+      else if(stageFor(state).flags.contractPayment) finalizeContract(state);
       else state.results=calculateResults(state);
     }
   };
@@ -96,6 +103,32 @@ export function createGame(seed = CONFIG.seed) {
       state=makeState(id);return true;
     },
     startFrontier: (contractOptions={}) => api.selectStage('frontier',contractOptions),
+    // ---- Castle Builder ----
+    startCastle(castleStart={}) {castleOptions={...castleStart};state=makeState('castle');return true;},
+    saveCastle: () => castle.serializeCastle(state),
+    loadCastle(text) {
+      try {state=castle.deserializeCastle(text);return {ok:true};}
+      catch(error) {return {ok:false,reason:error.message};}
+    },
+    recruit: () => castle.recruit(state),
+    recruitCost: () => inCastle()?castle.recruitCost(state):0,
+    garrisonCapacity: () => castle.garrisonCapacity(state),
+    foodBalance: () => castle.foodBalance(state),
+    housing: () => castle.housing(state),
+    castleWarnings: () => inCastle()?castle.castleWarnings(state):[],
+    setSupplyPriority: mode => inCastle()&&castle.setPriority(state,mode),
+    supplyRoutes: id => inCastle()?supplyRoutes(state,id):null,
+    adjacencyBonuses: building => inCastle()?adjacencyBonuses(state,building):[],
+    requestRepair: (x,y) => requestRepair(state,x,y),
+    activateOil: id => activateOil(state,id),
+    activateMurderHoles: id => activateMurderHoles(state,id),
+    oilStatus: id => oilStatus(state,state.structures.find(s=>s.id===id)),
+    murderHoleStatus: id => murderHoleStatus(state,state.structures.find(s=>s.id===id)),
+    bestDevice: kind => bestDevice(state,kind),
+    rallyKeep: () => rallyKeep(state),
+    rallyStatus: () => rallyStatus(state),
+    spendCastleSkill: skill => castle.spendSkill(state,skill),
+    castleSiege: (index=state.siegeIndex) => castleSiege(index),
     frontierSession: () => frontierSession,
     returnToTitle() { state=makeState('canyon');state.phase='title';return true; },
     respondToRequest: (id,choice) => respondToRequest(state,id,choice),
@@ -119,18 +152,19 @@ export function createGame(seed = CONFIG.seed) {
     },
     openJournal() { if(!state.contract) return false;state.journalOpen=true;return true; },
     closeJournal() { state.journalOpen=false;return true; },
-    place: (type, x, y, options) => build.place(state, type, x, y, options),
+    place: (type, x, y, options) => inCastle()&&state.phase==='prep'?castle.placeFor(state, type, x, y, options):build.place(state, type, x, y, options),
     toggleLink: (sensorId,deviceId) => mechanisms.toggleLink(state,sensorId,deviceId),
     cycleSensorDelay: id => mechanisms.cycleSensorDelay(state,id),
     rotateLauncher: id => mechanisms.rotateLauncher(state,id),
     mechanismWarnings: () => mechanisms.mechanismWarnings(state),
-    placeLine: (type, x0, y0, x1, y1) => build.placeLine(state, type, x0, y0, x1, y1),
-    demolish: (x, y) => build.demolish(state, x, y),
-    repair: (x, y) => build.repair(state, x, y),
-    repairAll: () => build.repairAll(state),
-    repairCost: () => state.structures.reduce((sum, s) => sum + build.repairCost(s), 0),
-    preview: (type, x, y) => build.placement(state, type, x, y),
-    previewLine: (type, x0, y0, x1, y1) => build.previewLine(state, type, x0, y0, x1, y1),
+    placeLine: (type, x0, y0, x1, y1) => inCastle()&&state.phase==='prep'?castle.lineFor(state,type,x0,y0,x1,y1)??build.placeLine(state, type, x0, y0, x1, y1):build.placeLine(state, type, x0, y0, x1, y1),
+    demolish: (x, y) => inCastle()?castle.demolishFor(state,x,y):build.demolish(state, x, y),
+    repair: (x, y) => inCastle()?castle.repairFor(state,x,y):build.repair(state, x, y),
+    repairAll: () => inCastle()?castle.repairAllFor(state):build.repairAll(state),
+    repairCost: () => inCastle()?castle.repairAllCost(state):state.structures.reduce((sum, s) => sum + build.repairCost(s), 0),
+    repairPrice: (x,y) => castle.repairPrice(state.structures.find(s=>x>=s.x&&y>=s.y&&x<s.x+s.w&&y<s.y+s.h)),
+    preview: (type, x, y) => inCastle()&&state.phase==='prep'?castle.placementFor(state, type, x, y):build.placement(state, type, x, y),
+    previewLine: (type, x0, y0, x1, y1) => inCastle()&&state.phase==='prep'?castle.lineFor(state,type,x0,y0,x1,y1,true)??build.previewLine(state, type, x0, y0, x1, y1):build.previewLine(state, type, x0, y0, x1, y1),
     capacity: () => build.capacity(state),
     price: type => build.price(state, type),
     readiness: () => build.readiness(state),
@@ -142,7 +176,8 @@ export function createGame(seed = CONFIG.seed) {
       state.snapshot = structuredClone(state);
       state.growthReport=null;state.growthHighlight=null;state.scoutReport=null;
       if(state.contract) {state.briefing=null;state.contract.briefingOpen=false;state.journalOpen=false;}
-      createSiegeState(state);
+      if(state.castle) castle.beginCastleSiege(state);
+      else createSiegeState(state);
       return { ok: true };
     },
     triggerPendulum: () => triggerPendulum(state),
@@ -165,6 +200,7 @@ export function createGame(seed = CONFIG.seed) {
     },
     openScoutReport() {
       if(state.phase!=='prep') return false;
+      if(state.castle) {state.scoutReport={siegeIndex:state.siegeIndex,bullets:[...castleSiege(state.siegeIndex).scoutReport]};return true;}
       state.scoutReport=scoutingReport(state);
       return true;
     },
@@ -185,6 +221,7 @@ export function createGame(seed = CONFIG.seed) {
       return true;
     },
     continueCampaign() {
+      if(state.castle) return castle.continueCastle(state);
       if(state.contract) {
         if(state.phase!=='victory'||!state.results) return false;
         state.phase='complete';return true;

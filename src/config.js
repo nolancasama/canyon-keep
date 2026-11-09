@@ -153,6 +153,76 @@ export const CONFIG = {
   },
 };
 
+// Castle Builder: the player owns every building. Canyon and Frontier never
+// create these types; `height` drives battlement line of sight (0 = ground).
+Object.assign(CONFIG.structures, {
+  lowwall: { cost: 8, hp: 90, w: 1, h: 1, blocks: false, climb: true, military: true, line: true, height: 1 },
+  highwall: { cost: 55, hp: 420, w: 1, h: 1, family: 'wall', supportsTower: true, military: true, line: true, height: 3, enemyDamageFactor: 0.6 },
+  oil: { cost: 85, hp: 260, w: 1, h: 1, family: 'wall', supportsTower: true, military: true, height: 2 },
+  stairs: { cost: 10, hp: 80, w: 1, h: 1, blocks: false, military: true },
+  barracks: { cost: 140, hp: 260, w: 3, h: 2, settlement: true, height: 2 },
+  armory: { cost: 120, hp: 200, w: 2, h: 2, settlement: true, height: 2 },
+  blacksmith: { cost: 110, hp: 200, w: 2, h: 2, settlement: true, height: 2 },
+  stables: { cost: 130, hp: 200, w: 3, h: 2, settlement: true, height: 1 },
+  depot: { cost: 70, hp: 160, w: 2, h: 2, settlement: true, height: 1 },
+});
+for (const type of ['wall', 'gate', 'spiked', 'golem', 'launcher', 'retractable', 'tower', 'house', 'keep']) {
+  CONFIG.structures[type].height ??= { tower: 3, keep: 3, house: 2 }[type] ?? 2;
+}
+CONFIG.structures.farm.height = 0;
+
+CONFIG.castle = {
+  startingGold: 2000,
+  keep: { hp: 2200, housing: 6, food: 6, garrison: { footmen: 2, archers: 2, cavalry: 0 } },
+  buildings: { house: 60, farm: 50 },
+  // Castle Builder prices for shared structures; Canyon and Frontier keep theirs.
+  prices: { wall: 12, gate: 40, tower: 90, spiked: 25, golem: 70, launcher: 60, retractable: 35, sensor: 12,
+    lowwall: 5, highwall: 35, oil: 70, stairs: 8,
+    barricade: 6, palisade: 9, caltrops: 8 },
+  keepDamageFactor: 0.55,
+  // Construction categories shown in the palette, in order.
+  categories: {
+    Settlement: ['keep', 'house', 'farm'],
+    Military: ['barracks', 'stables', 'tower'],
+    Logistics: ['armory', 'blacksmith', 'depot'],
+    Fortifications: ['lowwall', 'wall', 'highwall', 'gate', 'stairs'],
+    'Defensive machinery': ['oil', 'murderholes', 'spiked', 'golem', 'sensor', 'launcher', 'retractable', 'barricade', 'caltrops'],
+    'Roads and access': ['dirt', 'paved', 'courtyard', 'clearroad'],
+  },
+  roads: { dirt: { cost: 2, speed: 1.2, enemySpeed: 1.1 }, paved: { cost: 5, speed: 1.4, enemySpeed: 1.15 },
+    courtyard: { cost: 4, speed: 1.35, enemySpeed: 1.15 } },
+  terrain: { ford: 0.55, forest: 0.7, hill: 0.9, climb: 0.35, climbCost: 4, narrowCost: 0.25 },
+  houseFood: 0, farmFood: 9, houseHousing: 4,
+  barracks: { footmen: 4, archers: 2 }, stables: { cavalry: 3 },
+  recruit: { footmen: 15, archers: 20, cavalry: 35 },
+  militiaPerHouses: 2, maxMilitia: 6,
+  // Underfed garrisons keep fighting at reduced strength.
+  hunger: { minHp: 0.6, minDamage: 0.7 },
+  income: { base: 400, perCivilian: 8, perHouse: 15 },
+  rebuildRate: 0.6, repairRate: 0.5,
+  supplies: {
+    keep: { ammo: 40, repair: 20, produce: { ammo: 0, repair: 0 } },
+    armory: { ammo: 150, produce: { ammo: 0.9 }, prepRestock: 120 },
+    blacksmith: { repair: 60, produce: { repair: 0.25 }, prepRestock: 45 },
+    depot: { ammo: 100, repair: 40 },
+    tower: { ammo: 30, request: 15 }, stairs: { ammo: 40, request: 20 },
+    gate: { ammo: 12, request: 6 }, oil: { ammo: 18, request: 6 },
+    batch: { ammo: 15, repair: 10 },
+  },
+  porters: { hp: 30, speed: 2.1, cartSpeed: 3.1, cartBatch: 1.5, perCivilians: 4, min: 2, max: 12,
+    load: 1, unload: 0.8, adjacentLoad: 0.4, dispatchInterval: 0.5, dangerRadius: 3, dangerCost: 10,
+    wallDanger: 2, maxRisk: 3, stairCost: 1.5, wallCost: 1.1, congestion: 0.5, fieldRefresh: 2 },
+  adjacencyGap: 1, adjacencyTransfer: 2,
+  quiver: 24, barracksQuiver: 36, emptyQuiverInterval: 3, quiverRefill: 6,
+  highRange: 2, hillRange: 1, wallTowerRange: 1.5, keepRange: 6, keepRate: 1.5,
+  murderHoles: { cost: 70, hp: 60, damage: 45, splash: 18, radius: 1.25, cooldown: 6, ammo: 3 },
+  oil: { charges: 3, ammoPerCharge: 6, damage: 70, burn: 10, burnDuration: 3, radius: 1.7, cooldown: 8, pour: 0.9 },
+  rally: { radius: 10, threatRadius: 9, keepFraction: 0.6, duration: 25, damage: 1.25 },
+  repair: { allowance: 0.25, materials: 10, duration: 4, damageFree: 3 },
+  overlay: { fast: 10, slow: 20 },
+  zone: { x: 24, y: 24, w: 16, h: 16 },
+};
+
 // Frontier properties are client-owned. Canyon never creates these types.
 for (const type of ['shop', 'warehouse', 'workshop', 'barn']) CONFIG.structures[type] = {
   cost: 0, hp: CONFIG.frontier.property[type].hp, w: 2, h: 2, civilian: true,

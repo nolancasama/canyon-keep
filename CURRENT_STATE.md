@@ -1,6 +1,25 @@
 # Current State
 
 ## Status
+**Castle Builder — Your Fortress (2026-11-09): new third title-screen mode,
+milestones 1–4 implemented, milestone 5 balance probed headlessly.** One
+handcrafted 64×64 map; the player places a permanent keep in a central zone and
+builds houses, farms, barracks, stables, armory, blacksmith, depots, roads
+(dirt/paved/courtyard), low/standard/high walls, stairs, gates, murder holes,
+boiling-oil stations and the existing machinery. Visible porters carry
+ammunition/repair batches on a two-layer ground + battlement graph with
+danger-aware cached routes, cut-off reports, congestion and adjacency
+synergies; a prep supply-route overlay shows ETAs and bottlenecks. Towers run
+dry without supply; archers' quivers draw from battlement caches. Heights drive
+line of sight and range. Rally the Keep, oil and murder holes are the battle
+actions (plus golems, engineer repairs, makeshift construction, priorities).
+Three escalating sieges, then generated larger ones; the same castle, damage,
+ruins, survivors, stocks and skill points persist; localStorage save/continue.
+Separate screen with zoom/pan/pinch/overview camera. Rules: SPEC §14;
+decisions and balance table: DESIGN_DECISIONS 2026-11-09. Canyon and Frontier
+behaviour unchanged (castle-only branches behind `state.castle`). Not
+human-playtested.
+
 **Fortress Engineer & Garrison update (2026-10-25), Phases A–E committed.**
 All Frontier-only; canyon campaign behaviour and balance unchanged.
 - A: kill bounties are spendable immediately (client funds first, up to the
@@ -266,6 +285,17 @@ and the next Start snapshots that grown preparation; retries cannot duplicate it
 The third victory's payout is applied by Continue before `complete` is entered.
 
 ## Verification
+2026-11-09 Castle Builder: `npm test` **287 tests, 274 pass, 13 fail**. The 13
+failures are identical by name to a clean run of the previous commit (ee74868:
+265 tests, 252 pass, 13 fail) — all pre-existing Frontier balance/generator/
+gate/construction tests, not caused by this change. All 22 new
+`test/castle*.test.js` tests pass; two were confirmed to fail when stairs
+access and murder-hole targeting were deliberately broken. Browser (headless
+Chromium, real mouse input): keep/building/wall placement lands on the
+intended tile at zoom 1.25, 0.82 after a right-drag pan, 1.65 with a drag line
+and in overview 0.625; save → title → Continue restores the castle; no console
+errors; layouts checked at 1440×900, 1366×768 and 390×844.
+
 2026-10-24 geometry budgets / advanced scouting: `npm test` **194 passed,
 0 failed**, 202.1 seconds, including the unchanged Canyon campaign and existing
 wall-to-tower replacement tests. `node --check src/ui/interface.js` and
@@ -475,7 +505,20 @@ No browser suites, controller acceptance checks or screenshots were run/produced
 UI layout at 1366×768 and final aesthetics remain for controller/Claude review.
 
 ## Known Issues / Next Steps
-- Latest `npm test`: 265/265 (~5 min; was 194 tests / 3.4 min before the
+- Castle Builder playtest questions: is 2000 G a good opening (keep + ring +
+  4 towers + workshops leaves ~400 G)? Is S3 fair — scripted plans win or lose
+  it depending on ammunition logistics and where brutes land? Are porters and
+  the route overlay legible enough to explain why a tower stopped firing? Is
+  the street-maze vs open-courtyard difference felt (measured: longer
+  deliveries and raids on houses)? Does Rally feel dramatic or automatic (it
+  becomes available in most sieges)? Mobile pinch/pan was implemented but only
+  layout-checked at 390 px, not touch-played.
+- Castle Builder known limits: one save slot; saving is between sieges only;
+  defeat offers an exact retry rather than continuing from ruins; footmen posts
+  are chosen automatically (no player control by design); siege 4+ is a scaled
+  rotation of siege 3; the plan's §12 expansion roster is deferred and listed
+  in SPEC §14. Pre-existing Frontier test failures (see Verification) remain.
+- Latest `npm test`: see Verification (13 pre-existing Frontier failures). Older note: 265/265 (~5 min; was 194 tests / 3.4 min before the
   garrison update — the 96-contract budget sweep dominates).
 - Garrison update playtest questions: are archer battlements discoverable
   (they need towers, gate-flanking walls or walls touching the keep)? Do
