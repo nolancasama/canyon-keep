@@ -1183,3 +1183,24 @@ Castle Builder only; Canyon and Frontier untouched.
 - **Deferred:** residential zones / autonomous house building (projects and
   the allocator are the extension points), demography, armory/blacksmith
   staffing, project re-ordering, demolition material refunds.
+
+## 2026-11-22 — Settlement economy balance pass (headless probes)
+
+- **Keep arrow reserve 100 in economy mode** (sandbox keeps 40). *Why:* a
+  pre-existing Castle Builder behaviour. With any house or farm near the keep,
+  siege-1 raiders stop to loot it and then reach the keep in one clump. The 40
+  arrows run out by about t=60, archers sheltering at the keep cannot see past
+  it, and the two footmen are overwhelmed, so the keep fell (sandbox
+  reproduces this). A bare keep happens to face raiders one at a time and
+  survives. The old 2000 G start hid this because players always built towers.
+  With 100 arrows every probed opening wins S1 (keep ≥ 2041/2200). Rejected:
+  changing combat/LOS rules (the brief asks to preserve combat).
+- **Faster materials:** keep wood 1.5, forager 4.5, farm 6, woodcutter 8,
+  stonemason 5 per worker-day; palisade 1 timber; immigration 1.6/day; start
+  gold 1600; S2/S3 deadlines 12 days (later sieges 10). *Why:* at the first
+  values, scripted plans stalled with timber/stone/gold short and builders
+  scarce; rings and stone towers were never reached before S2.
+- **S2 still lost by every scripted plan** (49 attackers + a brute), even with
+  6 towers + a stone ring. The original sandbox reference castle (1600 G:
+  full stone ring, 4 towers, barracks + recruits) also only just holds S2
+  (keep 55 HP). The scripted plans are crude, so S2 fairness is unresolved.

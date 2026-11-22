@@ -7,7 +7,7 @@ import { createInhabitants } from '../inhabitants.js';
 import { createSiegeState } from '../siege.js';
 import { normalizeSkills, SKILLS } from '../frontier/skills.js';
 import { resetMechanisms } from '../mechanisms.js';
-import { startLogistics, stepLogistics, adjacencyBonuses, ensureStock, adjacent, porterTarget } from './logistics.js';
+import { startLogistics, stepLogistics, adjacencyBonuses, ensureStock, adjacent, porterTarget, capacity } from './logistics.js';
 import { stepDefenses, murderHolePlacement, installMurderHoles } from './defenses.js';
 import { tileGlyph } from './modifiers.js';
 import * as economy from './economy.js';
@@ -71,6 +71,11 @@ function startSettlement(state) {
   }
   economy.createEconomy(state,ctxFor(state));
   state.population=economy.population(state);
+  enlargeKeepReserve(state);
+}
+function enlargeKeepReserve(state) {
+  const keep=keepOf(state);if(!keep) return;
+  keep.reserveAmmo=rules().economy.keepAmmo;ensureStock(keep);keep.stock.ammo=keep.reserveAmmo;
 }
 function keepSite(state) {
   const z=CASTLE_MAP.zone,cx=z.x+z.w/2,cy=z.y+z.h/2,candidates=[];
@@ -577,7 +582,7 @@ export function continueCastle(state) {
   for(const s of state.structures) if(alive(s)) {
     ensureStock(s);
     const table=CONFIG.castle.supplies[s.type];
-    if(s.type==='keep') {s.stock.ammo=table.ammo;s.stock.repair=table.repair;}
+    if(s.type==='keep') {s.stock.ammo=capacity(s,'ammo');s.stock.repair=table.repair;}
     if(s.type==='armory') s.stock.ammo=Math.min(table.ammo,s.stock.ammo+table.prepRestock);
     if(s.type==='blacksmith') s.stock.repair=Math.min(table.repair,s.stock.repair+table.prepRestock);
     delete s.reserved;delete s.castleRepairUsed;delete s.lastEnemyDamageAt;delete s.emergencyRepairUsed;
@@ -647,5 +652,6 @@ function migrateV1(state) {
   while(econ.villagers.length<oldPopulation) econ.villagers.push({...econ.villagers[0],id:`villager-${econ.nextVillager++}`});
   economy.placeAtKeep(state);
   econ.food=Math.round(rules().economy.startFoodDays*economy.consumptionPerDay(state,ctxFor(state)));
+  enlargeKeepReserve(state);
   syncPopulation(state);
 }

@@ -226,25 +226,25 @@ CONFIG.castle = {
   // ---- Settlement economy (off when a castle is created with sandbox:true) ----
   economy: {
     daySeconds: 30,
-    startVillagers: 6, startTimber: 45, startStone: 0, startFoodDays: 7, startGold: 1000,
+    startVillagers: 6, startTimber: 45, startStone: 0, startFoodDays: 7, startGold: 1600, keepAmmo: 100,
     keepHousing: 10, houseHousing: 5,
-    siegeDays: [8, 6, 6], laterSiegeDays: 5,
+    siegeDays: [8, 12, 12], laterSiegeDays: 10,
     foodPerMouth: 1,
     villagerSpeed: 2.2, allocInterval: 1, buildersPerProject: 3,
     // Production per worker per day while working on site. Forest/rock buildings
     // scale with nearby resource tiles (full yield at `full` tiles in `radius`).
     jobs: {
       keepForage: { category: 'food', rate: 1.5, slots: 2 },
-      keepWood: { category: 'timber', rate: 1.2, slots: 2 },
-      forager: { category: 'food', rate: 3.5, slots: 2, tile: 'T', radius: 4, full: 8 },
-      farm: { category: 'food', rate: 5, slots: 2 },
-      woodcutter: { category: 'timber', rate: 5, slots: 2, tile: 'T', radius: 4, full: 8 },
-      stonemason: { category: 'stone', rate: 3, slots: 2, tile: '#', radius: 4, full: 6 },
+      keepWood: { category: 'timber', rate: 1.5, slots: 2 },
+      forager: { category: 'food', rate: 4.5, slots: 2, tile: 'T', radius: 4, full: 8 },
+      farm: { category: 'food', rate: 6, slots: 2 },
+      woodcutter: { category: 'timber', rate: 8, slots: 2, tile: 'T', radius: 4, full: 8 },
+      stonemason: { category: 'stone', rate: 5, slots: 2, tile: '#', radius: 4, full: 6 },
     },
     weights: { off: 0, low: 1, normal: 2, high: 3 },
     foodSafeguardDays: 3, starvingWork: 0.7, leaveAfterDays: 1, populationFloor: 6,
     minWorkersAfterRecruit: 3, barracksPop: 12,
-    immigrationBase: 1.2, maxArrivalGroup: 2, birthDays: 8, birthHappiness: 60,
+    immigrationBase: 1.6, maxArrivalGroup: 2, birthDays: 8, birthHappiness: 60,
     foodDaysGood: 5, foodDaysLow: 2,
     safety: { base: 15, tower: 6, watchtower: 5, towerCap: 35, wallPiece: 0.4, wallCap: 25,
       victory: 20, civilianLost: 4, buildingLost: 3, decayPerDay: 2, unsafe: 25 },
@@ -255,7 +255,7 @@ CONFIG.castle = {
   materials: {
     forager: { timber: 15 }, woodcutter: { timber: 15 }, stonemason: { timber: 20 },
     house: { timber: 20 }, farm: { timber: 20 }, depot: { timber: 15 },
-    watchtower: { timber: 20 }, palisade: { timber: 2 }, barricade: { timber: 1 },
+    watchtower: { timber: 20 }, palisade: { timber: 1 }, barricade: { timber: 1 },
     lowwall: { timber: 2 }, stairs: { timber: 3 }, gate: { timber: 8 },
     wall: { stone: 3 }, highwall: { stone: 6 }, tower: { timber: 10, stone: 12 },
     oil: { stone: 6 }, murderholes: { stone: 6 },

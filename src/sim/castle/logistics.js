@@ -24,6 +24,8 @@ export function capacity(structure,resource) {
   if(!table) return 0;
   if(structure.type==='gate'&&!structure.murderHoles) return 0;
   if(structure.variant==='watch'&&resource==='ammo') return rules().watchtower.ammo;
+  // A settlement-economy keep is the early game's main defense: larger reserve.
+  if(structure.type==='keep'&&structure.reserveAmmo&&resource==='ammo') return structure.reserveAmmo;
   return table[resource]??0;
 }
 export function ensureStock(structure) {
