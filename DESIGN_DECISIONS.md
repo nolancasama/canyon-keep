@@ -1204,3 +1204,13 @@ Castle Builder only; Canyon and Frontier untouched.
   6 towers + a stone ring. The original sandbox reference castle (1600 G:
   full stone ring, 4 towers, barracks + recruits) also only just holds S2
   (keep 55 HP). The scripted plans are crude, so S2 fairness is unresolved.
+- **Economy sieges thinned (user decision, 2026-11-22):** in economy mode,
+  sieges 2/3/later keep their brutes but scale soldier counts and brute HP by
+  0.70/0.72/0.75 (S2 ≈ 35 soldiers + a 910-HP brute; S3 ≈ 55 + two 1152-HP
+  brutes). Sandbox sieges are unchanged. *Why:* traces showed the S2 brute
+  reaching the keep with ~750 HP and smashing it from 2200 to 0 in ~20 s,
+  whatever else was built; thinning soldiers alone did not change S2. After
+  scaling, a wall-first plan (stone ring + 6 towers) holds S2 with the keep at
+  55 HP (the same margin the original reference castle had) and loses S3;
+  weaker plans lose S2. Rejected: buffing watchtowers/palisades
+  (more combat surface touched) and leaving S2 unchanged.

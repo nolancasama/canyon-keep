@@ -28,7 +28,7 @@ export const STAGES = {
 export const stageFor = state => state?.castle?STAGES.castle:
   state?.stageId==='frontier'&&state.frontierMap?
   {...STAGES.frontier,map:state.frontierMap,sieges:{1:state.frontierSiege??FRONTIER_SIEGE}}:STAGES[state?.stageId]??STAGES.canyon;
-export const siegeFor = state => stageFor(state).sieges[state.siegeIndex??1];
+export const siegeFor = state => state?.castle?castleSiege(state.siegeIndex??1,!!state.castle.economy):stageFor(state).sieges[state.siegeIndex??1];
 export function scheduleFor(state) {
   if(stageFor(state).id==='canyon') return expandSchedule(state.siegeIndex);
   return siegeFor(state).groups.flatMap(group=>Array.from({length:group.count},(_,i)=>({

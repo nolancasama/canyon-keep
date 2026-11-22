@@ -258,6 +258,20 @@ test('the settlement simulation is deterministic', () => {
   assert.deepEqual(a.state.castle.economy.villagers.map(v=>[v.id,v.x,v.y,v.job]),b.state.castle.economy.villagers.map(v=>[v.id,v.x,v.y,v.job]));
 });
 
+test('economy castles face thinned sieges 2 and 3 with the same brutes; sandbox sieges are unchanged', () => {
+  const eco=settlementGame(),sand=castleGame();
+  const size=(g,i)=>g.api.castleSiege(i).groups.filter(x=>x.type!=='boss').reduce((n,x)=>n+x.count,0);
+  const brutes=(g,i)=>g.api.castleSiege(i).groups.filter(x=>x.type==='boss').length;
+  assert.equal(size(eco,1),size(sand,1),'siege 1 unchanged');
+  for(const i of [2,3,4]) {
+    assert.ok(size(eco,i)<size(sand,i),`siege ${i} thinned`);
+    assert.ok(size(eco,i)>=Math.floor(size(sand,i)*0.65),`siege ${i} still substantial`);
+    assert.equal(brutes(eco,i),brutes(sand,i),`siege ${i} keeps its brutes`);
+  }
+  assert.ok(size(eco,2)<size(eco,3)&&size(eco,3)<size(eco,4),'still escalating');
+  assert.match(eco.api.castleSiege(2).scoutReport[0],/thirty-five/);
+});
+
 test('sandbox castles keep the original rules', () => {
   const {api,state}=castleGame();
   assert.equal(state.castle.economy,undefined);

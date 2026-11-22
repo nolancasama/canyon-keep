@@ -32,9 +32,28 @@ export const CASTLE_SIEGES={
   ]},
 };
 
+// Settlement-economy castles grow from a small keep, so their sieges are
+// thinned: fewer soldiers, same number of brutes with scaled HP.
+// Factor per siege index; later sieges use `later`.
+export const ECONOMY_SIEGE_SCALE={2:0.7,3:0.72,later:0.75};
+const ECONOMY_LEADS={
+  2:'Roughly thirty-five soldiers march on three fronts: west, south and the north-eastern woods.',
+  3:'The full host — around fifty-five soldiers — attacks from every direction at once.',
+};
+export function castleSiege(index,economy=false) {
+  const base=baseSiege(index);
+  const f=economy?ECONOMY_SIEGE_SCALE[index]??(index>3?ECONOMY_SIEGE_SCALE.later:1):1;
+  if(f===1) return base;
+  const scoutReport=[...base.scoutReport];
+  if(ECONOMY_LEADS[index]) scoutReport[0]=ECONOMY_LEADS[index];
+  // Brutes keep their number but not their full hide: one reaching the keep
+  // with most of its HP smashes it in ~20 s, which decided every probed S2.
+  return {...base,bossHp:Math.round(base.bossHp*f),groups:base.groups.map(g=>g.type==='boss'?g:{...g,count:Math.max(1,Math.round(g.count*f))}),scoutReport};
+}
+
 // Later sieges reuse the third assault, larger and rotated to new fronts, so
 // the castle can keep growing after the authored campaign.
-export function castleSiege(index) {
+function baseSiege(index) {
   if(CASTLE_SIEGES[index]) return CASTLE_SIEGES[index];
   const extra=index-3,scale=1+extra*0.25,base=CASTLE_SIEGES[3];
   return {name:`Siege ${index}: The Endless Host`,bossHp:Math.round(base.bossHp*(1+extra*0.15)),

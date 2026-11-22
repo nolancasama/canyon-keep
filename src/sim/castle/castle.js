@@ -52,7 +52,7 @@ export function initializeCastle(state,options={}) {
   state.structures=[];state.inhabitants=[];state.population=0;
   state.guards=[];state.archers=[];state.cavalry=[];state.militia=[];state.porters=[];
   state.skills=normalizeSkills(options.skills);
-  state.scoutReport={siegeIndex:1,bullets:[...castleSiege(1).scoutReport]};
+  state.scoutReport={siegeIndex:1,bullets:[...castleSiege(1,!!state.castle?.economy).scoutReport]};
   state.rubble=[];state.attackMarkers=[];
   // Sandbox keeps the original rules: place the keep yourself, gold only,
   // instant construction, no settlement clock. Mechanics tests use it.
@@ -561,7 +561,7 @@ export function castleResults(state) {
     {label:`Rents from ${houses} standing houses`,amount:houses*income.perHouse},
   ]:[];
   const keepBefore=before.get(keep?.id)?.hp??keep?.maxHp??0;
-  return {stageId:'castle',siegeIndex:state.siegeIndex,name:castleSiege(state.siegeIndex).name,result:state.phase,
+  return {stageId:'castle',siegeIndex:state.siegeIndex,name:castleSiege(state.siegeIndex,!!state.castle?.economy).name,result:state.phase,
     enemiesDefeated:state.stats.enemiesDefeated,bountyGold:state.stats.bountyGold??0,bountyCounts:{...state.stats.bountyCounts},
     income:lines,payout:lines.reduce((n,l)=>n+l.amount,0),destroyed,civilians,civiliansLost,losses,
     keepHp:keep?.hp??0,keepMaxHp:keep?.maxHp??0,keepDamage:Math.max(0,keepBefore-(keep?.hp??0)),
@@ -600,7 +600,7 @@ export function continueCastle(state) {
   if(econOn(state)) economy.afterSiege(state,ctxFor(state),{victory:true,civiliansLost:result.civiliansLost??0,
     buildingsLost:(result.destroyed??[]).filter(d=>SETTLEMENT.includes(d.type)).length});
   syncPopulation(state);state.prepGold=state.gold;
-  state.scoutReport={siegeIndex:state.siegeIndex,bullets:[...castleSiege(state.siegeIndex).scoutReport]};
+  state.scoutReport={siegeIndex:state.siegeIndex,bullets:[...castleSiege(state.siegeIndex,!!state.castle?.economy).scoutReport]};
   return true;
 }
 

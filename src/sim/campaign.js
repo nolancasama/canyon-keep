@@ -143,7 +143,7 @@ export function createGame(seed = CONFIG.seed) {
     rallyKeep: () => rallyKeep(state),
     rallyStatus: () => rallyStatus(state),
     spendCastleSkill: skill => castle.spendSkill(state,skill),
-    castleSiege: (index=state.siegeIndex) => castleSiege(index),
+    castleSiege: (index=state.siegeIndex) => castleSiege(index,!!state.castle?.economy),
     frontierSession: () => frontierSession,
     returnToTitle() { state=makeState('canyon');state.phase='title';return true; },
     respondToRequest: (id,choice) => respondToRequest(state,id,choice),
@@ -215,7 +215,7 @@ export function createGame(seed = CONFIG.seed) {
     },
     openScoutReport() {
       if(state.phase!=='prep') return false;
-      if(state.castle) {state.scoutReport={siegeIndex:state.siegeIndex,bullets:[...castleSiege(state.siegeIndex).scoutReport]};return true;}
+      if(state.castle) {state.scoutReport={siegeIndex:state.siegeIndex,bullets:[...castleSiege(state.siegeIndex,!!state.castle?.economy).scoutReport]};return true;}
       state.scoutReport=scoutingReport(state);
       return true;
     },

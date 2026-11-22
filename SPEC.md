@@ -1040,6 +1040,8 @@ settlement buildings lost −). It changes immigration speed only. Happiness is
 food + housing + safety. Status codes: growing, housing, food_low,
 food_shortage, unsafe, starving, with messages in `economy.messages`.
 
+**Sieges.** Economy castles use thinned sieges 2+ (`ECONOMY_SIEGE_SCALE` in `src/data/castle/sieges.js`): fewer soldiers, same brutes with scaled HP. The keep holds a 100-arrow reserve.
+
 **Integration.** Siege inhabitants = villagers. Fallen civilians are removed
 on Continue. Each recruit costs gold and one villager (≥3 workers stay). Save
 version 2; version-1 saves migrate (villagers = old population).

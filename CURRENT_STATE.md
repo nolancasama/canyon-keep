@@ -546,11 +546,13 @@ No browser suites, controller acceptance checks or screenshots were run/produced
 UI layout at 1366×768 and final aesthetics remain for controller/Claude review.
 
 ## Known Issues / Next Steps
-- Settlement growth next steps: (1) S2 fairness is undecided. After the
-  balance pass (DESIGN_DECISIONS, balance-pass entry), every opening wins S1,
-  but every scripted plan loses S2, and the old reference castle only just
-  held it. Options: human playtest first, scale S2/S3 down in economy mode, or
-  stronger early defenses. (2) Browser check at 1366×768: settlement panel height, villager
+- Settlement growth next steps: (1) Human playtest of S2/S3. Economy sieges
+  are now thinned (DESIGN_DECISIONS, balance-pass entry). Headless: every
+  opening wins S1; a stone ring + 6 towers holds S2 at keep 55 HP; weaker
+  plans lose S2; no scripted plan wins S3. Regression: castle, campaign,
+  siege, frontier and frontier-fronts suites pass, except 3 of the 13
+  Frontier failures that already existed.
+  (2) Browser check at 1366×768: settlement panel height, villager
   and construction-stage legibility.
 - Settlement limits: no material refund on demolition; wall-family upgrades,
   ruin rebuilds and repairs stay instant and gold-only; armory/blacksmith are
