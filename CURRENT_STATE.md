@@ -13,8 +13,8 @@ floor of 6; recruits consume villagers. Sieges arrive on a day deadline.
 Settlement panel, HUD and pause/speed controls are in the castle UI.
 Save v2, with v1 migration. The `sandbox:true` option keeps the old rules for
 mechanics tests. Rules: SPEC §15; decisions: DESIGN_DECISIONS 2026-11-22.
-Verified so far: targeted tests only (see Verification). Not yet run: full
-suite, siege-1 balance under the new economy, browser screenshots.
+Verified: targeted tests, the full suite and a siege-1 probe (see
+Verification). Not yet done: browser screenshots, human playtest.
 
 **Castle Builder — Your Fortress (2026-11-09): new third title-screen mode,
 milestones 1–4 implemented, milestone 5 balance probed headlessly.** One
@@ -306,8 +306,25 @@ The third victory's payout is applied by Continue before `complete` is entered.
 test fail, then the source was restored. The existing castle suites
 (castle, logistics, defenses, now run in sandbox) pass 22/22. Nothing iterates
 over every `CONFIG.structures` type, so the new types can't leak into
-Canyon/Frontier. **Not run:** full `npm test`, a siege-1 balance probe under
-the economy, browser/visual check.
+Canyon/Frontier. Full `npm test`: **304 tests, 291 pass, 13 fail**. All 13
+failures are Frontier balance/generator/gate/construction tests. That is the
+same count and the same categories as the failures already present before this
+change; the old run's names weren't saved, so I couldn't compare names
+directly. Browser/visual check not done.
+
+Siege-1 probe (headless, public API, scripted rally):
+
+| Opening | At siege (day 8) | S1 result |
+| --- | --- | --- |
+| Do nothing | 9 people, 0 food | win, keep 1680/2200 |
+| Forager + woodcutter + 3 watchtowers + house | 10 people, 38 food | win, 2200/2200 |
+| + 2nd woodcutter, aimed for a 48-tile palisade ring | ring never affordable (96 timber) | win, 2095/2200 |
+| + stonemason, aimed for stone towers | 34 stone; towers/ring unaffordable in time | win, 2095/2200 |
+
+The keep alone could always hold S1 (sandbox keep-only: 1801/2200). Doing
+nothing through the economy wins S1, then loses S2 with 6 villagers and no
+food. Immigration stays slow in these plans because food sits at 2–5 days of
+reserves. No tuning yet.
 
 2026-11-09 Castle Builder: `npm test` **287 tests, 274 pass, 13 fail**. The 13
 failures are identical by name to a clean run of the previous commit (ee74868:
@@ -529,11 +546,11 @@ No browser suites, controller acceptance checks or screenshots were run/produced
 UI layout at 1366×768 and final aesthetics remain for controller/Claude review.
 
 ## Known Issues / Next Steps
-- Settlement growth next steps: (1) full `npm test` to confirm only the 13
-  pre-existing Frontier failures remain; (2) headless siege-1 probe. The
-  economy start (1000 G, materials, builders) has not been balanced against
-  S1's 22 attackers, so `CONFIG.castle.economy`/`materials`/`buildWork` may
-  need tuning. (3) Browser check at 1366×768: settlement panel height, villager
+- Settlement growth next steps: (1) probe S2/S3 with sensible openings. S1
+  is easy by design, and S2 is where the economy should start to matter.
+  Candidate tuning: cheaper timber for the palisade, or faster timber, so a
+  ring is reachable by S2; immigration may be too food-limited.
+  (2) Browser check at 1366×768: settlement panel height, villager
   and construction-stage legibility.
 - Settlement limits: no material refund on demolition; wall-family upgrades,
   ruin rebuilds and repairs stay instant and gold-only; armory/blacksmith are
