@@ -53,3 +53,10 @@
 .quick-tools{display:grid;grid-template-columns:1fr;gap:2px;margin-bottom:10px;border-bottom:1px solid var(--edge);padding-bottom:8px}
 @media(max-width:760px){.quick-tools{display:flex;width:100%}}
 @media(max-width:760px){.castle-app.in-battle .castle-sidebar{order:2}.castle-app.in-battle .castle-palette{order:3}}
+/* Castle Builder settlement panel */
+#castle-app .settlement h4{margin:8px 0 3px;font-size:10px;letter-spacing:1.4px;color:var(--muted);font-weight:500;text-transform:uppercase}
+#castle-app .growth{margin:2px 0 6px;font-size:11px;line-height:1.35}#castle-app .growth.ok{color:var(--green)}#castle-app .growth small{color:var(--muted)}
+.s-meter{display:grid;grid-template-columns:64px 1fr 24px;align-items:center;gap:6px;font-size:11px;padding:2px 0}.s-meter i{height:5px;background:#34413e;border-radius:2px;overflow:hidden}.s-meter i b{display:block;height:100%}.s-meter b.low{background:#cf7359}.s-meter b.mid{background:#d7b56a}.s-meter b.high{background:#a7caa0}.s-meter em{font-style:normal;text-align:right;font-variant-numeric:tabular-nums}
+.job-row{display:grid;grid-template-columns:1fr 18px auto;align-items:center;gap:4px;padding:1px 0;font-size:11px}.job-row b{text-align:right;font-variant-numeric:tabular-nums}.job-row .levels{display:flex;gap:2px}.job-row .levels button{width:auto!important;margin:0!important;padding:1px 4px!important;font-size:9px;min-width:28px}.job-row .levels button.active{background:#d7c18c;color:#222e2b;border-color:#d7c18c}
+.project{display:grid;grid-template-columns:1fr 54px 18px;align-items:center;gap:5px;font-size:11px;padding:1px 0}.project i{height:5px;background:#34413e;border-radius:2px;overflow:hidden}.project i b{display:block;height:100%;background:#c9a96a}.project.blocked span{color:var(--red)}.project .x{width:auto!important;margin:0!important;padding:0 4px!important;line-height:1.2}
+.settle-log{list-style:none;margin:6px 0 0;padding:0;font-size:10px;color:var(--muted)}.settle-log li{padding:1px 0;border-top:1px solid #2d3839}

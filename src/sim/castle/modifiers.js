@@ -52,6 +52,7 @@ export function unitDamageFactor(state,unit) {
 export const resistsRetreat=(state,unit)=>rallyActive(state)&&!!unit?.rallied;
 
 export function structureHeight(structure) {
+  if(structure?.variant==='watch') return CONFIG.castle.watchtower.height;
   return structure?CONFIG.structures[structure.type]?.height??2:0;
 }
 
@@ -68,5 +69,6 @@ export function tileGlyph(x,y) {return glyph(x,y);}
 export function castleTowerRange(state,tower) {
   if(!state.castle) return 0;
   const joined=[[1,0],[-1,0],[0,1],[0,-1]].some(([dx,dy])=>CONFIG.structures[structureAt(state,tower.x+dx,tower.y+dy)?.type]?.family==='wall');
-  return (joined?CONFIG.castle.wallTowerRange:0)+(glyph(tower.x,tower.y)==='h'?CONFIG.castle.hillRange:0);
+  return (joined?CONFIG.castle.wallTowerRange:0)+(glyph(tower.x,tower.y)==='h'?CONFIG.castle.hillRange:0)+
+    (tower.variant==='watch'?CONFIG.castle.watchtower.range:0);
 }

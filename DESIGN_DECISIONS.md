@@ -1123,3 +1123,63 @@ start 2000 G, between-siege repairs and recruits):
 
 S3 losses traced to towers running dry and the second brute arriving
 unopposed — logistics decide the late game, as intended. Not human-playtested.
+
+## 2026-11-22 — Castle Builder: gradual settlement growth & population
+
+Plan source: user-supplied "Gradual Settlement Growth & Population System"
+brief, reviewed and modified by Claude; rules in SPEC §15.
+Castle Builder only; Canyon and Frontier untouched.
+
+- **Preparation is a running settlement clock** (1 day = 30 sim-seconds at 1×;
+  pause/1×/2×/4×). Each siege arrives on a deadline in days (S1 8, S2 6, S3 6,
+  later 5), or earlier if the player faces it. *Why:* gathering, construction
+  and immigration need time to pass; without a deadline waiting has no cost.
+  Rejected: untimed prep with manual "end day" (micromanagement).
+- **Keep pre-built** near the zone centre: 10 beds, 6 villagers, ~7 days of
+  food for villagers + garrison, 45 timber, 1000 G. Keep placement is gone from
+  the economy palette. Rejected: keeping keep placement (the brief wants a
+  functioning Keep from minute one).
+- **Gold stays; food, timber and stone are added** as material costs per type
+  (`CONFIG.castle.materials`). Stone buildings unlock by stock only (build a
+  Stonemason near rock); Barracks need 12 villagers. Rejected: replacing gold
+  (repairs, recruits, income and every military price already use it) and a
+  tech tree (the brief prefers practical requirements).
+- **Reuse over new types:** House (now 5 beds), Farm (2 farmers, no static
+  food), Palisade = "Wooden palisade", Armory = the brief's "Workshop". New:
+  Forager's Hut, Woodcutter's Camp, Stonemason (need forest/rock within 4
+  tiles; yield scales with nearby tiles) and the Watchtower — a `tower` with
+  `variant:'watch'` (30 G + 20 timber, 140 HP, −1.5 range, 18 ammo, height 2)
+  so every existing tower behaviour applies without duplicated checks.
+- **Construction projects:** placement allocates gold + materials at once
+  and lays out a project (not a structure: it does not block, shoot or get
+  attacked); builders walk there and add worker-seconds; on completion the
+  original placement path creates the structure with no second charge.
+  Drawn as staked outline → timber frame → rising walls. Cancel/demolish a
+  site refunds 100%. Instant by design: roads, wall-family replacements,
+  murder-hole installs, ruin rebuilds/repairs, battle emergency construction.
+  Projects pause during sieges.
+- **Workforce:** villagers are visible sim entities on the porter ground graph.
+  Players set Food/Timber/Stone/Construction priority (off/low/normal/high);
+  a deterministic allocator applies safeguards first (food workers when under
+  3 days of food, ≥1 builder whenever a project waits unless Construction is
+  off), then spreads the rest by weight with hysteresis. The keep's 2 forage +
+  2 wood slots always exist, so the economy cannot deadlock.
+- **Recruiting a soldier consumes a villager** (and gold), keeping ≥3 workers.
+  The keep's household guard is free. *Why:* the brief lists "military duties"
+  as a workforce assignment; this makes it a real trade-off.
+- **Growth:** immigration (primary) = base 1.2/day × food factor (≥5 days 1,
+  2–5 days 0.5, <2 days 0) × safety (0.5–1.5) × happiness (0.75–1.25), only
+  into free beds; settlers visibly walk in from a road entry. Births are
+  abstract and slow. Famine: after 1 day without food one villager leaves per
+  day, never below 6. Safety = structural (towers, watchtowers, wall pieces)
+  + fading event memory (+20 victory, −4 per villager lost, −3 per settlement
+  building lost); it only modifies immigration speed. Happiness is a simple
+  sum of food, housing and safety. Homeless after lost houses halt growth but
+  nobody is removed.
+- **Sandbox option** (`createGame({stage:'castle', sandbox:true})`) keeps the
+  original rules (place keep, gold only, instant). The existing castle
+  mechanics tests use it; no title-screen entry. Save version 2; version-1
+  saves migrate into the economy keeping layout, gold and garrison.
+- **Deferred:** residential zones / autonomous house building (projects and
+  the allocator are the extension points), demography, armory/blacksmith
+  staffing, project re-ordering, demolition material refunds.

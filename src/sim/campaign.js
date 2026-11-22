@@ -16,6 +16,7 @@ import { releaseGolem, setGolemMode } from './frontier/golems.js';
 import { frontierSeed } from './frontier/generator.js';
 import { advancedScoutingStatus, purchaseAdvancedScouting, scoutingReport } from './frontier/fronts.js';
 import * as castle from './castle/castle.js';
+import * as castleEconomy from './castle/economy.js';
 import { supplyRoutes, requestRepair, adjacencyBonuses } from './castle/logistics.js';
 import { activateOil, activateMurderHoles, bestDevice, rallyKeep, rallyStatus, oilStatus, murderHoleStatus } from './castle/defenses.js';
 import { castleSiege } from '../data/castle/sieges.js';
@@ -110,6 +111,20 @@ export function createGame(seed = CONFIG.seed) {
       try {state=castle.deserializeCastle(text);return {ok:true};}
       catch(error) {return {ok:false,reason:error.message};}
     },
+    // Settlement economy (Castle Builder preparation). stepSettlement advances
+    // sim seconds; when the siege deadline arrives the siege starts itself.
+    stepSettlement(seconds) {
+      if(!inCastle()) return false;
+      const r=castle.stepSettlement(state,seconds);
+      if(r.siegeDue&&state.phase==='prep') {api.startSiege();return 'siege';}
+      return state.phase;
+    },
+    settlementSummary: () => inCastle()?castle.settlementSummary(state):null,
+    setJobPriority: (category,level) => inCastle()&&castle.setJobPriority(state,category,level),
+    setSettlementSpeed: speed => inCastle()&&castle.setSettlementSpeed(state,speed),
+    cancelProject: id => inCastle()?castleEconomy.cancelProject(state,id):{ok:false,reason:'No castle'},
+    materialCost: tool => castle.materialCost(tool),
+    recruitableVillagers: () => inCastle()?castle.recruitableVillagers(state):0,
     recruit: () => castle.recruit(state),
     recruitCost: () => inCastle()?castle.recruitCost(state):0,
     garrisonCapacity: () => castle.garrisonCapacity(state),

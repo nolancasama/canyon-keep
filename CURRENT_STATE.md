@@ -1,6 +1,21 @@
 # Current State
 
 ## Status
+**Castle Builder settlement growth (2026-11-22), uncommitted.** Preparation is
+now a running settlement clock. A pre-built keep (10 beds) starts with 6
+villagers, 7 days of food and 45 timber. Food, timber and stone are material
+costs alongside gold. Placing a building lays out a construction project that
+visible builders complete in three drawn stages. There are new Forager's Hut,
+Woodcutter's Camp, Stonemason and Watchtower (tower variant) buildings. Job
+priorities drive a safeguarded auto-allocator. Immigration depends on housing,
+food, safety and happiness; births are abstract; famine departures stop at a
+floor of 6; recruits consume villagers. Sieges arrive on a day deadline.
+Settlement panel, HUD and pause/speed controls are in the castle UI.
+Save v2, with v1 migration. The `sandbox:true` option keeps the old rules for
+mechanics tests. Rules: SPEC §15; decisions: DESIGN_DECISIONS 2026-11-22.
+Verified so far: targeted tests only (see Verification). Not yet run: full
+suite, siege-1 balance under the new economy, browser screenshots.
+
 **Castle Builder — Your Fortress (2026-11-09): new third title-screen mode,
 milestones 1–4 implemented, milestone 5 balance probed headlessly.** One
 handcrafted 64×64 map; the player places a permanent keep in a central zone and
@@ -285,6 +300,15 @@ and the next Start snapshots that grown preparation; retries cannot duplicate it
 The third victory's payout is applied by Continue before `complete` is entered.
 
 ## Verification
+2026-11-22 settlement growth: `node --check` passes on all changed sources.
+`test/castle-settlement.test.js` passes 17/17. Two deliberate mutations
+(allocator safeguards removed; housing cap ignored) each made the matching
+test fail, then the source was restored. The existing castle suites
+(castle, logistics, defenses, now run in sandbox) pass 22/22. Nothing iterates
+over every `CONFIG.structures` type, so the new types can't leak into
+Canyon/Frontier. **Not run:** full `npm test`, a siege-1 balance probe under
+the economy, browser/visual check.
+
 2026-11-09 Castle Builder: `npm test` **287 tests, 274 pass, 13 fail**. The 13
 failures are identical by name to a clean run of the previous commit (ee74868:
 265 tests, 252 pass, 13 fail) — all pre-existing Frontier balance/generator/
@@ -505,6 +529,16 @@ No browser suites, controller acceptance checks or screenshots were run/produced
 UI layout at 1366×768 and final aesthetics remain for controller/Claude review.
 
 ## Known Issues / Next Steps
+- Settlement growth next steps: (1) full `npm test` to confirm only the 13
+  pre-existing Frontier failures remain; (2) headless siege-1 probe. The
+  economy start (1000 G, materials, builders) has not been balanced against
+  S1's 22 attackers, so `CONFIG.castle.economy`/`materials`/`buildWork` may
+  need tuning. (3) Browser check at 1366×768: settlement panel height, villager
+  and construction-stage legibility. (4) Commit (all changes are uncommitted).
+- Settlement limits: no material refund on demolition; wall-family upgrades,
+  ruin rebuilds and repairs stay instant and gold-only; armory/blacksmith are
+  not staffed; no project re-ordering; residential zones and demography are
+  deferred (SPEC §15).
 - Castle Builder playtest questions: is 2000 G a good opening (keep + ring +
   4 towers + workshops leaves ~400 G)? Is S3 fair — scripted plans win or lose
   it depending on ammunition logistics and where brutes land? Are porters and

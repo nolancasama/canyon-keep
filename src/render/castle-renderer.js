@@ -57,11 +57,13 @@ export class CastleRenderer extends Renderer {
     this.effects.ground(c);
     if(state.phase==='prep'&&!state.structures.some(s=>s.type==='keep')) this.keepZone(c);
     for(const r of state.rubble||[]){c.fillStyle='#55574b';for(let i=0;i<Math.min(12,6*(r.w||1));i++)c.fillRect((r.x+.15+(i%3)*.24*(r.w||1))*TILE,(r.y+.2+Math.floor(i/3)*.32)*TILE,5,4);}
-    for(const s of state.structures) if(s.destroyed&&['house','farm','barracks','armory','blacksmith','stables','depot'].includes(s.type)) this.ruin(c,s);
+    for(const s of state.structures) if(s.destroyed&&['house','farm','barracks','armory','blacksmith','stables','depot','forager','woodcutter','stonemason'].includes(s.type)) this.ruin(c,s);
     for(const m of state.attackMarkers||[]){line(c,m.x*TILE-5,m.y*TILE-5,m.x*TILE+5,m.y*TILE+5,'#b7624e99',2);line(c,m.x*TILE+5,m.y*TILE-5,m.x*TILE-5,m.y*TILE+5,'#b7624e99',2);}
     this.overlays(c,state,ui);
     for(const s of state.structures) if(alive(s)) this.castleStructure(c,s,state);
     for(const site of state.constructionSites||[]) this.constructionSite(c,site);
+    const econ=state.castle?.economy;
+    if(econ) for(const p of econ.projects) this.project(c,p,state);
     for(const s of state.structures) if(s.type==='golem'&&alive(s)&&s.golemState&&s.golemState!=='dormant') this.golemStatus(c,s,state);
     for(const g of state.golems||[]) if(g.frontier&&g.status==='active') this.golemBar(c,g);
     if(state.phase==='prep') this.battlementAccess(c,state,ui);
@@ -69,6 +71,7 @@ export class CastleRenderer extends Renderer {
     if(ui.routes) this.supplyOverlay(c,state,ui.routes);
     this.oilEffects(c,state);
     for(const h of state.inhabitants||[]) if(h.hp>0&&!h.sheltered) this.inhabitant(c,h,state);
+    if(econ&&state.phase==='prep') for(const v of econ.villagers) this.villager(c,v);
     for(const p of state.porters||[]) if(p.hp>0) this.porter(c,p);
     for(const g of state.guards||[]) if(g.hp>0) {this.guard(c,g);if(g.rallied&&state.castle?.rally?.active) this.rallyMark(c,g);}
     for(const g of state.militia||[]) if(g.hp>0&&!g.sheltered) this.guard(c,g);
@@ -117,7 +120,8 @@ export class CastleRenderer extends Renderer {
   }
   castleStructure(c,s,state) {
     const x=s.x*TILE,y=s.y*TILE,w=s.w*TILE,h=s.h*TILE,health=s.hp/s.maxHp;
-    const custom={barracks:1,armory:1,blacksmith:1,stables:1,depot:1,lowwall:1,stairs:1};
+    const custom={barracks:1,armory:1,blacksmith:1,stables:1,depot:1,lowwall:1,stairs:1,forager:1,woodcutter:1,stonemason:1};
+    if(s.type==='tower'&&s.variant==='watch') {this.watchtower(c,s,state);this.stockBadge(c,s,state);return;}
     if(!custom[s.type]) {
       this.structure(c,s,state);
       if(s.type==='highwall') {c.save();c.fillStyle='#2b302c55';c.fillRect(x+4,y+15,18,7);c.fillStyle=health>.5?'#9b9886':'#837c69';c.fillRect(x,y,20,20);c.fillStyle='#ddd3b2';for(let i=0;i<4;i++)c.fillRect(x+i*5,y-3,4,5);c.strokeStyle='#4f554b';c.lineWidth=2;c.strokeRect(x+1,y+1,18,18);line(c,x+1,y+8,x+19,y+8,'#6a6d5f',1);line(c,x+1,y+14,x+19,y+14,'#6a6d5f',1);c.restore();}
@@ -147,6 +151,8 @@ export class CastleRenderer extends Renderer {
         c.fillStyle='#9c7650';c.fillRect(x+2,y+9,w-4,h-11);for(let i=6;i<w-4;i+=6) line(c,x+i,y+12,x+i,y+h-3,'#c79d6c',1);
         c.fillStyle='#5d4b37';c.beginPath();c.moveTo(x,y+13);c.lineTo(x+w/2,y);c.lineTo(x+w,y+13);c.closePath();c.fill();
         c.strokeStyle='#e2c88f';c.lineWidth=2.5;c.beginPath();c.arc(x+w/2,y+26,6,Math.PI*.15,Math.PI*.85,true);c.stroke();
+      } else if(s.type==='forager'||s.type==='woodcutter'||s.type==='stonemason') {
+        this.hut(c,s);
       } else if(s.type==='depot') {
         c.fillStyle='#6d6a55';c.fillRect(x+1,y+1,w-2,h-2);
         for(const [dx,dy,sz] of [[4,4,14],[20,6,14],[8,20,14],[23,22,12]]){c.fillStyle='#b48a56';c.fillRect(x+dx,y+dy,sz,sz);c.strokeStyle='#6a4d2e';c.lineWidth=1.2;c.strokeRect(x+dx+.5,y+dy+.5,sz-1,sz-1);line(c,x+dx,y+dy,x+dx+sz,y+dy+sz,'#6a4d2e',1);}
@@ -154,6 +160,63 @@ export class CastleRenderer extends Renderer {
       if(health<.95) bar(c,x+w/2,y-8,Math.max(20,w),s.hp,s.maxHp);
     }
     this.stockBadge(c,s,state);
+  }
+  // Production huts: thatched (forager, woodcutter) or slate (stonemason).
+  hut(c,s) {
+    const x=s.x*TILE,y=s.y*TILE,w=s.w*TILE,h=s.h*TILE,stone=s.type==='stonemason';
+    c.fillStyle=stone?'#8b8879':'#9a7a52';c.fillRect(x+4,y+12,w-14,h-15);
+    for(let i=0;i<3;i++) line(c,x+5,y+17+i*7,x+w-11,y+17+i*7,stone?'#6b695d':'#7a5c3a',1);
+    c.fillStyle=stone?'#55585a':'#c9a85e';c.beginPath();c.moveTo(x+1,y+15);c.lineTo(x+(w-10)/2+2,y+2);c.lineTo(x+w-7,y+15);c.closePath();c.fill();
+    if(!stone) for(let i=0;i<5;i++) line(c,x+5+i*5,y+13,x+9+i*4,y+5,'#a7894a',1);
+    c.fillStyle='#2f2a22';c.fillRect(x+(w-10)/2-1,y+h-11,6,8);
+    if(s.type==='forager') {for(const [dx,dy] of [[w-8,h-8],[w-5,h-14]]) {circle(c,x+dx,y+dy,3.2,'#7b5a37');circle(c,x+dx,y+dy-1,1.3,'#c3424a');circle(c,x+dx+1.5,y+dy,1.1,'#d65a5a');}}
+    if(s.type==='woodcutter') {for(let i=0;i<3;i++){circle(c,x+w-6,y+h-5-i*4,2.2,'#8a6a42');circle(c,x+w-6,y+h-5-i*4,1,'#c9a36a');}line(c,x+w-12,y+10,x+w-4,y+18,'#cfcfc4',1.5);}
+    if(s.type==='stonemason') {c.fillStyle='#b8b5a6';c.fillRect(x+w-10,y+h-10,7,6);c.fillRect(x+w-8,y+h-16,6,5);c.strokeStyle='#5a5a52';c.lineWidth=1;c.strokeRect(x+w-9.5,y+h-9.5,6,5);}
+    if(s.hp<s.maxHp*.95) bar(c,x+w/2,y-8,Math.max(20,w),s.hp,s.maxHp);
+  }
+  watchtower(c,s,state) {
+    const x=s.x*TILE,y=s.y*TILE,health=s.hp/s.maxHp;
+    c.fillStyle='#17201f55';c.fillRect(x+4,y+5,20,20);
+    for(const dx of [3,15]) {c.fillStyle='#6d5134';c.fillRect(x+dx,y+3,3,16);}
+    line(c,x+4,y+16,x+16,y+5,'#5a4229',1.5);line(c,x+16,y+16,x+4,y+5,'#5a4229',1.5);
+    c.fillStyle=health>.5?'#a07a4c':'#86663f';c.fillRect(x-1,y-2,22,8);
+    for(let i=0;i<5;i++) line(c,x+i*4+1,y-2,x+i*4+1,y+6,'#6f5232',1);
+    c.fillStyle='#7d4b34';c.beginPath();c.moveTo(x-2,y-2);c.lineTo(x+10,y-10);c.lineTo(x+22,y-2);c.closePath();c.fill();
+    if(state.phase==='siege'&&!s.outOfAmmo) circle(c,x+10,y+2,1.6,'#f1dfa5');
+    if(health<.95) bar(c,x+10,y-16,20,s.hp,s.maxHp);
+  }
+  // Construction sites: staked outline, then timber frame, then the walls rise.
+  project(c,p,state) {
+    const x=p.x*TILE,y=p.y*TILE,w=p.w*TILE,h=p.h*TILE,q=Math.min(1,p.workDone/p.workRequired);
+    c.save();
+    c.fillStyle='#6f5d4555';c.fillRect(x+1,y+1,w-2,h-2);
+    c.setLineDash([3,3]);c.strokeStyle=p.status==='blocked'?'#ff8f73':'#e7cf98';c.lineWidth=1.2;c.strokeRect(x+1.5,y+1.5,w-3,h-3);c.setLineDash([]);
+    for(const [px,py] of [[x+2,y+2],[x+w-4,y+2],[x+2,y+h-4],[x+w-4,y+h-4]]) {c.fillStyle='#8c6a42';c.fillRect(px,py,2.5,2.5);}
+    if(q>=1/3) {
+      c.strokeStyle='#a98455';c.lineWidth=2;
+      for(let i=1;i<Math.max(2,p.w*2);i++) line(c,x+i*w/Math.max(2,p.w*2),y+3,x+i*w/Math.max(2,p.w*2),y+h-3,'#a98455',1.6);
+      line(c,x+3,y+h*.35,x+w-3,y+h*.35,'#a98455',1.4);
+    }
+    if(q>=2/3) {
+      const rise=(q-2/3)*3;c.globalAlpha=.55+rise*.35;
+      c.fillStyle=['wall','highwall','tower','oil','gate','stonemason','armory','blacksmith'].includes(p.tool)?'#a39f8c':'#b58f5e';
+      c.fillRect(x+3,y+h-3-(h-6)*rise,w-6,(h-6)*rise);c.globalAlpha=1;
+    }
+    bar(c,x+w/2,y-6,Math.max(16,w-4),q,1,'#e2c37a');
+    if(state.phase==='prep'&&p.status==='building'&&Math.sin(this.visualTime*9+p.x)>.6) circle(c,x+w-4,y+4,1.8,'#f8e7b0');
+    c.restore();
+  }
+  villager(c,v) {
+    const x=v.x*TILE,y=v.y*TILE,moving=v.status==='walking'||v.status==='arriving'||v.status==='leaving';
+    const bob=moving?Math.sin(this.visualTime*11+x*.3)*1.1:0,work=v.status==='working';
+    const tunic={food:'#8fae5f',timber:'#a7784a',stone:'#9a9a90',build:'#d3a35a'}[v.job]??'#b9ae92';
+    c.save();
+    if(v.status==='leaving') c.globalAlpha=.55;
+    circle(c,x,y+3,3.6,'#22302b80');
+    c.fillStyle=tunic;c.fillRect(x-2,y-2+bob,4,6);circle(c,x,y-4.5+bob,2.3,'#d9be98');
+    if(work) {const a=Math.sin(this.visualTime*10+x)*.8;line(c,x+2,y-1,x+2+Math.cos(a)*4,y-1-Math.abs(Math.sin(a))*4,'#e6dcc0',1.2);}
+    if(v.status==='arriving') {c.fillStyle='#7b5a37';c.fillRect(x-5,y-3+bob,3,4);}
+    c.restore();
   }
   stockBadge(c,s,state) {
     if(!state.castle) return;
@@ -247,7 +310,8 @@ export class CastleRenderer extends Renderer {
       const width=Math.max(...lines.map(t=>c.measureText(t).width))+10;c.fillStyle='#101818dd';c.fillRect(x,y-16-lines.length*13,width,lines.length*13+6);
       lines.forEach((t,i)=>{c.fillStyle=i?'#bfe8a8':'#f0d28a';c.fillText(t,x+5,y-16-lines.length*13+13+i*13);});c.restore();
     }
-    if(['tower'].includes(ui.tool)) {c.save();c.fillStyle='#afd5c116';c.strokeStyle='#cce0c18a';c.beginPath();c.arc((ui.hover.x+.5)*TILE,(ui.hover.y+.5)*TILE,CONFIG.tower.range*TILE,0,TAU);c.fill();c.stroke();c.restore();}
+    if(['tower','watchtower'].includes(ui.tool)) {const range=CONFIG.tower.range+(ui.tool==='watchtower'?CONFIG.castle.watchtower.range:0);c.save();c.fillStyle='#afd5c116';c.strokeStyle='#cce0c18a';c.beginPath();c.arc((ui.hover.x+.5)*TILE,(ui.hover.y+.5)*TILE,range*TILE,0,TAU);c.fill();c.stroke();c.restore();}
+    if(['forager','woodcutter','stonemason'].includes(ui.tool)) {const r=CONFIG.castle.economy.jobs[ui.tool].radius,x=ui.hover.x,y=ui.hover.y;c.save();c.setLineDash([5,4]);c.strokeStyle=ui.tool==='stonemason'?'#d9d6c6aa':'#a9e39aaa';c.lineWidth=1.5;c.strokeRect((x-r)*TILE,(y-r)*TILE,(2+2*r)*TILE,(2+2*r)*TILE);c.restore();}
     if(ui.tool==='oil'||ui.hoverOil) {const p=ui.hoverOil??ui.hover;c.save();c.strokeStyle='#ffb45a';c.setLineDash([4,4]);c.beginPath();c.arc((p.x+.5)*TILE,(p.y+.5)*TILE,CONFIG.castle.oil.radius*TILE,0,TAU);c.stroke();c.restore();}
   }
   // Off-screen attack directions are pinned to the viewport edge during battle.

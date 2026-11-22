@@ -984,3 +984,65 @@ Colossus; negotiation/bribes, factions, troop equipment, starvation blockades
 and later technology eras. Expected hooks: new building types in
 `CONFIG.structures` + `CONFIG.castle.categories`, new consumers/resources in
 `logistics.js`, new devices in `defenses.js`, and new enemies via `spawnEnemy`.
+
+## 15. Castle Builder — Settlement growth & population (2026-11-22)
+
+Applies to Castle Builder unless the castle is created with `sandbox:true`
+(original §14 rules: place the keep, gold only, instant building, no clock).
+Module: `src/sim/castle/economy.js`; numbers in `CONFIG.castle.economy`,
+`CONFIG.castle.materials`, `CONFIG.castle.buildWork`; rationale in
+DESIGN_DECISIONS 2026-11-22.
+
+**Clock.** Preparation runs in days (`daySeconds` sim-seconds each) at
+paused/1×/2×/4× (`api.setSettlementSpeed`, keys P/F). The UI calls
+`api.stepSettlement(seconds)` each frame except while a report or result card
+is open. Each siege has a deadline (`siegeDays`); at 0 days the siege starts
+itself. "Face siege now" starts it early. Nothing in the economy runs during a
+siege.
+
+**Start.** The keep is pre-built at the valid site nearest the zone centre
+(10 beds, all storage). 6 villagers, 7 days of food for villagers + garrison,
+45 timber, 0 stone, 1000 G.
+
+**Resources and unlocks.** Gold plus food, timber and stone. Each type costs
+gold + materials; previews give the first missing requirement. Forager's Hut
+and Woodcutter's Camp need forest, the Stonemason needs rock, within 4 tiles
+(yield = nearby tiles / `full`, max 1). Barracks need 12 villagers. Stone
+items need stone stock. Houses hold 5. Farms produce only with farmers. The
+Watchtower is a `tower` with `variant:'watch'`.
+
+**Construction.** Placing anything except roads, wall-family replacements and
+murder holes allocates the costs and creates a project in
+`castle.economy.projects` that reserves its footprint. Projects are not
+structures. Builders add worker-seconds on site (`buildersPerProject` max).
+When done, the original placement path builds the structure without charging
+again. A blocked completion marks the project `blocked` with a reason.
+Demolishing a site or calling `api.cancelProject(id)` refunds 100%. Lines
+create one project per tile, with gates where walls cross roads.
+
+**Workforce.** Villagers walk on the porter ground graph to workplaces (keep
+yard slots: 2 forage, 2 wood; each hut, farm and stonemason has 2) and to
+projects. They produce only while working on site. `api.setJobPriority(
+food|timber|stone|build, off|low|normal|high)` steers the allocator. It runs
+every second with two safeguards: enough food workers when under 3 days of
+food, and ≥1 builder while any project waits (unless construction is off).
+Remaining workers are spread by weight with hysteresis.
+
+**Food.** Every villager and soldier eats 1/day. At 0 food, work runs at 70%.
+After a day without food, one villager leaves per day, never below 6. At siege
+start the hunger factor is min(1, food / daily consumption).
+
+**Growth.** Immigration into free beds = base × food factor × safety factor ×
+happiness factor. Settlers walk in from a road entry and count against
+housing on arrival. Births are abstract and slow. Safety (0–100) = structural
+(towers, watchtowers, wall pieces) + fading memory (victory +, villagers and
+settlement buildings lost −). It changes immigration speed only. Happiness is
+food + housing + safety. Status codes: growing, housing, food_low,
+food_shortage, unsafe, starving, with messages in `economy.messages`.
+
+**Integration.** Siege inhabitants = villagers. Fallen civilians are removed
+on Continue. Each recruit costs gold and one villager (≥3 workers stay). Save
+version 2; version-1 saves migrate (villagers = old population).
+`api.settlementSummary()` is the read-only observation for UI and tests.
+
+**Tests.** `test/castle-settlement.test.js`. Mechanics suites use the sandbox.

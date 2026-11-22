@@ -32,3 +32,4 @@ import './frontier-scouting.test.js';
 import './castle.test.js';
 import './castle-logistics.test.js';
 import './castle-defenses.test.js';
+import './castle-settlement.test.js';

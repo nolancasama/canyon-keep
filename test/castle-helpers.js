@@ -1,9 +1,21 @@
 import assert from 'node:assert/strict';
 import { createGame } from '../src/sim/campaign.js';
+import { CONFIG } from '../src/config.js';
 
+// Mechanics tests use the sandbox castle (original rules: place the keep,
+// gold only, instant construction). Settlement tests use settlementGame().
 export function castleGame() {
-  const game=createGame({stage:'castle'});
+  const game=createGame({stage:'castle',sandbox:true});
   return {game,api:game.api,get state(){return game.state;}};
+}
+export function settlementGame(options={}) {
+  const game=createGame({stage:'castle',...options});
+  return {game,api:game.api,get state(){return game.state;}};
+}
+// Runs the settlement clock in one-second steps; stops at the siege.
+export function runDays(api,state,days) {
+  const seconds=Math.round(days*CONFIG.castle.economy.daySeconds);
+  for(let i=0;i<seconds&&state.phase==='prep';i++) api.stepSettlement(1);
 }
 export function ring(api,type,x0,y0,x1,y1) {
   for(const [a,b,c,d] of [[x0,y0,x1,y0],[x1,y0,x1,y1],[x1,y1,x0,y1],[x0,y1,x0,y0]]) api.placeLine(type,a,b,c,d);

@@ -23,6 +23,7 @@ export function capacity(structure,resource) {
   const table=rules().supplies[structure.type];
   if(!table) return 0;
   if(structure.type==='gate'&&!structure.murderHoles) return 0;
+  if(structure.variant==='watch'&&resource==='ammo') return rules().watchtower.ammo;
   return table[resource]??0;
 }
 export function ensureStock(structure) {
@@ -162,7 +163,8 @@ export const nodeOf=(unit)=>unit.node??((unit.layer===1?N:0)+Math.floor(unit.y)*
 const passable=(graph,n)=>n<N?!!graph.walk[n]:graph.wall.has(n-N);
 const centerOf=n=>{const i=n%N,x=i%W;return {x:x+.5,y:(i-x)/W+.5};};
 
-function nextNode(f,node) {
+export { centerOf };
+export function nextNode(f,node) {
   const scratch=[];let best=null,bestCost=INF;
   for(const n of neighbors(f.graph,node,scratch)) {
     const c=f.dist[n]+enterCost(f.graph,f.danger,n)+transition(node,n);

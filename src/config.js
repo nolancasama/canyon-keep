@@ -221,6 +221,66 @@ CONFIG.castle = {
   repair: { allowance: 0.25, materials: 10, duration: 4, damageFree: 3 },
   overlay: { fast: 10, slow: 20 },
   zone: { x: 24, y: 24, w: 16, h: 16 },
+  // Wooden watchtower: a cheaper, weaker variant of the archer tower.
+  watchtower: { gold: 30, hp: 140, range: -1.5, ammo: 18, height: 2 },
+  // ---- Settlement economy (off when a castle is created with sandbox:true) ----
+  economy: {
+    daySeconds: 30,
+    startVillagers: 6, startTimber: 45, startStone: 0, startFoodDays: 7, startGold: 1000,
+    keepHousing: 10, houseHousing: 5,
+    siegeDays: [8, 6, 6], laterSiegeDays: 5,
+    foodPerMouth: 1,
+    villagerSpeed: 2.2, allocInterval: 1, buildersPerProject: 3,
+    // Production per worker per day while working on site. Forest/rock buildings
+    // scale with nearby resource tiles (full yield at `full` tiles in `radius`).
+    jobs: {
+      keepForage: { category: 'food', rate: 1.5, slots: 2 },
+      keepWood: { category: 'timber', rate: 1.2, slots: 2 },
+      forager: { category: 'food', rate: 3.5, slots: 2, tile: 'T', radius: 4, full: 8 },
+      farm: { category: 'food', rate: 5, slots: 2 },
+      woodcutter: { category: 'timber', rate: 5, slots: 2, tile: 'T', radius: 4, full: 8 },
+      stonemason: { category: 'stone', rate: 3, slots: 2, tile: '#', radius: 4, full: 6 },
+    },
+    weights: { off: 0, low: 1, normal: 2, high: 3 },
+    foodSafeguardDays: 3, starvingWork: 0.7, leaveAfterDays: 1, populationFloor: 6,
+    minWorkersAfterRecruit: 3, barracksPop: 12,
+    immigrationBase: 1.2, maxArrivalGroup: 2, birthDays: 8, birthHappiness: 60,
+    foodDaysGood: 5, foodDaysLow: 2,
+    safety: { base: 15, tower: 6, watchtower: 5, towerCap: 35, wallPiece: 0.4, wallCap: 25,
+      victory: 20, civilianLost: 4, buildingLost: 3, decayPerDay: 2, unsafe: 25 },
+    happiness: { base: 30, fed: 30, low: 15, hungry: 5, housed: 15, homeless: -20, safety: 0.25 },
+    messages: 20,
+  },
+  // Materials per structure (gold prices stay in `prices`/`buildings`).
+  materials: {
+    forager: { timber: 15 }, woodcutter: { timber: 15 }, stonemason: { timber: 20 },
+    house: { timber: 20 }, farm: { timber: 20 }, depot: { timber: 15 },
+    watchtower: { timber: 20 }, palisade: { timber: 2 }, barricade: { timber: 1 },
+    lowwall: { timber: 2 }, stairs: { timber: 3 }, gate: { timber: 8 },
+    wall: { stone: 3 }, highwall: { stone: 6 }, tower: { timber: 10, stone: 12 },
+    oil: { stone: 6 }, murderholes: { stone: 6 },
+    armory: { timber: 20, stone: 15 }, blacksmith: { timber: 20, stone: 15 },
+    barracks: { timber: 30, stone: 10 }, stables: { timber: 30, stone: 10 },
+    spiked: { timber: 4, stone: 3 }, golem: { stone: 12 }, launcher: { timber: 10, stone: 4 },
+    retractable: { stone: 6 }, sensor: { timber: 2 },
+  },
+  // Construction effort in worker-seconds (sim time at 1×).
+  buildWork: { palisade: 4, barricade: 2, lowwall: 3, wall: 6, highwall: 10, gate: 10, stairs: 4,
+    watchtower: 20, tower: 40, oil: 20, spiked: 8, golem: 20, launcher: 15, retractable: 15, sensor: 4, caltrops: 3,
+    house: 30, farm: 30, forager: 24, woodcutter: 24, stonemason: 30, depot: 30,
+    armory: 45, blacksmith: 45, barracks: 60, stables: 60, default: 15 },
+};
+for (const [type, def] of Object.entries({ forager: { hp: 90 }, woodcutter: { hp: 90 }, stonemason: { hp: 140 } }))
+  CONFIG.structures[type] = { cost: 0, w: 2, h: 2, settlement: true, height: 1, ...def };
+Object.assign(CONFIG.castle.buildings, { forager: 20, woodcutter: 20, stonemason: 40 });
+// Economy palette: the keep is pre-built and production huts lead the list.
+CONFIG.castle.economyCategories = {
+  Settlement: ['house', 'forager', 'woodcutter', 'farm', 'stonemason'],
+  Military: ['watchtower', 'tower', 'barracks', 'stables'],
+  Logistics: ['armory', 'blacksmith', 'depot'],
+  Fortifications: ['palisade', 'lowwall', 'wall', 'highwall', 'gate', 'stairs'],
+  'Defensive machinery': ['oil', 'murderholes', 'spiked', 'golem', 'sensor', 'launcher', 'retractable', 'barricade', 'caltrops'],
+  'Roads and access': ['dirt', 'paved', 'courtyard', 'clearroad'],
 };
 
 // Frontier properties are client-owned. Canyon never creates these types.

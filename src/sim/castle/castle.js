@@ -10,15 +10,28 @@ import { resetMechanisms } from '../mechanisms.js';
 import { startLogistics, stepLogistics, adjacencyBonuses, ensureStock, adjacent, porterTarget } from './logistics.js';
 import { stepDefenses, murderHolePlacement, installMurderHoles } from './defenses.js';
 import { tileGlyph } from './modifiers.js';
+import * as economy from './economy.js';
 
 const W=CASTLE_SIZE;
 const rules=()=>CONFIG.castle;
 const alive=s=>s&&!s.destroyed&&s.hp>0;
 const fail=(reason,cost=0)=>({ok:false,valid:false,reason,cost});
 const key=(x,y)=>`${x},${y}`;
-export const SETTLEMENT=['keep','house','farm','barracks','armory','blacksmith','stables','depot'];
+export const SETTLEMENT=['keep','house','farm','barracks','armory','blacksmith','stables','depot','forager','woodcutter','stonemason'];
 export const ROAD_TOOLS=['dirt','paved','courtyard','clearroad'];
-export const CASTLE_SAVE_VERSION=1;
+export const CASTLE_SAVE_VERSION=2;
+const econOn=economy.economyOn;
+// Hooks the economy module uses without importing castle.js (no cycle).
+export const ctxFor=state=>({
+  housing:s=>housing(s),
+  soldiers:s=>soldierCount(s),
+  complete:project=>completeProject(state,project),
+  label:tool=>toolLabel(tool),
+});
+const round1=n=>Math.round(n*10)/10;
+function syncPopulation(state) {state.population=econOn(state)?economy.population(state):housing(state);}
+export const toolLabel=type=>({watchtower:'Watchtower',palisade:'Wooden palisade',tower:'Archer tower',wall:'Wall',
+  lowwall:'Low wall',highwall:'High wall',gate:'Gate',stairs:'Wall stairs',oil:'Boiling-oil station'})[type]??labelFor(type);
 const contains=(s,x,y)=>x>=s.x&&y>=s.y&&x<s.x+s.w&&y<s.y+s.h;
 const overlaps=(a,b)=>a.x<b.x+b.w&&a.x+a.w>b.x&&a.y<b.y+b.h&&a.y+a.h>b.y;
 const SKILL_LABELS={structural:'Structural',field:'Field engineering',mechanical:'Mechanical'};
@@ -41,13 +54,36 @@ export function initializeCastle(state,options={}) {
   state.skills=normalizeSkills(options.skills);
   state.scoutReport={siegeIndex:1,bullets:[...castleSiege(1).scoutReport]};
   state.rubble=[];state.attackMarkers=[];
+  // Sandbox keeps the original rules: place the keep yourself, gold only,
+  // instant construction, no settlement clock. Mechanics tests use it.
+  if(options.sandbox) {state.castle.sandbox=true;return state;}
+  startSettlement(state);
   return state;
+}
+
+// A new settlement: a small keep already stands near the zone centre with six
+// villagers, a week of food and timber for a few huts.
+function startSettlement(state) {
+  state.gold=rules().economy.startGold;state.prepGold=state.gold;
+  if(!keepOf(state)) {
+    const spot=keepSite(state);
+    if(spot) placeSettlement(state,'keep',spot.x,spot.y);
+  }
+  economy.createEconomy(state,ctxFor(state));
+  state.population=economy.population(state);
+}
+function keepSite(state) {
+  const z=CASTLE_MAP.zone,cx=z.x+z.w/2,cy=z.y+z.h/2,candidates=[];
+  for(let y=z.y;y<=z.y+z.h-3;y++) for(let x=z.x;x<=z.x+z.w-3;x++) candidates.push({x,y,d:Math.hypot(x+1.5-cx,y+1.5-cy)});
+  candidates.sort((a,b)=>a.d-b.d||a.y-b.y||a.x-b.x);
+  return candidates.find(c=>settlementPlacement(state,'keep',c.x,c.y).ok)??null;
 }
 
 // ---------- Settlement queries ----------
 export const keepOf=state=>state.structures.find(s=>s.type==='keep'&&!s.destroyed);
 export function housing(state) {
-  return state.structures.reduce((n,s)=>n+(alive(s)?s.type==='keep'?rules().keep.housing:s.type==='house'?rules().houseHousing:0:0),0);
+  const e=econOn(state),keepRoom=e?rules().economy.keepHousing:rules().keep.housing,houseRoom=e?rules().economy.houseHousing:rules().houseHousing;
+  return state.structures.reduce((n,s)=>n+(alive(s)?s.type==='keep'?keepRoom:s.type==='house'?houseRoom:0:0),0);
 }
 export function foodSupply(state) {
   return state.structures.reduce((n,s)=>n+(alive(s)?s.type==='keep'?rules().keep.food:s.type==='farm'?rules().farmFood:0:0),0);
@@ -66,6 +102,13 @@ export function militiaCount(state) {
   return Math.min(rules().maxMilitia,Math.floor(state.structures.filter(s=>s.type==='house'&&alive(s)).length/rules().militiaPerHouses));
 }
 export function foodBalance(state) {
+  if(econOn(state)) {
+    // Per-day production of assigned workers against per-day consumption;
+    // the battle factor comes from stored food (one day stored = full strength).
+    const s=economy.summary(state,ctxFor(state)),demand=s.food.consumption;
+    return {supply:s.food.perDay,demand,factor:demand>0?Math.min(1,state.castle.economy.food/demand):1,
+      surplus:round1(s.food.perDay-demand),stock:s.food.stock,days:s.food.days};
+  }
   const supply=foodSupply(state),demand=housing(state)+soldierCount(state)+militiaCount(state);
   return {supply,demand,factor:demand>0?Math.min(1,supply/demand):1,surplus:supply-demand};
 }
@@ -74,13 +117,26 @@ export function recruitCost(state) {
   return Object.keys(cap).reduce((n,k)=>n+Math.max(0,cap[k]-r[k])*rules().recruit[k],0);
 }
 
+// With the settlement economy, every recruit is a villager who leaves the
+// workforce; recruiting stops while only a few workers would remain.
+export function recruitableVillagers(state) {
+  if(!econOn(state)) return Infinity;
+  return Math.max(0,economy.population(state)-rules().economy.minWorkersAfterRecruit);
+}
 export function recruit(state) {
   if(!state.castle||state.phase!=='prep') return fail('Recruit during preparation');
   const cap=garrisonCapacity(state),r=state.castle.roster;let hired=0,spent=0;
-  for(const type of ['footmen','archers','cavalry']) while(r[type]<cap[type]&&state.gold>=rules().recruit[type]) {
+  const econ=state.castle.economy;
+  for(const type of ['footmen','archers','cavalry']) while(r[type]<cap[type]&&state.gold>=rules().recruit[type]&&recruitableVillagers(state)>0) {
     r[type]++;state.gold-=rules().recruit[type];spent+=rules().recruit[type];hired++;
+    if(econ) {
+      const order=v=>v.status==='idle'?0:v.job==='build'?2:1;
+      const v=econ.villagers.filter(x=>x.status!=='leaving'&&x.status!=='arriving').sort((a,b)=>order(a)-order(b))[0];
+      econ.villagers.splice(econ.villagers.indexOf(v),1);econ.allocClock=0;
+    }
   }
-  if(!hired) return fail(recruitCost(state)?'Not enough gold to recruit':'Garrison already at capacity');
+  if(econ) state.population=economy.population(state);
+  if(!hired) return fail(!recruitCost(state)?'Garrison already at capacity':recruitableVillagers(state)<1?`Too few villagers — recruits leave the workforce (keep at least ${rules().economy.minWorkersAfterRecruit})`:'Not enough gold to recruit');
   emit(state,'recruit',{hired,spent});
   return {ok:true,hired,spent};
 }
@@ -139,11 +195,12 @@ export function placeSettlement(state,type,x,y) {
     // The keep's own household guard arrives with it.
     for(const k of ['footmen','archers','cavalry']) state.castle.roster[k]=Math.max(state.castle.roster[k],rules().keep.garrison[k]);
   }
-  state.population=housing(state);
+  syncPopulation(state);
   emit(state,'build',{structureId:structure.id,typeOfStructure:type,x,y});
   return {...check,structure};
 }
-const labelFor=type=>({keep:'The Keep',house:'Houses',farm:'Farm',barracks:'Barracks',armory:'Armory',blacksmith:'Blacksmith',stables:'Stables',depot:'Supply Depot'})[type]??type;
+const labelFor=type=>({keep:'The Keep',house:'Houses',farm:'Farm',barracks:'Barracks',armory:'Armory',blacksmith:'Blacksmith',stables:'Stables',depot:'Supply Depot',
+  forager:"Forager's Hut",woodcutter:"Woodcutter's Camp",stonemason:'Stonemason'})[type]??type;
 
 export function roadPlacement(state,tool,x,y) {
   if(state.phase!=='prep') return fail('Roads are laid during preparation');
@@ -167,34 +224,132 @@ export function placeRoad(state,tool,x,y) {
   return check;
 }
 
-export function placementFor(state,tool,x,y,options) {
+// The watchtower is a tower with a wooden variant's price and statistics.
+const watchDiff=state=>build.price(state,'tower')-rules().watchtower.gold;
+const baseTool=tool=>tool==='watchtower'?'tower':tool;
+export const footprintOf=tool=>{const d=CONFIG.structures[baseTool(tool)];return {w:d?.w??1,h:d?.h??1};};
+
+// Original, instant placement (sandbox mode and project completion).
+export function placementNow(state,tool,x,y,options) {
   if(ROAD_TOOLS.includes(tool)) return roadPlacement(state,tool,x,y);
   if(SETTLEMENT.includes(tool)) return settlementPlacement(state,tool,x,y);
   if(tool==='murderholes') return murderHolePlacement(state,x,y);
   if(state.phase==='prep'&&!keepOf(state)) return fail('Place the keep first');
-  if(state.phase==='prep'&&state.castle.roads[key(x,y)]&&CONFIG.structures[tool]?.blocks!==false&&tool!=='gate'&&!CONFIG.structures[tool]?.family) return fail('A road runs here — clear it first');
-  const result=build.placement(state,tool,x,y,options);
-  return result;
+  const type=baseTool(tool);
+  if(state.phase==='prep'&&state.castle.roads[key(x,y)]&&CONFIG.structures[type]?.blocks!==false&&type!=='gate'&&!CONFIG.structures[type]?.family) return fail('A road runs here — clear it first');
+  if(tool==='watchtower') {
+    const view=Object.create(state);view.gold=state.gold+watchDiff(state);
+    const r=build.placement(view,'tower',x,y,options);
+    return {...r,cost:Math.max(0,(r.cost??0)-watchDiff(state))};
+  }
+  return build.placement(state,tool,x,y,options);
 }
 
-export function placeFor(state,tool,x,y,options) {
+export function placeNow(state,tool,x,y,options) {
   if(ROAD_TOOLS.includes(tool)) return placeRoad(state,tool,x,y);
   if(SETTLEMENT.includes(tool)) return placeSettlement(state,tool,x,y);
   if(tool==='murderholes') return installMurderHoles(state,x,y);
-  const check=placementFor(state,tool,x,y,options);
+  const check=placementNow(state,tool,x,y,options);
   if(!check.ok&&!check.valid) return check;
-  const result=build.place(state,tool,x,y,options);
+  const type=baseTool(tool),diff=tool==='watchtower'?watchDiff(state):0;
+  state.gold+=diff;
+  const result=build.place(state,type,x,y,options);
+  if(!result.structure) state.gold-=diff;
   if(result.structure) {
+    if(tool==='watchtower') {
+      const w=rules().watchtower;
+      Object.assign(result.structure,{variant:'watch',hp:w.hp,maxHp:w.hp,cost:w.gold,paidCost:w.gold});
+      result.cost=Math.max(0,(result.cost??0)-diff);
+    }
     // Walls over a road keep the road surface beneath their gate; others clear it.
-    if(CONFIG.structures[tool]?.blocks!==false&&tool!=='gate') delete state.castle.roads[key(x,y)];
+    if(CONFIG.structures[type]?.blocks!==false&&type!=='gate') delete state.castle.roads[key(x,y)];
     ensureStock(result.structure);
   }
   return result;
 }
 
+// ---------- Settlement economy: materials, unlocks and construction projects ----------
+export const materialCost=tool=>({timber:CONFIG.castle.materials[tool]?.timber??0,stone:CONFIG.castle.materials[tool]?.stone??0});
+const INSTANT=[...ROAD_TOOLS,'murderholes'];
+
+function economyCheck(state,tool,x,y,check) {
+  if(!check.ok) return check;
+  const econ=state.castle.economy,{w,h}=footprintOf(tool),m=materialCost(tool),cost=check.cost??0;
+  const out=(reason)=>({...fail(reason,cost),materials:m});
+  if(!INSTANT.includes(tool)&&economy.projectOverlaps(state,x,y,w,h)) return out('Construction is already planned here');
+  if(tool==='forager'||tool==='woodcutter') {if(!economy.resourceTiles(tool,x,y,w,h)) return out(`Needs forest within ${rules().economy.jobs[tool].radius} tiles`);}
+  if(tool==='stonemason'&&!economy.resourceTiles(tool,x,y,w,h)) return out(`Needs rock within ${rules().economy.jobs.stonemason.radius} tiles`);
+  if(tool==='barracks'&&economy.population(state)<rules().economy.barracksPop) return out(`Barracks need a settlement of ${rules().economy.barracksPop} villagers`);
+  if(econ.timber<m.timber) return out(`Needs ${m.timber} timber (have ${Math.floor(econ.timber)}) — put villagers on wood`);
+  if(econ.stone<m.stone) return out(state.structures.some(s=>alive(s)&&s.type==='stonemason')?`Needs ${m.stone} stone (have ${Math.floor(econ.stone)})`:`Needs ${m.stone} stone — build a Stonemason near rock`);
+  const factor=economy.PRODUCTION_TYPES.includes(tool)?economy.yieldFactor(tool,x,y,w,h):null;
+  return {...check,materials:m,work:CONFIG.castle.buildWork[tool]??CONFIG.castle.buildWork.default,
+    yield:factor,instant:INSTANT.includes(tool)||!!check.replacement};
+}
+
+export function placementFor(state,tool,x,y,options) {
+  if(tool==='keep'&&econOn(state)) return fail('The keep already stands — it is the heart of the settlement');
+  const check=placementNow(state,tool,x,y,options);
+  if(!econOn(state)||state.phase!=='prep') return check;
+  if(ROAD_TOOLS.includes(tool)&&tool!=='clearroad'&&check.ok&&economy.projectAt(state,x,y)) return fail('Construction is planned here');
+  return economyCheck(state,tool,x,y,check);
+}
+
+export function placeFor(state,tool,x,y,options) {
+  if(!econOn(state)||state.phase!=='prep') return placeNow(state,tool,x,y,options);
+  const check=placementFor(state,tool,x,y,options);
+  if(!check.ok) return check;
+  const econ=state.castle.economy,m=check.materials??materialCost(tool);
+  if(check.instant) {
+    const result=placeNow(state,tool,x,y,options);
+    if(result.ok!==false&&!result.skipped) {econ.timber-=m.timber;econ.stone-=m.stone;}
+    return result;
+  }
+  const {w,h}=footprintOf(tool);
+  state.gold-=check.cost??0;econ.timber-=m.timber;econ.stone-=m.stone;
+  const project=economy.addProject(state,{tool,type:baseTool(tool),x,y,w,h,options:options??null,cost:{gold:check.cost??0,...m}});
+  econ.allocClock=0;
+  return {...check,ok:true,valid:true,project};
+}
+
+// A finished project becomes the real structure through the original
+// placement path, already paid for.
+function completeProject(state,project) {
+  const gold=state.gold;
+  state.gold=1e12;
+  let result;
+  try {result=placeNow(state,project.tool,project.x,project.y,project.options??undefined);}
+  finally {state.gold=gold;}
+  if(result?.structure&&project.paid) {result.structure.paidCost=project.paid.gold;result.structure.cost=project.paid.gold||result.structure.cost;}
+  return result?.structure?{ok:true,structure:result.structure}:{ok:false,reason:result?.reason??'Cannot be completed here'};
+}
+
+// Line tools in economy mode: one project per tile, gates where walls cross roads.
+function economyLine(state,tool,tiles,preview) {
+  const econ=state.castle.economy,view=preview?Object.create(state):state;
+  if(preview) {view.gold=state.gold;view.castle={...state.castle,economy:{...econ,projects:[...econ.projects]}};}
+  const results=[];let gold=0,timber=0,stone=0;
+  for(const {x,y} of tiles) {
+    const type=['wall','highwall'].includes(tool)&&state.castle.roads[key(x,y)]?'gate':tool;
+    let r;
+    if(preview) {
+      r=placementFor(view,type,x,y);
+      if(r.ok&&!r.skipped) {
+        const m=r.materials??{timber:0,stone:0};view.gold-=r.cost??0;view.castle.economy.timber-=m.timber;view.castle.economy.stone-=m.stone;
+        if(!r.instant&&!ROAD_TOOLS.includes(type)) view.castle.economy.projects.push({x,y,w:1,h:1});
+      }
+    } else r=placeFor(state,type,x,y);
+    if(r.ok&&!r.skipped) {gold+=r.cost??0;timber+=r.materials?.timber??0;stone+=r.materials?.stone??0;}
+    results.push({x,y,type,...r,autoGate:type!==tool});
+  }
+  return {ok:results.some(r=>r.ok&&!r.skipped),tiles:results,results,cost:gold,materials:{timber,stone},
+    placed:results.filter(r=>r.ok&&!r.skipped).length,reason:results.find(r=>!r.ok)?.reason??''};
+}
+
 export function lineFor(state,tool,x0,y0,x1,y1,preview=false) {
   const tiles=build.lineTiles(x0,y0,x1,y1);
   if(!ROAD_TOOLS.includes(tool)&&!CONFIG.structures[tool]?.line) return null;
+  if(econOn(state)&&state.phase==='prep') return economyLine(state,tool,tiles,preview);
   if(ROAD_TOOLS.includes(tool)) {
     let gold=state.gold;
     const results=tiles.map(({x,y})=>{
@@ -218,6 +373,8 @@ const castleTarget=(state,x,y)=>state.structures.find(s=>alive(s)&&contains(s,x,
 
 export function demolishFor(state,x,y) {
   if(state.phase!=='prep') return fail('Demolish during preparation only');
+  const project=economy.projectAt(state,x,y);
+  if(project) {const r=economy.cancelProject(state,project.id);return r.ok?{...r,valid:true,reason:'',cancelled:project.id}:fail(r.reason);}
   const target=castleTarget(state,x,y);
   if(!target) return fail('Choose a structure');
   if(target.type==='keep') return fail('The keep is the permanent centre of the castle');
@@ -225,7 +382,7 @@ export function demolishFor(state,x,y) {
     const refund=build.refundValue(target);
     state.structures.splice(state.structures.indexOf(target),1);
     state.rubble=(state.rubble??[]).filter(r=>r.id!==target.id);
-    state.gold+=refund;state.flowRevision++;state.population=housing(state);
+    state.gold+=refund;state.flowRevision++;state.population=econOn(state)?economy.population(state):housing(state);
     emit(state,'demolish',{structureId:target.id,x,y,refund});
     return {ok:true,valid:true,reason:'',refund};
   }
@@ -253,7 +410,7 @@ export function repairFor(state,x,y) {
   const rebuilt=target.destroyed||target.hp<=0;
   target.destroyed=false;target.hp=target.maxHp;
   if(rebuilt) {state.rubble=(state.rubble??[]).filter(r=>r.id!==target.id);state.flowRevision++;}
-  state.population=housing(state);
+  syncPopulation(state);
   return {ok:true,valid:true,reason:'',cost,rebuilt};
 }
 
@@ -289,7 +446,12 @@ export function castleReadiness(state) {
 }
 export function castleWarnings(state) {
   const warnings=[],food=foodBalance(state),cap=garrisonCapacity(state),r=state.castle.roster;
-  if(food.surplus<0) warnings.push(`Food shortage: ${food.supply} food for ${food.demand} mouths — soldiers will fight weakened`);
+  if(econOn(state)) {
+    const s=economy.summary(state,ctxFor(state));
+    if(s.food.days!=null&&s.food.days<1) warnings.push('Less than a day of food stored — soldiers will fight weakened');
+    else if(food.surplus<0&&s.food.days!=null&&s.food.days<s.daysUntilSiege) warnings.push(`Food is running down: ${s.food.perDay}/day produced for ${s.food.consumption} mouths`);
+    if(s.projects.length&&!s.workers.byJob.build) warnings.push('Construction is waiting — no builders assigned');
+  } else if(food.surplus<0) warnings.push(`Food shortage: ${food.supply} food for ${food.demand} mouths — soldiers will fight weakened`);
   const missing=Object.keys(cap).filter(k=>r[k]<cap[k]);
   if(missing.length) warnings.push(`Barracks space unfilled (${missing.join(', ')}) — recruit before the siege`);
   if(state.structures.some(s=>alive(s)&&s.type==='tower')&&!state.structures.some(s=>alive(s)&&['armory','depot'].includes(s.type))) warnings.push('No armory or depot: towers will only have the keep reserve to draw on');
@@ -330,7 +492,7 @@ function footmanPosts(state,keep,count) {
 export function beginCastleSiege(state) {
   const keep=keepOf(state),c=state.castle;
   const food=foodBalance(state);c.supplyFactor=food.factor;
-  state.population=housing(state);
+  syncPopulation(state);
   createInhabitants(state);
   for(const person of state.inhabitants) {
     const home=state.structures.find(s=>s.id===person.homeId)??keep,p=perimeterSpot(state,home,person.id);
@@ -429,10 +591,29 @@ export function continueCastle(state) {
   state.events=[];state.eventLog=[];state.attackMarkers=[];
   c.requests={};c.repairJobs=[];c.supplyLog=[];c.rally={used:false,active:false,remaining:0};c.lastAnnounced=0;
   resetMechanisms(state);
-  state.population=housing(state);state.prepGold=state.gold;
-  state.scoutReport={siegeIndex:state.siegeIndex,bullets:[...castleSiege(state.siegeIndex).scoutReport]};
   state.flowRevision++;
+  if(econOn(state)) economy.afterSiege(state,ctxFor(state),{victory:true,civiliansLost:result.civiliansLost??0,
+    buildingsLost:(result.destroyed??[]).filter(d=>SETTLEMENT.includes(d.type)).length});
+  syncPopulation(state);state.prepGold=state.gold;
+  state.scoutReport={siegeIndex:state.siegeIndex,bullets:[...castleSiege(state.siegeIndex).scoutReport]};
   return true;
+}
+
+// ---------- Settlement clock (preparation) ----------
+export function stepSettlement(state,dt) {
+  if(!econOn(state)||state.phase!=='prep'||!Number.isFinite(dt)||dt<=0) return {siegeDue:false};
+  const r=economy.stepEconomy(state,dt,ctxFor(state));
+  syncPopulation(state);
+  return r;
+}
+export function settlementSummary(state) {return econOn(state)?economy.summary(state,ctxFor(state)):null;}
+export function setJobPriority(state,category,level) {
+  if(!econOn(state)||!economy.JOB_CATEGORIES.includes(category)||!economy.PRIORITY_LEVELS.includes(level)) return false;
+  state.castle.economy.priorities[category]=level;state.castle.economy.allocClock=0;return true;
+}
+export function setSettlementSpeed(state,speed) {
+  if(!econOn(state)||![0,1,2,4].includes(speed)) return false;
+  state.castle.economy.speed=speed;return true;
 }
 
 // ---------- Persistence ----------
@@ -447,8 +628,24 @@ export function serializeCastle(state) {
 
 export function deserializeCastle(text) {
   const data=typeof text==='string'?JSON.parse(text):text;
-  if(!data||data.version!==CASTLE_SAVE_VERSION||!data.state?.castle) throw new Error('Unrecognized castle save');
+  if(!data||![1,CASTLE_SAVE_VERSION].includes(data.version)||!data.state?.castle) throw new Error('Unrecognized castle save');
   const state={...data.state,events:[],eventLog:[]};
   state.phase='prep';state.flowRevision=(state.flowRevision??0)+1;
+  if(data.version===1&&!state.castle.sandbox) migrateV1(state);
   return state;
+}
+
+// Version-1 castles predate the settlement economy: keep their layout, gold
+// and garrison, and give them villagers equal to their old housed population.
+function migrateV1(state) {
+  const oldPopulation=state.population||housing(state);
+  if(!keepOf(state)) {const spot=keepSite(state);if(spot) placeSettlement(state,'keep',spot.x,spot.y);}
+  const gold=state.gold;
+  economy.createEconomy(state,ctxFor(state));
+  state.gold=gold;
+  const econ=state.castle.economy;
+  while(econ.villagers.length<oldPopulation) econ.villagers.push({...econ.villagers[0],id:`villager-${econ.nextVillager++}`});
+  economy.placeAtKeep(state);
+  econ.food=Math.round(rules().economy.startFoodDays*economy.consumptionPerDay(state,ctxFor(state)));
+  syncPopulation(state);
 }
