@@ -546,11 +546,11 @@ No browser suites, controller acceptance checks or screenshots were run/produced
 UI layout at 1366×768 and final aesthetics remain for controller/Claude review.
 
 ## Known Issues / Next Steps
-- Settlement growth next steps: (1) probe S2/S3 with sensible openings. S1
-  is easy by design, and S2 is where the economy should start to matter.
-  Candidate tuning: cheaper timber for the palisade, or faster timber, so a
-  ring is reachable by S2; immigration may be too food-limited.
-  (2) Browser check at 1366×768: settlement panel height, villager
+- Settlement growth next steps: (1) S2 fairness is undecided. After the
+  balance pass (DESIGN_DECISIONS, balance-pass entry), every opening wins S1,
+  but every scripted plan loses S2, and the old reference castle only just
+  held it. Options: human playtest first, scale S2/S3 down in economy mode, or
+  stronger early defenses. (2) Browser check at 1366×768: settlement panel height, villager
   and construction-stage legibility.
 - Settlement limits: no material refund on demolition; wall-family upgrades,
   ruin rebuilds and repairs stay instant and gold-only; armory/blacksmith are
