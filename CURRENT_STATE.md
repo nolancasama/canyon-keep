@@ -1,7 +1,7 @@
 # Current State
 
 ## Status
-**Castle Builder settlement growth (2026-11-22), uncommitted.** Preparation is
+**Castle Builder settlement growth (2026-11-22), committed e48e59d and live on GitHub Pages.** Preparation is
 now a running settlement clock. A pre-built keep (10 beds) starts with 6
 villagers, 7 days of food and 45 timber. Food, timber and stone are material
 costs alongside gold. Placing a building lays out a construction project that
@@ -534,7 +534,7 @@ UI layout at 1366×768 and final aesthetics remain for controller/Claude review.
   economy start (1000 G, materials, builders) has not been balanced against
   S1's 22 attackers, so `CONFIG.castle.economy`/`materials`/`buildWork` may
   need tuning. (3) Browser check at 1366×768: settlement panel height, villager
-  and construction-stage legibility. (4) Commit (all changes are uncommitted).
+  and construction-stage legibility.
 - Settlement limits: no material refund on demolition; wall-family upgrades,
   ruin rebuilds and repairs stay instant and gold-only; armory/blacksmith are
   not staffed; no project re-ordering; residential zones and demography are
