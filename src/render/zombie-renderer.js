@@ -3,6 +3,7 @@ import { ZOMBIE_MAP, ZOMBIE_SIZE } from '../data/zombie/map.js';
 
 export const TILE = 20;
 export const VIEW = { width: 1280, height: 800 };
+const ZS = 1.4; // zombie sprite scale: readable at 1x on a scaled-down canvas
 const WORLD = ZOMBIE_SIZE * TILE, N = ZOMBIE_SIZE * ZOMBIE_SIZE, TAU = Math.PI * 2;
 const hash = (x, y, seed = 0) => {
   const a = Math.sin(x * 127.1 + y * 311.7 + seed * 19.9) * 43758.5453;
@@ -66,13 +67,14 @@ export class ZombieRenderer {
     }
     this.corpses(c, ui.observation?.corpses ?? z.corpses);
     for (const s of z.structures) this.wall(c, s, ui);
-    this.keep(c, z.keep, z.archers, z.zombies);
+    this.keep(c, z.keep);
     this.ramps(c, ui.observation?.ramps);
     if (state.phase === 'prep') this.entries(c, ui.observation?.entries ?? z.entries, ui.blockedEntries);
     this.selectedRanges(c, state, ui);
     this.zombies(c, z.zombies);
     for (const a of z.archers) if (a.hp > 0) this.archer(c, a, ui.selectedIds?.has(a.id));
     this.arrows(c, state);
+    this.keepLabels(c, z.keep, z.archers, z.zombies);
     this.preview(c, ui);
     if (ui.hover) {
       c.strokeStyle = '#f8edbf8a'; c.lineWidth = 1 / cam.zoom;
@@ -148,7 +150,7 @@ export class ZombieRenderer {
     }
   }
 
-  keep(c, k, archers, zombies) {
+  keep(c, k) {
     const x = k.x * TILE, y = k.y * TILE, w = k.w * TILE, h = k.h * TILE;
     c.fillStyle = '#16221b80'; c.fillRect(x + 5, y + 8, w + 2, h + 2);
     c.fillStyle = '#69776c'; c.fillRect(x, y + 6, w, h - 3);
@@ -158,6 +160,11 @@ export class ZombieRenderer {
     c.fillStyle = '#d5cfaa';
     for (let i = 0; i < 6; i++) { c.fillRect(x + i * 10, y - 2, 6, 6); c.fillRect(x + i * 10, y + h - 9, 6, 5); }
     c.fillStyle = '#263c35'; c.fillRect(x + w / 2 - 6, y + h - 10, 12, 13);
+  }
+
+  // Drawn after archers so roof defenders never cover the keep's status.
+  keepLabels(c, k, archers, zombies) {
+    const x = k.x * TILE, y = k.y * TILE, w = k.w * TILE, h = k.h * TILE;
     let occupants = 0, hostile = 0;
     for (const a of archers) if (a.hp > 0 && a.layer === 1 && a.x >= k.x && a.x < k.x + k.w && a.y >= k.y && a.y < k.y + k.h) occupants++;
     for (const a of zombies) if (a.hp > 0 && a.layer === 1 && a.x >= k.x && a.x < k.x + k.w && a.y >= k.y && a.y < k.y + k.h) hostile++;
@@ -215,21 +222,22 @@ export class ZombieRenderer {
   // Three batched palettes and one head pass: no per-zombie objects, saves or paths.
   zombies(c, zombies) {
     for (let palette = 0; palette < 3; palette++) {
-      c.fillStyle = ['#637842', '#819150', '#546d49'][palette]; c.strokeStyle = '#263b2a'; c.lineWidth = 1; c.beginPath();
+      // Pale, sickly bodies with a dark outline so the horde reads against the olive grass.
+      c.fillStyle = ['#b9c08f', '#a7b583', '#c7bf98'][palette]; c.strokeStyle = '#141c12'; c.lineWidth = 1.6; c.beginPath();
       for (const a of zombies) if (a.hp > 0 && a.id % 3 === palette) {
         let x = a.x * TILE, y = a.y * TILE - (a.layer ? 3 : 0);
         if (a.climb) { const p = 1 - Math.max(0, a.climb.remaining) / CONFIG.zombie.climbSeconds; x = nodeX(a.climb.from) + (nodeX(a.climb.to) - nodeX(a.climb.from)) * p; y = nodeY(a.climb.from) + (nodeY(a.climb.to) - nodeY(a.climb.from) - 4) * p; }
-        const sway = Math.sin(this.time * (3 + a.id % 3) + a.id) * .6, w = 2.6 + a.id % 3 * .3;
-        c.moveTo(x - w, y - 3); c.lineTo(x + w, y - 3); c.lineTo(x + w + 1, y + 1); c.lineTo(x + 1, y + 1);
-        c.lineTo(x + 2 + sway, y + 5); c.lineTo(x, y + 5); c.lineTo(x - 1, y + 2); c.lineTo(x - 2, y + 5); c.lineTo(x - 3, y + 5); c.closePath();
+        const s = ZS, sway = Math.sin(this.time * (3 + a.id % 3) + a.id) * .6, w = 2.6 + a.id % 3 * .3;
+        c.moveTo(x - w * s, y - 3 * s); c.lineTo(x + w * s, y - 3 * s); c.lineTo(x + (w + 1) * s, y + s); c.lineTo(x + s, y + s);
+        c.lineTo(x + (2 + sway) * s, y + 5 * s); c.lineTo(x, y + 5 * s); c.lineTo(x - s, y + 2 * s); c.lineTo(x - 2 * s, y + 5 * s); c.lineTo(x - 3 * s, y + 5 * s); c.closePath();
       }
-      c.fill(); c.stroke();
+      c.stroke(); c.fill();
     }
-    c.fillStyle = '#bac184'; c.beginPath();
+    c.fillStyle = '#e4ddb0'; c.beginPath();
     for (const a of zombies) if (a.hp > 0) {
       let x = a.x * TILE, y = a.y * TILE - (a.layer ? 3 : 0);
       if (a.climb) { const p = 1 - Math.max(0, a.climb.remaining) / CONFIG.zombie.climbSeconds; x = nodeX(a.climb.from) + (nodeX(a.climb.to) - nodeX(a.climb.from)) * p; y = nodeY(a.climb.from) + (nodeY(a.climb.to) - nodeY(a.climb.from) - 4) * p; }
-      c.moveTo(x + 2.3, y - 5); c.arc(x, y - 5, 2.3, 0, TAU);
+      c.moveTo(x + 2.3 * ZS, y - 5 * ZS); c.arc(x, y - 5 * ZS, 2.3 * ZS, 0, TAU);
     }
     c.fill();
     c.strokeStyle = '#d7d29a'; c.lineWidth = 1.2; c.beginPath();

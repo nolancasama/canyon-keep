@@ -1301,3 +1301,15 @@ Castle Builder only; Canyon and Frontier untouched.
   receiving the same perfect score against a thin trickle; no combat balance
   values were changed for this comparison. It demonstrates geometry, rather
   than serving as a complete default-siege balance acceptance test.
+
+## 2026-11-29 — Zombie Siege readability pass
+
+- **Zombies are pale with a dark outline, at 1.4× scale.** The original olive
+  bodies matched the grass and were nearly invisible at 1× on the scaled-down
+  canvas. Head outlines and round line joins were dropped because they cost
+  ~45 fps at ~490 live zombies (GTX 1080); body outline only holds ≥108 fps.
+- **Each siege opens framed on the keep plus its announced entries**, at 1×
+  when they fit, zooming out only as far as needed. Rejected: opening on the
+  full-map overview (0.625×), which shrinks zombies further.
+- **Keep HP / roof labels draw after archers and arrows**, so roof defenders
+  never cover the keep's status.

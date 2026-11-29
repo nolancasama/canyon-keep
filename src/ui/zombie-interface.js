@@ -54,6 +54,15 @@ export class ZombieInterface {
   clamp(){const c=this.camera,vw=VIEW.width/c.zoom,vh=VIEW.height/c.zoom;c.x=vw>=WORLD?(WORLD-vw)/2:Math.max(0,Math.min(WORLD-vw,c.x));c.y=vh>=WORLD?(WORLD-vh)/2:Math.max(0,Math.min(WORLD-vh,c.y));}
   zoomAt(px,py,factor){const c=this.camera,next=Math.max(VIEW.height/WORLD,Math.min(2.5,c.zoom*factor)),wx=c.x+px/c.zoom,wy=c.y+py/c.zoom;c.zoom=next;c.x=wx-px/next;c.y=wy-py/next;this.clamp();}
   centerOn(target){const c=this.camera;c.x=(target.x+(target.w??1)/2)*TILE-VIEW.width/c.zoom/2;c.y=(target.y+(target.h??1)/2)*TILE-VIEW.height/c.zoom/2;this.clamp();}
+  // Opening view for each siege: the keep plus every announced entry, at 1x when they fit.
+  frameEntries(){
+    const z=this.state.zombie,k=z.keep,pad=3;
+    let x0=k.x,y0=k.y,x1=k.x+k.w,y1=k.y+k.h;
+    for(const e of z.entries){x0=Math.min(x0,e.x);y0=Math.min(y0,e.y);x1=Math.max(x1,e.x+1);y1=Math.max(y1,e.y+1);}
+    x0=Math.max(0,x0-pad);y0=Math.max(0,y0-pad);x1=Math.min(ZOMBIE_SIZE,x1+pad);y1=Math.min(ZOMBIE_SIZE,y1+pad);
+    const c=this.camera;c.zoom=Math.max(VIEW.height/WORLD,Math.min(1,VIEW.width/((x1-x0)*TILE),VIEW.height/((y1-y0)*TILE)));
+    this.centerOn({x:x0,y:y0,w:x1-x0,h:y1-y0});
+  }
   overview(){if(this.camera.zoom<=VIEW.height/WORLD+.01){this.camera.zoom=1;this.centerOn(this.state.zombie.keep);}else{this.camera.zoom=VIEW.height/WORLD;this.clamp();}}
   pointerDown(e){
     if(!this.active()||['victory','defeat'].includes(this.state.phase))return;
@@ -157,7 +166,7 @@ export class ZombieInterface {
     const on=this.active();this.root.hidden=!on;if(!on){this.lastPhase='';this.lastState=null;return;}
     const s=this.state,entered=this.lastState!==s;this.root.classList.toggle('in-battle',s.phase==='siege');
     if(entered){this.selectedIds.clear();this.selectedConnectorId=null;this.dataKey='';this.tool='select';this.previewCells=[];this.movePending=false;this.lastState=s;}
-    if(this.lastPhase!==s.phase||entered){if(s.phase==='prep'){this.save();this.dataKey='';}this.lastPhase=s.phase;this.syncData(true);this.refresh();}
+    if(this.lastPhase!==s.phase||entered){if(s.phase==='prep'){this.save();this.dataKey='';if(entered||this.framedSiege!==s.siegeIndex){this.framedSiege=s.siegeIndex;this.frameEntries();}}this.lastPhase=s.phase;this.syncData(true);this.refresh();}
     this.observationClock+=dt;this.refreshClock+=dt;this.syncData();
     for(const id of this.selectedIds)if(!s.zombie.archers.some(a=>a.id===id&&a.hp>0))this.selectedIds.delete(id);
     if(this.refreshClock>=.15){this.refreshClock=0;this.refresh();}
