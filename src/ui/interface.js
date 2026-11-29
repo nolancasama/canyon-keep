@@ -8,6 +8,7 @@ import { createCareerController, CREATION_PRESETS, ACCENTS, normalizeIdentity, v
 import { newCreationDraft, creationMarkup, portraitMarkup, skillDescriptions } from './engineer-creation.js';
 import { FRONTIER_ARCHETYPES } from '../data/frontier/templates.js';
 import { frontierSeed } from '../sim/frontier/generator.js';
+import { zombieSave } from './zombie-save.js';
 
 const tools=[['wall','Wall','▥','1','Fortifications'],['gate','Gate','╫','2','Fortifications'],['barricade','Barricade','╳','3','Fortifications'],['tower','Archer tower','♜','4','Fortifications'],['spiked','Spiked Wall','✦','5','Wall Upgrades'],['golem','Golem Wall','◈','6','Wall Upgrades'],['sensor','Proximity Sensor','◎','8','Mechanisms'],['launcher','Launcher','➤','9','Mechanisms'],['retractable','Retractable Wall','⇅','0','Mechanisms'],['link','Link','⚙','L','Mechanisms'],['pendulum',"Titan’s Pendulum",'⚒','7','Special Weapon'],['demolish','Demolish','×','X','Editing'],['repair','Repair','+','R','Editing']];
 const palisadeIcon='<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><path fill="#826b48" d="M3 21V7l2-4 2 4v14m3 0V5l2-4 2 4v16m3 0V7l2-4 2 4v14"/><path d="M2 12h20M2 18h20"/></svg>';
@@ -62,7 +63,7 @@ export class Interface {
     canvas.addEventListener('pointerup',e=>{if(e.button!==0||!this.drag)return;this.hover=this.coordinates(e);const start=this.drag;this.drag=null;if(canBuild(this.game.state)){let result;const s=findStructure(this.game.state,this.hover.x,this.hover.y);if(this.tool==='link')result=this.linkClick(s);else if(this.tool==='launcher'&&s?.type==='launcher'){this.tool=null;this.selectedStructureId=s.id;}else if(this.tool==='wall'&&s?.autoGate&&start.x===this.hover.x&&start.y===this.hover.y)result=this.game.api.place('wall',this.hover.x,this.hover.y);else if(lineTool(this.tool)&&this.game.state.phase==='prep')result=this.game.api.placeLine(this.tool,start.x,start.y,this.hover.x,this.hover.y);else if(this.tool==='demolish')result=this.game.api.demolish(this.hover.x,this.hover.y);else if(this.tool==='repair')result=this.game.api.repair(this.hover.x,this.hover.y);else if(this.tool==='emergencyRepair')result=this.game.api.emergencyRepair(this.hover.x,this.hover.y);else if(this.tool)result=this.game.api.place(this.tool,this.hover.x,this.hover.y,{facing:this.launcherFacing});if(result){if(result.reason)this.notify(result.reason);else if(result.refund!=null)this.notify(`Demolished · ${result.refund} gold refunded`);else if(result.placed>1)this.notify(`${result.placed} tiles constructed`);}}if(canvas.hasPointerCapture(e.pointerId))canvas.releasePointerCapture(e.pointerId);this.preview();this.refresh();});
     canvas.addEventListener('pointercancel',()=>{this.drag=null;this.preview();});
     canvas.addEventListener('contextmenu',e=>{e.preventDefault();this.select(null);});
-    document.addEventListener('keydown',e=>{const state=this.game.state;if(frontier(state)&&(state.briefing||state.journalOpen||this.requestBuildingId)){if(['Escape','Enter'].includes(e.key)){e.preventDefault();this.action(state.briefing?'dismissBriefing':state.journalOpen?'closeJournal':'closeRequest');}return;}if(state.phase!=='title'&&!state.castle)this.keydown(e);});
+    document.addEventListener('keydown',e=>{const state=this.game.state;if(state.stageId==='zombie')return;if(frontier(state)&&(state.briefing||state.journalOpen||this.requestBuildingId)){if(['Escape','Enter'].includes(e.key)){e.preventDefault();this.action(state.briefing?'dismissBriefing':state.journalOpen?'closeJournal':'closeRequest');}return;}if(state.phase!=='title'&&!state.castle)this.keydown(e);});
     document.addEventListener('pointerdown',()=>this.unlock(),{once:true});this.refresh();
   }
   unlock(){this.audio.unlock();}
@@ -101,6 +102,8 @@ export class Interface {
     }
     if(['briefing','journal','scoutReport','start','retry','title','stageCanyon','stageFrontier','generateFrontier','playSeed','replayFrontier'].includes(action))this.guardsOpen=false;
     // Castle Builder owns its own screen (src/ui/castle-interface.js).
+    if(action==='stageZombie'){api.selectStage('zombie');this.refresh();return;}
+    if(action==='continueZombie'){const loaded=api.zombie.loadZombie(zombieSave.load());if(!loaded.ok)this.notify(loaded.reason);this.refresh();return;}
     if(action==='stageCastle'){api.startCastle({skills:this.career.record.skills});this.refresh();return;}
     if(action==='continueCastle'){const saved=globalThis.__castleSave?.load?.();const loaded=saved?api.loadCastle(saved):{ok:false,reason:'No saved castle'};if(!loaded.ok)this.notify(loaded.reason);this.refresh();return;}
     if(['stageCanyon','stageFrontier','generateFrontier','playSeed','replayFrontier','title'].includes(action)){
@@ -167,11 +170,12 @@ export class Interface {
     const spec=CONFIG.structures[this.tool];return this.tool?`<strong>${escapeText(names[this.tool])}</strong>${spec?'<span>'+this.game.api.price(this.tool)+' G'+(spec.invulnerable?' · Never damaged':spec.hp?' · '+classAMaxHp(state,this.tool,spec.hp)+' HP':'')+'</span>':''}<span>${escapeText(descriptions[this.tool])}</span>${this.tool==='launcher'?`<button class="configure" data-action="rotateLauncher">Facing ${this.launcherFacing} · Rotate <kbd>R</kbd></button>`:''}`:'<span>Select a construction tool, or click a mechanism to configure it.</span>';
   }
   refresh(){
+    if(this.game.state.stageId==='zombie'&&this.game.state.phase!=='title')return;
     if(this.game.state.castle&&this.game.state.phase!=='title')return;
     this.observeCareer();
     document.querySelector('.app').classList.toggle('title-screen',this.game.state.phase==='title');
     document.querySelector('.app').classList.toggle('frontier-screen',frontier(this.game.state)&&this.game.state.phase!=='title');
-    if(this.game.state.phase==='title'){this.title();return;}
+    if(this.game.state.phase==='title'){this.title();if(!this.creation)this.zombieTitleCard();return;}
     if(frontier(this.game.state)){this.refreshFrontier();return;}
     this.el.palette.hidden=false;this.el.skills.hidden=true;this.el.request.hidden=true;this.canvas.parentElement.classList.remove('frontier-map');for(const b of this.el.palette.querySelectorAll('[data-tool]'))b.hidden=['palisade','caltrops','emergencyRepair'].includes(b.dataset.tool);
     const state=this.game.state,api=this.game.api,prep=state.phase==='prep',battle=state.phase==='siege',capacity=api.capacity(),population=state.population??CONFIG.population,living=state.inhabitants.filter(i=>i.hp>0).length,keep=state.structures.find(s=>s.type==='keep'),boss=state.enemies.find(e=>e.type==='boss'&&e.hp>0),p=state.pendulum;
@@ -230,6 +234,11 @@ export class Interface {
     // In-game sidebar: one line, details on hover, so the palette accordion keeps its 1366x768 height.
     if(!spend){const short={communication:'Comm',structural:'Struct',field:'Field',mechanical:'Mech'};return `<div class="skills-compact" title="${escapeText(SKILLS.map(key=>`${labels[key]} ${levels[key]}: ${descriptions[key]}`).join('\n'))}"><span>SKILLS</span> ${SKILLS.map(key=>`${short[key]} <b>${levels[key]}</b>`).join(' · ')}</div>`;}
     return `<div class="skills-heading">ENGINEERING SKILLS${spend?` <span>${record.points} development point${record.points===1?'':'s'}</span>`:''}</div>${SKILLS.map(key=>`<div class="skill-row" data-skill="${key}"><div><strong>${labels[key]} <b>${levels[key]} / ${CONFIG.frontier.skills.max}</b></strong><small>${escapeText(descriptions[key])}</small></div>${spend?`<button data-action="skill:${key}" aria-label="Improve ${labels[key]}" ${record.points>0&&levels[key]<CONFIG.frontier.skills.max?'':'disabled'}>+1</button>`:''}</div>`).join('')}${spend?`<div class="career-footer"><span>${record.contractsCompleted} contracts completed · ${CONFIG.frontier.skills.completionPoints} point per completion, ${CONFIG.frontier.skills.exceptionalPoints} for Exceptional</span><button class="quiet" data-action="resetCareer">New career…</button></div>`:''}`;
+  }
+  zombieTitleCard(){
+    let card=this.el.results.querySelector('.zombie-choice');
+    if(!card){card=document.createElement('article');card.className='stage-choice zombie-choice';this.el.results.querySelector('.commission-cards').append(card);}
+    html(card,`<div class="commission-mark" aria-hidden="true">☠</div><h3>Zombie Siege</h3><p>Shape the horde with walls. Hold the refuge against an unending siege.</p><div class="contract-buttons"><button class="primary" data-action="stageZombie">New</button>${zombieSave.valid()?'<button data-action="continueZombie">Continue</button>':''}</div>`);
   }
   title(){
     this.el.palette.hidden=true;this.el.request.hidden=true;this.el.results.hidden=false;this.blockedRoadTiles=[];html(this.el.resources,'');html(this.el.actions,'');html(this.el['battle-stats'],'');this.el['phase-label'].textContent='CANYON KEEP';this.el.clock.textContent='CHOOSE YOUR COMMISSION';this.el.status.textContent='Two commissions. One engineer.';

@@ -1,0 +1,139 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { createGame } from '../src/sim/campaign.js';
+import { zombieSave } from '../src/ui/zombie-save.js';
+import { ZombieInterface } from '../src/ui/zombie-interface.js';
+import { ZombieRenderer, VIEW, TILE } from '../src/render/zombie-renderer.js';
+
+function storageFixture(t){
+  const original=Object.getOwnPropertyDescriptor(globalThis,'localStorage');
+  const values=new Map();
+  Object.defineProperty(globalThis,'localStorage',{configurable:true,value:{
+    getItem:key=>values.get(key)??null,setItem:(key,value)=>values.set(key,value),
+  }});
+  t.after(()=>{if(original)Object.defineProperty(globalThis,'localStorage',original);else delete globalThis.localStorage;});
+  return values;
+}
+
+test('zombie UI: Continue accepts only saves accepted by the frozen loader, without replacing the live title',t=>{
+  const values=storageFixture(t),game=createGame({stage:'zombie',seed:72});
+  game.api.zombie.place('stairs',29,31);
+  const saved=game.api.zombie.saveZombie();
+  game.api.zombie.returnToTitle();
+  const title=game.state;
+  assert.equal(zombieSave.valid(),false);
+  assert.equal(zombieSave.save(saved),true);
+  assert.equal(zombieSave.valid(),true);
+  assert.equal(game.state,title);
+  assert.equal(game.state.phase,'title');
+  const corrupt=JSON.parse(saved);corrupt.state.zombie.keep.x=0;
+  for(const text of ['invalid JSON',JSON.stringify({version:99}),JSON.stringify(corrupt)]){
+    values.set('canyonKeep.zombie.v1',text);
+    assert.equal(zombieSave.valid(),false);
+    assert.equal(game.state,title);
+  }
+  values.set('canyonKeep.zombie.v1',saved);
+  assert.equal(zombieSave.valid(),true,'a valid replacement invalidates the rejected-save cache');
+  assert.equal(game.api.zombie.loadZombie(zombieSave.load()).ok,true);
+  assert.equal(game.state.zombie.structures[0].type,'stairs');
+});
+
+test('zombie UI: storage access failures are recoverable',t=>{
+  storageFixture(t);
+  Object.defineProperty(globalThis,'localStorage',{configurable:true,get(){throw new Error('Storage denied');}});
+  assert.equal(zombieSave.load(),null);
+  assert.equal(zombieSave.save('{}'),false);
+  assert.equal(zombieSave.valid(),false);
+});
+
+// Input/controller checks only: this minimal DOM does not claim browser layout,
+// visual quality, native Canvas rendering or GPU performance verification.
+function interfaceFixture(t){
+  storageFixture(t);
+  const originals=['document','window'].map(key=>[key,Object.getOwnPropertyDescriptor(globalThis,key)]);
+  const elements=new Map();
+  const element=()=>({innerHTML:'',hidden:false,classList:{toggle(){}},addEventListener(){},querySelectorAll:()=>[],querySelector:()=>null,
+    focus(){},setPointerCapture(){},getBoundingClientRect:()=>({left:24,top:36,width:640,height:400})});
+  Object.defineProperty(globalThis,'document',{configurable:true,value:{getElementById(id){if(!elements.has(id))elements.set(id,element());return elements.get(id);},addEventListener(){}}});
+  Object.defineProperty(globalThis,'window',{configurable:true,value:{addEventListener(){}}});
+  t.after(()=>{for(const [key,descriptor] of originals){if(descriptor)Object.defineProperty(globalThis,key,descriptor);else delete globalThis[key];}});
+  const game=createGame({stage:'zombie',seed:42}),canvas=element(),ui=new ZombieInterface(game,canvas,{unlock(){},toggle(){return false;}});
+  ui.update(0);
+  const point=(x,y)=>({x:(x*TILE-ui.camera.x)*ui.camera.zoom,y:(y*TILE-ui.camera.y)*ui.camera.zoom});
+  const event=(x,y,extra={})=>{const p=point(x+.5,y+.5);return {clientX:24+p.x/2,clientY:36+p.y/2,pointerId:1,button:0,preventDefault(){},...extra};};
+  return {game,ui,point,event};
+}
+
+test('zombie UI: camera hit-testing inverts rendering after zoom, pan and overview at CSS scale',t=>{
+  const {ui,point}=interfaceFixture(t);
+  for(const camera of [{x:160,y:235,zoom:1.65},{x:-384,y:0,zoom:.625},{x:0,y:0,zoom:1}]){
+    Object.assign(ui.camera,camera);
+    const p=point(28.5,27.5),css={clientX:24+p.x/2,clientY:36+p.y/2};
+    assert.deepEqual(ui.tileAt(ui.canvasPoint(css)),{x:28,y:27});
+  }
+  ui.camera={x:40,y:180,zoom:1.25};
+  const anchor={x:640,y:400},before=ui.worldAt(anchor);
+  ui.zoomAt(anchor.x,anchor.y,1.2);
+  assert.ok(Math.abs(ui.worldAt(anchor).x-before.x)<1e-9);
+  assert.ok(Math.abs(ui.worldAt(anchor).y-before.y)<1e-9);
+  ui.overview();
+  assert.equal(ui.camera.zoom,VIEW.height/(64*TILE));
+  assert.deepEqual(ui.tileAt(point(50.5,20.5)),{x:50,y:20});
+});
+
+test('zombie UI: drag previews, partial invalid tiles, refunds and autosave use public commands',t=>{
+  const {game,ui,event}=interfaceFixture(t),api=game.api.zombie;
+  ui.select('wall');ui.pointerDown(event(20,22));ui.pointerMove(event(23,24));
+  assert.equal(ui.previewCells.length,6);assert.equal(ui.lineCost,60);
+  assert.equal(game.state.gold,1000,'preview cannot charge');
+  ui.pointerUp(event(23,24));
+  assert.equal(game.state.zombie.structures.length,6);assert.equal(game.state.gold,940);
+  assert.equal(zombieSave.valid(),true);
+  const saved=createGame({stage:'zombie'});assert.equal(saved.api.zombie.loadZombie(zombieSave.load()).ok,true);
+  assert.equal(saved.state.zombie.structures.length,6);
+  ui.hover={x:20,y:22};ui.preview();assert.equal(ui.previewCells[0].ok,false);
+  ui.select('demolish');ui.preview();assert.match(ui.statusText(),/refund 10 G/);
+  ui.pointerDown(event(20,22));ui.pointerUp(event(20,22));assert.equal(game.state.gold,950);
+  let coverageCalls=0;const coverage=api.coverage;api.coverage=()=>{coverageCalls++;return coverage();};
+  ui.syncData(true);const cached=ui.coverageData;
+  for(let i=0;i<30;i++)ui.update(1/60);
+  assert.equal(coverageCalls,1);assert.equal(ui.coverageData,cached,'steady preparation reuses the overlay');
+});
+
+test('zombie UI: elevated posts, shift selection, refused battle orders, detonation and speed',t=>{
+  const {game,ui,point}=interfaceFixture(t),api=game.api.zombie;
+  for(const [type,x,y] of [['stairs',29,31],['wall',28,31],['connector',27,31],['wall',20,20]])assert.equal(api.place(type,x,y).ok,true);
+  ui.syncData(true);
+  const archer=game.state.zombie.archers[0];
+  ui.action('archer',archer.id);ui.inspect(point(28.5,31.5));
+  assert.equal(archer.layer,1);assert.equal(archer.x,28.5);
+  ui.inspect(point(27.5,31.5));assert.equal(archer.x,27.5,'a selected archer can post onto a connector');
+  ui.action('start');assert.equal(game.state.phase,'siege');
+  ui.action('archer',archer.id);
+  const other=game.state.zombie.archers[1];
+  const p=point(other.x,other.y);p.y-=2*ui.camera.zoom;ui.inspect(p,true);
+  assert.equal(ui.selectedIds.size,2);
+  ui.action('move');ui.inspect(point(20.5,20.5));
+  assert.match(ui.toast.text,/Cannot reach/);assert.equal(ui.selectedIds.size,2);
+  assert.equal(archer.route,null,'a refused atomic order leaves existing routes alone');
+  ui.movePending=false;ui.selectedIds.clear();
+  ui.inspect(point(27.5,31.5));
+  // The archer is also on this connector: selecting another spot on the joint
+  // targets the piece without hitting the elevated defender above it.
+  if(!ui.selectedConnectorId)ui.inspect(point(27.95,31.95));
+  assert.equal(ui.selectedConnectorId,game.state.zombie.structures.find(s=>s.type==='connector').id);
+  ui.action('detonate');const connector=game.state.zombie.structures.find(s=>s.type==='connector');
+  assert.equal(connector.fuse,1);api.step(1.1);assert.equal(connector.rubble,true);
+  ui.action('pause');assert.equal(game.state.speed,0);ui.action('speed','4');assert.equal(game.state.speed,4);
+});
+
+test('zombie renderer: 600 figures are batched into five paths and leave observations unchanged',()=>{
+  const calls={beginPath:0,fill:0,stroke:0};
+  const context=new Proxy({}, {get(target,key){if(key in target)return target[key];return (...args)=>{if(key in calls)calls[key]++;};},set(target,key,value){target[key]=value;return true;}});
+  const units=Array.from({length:600},(_,i)=>({id:i+1,x:2+i%60,y:2+Math.floor(i/60),layer:0,hp:22}));
+  units[0].climb={from:130,to:4096+131,remaining:.75};
+  const before=structuredClone(units),renderer=Object.create(ZombieRenderer.prototype);renderer.time=1;
+  renderer.zombies(context,units);
+  assert.equal(calls.beginPath,5);assert.equal(calls.fill,4);assert.equal(calls.stroke,4);
+  assert.deepEqual(units,before);
+});

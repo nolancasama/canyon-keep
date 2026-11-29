@@ -1,20 +1,19 @@
 # Current State
 
 ## Status
-**Castle Builder settlement growth (2026-11-22), committed e48e59d and live on GitHub Pages.** Preparation is
-now a running settlement clock. A pre-built keep (10 beds) starts with 6
-villagers, 7 days of food and 45 timber. Food, timber and stone are material
-costs alongside gold. Placing a building lays out a construction project that
-visible builders complete in three drawn stages. There are new Forager's Hut,
-Woodcutter's Camp, Stonemason and Watchtower (tower variant) buildings. Job
-priorities drive a safeguarded auto-allocator. Immigration depends on housing,
-food, safety and happiness; births are abstract; famine departures stop at a
-floor of 6; recruits consume villagers. Sieges arrive on a day deadline.
-Settlement panel, HUD and pause/speed controls are in the castle UI.
-Save v2, with v1 migration. The `sandbox:true` option keeps the old rules for
-mechanics tests. Rules: SPEC §15; decisions: DESIGN_DECISIONS 2026-11-22.
-Verified: targeted tests, the full suite and a siege-1 probe (see
-Verification). Not yet done: browser screenshots, human playtest.
+**Zombie Siege playable UI and renderer (2026-11-29).** Fourth title mode
+with validated New/Continue and preparation autosave; separate canvas,
+zoom/pan/overview, drag construction/refunds/repairs, recruitment and posts,
+cached coverage/routes/readiness, battle archer selection/orders, scuttling,
+pause/speed, HUD and results. Rendering includes batched horde figures,
+climbers, corpse ramps, compromised parapets, visible wall defenders and keep
+roof occupancy. Built against the frozen SPEC §16 API, without simulation or
+observation changes. Existing modes retain their own pipelines. Headless
+verification passes; browser visuals and desktop GPU FPS remain unverified.
+
+Castle Builder settlement growth remains as implemented on 2026-11-22
+(SPEC §15, save v2; `sandbox:true` retains §14 mechanics). Human playtesting
+and browser settlement review remain pending.
 
 **Castle Builder — Your Fortress (2026-11-09): new third title-screen mode,
 milestones 1–4 implemented, milestone 5 balance probed headlessly.** One
@@ -82,6 +81,7 @@ on the playable three-siege prototype. Headless validation passes.
 ## Run
 Run `npm start`, then open http://localhost:5180 (or use `start.bat`).
 Run headless simulation tests with `npm test`. No dependencies or build step.
+For Zombie Siege, use `npm run test:zombie` (simulation and focused UI checks).
 
 ## Prototype
 - Whole-map Canvas2D castle engineering on the controller canyon, with unchanged
@@ -300,19 +300,31 @@ and the next Start snapshots that grown preparation; retries cannot duplicate it
 The third victory's payout is applied by Continue before `complete` is entered.
 
 ## Verification
-2026-11-22 settlement growth: `node --check` passes on all changed sources.
-`test/castle-settlement.test.js` passes 17/17. Two deliberate mutations
-(allocator safeguards removed; housing cap ignored) each made the matching
-test fail, then the source was restored. The existing castle suites
-(castle, logistics, defenses, now run in sandbox) pass 22/22. Nothing iterates
-over every `CONFIG.structures` type, so the new types can't leak into
-Canyon/Frontier. Full `npm test`: **304 tests, 291 pass, 13 fail**. All 13
-failures are Frontier balance/generator/gate/construction tests. That is the
-same count and the same categories as the failures already present before this
-change; the old run's names weren't saved, so I couldn't compare names
-directly. Browser/visual check not done.
 
-Siege-1 probe (headless, public API, scripted rally):
+2026-11-29 Zombie Siege UI: `npm run test:zombie` **30 passed, 0 failed**
+(2.19 s reported test duration), including six new controller/storage/render
+checks. These verify isolated save validation and storage failure, inverse
+camera picking at CSS scale after zoom/pan/overview, drag previews/refunds and
+autosave, revision-cached coverage, elevated posts, shift selection, refused
+atomic orders, connector detonation and pause/speed. The 600-figure drawing
+check confirms batching and read-only observations with a Canvas stub;
+the existing 600-zombie simulation benchmark also passes. Neither is a
+desktop rendering FPS measurement. No browser run: the project has no
+declared npm browser test script. No WebGL renderer string or screenshot
+folder was produced. No full suite, build, snapshots or visual baselines run.
+2026-11-29 Zombie Siege: `npm run test:zombie` **24/24 pass**. Two deliberate
+source mutations (ignore battlement components for aggro; make rubble ground
+walkable) caused exactly their matching tests to fail; restored sources pass
+23/23; a subsequent scuttle crossing regression brings the final suite to
+24/24. The 600-live-zombie smoke test advances 3600 fixed ticks in about
+**1.7 seconds** on this desktop (budget 20 seconds). Equal-gold salient/ring
+comparison passes. Baseline `npm test`: **305 tests, 292 pass, 13 fail**;
+final `npm test`: **329 tests, 316 pass, the same 13 fail by name** (zero new
+failures). Exact before/after failure names and mutation evidence are saved
+in `test/zombie-verification.json`. No browser/visual tests or build (the
+project has no build script) were run.
+
+Earlier Castle Builder siege-1 probe (headless, public API, scripted rally):
 
 | Opening | At siege (day 8) | S1 result |
 | --- | --- | --- |
@@ -546,6 +558,11 @@ No browser suites, controller acceptance checks or screenshots were run/produced
 UI layout at 1366×768 and final aesthetics remain for controller/Claude review.
 
 ## Known Issues / Next Steps
+- Zombie Siege: Claude's aesthetic review, hardware GPU Chromium browser
+  verification/screenshots and a desktop 600-live-zombie FPS measurement
+  remain pending. A project npm browser script using the machine-wide test
+  lock is needed for that run. Human balance playtests and declared behavioral
+  acceptance remain pending; the headless checks do not establish either.
 - Settlement growth next steps: (1) Human playtest of S2/S3. Economy sieges
   are now thinned (DESIGN_DECISIONS, balance-pass entry). Headless: every
   opening wins S1; a stone ring + 6 towers holds S2 at keep 55 HP; weaker

@@ -5,6 +5,7 @@
   "type": "module",
   "scripts": {
     "start": "node serve.js",
-    "test": "node --test test/"
+    "test": "node --test test/",
+    "test:zombie": "node --test test/zombie*.test.js"
   }
 }

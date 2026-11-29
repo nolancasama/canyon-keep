@@ -33,3 +33,8 @@ import './castle.test.js';
 import './castle-logistics.test.js';
 import './castle-defenses.test.js';
 import './castle-settlement.test.js';
+import './zombie.test.js';
+import './zombie-combat.test.js';
+import './zombie-balance.test.js';
+import './zombie-performance.test.js';
+import './zombie-ui.test.js';

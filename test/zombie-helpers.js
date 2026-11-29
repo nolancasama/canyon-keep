@@ -1,0 +1,50 @@
+import assert from 'node:assert/strict';
+import { createGame } from '../src/sim/campaign.js';
+import { spawnZombie } from '../src/sim/zombie/combat.js';
+
+export function zombieGame(seed=123) {
+  const game=createGame({stage:'zombie',seed});
+  return {game,api:game.api.zombie,get state(){return game.state;},get z(){return game.state.zombie;}};
+}
+
+export function place(g,type,x,y) {
+  const result=g.api.place(type,x,y);
+  assert.equal(result.ok,true,`${type} (${x},${y}): ${result.reason??''}`);
+  return g.z.structures.find(s=>s.x===x&&s.y===y&&!s.destroyed);
+}
+
+export function line(g,type,x0,y0,x1,y1) {
+  const result=g.api.placeLine(type,x0,y0,x1,y1);
+  assert.equal(result.ok,true,`${type} line: ${result.reason??''}`);
+  return result;
+}
+
+export function quietSiege(g) {
+  assert.equal(g.api.startSiege().ok,true);
+  g.z.schedule=[];
+  g.z.spawnIndex=0;
+  g.z.spawned=0;
+  g.z.totalZombies=0;
+}
+
+export function zombie(g,x,y,options={}) {
+  spawnZombie(g.state,{x,y});
+  const unit=g.z.zombies.at(-1);
+  Object.assign(unit,{x:x+.5,y:y+.5,layer:0,...options});
+  delete unit.node;
+  g.z.totalZombies=g.z.spawned;
+  return unit;
+}
+
+export const tile=(x,y)=>y*64+x;
+export const node=(x,y,layer=0)=>tile(x,y)+layer*4096;
+export const at=(x,y,layer=0)=>({x:x+.5,y:y+.5,layer});
+export function position(unit,x,y,layer=0) {
+  Object.assign(unit,at(x,y,layer));
+  delete unit.node;delete unit._moveTo;
+}
+
+export function until(g,predicate,seconds,dt=1/10) {
+  for(let i=0;i<Math.ceil(seconds/dt)&&!predicate();i++) g.api.step(dt);
+  return predicate();
+}

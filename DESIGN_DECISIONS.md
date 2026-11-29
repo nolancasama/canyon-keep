@@ -1214,3 +1214,90 @@ Castle Builder only; Canyon and Frontier untouched.
   55 HP (the same margin the original reference castle had) and loses S3;
   weaker plans lose S2. Rejected: buffing watchtowers/palisades
   (more combat surface touched) and leaving S2 unchanged.
+
+## 2026-11-29 — Zombie Siege mode (design freeze; SPEC §16)
+
+- **Playable UI:** a fourth title card validates Continue through `loadZombie`
+  on an isolated game, cached by the saved text. The UI owns the single
+  `canyonKeep.zombie.v1` slot and autosaves preparation, including after
+  Continue/retry and construction/posting changes. Storage failure stays
+  visible to the player and never changes simulation state.
+- **Independent screen and camera:** a dedicated canvas uses the Castle
+  Builder world-pixel camera, 1280×800 view, 20-pixel tiles and its exact
+  inverse for pointing. Whole-map overview, anchored wheel/pinch zoom and
+  mouse/keyboard panning share those conventions. Existing mode rendering
+  and controls retain their separate branches.
+- **Tactical readability:** coverage uses a sequential teal-to-pale-mint 1/2/3+
+  scale, red uncovered routes and outlined predicted paths. Pale battlements,
+  stepped stairs and banded connector joints distinguish the three pieces;
+  compromised parapets turn red. Corpses aggregate into dark growing mounds,
+  ramp slopes are marked, and climbing units interpolate their elevation.
+  Archers have selection rings, HP pips, movement routes and range rings.
+- **Rendering budget and contract:** terrain and coverage are painted to
+  cached canvases; zombie figures use batched paths without per-zombie
+  render objects. Observation refreshes are throttled during battle; coverage
+  refreshes only when preparation revisions change. Cosmetic shot streaks
+  infer a shot from the documented archer cooldown; no projectile or target
+  observation was added. All actions use `api.zombie`, with no simulation
+  changes or API extensions.
+
+- **Fourth mode, not third.** The source plan listed three modes and didn't
+  know about Castle Builder. All existing modes stay unchanged.
+- **Own lightweight simulation (`stageId 'zombie'`), not a Castle Builder
+  variant.** *Why:* Castle runs on the Frontier simulation with porters, ammo,
+  food, footmen and settlement. Disabling all of that safely would touch many
+  castle branches, and its per-enemy pipeline was not built for 600+ units.
+  Pure castle helpers (heights, LOS, battlement graph) are reused by import.
+  Rejected: a `castle.variant` flag.
+- **A detonated scuttle connector leaves a rubble plug that blocks the ground.**
+  *Why:* the point is containment. If detonation opened a ground breach, the
+  player would be punished for using it as intended. Rejected: an open gap.
+- **Flow field with a breach cost; aggro only within the same layer and
+  battlement component.** *Why:* an elevated archer on another wall must not
+  draw the horde, or salients stop working (plan §7). Anti-idle bashing after
+  8 s keeps hordes from sitting outside the walls.
+- **Corpses within 1 tile of a wall slide to its base; 14 units make a ramp.**
+  *Why:* the plan wants piles to be dangerous at wall bases. Otherwise kills in
+  open corridors would rarely form ramps. Corpses are burned between sieges so
+  the persistent map doesn't fill up with permanent ramps.
+- **Neutralisation victory.** A zombie trapped with no route for 15 s counts as
+  neutralised, so sealing a salient can end a siege (plan §13's "otherwise
+  neutralized").
+- **Defeat (plan §13 was cut off):** keep HP reaches 0, or 8 zombies reach the
+  keep roof. Defeat gives an exact retry, as in Castle Builder.
+- **Walls can't seal the keep:** Start Siege checks for a ground route from
+  every entry to the keep. *Why:* a fully sealed ring makes every route a
+  breach, which turns the game into a wall-thickness contest. The plan
+  explicitly wants to avoid that.
+- **Additions not in the plan:** predicted-route lines on the coverage
+  overlay, announced entry markers each siege, an archer cap of 12 + 2 per
+  survived siege, and replacement archers at 60 G.
+- **Headless contract:** all mode commands and defensive observation copies
+  live on `api.zombie`; the complete UI contract is the API paragraph at the
+  end of SPEC §16. JSON helpers do not touch localStorage; the later UI owns
+  `canyonKeep.zombie.v1`. Fixed-duration `step(seconds)` ignores playback speed,
+  matching the existing headless API convention. The frame loop owns playback.
+- **Physical graph details:** the keep footprint is ground-blocking; its
+  perimeter is the flow goal, and only touching walls connect to its roof.
+  Ground attacks use wall DPS × keep resistance (4 HP/s per zombie). Refuge
+  overrun means eight live roof occupants at once. All unit casualties add
+  corpses; zombie kills alone earn gold. A lost supporting piece drops a unit
+  onto the nearest legal neighbour without extra fall damage. Preparation
+  edits relocate unsupported archers to the nearest open ground tile.
+- **Groups and bounded separation:** authored entries rotate by one position
+  each siege. Groups of ten occupy 40% of each group interval over roughly
+  60 seconds. Spatial-hash buckets sample at most eight neighbours per tile,
+  keeping dense crowds linear rather than running all-pairs physics. All
+  tuning lives in `CONFIG.zombie`; geometric epsilon/array limits are not
+  balance values.
+- **Persistence and payout:** Continue collects the 300 G result payout once;
+  live kill bounties are already spendable. Keep/archer HP and piece damage
+  persist, corpses burn, and unfinished connector fuses are cancelled between
+  sieges. A rubble/ruin rebuild costs its full paid price. The free permanent
+  keep has no piece-repair price. Invalid loads leave the current game intact.
+- **Equal-gold geometry fixture:** both plans spend 410 G on 40 pieces,
+  including two stairs, with twelve posted archers and the same seeded
+  180-zombie compact opening wave. A dense test wave avoids both layouts
+  receiving the same perfect score against a thin trickle; no combat balance
+  values were changed for this comparison. It demonstrates geometry, rather
+  than serving as a complete default-siege balance acceptance test.

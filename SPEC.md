@@ -1048,3 +1048,283 @@ version 2; version-1 saves migrate (villagers = old population).
 `api.settlementSummary()` is the read-only observation for UI and tests.
 
 **Tests.** `test/castle-settlement.test.js`. Mechanics suites use the sandbox.
+
+## 16. Zombie Siege (2026-11-29)
+
+A fourth title-screen mode. Canyon, Frontier and Castle Builder are unchanged.
+The mode is about wall *geometry*. The player builds salients, corridors and
+rings, posts archers and watches a large horde flow through the open routes.
+As corpses pile against the walls, the player falls back to inner lines or
+cuts compromised battlements off with scuttle connectors. Source: the user's
+"Zombie Siege" plan (its §13 was cut off). This section is that plan as
+accepted and amended, and it wins where the two disagree.
+
+**Architecture.** A separate lightweight simulation: `stageId: 'zombie'`, code
+in `src/sim/zombie/`, its own state branch `state.zombie`, data in
+`src/data/zombie/`. It does **not** run on the Frontier/Castle simulation.
+Porters, ammunition, food, settlement, footmen, cavalry, militia, golems and
+mechanisms don't exist here, and a horde of several hundred needs its own
+cheap update loop. Pure helpers may be imported from `src/sim/castle/`
+(heights, line of sight, battlement-graph building) and `src/sim/grid.js`. If
+a shared helper needs a new parameter, add it with a default that keeps
+existing callers' behaviour exactly the same. UI: `src/ui/zombie-interface.js`
+and `src/render/zombie-renderer.js`, a separate screen modelled on Castle
+Builder's (own canvas, same zoom/pan/overview camera conventions, reuse
+allowed). All values live in `CONFIG.zombie`. AGENTS.md headless rules apply.
+
+**Map.** One handcrafted 64×64 map (`src/data/zombie/map.js`), no generator.
+The keep (3×3) is pre-placed near the centre and can't be moved, built over or
+demolished. Mostly open buildable ground, with a few small rock outcrops and
+forest clumps for texture. None of them forms a natural wall, and there is no
+river. At least eight spawn entries spread over all four edges, and room for
+three concentric rings.
+
+**Start.** 1000 G and 12 archers, all in or beside the keep. Arrows are
+unlimited. There are no other resources. Every number is configurable.
+
+**Construction (preparation only).**
+- **Standard wall:** 10 G a tile. Height 2, ~150 HP, blocks movement and
+  sight, carries a battlement.
+- **Stairs:** 15 G. A wall piece with a ground access point.
+- **Scuttle connector:** 30 G. A wall piece that behaves exactly like a wall
+  until it is detonated.
+
+Drag lines work as in Castle Builder. Demolishing refunds the price paid ×
+the remaining HP fraction. Between sieges, repairs cost 50% of the price
+pro-rata, and destroyed or detonated pieces are rebuilt at their price. There
+is one wall height. Start Siege checks that every active entry still has an
+open ground route to the keep's base (as Canyon checks its road), so the
+player can't seal the keep. Zombies can still bash through walls.
+
+**Layers.** Two layers: ground and battlement. Battlement nodes are wall,
+stairs and connector tiles, joined by orthogonal adjacency. Units change layer
+only at stairs, walls touching the keep, and corpse ramps. Nothing teleports.
+Wall sections that aren't connected are separate battlement components.
+
+**Archers.**
+- HP 40. Range 7 tiles, +2 on a battlement. They use the castle height, eye
+  and LOS rule: walls and the keep hide targets from a lower eye.
+- 1 shot/s for 12 damage. Ammunition is unlimited.
+- Target priority:
+  1. zombies on the archer's own battlement component within 3 tiles;
+  2. zombies climbing a ramp onto that component;
+  3. zombies within 2 tiles of another archer;
+  4. otherwise the zombie nearest the keep (smallest flow distance).
+- An archer in melee (a zombie within 0.8 tiles) fires at half rate.
+- *Preparation:* click an archer, then a destination. The destination must be
+  a battlement or ground tile with a route from the keep. The archer is placed
+  there instantly, because preparation isn't timed.
+- *Battle:* select one or more archers, then:
+  - click a destination for a **Move** order;
+  - **Fall Back** sends them to their preparation post, or the nearest
+    connected node to it;
+  - **To Keep** sends them to the keep.
+- In battle, archers walk two-layer routes. If no route exists, the order is
+  refused with an on-screen "cannot reach".
+- The keep roof (height 3) holds up to 6 archers. It can be reached only
+  through walls touching the keep, and zombies must reach the roof to hurt
+  the archers on it.
+
+**Zombies.**
+- HP 22. Speed 0.9 tiles/s, varying ±10% per zombie.
+- Melee: 6 damage/s against archers, 8 HP/s against walls.
+- Movement uses one shared flow field toward the keep base over the two-layer
+  graph, ramps included. It is recomputed whenever the structure or ramp
+  revision changes.
+- Wall tiles are passable in the field at a high breach cost (about 25
+  tiles), so an open corridor always beats bashing. A zombie bashes only when
+  its next step is a wall.
+- Aggro: a zombie diverts to an archer only when the archer is on the same
+  layer and battlement component and within 4 tiles. Elevated archers on
+  other components are ignored, which is what makes salients work.
+- Anti-idle: a zombie that makes no flow progress for 8 s bashes the cheapest
+  adjacent wall along its field.
+- Crowds use light separation, not physics, updated in O(n) per tick through
+  a spatial hash. Target: 600 live zombies at 60 fps on desktop.
+- At the keep base, zombies damage the keep (2200 HP; it takes 50% damage).
+  On the keep roof they attack the roof archers.
+
+**Corpses.**
+- Each death adds 1 corpse unit to its tile. A death within 1 tile of a wall
+  slides to that wall's base tile (the pile-up rule).
+- Counts are stored per tile in a typed array and drawn as aggregated mounds,
+  never one entity per body.
+- Piles of 4 or more slow ground movement (×0.85).
+- A ground tile orthogonally adjacent to a wall-family tile becomes a **ramp**
+  at 14 units (configurable). A ramp adds ground↔battlement edges at that wall
+  tile and bumps the ramp revision, so the flow field updates. Climbing takes
+  a visible 1.5 s.
+- Corpses last the whole siege and are burned between sieges.
+
+**Battlement combat.** On a battlement, zombies follow the flow field along
+it toward stairs, keep-touching walls and the keep roof. A component holding
+any zombie is drawn **compromised** (a red tint on the parapet).
+
+**Scuttle connectors.**
+- In battle, select a connector and press **Detonate** (or X).
+- After a visible 1 s spark fuse, it becomes a **rubble plug**. The plug
+  blocks ground movement and can't be breached. It has no battlement and
+  can't become a ramp.
+- Units on the tile take 30 damage and are pushed to the nearer neighbour.
+  Adjacent walls are untouched.
+- The flow field updates at once. Zombies cut off on a component with no
+  route mill along its parapet.
+- The rubble stays until it is rebuilt between sieges.
+
+**Neutralisation.** A zombie with no finite route to the keep or to any
+archer for 15 continuous seconds is **neutralised**. When every other zombie
+is dead, neutralised zombies are cleared and the siege is won, so trapping a
+salient full of zombies is a legitimate way to finish.
+
+**Coverage overlay (preparation; toggle C).**
+- Each ground tile is shaded by how many posted archers can hit it (range +
+  LOS): 0, 1, 2 or 3+.
+- Uncovered tiles on predicted zombie routes are tinted warning red.
+- Predicted routes are drawn as lines from each announced entry along the
+  flow field.
+- The overlay is recomputed when something changes, not every frame.
+
+**Sieges and progression.**
+- Siege n has round(100 × 1.55^(n−1)) zombies, capped at 900. They spawn in
+  groups over about 60 s.
+- Entries rotate: 3 announced for siege 1, 5 for siege 2, all 8 afterwards.
+  Preparation shows the entry markers.
+- Victory pays 300 G. Kills pay 1 G each, live, and are listed in the results.
+- Replacement archers cost 60 G each. The roster cap is the original 12 + 2
+  per siege survived.
+- Walls, damage and the archer roster persist between sieges; corpses don't.
+- Save/Continue uses `localStorage` (`canyonKeep.zombie.v1`) between sieges.
+
+**Victory / defeat.** Victory: every spawned zombie is dead or neutralised and
+the keep still stands. Defeat: the keep's HP reaches 0, or 8 zombies reach the
+keep roof and the refuge is overrun. Defeat offers an exact retry from the
+pre-siege snapshot, or a return to the title screen.
+
+**HUD.** Gold, siege number, zombies remaining and killed, archers alive, keep
+HP, pause and 1×/2×/4× speed. A selection panel for archers and connectors
+holds Move, Fall Back, To Keep and Detonate.
+
+**Tests.** `test/zombie*.test.js` covers:
+- map rules, keep immovability, placement and refunds;
+- stairs, ramp and connector graph edges;
+- archer LOS, range and height;
+- the aggro rule (an elevated archer on another component is ignored);
+- a salient corridor against a plain ring for the same gold (the salient kills
+  more before the keep is touched);
+- corpse pile-up and ramp creation;
+- zombies climbing and spreading along a connected battlement;
+- detonation isolating a component;
+- neutralisation victory;
+- refusal of a move order with no route;
+- persistence, escalation, save and load;
+- a 600-zombie performance smoke check (a sim ticks-per-second budget);
+- Canyon/Frontier/Castle isolation: their suites keep their current pass/fail
+  set.
+
+**API (headless implementation; UI contract).** Create with
+`createGame({stage:'zombie', seed?})`, or call `game.api.selectStage('zombie')`
+(boolean). Read the live `game.state` getter after actions that replace state.
+All mode actions below live on `game.api.zombie`. Coordinates for commands are
+integer tiles, `layer=0` is ground and `layer=1` is battlement/keep roof;
+observed unit coordinates and route points are tile-centre world coordinates.
+IDs are numeric. Failed actions return `{ok:false, reason:string}` without
+charging or partially applying orders; line construction explicitly permits
+partial success as described below. Actions outside this mode return that
+failure shape. Observations are for reading; returned overlay, observation
+and result objects are defensive copies. No API method touches storage or DOM.
+
+- `price(type)` returns gold cost or `null`; types are `'wall'`, `'stairs'`,
+  `'connector'`. `preview(type,x,y)` returns `{ok,cost,reason?}`, with `cost`
+  a number or `null`. `place(type,x,y)` returns `{ok:true,id,cost}` on success.
+  Construction is preparation-only; terrain/keep/occupied tiles are refused.
+  `previewLine(type,x0,y0,x1,y1)` and `placeLine(...)` return
+  `{ok,tiles:[{x,y,ok,cost,reason?,id?}],cost,reason?}`. Lines travel horizontally
+  then vertically, including both endpoints. Invalid/occupied/unaffordable
+  tiles are skipped, valid tiles use the remaining budget in order, `ok`
+  means at least one valid tile, and `cost` is their total. Preview never
+  changes state. A malformed/out-of-map line returns an empty tile list.
+- `demolish(x,y)` returns `{ok:true,refund}`. `repairPrice(x,y)` returns the
+  repair/rebuild cost or `null` if there is no player piece; `repair(x,y)`
+  returns `{ok:true,cost}`. These act on intact pieces, ruins and rubble plugs
+  in preparation. The keep cannot be built, moved, demolished or repaired by
+  these piece commands. Repairs preserve piece IDs. Preparation edits move a
+  defender whose supporting tile disappears/is blocked to the nearest valid
+  ground tile; its saved preparation post remains the Fall Back destination.
+- `post(id,x,y,layer=0)` returns `{ok:true}` in preparation, instantly posting
+  one living archer only if reachable from the keep. `move(ids,x,y,layer=0)`,
+  `fallBack(ids)`, and `toKeep(ids)` return `{ok:true}` in battle; `ids` is a
+  nonempty array of distinct living archer IDs. Orders are atomic across the
+  selected archers. Fall Back uses the saved post, or the closest reachable
+  node to it. To Keep prefers reachable roof slots, then ground perimeter
+  tiles; roof capacity includes incoming orders. Routes are walked and
+  rechecked after topology changes, and refused orders include a reason.
+  `recruit(count=1)` is preparation-only and returns `{ok:true,ids,cost}`;
+  invalid counts, insufficient gold, blocked keep access or exceeding the
+  surviving-siege roster cap are refused.
+- `detonate(id)` returns `{ok:true}` only for an intact, unfused connector in
+  battle. Observe the piece's `fuse` countdown for the spark; after the fuse
+  it has `rubble:true`, `destroyed:true`, `hp:0` and no traversable surface.
+- `readiness()` returns `{ok,blockedEntries:string[],reason?}`; preparation
+  requires an open ground route from every announced entry to the keep base.
+  `startSiege()` returns `{ok:true}` or the readiness failure, saves the exact
+  preparation snapshot, and starts the scheduled groups.
+- `coverage()` returns `{counts:Uint8Array(4096),routes}`. Index arrays by
+  `y*64+x`; counts are overlapping living-archer ground coverage, saturated
+  at the array limit of 255 (display
+  `Math.min(3,count)` as 3+), zero on blocked tiles. Routes contain
+  `{entryId,points:[{x,y,layer}],uncovered:number[]}` from each announced entry
+  along the shared breach-cost flow, with uncovered ground tile indices for
+  warning tint. Coverage work is cached by structure/ramp/posting revisions;
+  use this overlay in preparation.
+  `observations()` returns `{compromisedComponents:number[],
+  battlementComponents:Int32Array(4096),corpses:Uint16Array(4096),
+  ramps:[{ground,wall}],entries,totalZombies,remaining,archerCap}`.
+  `ground`/`wall` are tile indices. A component map value of -1 means no
+  battlement; other values identify components for that topology revision.
+  Compromised IDs hold a live zombie. `remaining` includes unspawned and live,
+  non-neutralised zombies. Entries are `{id,name,edge,x,y}` with integer
+  coordinates and edge `'north'|'east'|'south'|'west'`.
+- `step(seconds)` advances a rounded number of fixed 1/60-second simulation
+  ticks and returns the resulting phase, or `false` for invalid duration.
+  It deliberately ignores playback speed for deterministic headless stepping.
+  `setSpeed(0|1|2|4)` returns boolean; `pause()` toggles 0/1 and returns true.
+  The later frame loop must call ticks only while speed is positive and call
+  one/two/four ticks per fixed frame according to speed. No preparation clock
+  runs. `game.api.tick()` advances one fixed simulation tick.
+- `continue()` returns `{ok:true}` only after victory, collects the pending
+  300 G result payout once, increments siege/survival counts, burns corpses,
+  removes dead archers and returns to preparation. Surviving archer HP, keep
+  HP, pieces, damage and gold persist. `retry()` returns `{ok:true}` only after
+  defeat and restores the exact pre-siege state, including RNG and posts.
+  `returnToTitle()` returns true and replaces state with the title state.
+- `saveZombie()` returns versioned JSON text during preparation, otherwise
+  `null`. `loadZombie(text)` returns `{ok:true}` and atomically replaces state,
+  or `{ok:false,reason}` for invalid/unsupported text. They are also exposed
+  as `game.api.saveZombie()` / `game.api.loadZombie(text)`. The later UI owns
+  `localStorage` key `canyonKeep.zombie.v1` and Save/Continue presentation.
+  `results()` returns `null` before a result or a copy of
+  `{result:'victory'|'defeat',reason:null|'keep_destroyed'|'refuge_overrun',
+  siegeIndex,killed,neutralised,bountyGold,payout,archersAlive,keepHp,
+  keepDamage,duration,treasuryAfter}`. Kill bounties have already been paid;
+  `payout` is collected by Continue; `treasuryAfter` includes that payout.
+
+Observable state: outer fields are `stageId:'zombie'`,
+`phase:'prep'|'siege'|'victory'|'defeat'`, `siegeIndex`, `gold`, `time` (siege
+seconds), `tick`, `speed`, `rng`, `nextId`, optional `snapshot` and `results`.
+`state.zombie` contains `keep:{x,y,w,h,hp,maxHp}`, `structures`, `archers`,
+`zombies`, `corpses`, `entries`, `survived`, `totalZombies`, `spawned`,
+`spawnIndex`, `schedule` (timed entry records), `killed`, `bountyGold`,
+`keepReached`, `structureRevision`, `rampRevision` and `postingRevision`.
+Pieces contain `{id,type,x,y,hp,maxHp,cost,destroyed,rubble,fuse?}`. Archers
+contain `{id,x,y,layer,hp,maxHp,post:{x,y,layer},route,cooldown,node?,climb?}`;
+zombies contain `{id,x,y,layer,hp,maxHp,speed,neutralised,noRouteSeconds,
+idleSeconds,node?,climb?}`. `route` is a node-index array or `null`;
+ground node=`y*64+x`, battlement node=`4096+y*64+x`. A moving unit's `node`
+is the source until it completes the edge; use `x,y` for drawing. `climb`
+is absent/null or `{from,to,remaining}` (seconds) during a ramp transition.
+Fields prefixed `_` and navigation/coverage caches are implementation details.
+There is no `state.castle`, settlement, logistics or resource stock branch.
+For generic callers, the existing `game.api` placement/preview/price,
+demolish/repair/repairPrice, readiness/canStart, startSiege/setSpeed,
+stepSeconds, recruit, retrySiege and continueCampaign names dispatch to the
+corresponding zombie methods while this mode is active.

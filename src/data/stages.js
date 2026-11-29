@@ -6,10 +6,12 @@ import { CASTLE_MAP } from './castle/map.js';
 import { castleSiege } from './castle/sieges.js';
 import { choosePropertyTarget } from '../sim/frontier/targeting.js';
 import { chooseCastleTarget } from '../sim/castle/targeting.js';
+import { ZOMBIE_MAP } from './zombie/map.js';
 
 const tools=['wall','gate','barricade','tower','spiked','golem','sensor','launcher','retractable'];
 const castleSieges=new Proxy({},{get:(_,index)=>castleSiege(Number(index))});
 export const STAGES = {
+  zombie: {id:'zombie',name:'Zombie Siege',map:ZOMBIE_MAP,allowedTools:['wall','stairs','connector'],flags:{}},
   canyon: { id:'canyon',name:'Canyon Keep Campaign',map:{map:canyonMap.MAP,keep:canyonMap.KEEP,spawns:canyonMap.SPAWNS,sites:canyonMap.SITES},
     settlement:'campaign',sieges:SIEGES,rewardModel:'campaign',allowedTools:[...tools,'pendulum'],
     flags:{battleConstruction:false,contractPayment:false,npcDefenders:false,growth:true} },

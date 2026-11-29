@@ -20,6 +20,7 @@ import * as castleEconomy from './castle/economy.js';
 import { supplyRoutes, requestRepair, adjacencyBonuses } from './castle/logistics.js';
 import { activateOil, activateMurderHoles, bestDevice, rallyKeep, rallyStatus, oilStatus, murderHoleStatus } from './castle/defenses.js';
 import { castleSiege } from '../data/castle/sieges.js';
+import { createZombieState, stepZombie, zombieApi } from './zombie/zombie.js';
 
 export function calculateResults(state) {
   const rules=CONFIG.rewards, before=state.snapshot;
@@ -82,6 +83,7 @@ export function createGame(seed = CONFIG.seed) {
   seed=options.seed??(typeof seed==='number'?seed:CONFIG.seed);
   let frontierOptions={...options},frontierSession=options.stage==='frontier'?1:0,castleOptions={...options};
   const makeState = stageId => {
+    if(stageId==='zombie') return createZombieState(seed);
     const next=createCampaignState(stageId==='frontier'?frontierSeed(frontierOptions.seed??seed):seed);
     if(stageId==='frontier') {initializeFrontier(next,frontierOptions);startFrontierConstruction(next);}
     if(stageId==='castle') castle.initializeCastle(next,castleOptions);
@@ -90,6 +92,7 @@ export function createGame(seed = CONFIG.seed) {
   const inCastle=()=>!!state.castle;
   let state = makeState(options.stage??'canyon');
   const step = () => {
+    if(state.stageId==='zombie') {stepZombie(state);return;}
     stepSiege(state, SIM_DT);
     if ((state.phase==='victory'||state.phase==='defeat')&&!state.results) {
       if(state.castle) state.results=castle.castleResults(state);
@@ -276,5 +279,16 @@ export function createGame(seed = CONFIG.seed) {
     },
     phase: () => state.phase,
   };
+  api.zombie=zombieApi(()=>state,next=>{state=next;},()=>api.returnToTitle());
+  // Existing entry points remain useful to headless callers in every mode.
+  // Zombie actions never enter Frontier/Castle pipelines.
+  const zombieAliases={place:'place',placeLine:'placeLine',demolish:'demolish',repair:'repair',repairPrice:'repairPrice',
+    preview:'preview',previewLine:'previewLine',price:'price',readiness:'readiness',canStart:'readiness',
+    startSiege:'startSiege',setSpeed:'setSpeed',stepSeconds:'step',retrySiege:'retry',continueCampaign:'continue',recruit:'recruit'};
+  for(const [name,zombieName] of Object.entries(zombieAliases)) {
+    const original=api[name];api[name]=(...args)=>state.stageId==='zombie'?api.zombie[zombieName](...args):original(...args);
+  }
+  api.saveZombie=()=>api.zombie.saveZombie();
+  api.loadZombie=text=>api.zombie.loadZombie(text);
   return { get state() { return state; }, api };
 }

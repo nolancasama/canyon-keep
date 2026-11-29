@@ -287,3 +287,24 @@ CONFIG.castle.economyCategories = {
 for (const type of ['shop', 'warehouse', 'workshop', 'barn']) CONFIG.structures[type] = {
   cost: 0, hp: CONFIG.frontier.property[type].hp, w: 2, h: 2, civilian: true,
 };
+
+// Zombie Siege has independent balance and no Castle/Frontier resources.
+CONFIG.zombie = {
+  startingGold: 1000, startingArchers: 12,
+  keepHp: 2200, keepDamageFactor: 0.5, keepHeight: 3,
+  wallHeight: 2, wallHp: 150, prices: { wall: 10, stairs: 15, connector: 30 },
+  archerHp: 40, archerRange: 7, elevatedRange: 2, archerDamage: 12,
+  archerRate: 1, archerSpeed: 2, meleeRadius: 0.8, priorityRadius: 3,
+  eyeHeight: 1, meleeFireFactor: 0.5,
+  rescueRadius: 2, roofCapacity: 6,
+  zombieHp: 22, zombieSpeed: 0.9, speedVariation: 0.1,
+  unitDps: 6, wallDps: 8, aggroRange: 4, antiIdleSeconds: 8, breachCost: 25,
+  corpseSlowAt: 4, corpseSlow: 0.85, rampAt: 14, climbSeconds: 1.5,
+  fuseSeconds: 1, blastDamage: 30, neutralSeconds: 15,
+  baseHorde: 100, escalation: 1.55, maxHorde: 900, spawnSeconds: 60,
+  spawnGroupSize: 10, spawnGroupWindow: 0.4,
+  victoryGold: 300, killGold: 1, recruitCost: 60, capGrowth: 2,
+  roofOverrun: 8, repairRate: 0.5,
+  separationRadius: 0.3, separationStrength: 0.2, separationSamples: 8,
+  entriesBySiege: [3, 5, 8], dt: SIM_DT,
+};

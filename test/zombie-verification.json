@@ -1,0 +1,68 @@
+{
+  "baseline": {
+    "command": "npm test",
+    "passed": 292,
+    "failed": 13,
+    "failingNames": [
+      "deterministic distributed defenses win with high preservation and complete the merchant promise",
+      "deterministic town-focused defenses win while several outlying properties and their promise are lost",
+      "a blocking site cannot seal the last enemy route, including all reserved footprints",
+      "emergency caltrops reduce assessed property losses in the same deterministic farm-defense contract",
+      "handcrafted and generated major roads insert gates and mandatory blocked friendly routes name the exit",
+      "Frontier validation rejects overlaps, invalid entries, disconnected paths and misplaced objectives",
+      "generated contracts vary terrain, towns and budgets, and rivers are continuous with one to three crossings",
+      "Frontier compact rewards intel-weighted defense over rings and even spreads",
+      "Frontier twin rewards intel-weighted defense over rings and even spreads",
+      "Frontier outpost rewards intel-weighted defense over rings and even spreads",
+      "Frontier guard reassignment trades keep protection for exposed farming property in a controlled raid",
+      "Frontier negotiated outlying promise exceeds its dedicated defense cost",
+      "generated sieges place central keeps and unequal fronts from every compass direction"
+    ]
+  },
+  "final": {
+    "command": "npm test",
+    "passed": 316,
+    "failed": 13,
+    "failingNames": [
+      "deterministic distributed defenses win with high preservation and complete the merchant promise",
+      "deterministic town-focused defenses win while several outlying properties and their promise are lost",
+      "a blocking site cannot seal the last enemy route, including all reserved footprints",
+      "emergency caltrops reduce assessed property losses in the same deterministic farm-defense contract",
+      "handcrafted and generated major roads insert gates and mandatory blocked friendly routes name the exit",
+      "Frontier validation rejects overlaps, invalid entries, disconnected paths and misplaced objectives",
+      "generated contracts vary terrain, towns and budgets, and rivers are continuous with one to three crossings",
+      "Frontier compact rewards intel-weighted defense over rings and even spreads",
+      "Frontier twin rewards intel-weighted defense over rings and even spreads",
+      "Frontier outpost rewards intel-weighted defense over rings and even spreads",
+      "Frontier guard reassignment trades keep protection for exposed farming property in a controlled raid",
+      "Frontier negotiated outlying promise exceeds its dedicated defense cost",
+      "generated sieges place central keeps and unequal fronts from every compass direction"
+    ],
+    "sameFailingSet": true,
+    "addedFailures": [],
+    "removedFailures": []
+  },
+  "zombieSuite": {
+    "command": "npm run test:zombie",
+    "passed": 24,
+    "failed": 0,
+    "performanceTestSeconds": 1.6472
+  },
+  "mutations": {
+    "command": "npm run test:zombie",
+    "changes": [
+      {
+        "rule": "Ignore battlement components when evaluating zombie aggro",
+        "matchingFailure": "zombie: elevated archers on another component never attract aggro"
+      },
+      {
+        "rule": "Allow rubble tiles in the ground walk grid",
+        "matchingFailure": "zombie: scuttle fuse isolates a component and rubble blocks ground AND battlement flow"
+      }
+    ],
+    "mutated": {"passed": 21, "failed": 2},
+    "restored": {"passed": 23, "failed": 0},
+    "restoredPerformanceTestSeconds": 1.6633,
+    "performanceWorkload": "600 live zombies, 3600 ticks, 60 simulated seconds; under 20 seconds"
+  }
+}

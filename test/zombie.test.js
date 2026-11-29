@@ -1,0 +1,201 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { CONFIG } from '../src/config.js';
+import { createGame } from '../src/sim/campaign.js';
+import { stageFor } from '../src/data/stages.js';
+import { graph, route, keepBaseNodes, keepRoofNodes } from '../src/sim/zombie/graph.js';
+import { damageZombie } from '../src/sim/zombie/combat.js';
+import { announcedEntries, hordeSize } from '../src/sim/zombie/zombie.js';
+import { zombieGame, place, line, quietSiege, zombie, tile, node } from './zombie-helpers.js';
+
+test('zombie: handcrafted map, fixed keep and seeded standalone state',()=>{
+  const a=zombieGame(),b=zombieGame(),map=stageFor(a.state).map;
+  assert.equal(a.state.stageId,'zombie');
+  assert.equal(a.state.castle,undefined);
+  assert.equal(a.state.frontierMap,undefined);
+  assert.equal(map.map.length,64);
+  assert.ok(map.map.every(row=>row.length===64));
+  assert.ok(map.map.every(row=>!/[WBF]/.test(row)),'no river, bridge or ford');
+  assert.ok(map.spawns.length>=8);
+  const edges=new Set(map.spawns.map(p=>p.x===0?'W':p.x===63?'E':p.y===0?'N':'S'));
+  assert.deepEqual([...edges].sort(),['E','N','S','W']);
+  assert.deepEqual(a.state,b.state,'same seed gives identical state');
+  assert.equal(a.state.gold,1000);
+  assert.equal(a.z.archers.length,12);
+  assert.equal(a.z.keep.w,3);assert.equal(a.z.keep.h,3);
+  assert.equal(a.z.keep.maxHp,2200);
+  for(const entry of map.spawns) assert.ok(route(a.state,node(entry.x,entry.y),keepBaseNodes(a.state)),`entry ${entry.id} reaches the keep`);
+  assert.ok(a.api.readiness().ok);
+  assert.equal(a.api.place('keep',25,25).ok,false);
+  assert.equal(a.api.place('wall',31,31).ok,false);
+  assert.equal(a.api.demolish(31,31).ok,false);
+  assert.equal(a.api.repair(31,31).ok,false);
+  const other=createGame();
+  assert.equal(other.api.selectStage('zombie'),true);
+  assert.equal(other.state.stageId,'zombie');assert.ok(other.state.zombie);
+});
+
+test('zombie: preview, drag lines, proportional demolition refunds and between-siege repairs',()=>{
+  const g=zombieGame(),gold=g.state.gold;
+  assert.equal(g.api.price('wall'),10);assert.equal(g.api.price('stairs'),15);assert.equal(g.api.price('connector'),30);
+  assert.equal(g.api.price('house'),null);
+  const preview=g.api.previewLine('wall',23,24,27,24);
+  assert.equal(preview.ok,true);assert.equal(preview.tiles.length,5);assert.equal(preview.cost,50);
+  assert.equal(g.state.gold,gold,'previews do not spend');
+  line(g,'wall',23,24,27,24);
+  assert.equal(g.state.gold,gold-50);
+  const wall=g.z.structures.find(s=>s.x===25&&s.y===24);
+  wall.hp=wall.maxHp/2;
+  assert.equal(g.api.repairPrice(25,24),2.5);
+  assert.deepEqual(g.api.repair(25,24),{ok:true,cost:2.5});
+  assert.equal(wall.hp,wall.maxHp);
+  wall.hp=wall.maxHp/2;
+  const refund=g.api.demolish(25,24);
+  assert.equal(refund.ok,true);assert.equal(refund.refund,5);
+  assert.equal(g.state.gold,gold-50-2.5+5);
+  const ruin=g.z.structures.find(s=>s.x===24&&s.y===24);
+  ruin.hp=0;ruin.destroyed=true;g.z.structureRevision++;
+  assert.equal(g.api.repairPrice(24,24),10);
+  assert.equal(g.api.repair(24,24).ok,true);
+  assert.equal(ruin.destroyed,false);assert.equal(ruin.hp,ruin.maxHp);
+  quietSiege(g);
+  const before=g.state.gold;
+  for(const result of [g.api.place('wall',24,26),g.api.demolish(23,24),g.api.repair(23,24)]) {
+    assert.equal(result.ok,false);assert.equal(typeof result.reason,'string');
+  }
+  assert.equal(g.state.gold,before,'battle construction/refunds are refused');
+});
+
+test('zombie: Start Siege refuses a sealed ring but accepts every entry through an opening',()=>{
+  const g=zombieGame();
+  for(const [x0,y0,x1,y1] of [[27,27,35,27],[35,28,35,35],[34,35,27,35],[27,34,27,28]]) line(g,'wall',x0,y0,x1,y1);
+  const readiness=g.api.readiness();
+  assert.equal(readiness.ok,false);assert.equal(readiness.blockedEntries.length,3);
+  assert.equal(g.api.startSiege().ok,false);assert.equal(g.state.phase,'prep');
+  assert.equal(g.api.demolish(31,27).ok,true);
+  assert.deepEqual(g.api.readiness().blockedEntries,[]);
+  assert.equal(g.api.startSiege().ok,true);assert.equal(g.state.phase,'siege');
+});
+
+test('zombie: stairs and keep-touching walls join layers; isolated battlements refuse preparation posts',()=>{
+  const g=zombieGame(),archer=g.z.archers[0];
+  line(g,'wall',23,27,23,31);
+  assert.equal(route(g.state,node(22,27),[node(23,27,1)]),null);
+  assert.equal(g.api.post(archer.id,23,31,1).ok,false);
+  place(g,'stairs',24,27);
+  const path=route(g.state,node(24,26),[node(23,31,1)]);
+  assert.ok(path?.includes(node(24,27,1)),'stairs are an explicit access node');
+  assert.equal(g.api.post(archer.id,23,31,1).ok,true);
+  assert.equal(archer.layer,1);assert.equal(Math.floor(archer.x),23);assert.equal(Math.floor(archer.y),31);
+  place(g,'wall',29,31);
+  assert.ok(route(g.state,node(29,31,1),keepRoofNodes(g.state)),'wall touches the keep roof');
+  assert.ok(!graph(g.state).adj[node(28,31)].some(edge=>keepRoofNodes(g.state).includes(edge.node)),'bare ground has no direct roof edge');
+});
+
+test('zombie: keep roof capacity is six and battle orders walk routes or refuse unreachable destinations',()=>{
+  const g=zombieGame();
+  place(g,'stairs',28,31);place(g,'wall',29,31);
+  for(const archer of g.z.archers.slice(0,6)) assert.equal(g.api.post(archer.id,31,31,1).ok,true);
+  assert.equal(g.api.post(g.z.archers[6].id,31,31,1).ok,false,'roof capacity');
+  const archer=g.z.archers[7];
+  assert.equal(g.api.post(archer.id,24,30,0).ok,true);
+  place(g,'wall',22,25);
+  quietSiege(g);
+  const failed=g.api.move([archer.id],22,25,1);
+  assert.equal(failed.ok,false);assert.equal(typeof failed.reason,'string');
+  assert.equal(g.api.move([archer.id],25,30,0).ok,true);
+  assert.equal(Math.floor(archer.x),24,'issuing an order does not teleport');
+  zombie(g,1,1,{hp:1e6});
+  g.api.step(.1);
+  assert.ok(archer.x>24.5&&archer.x<25.5,'walking advances along the real route');
+  assert.equal(g.api.fallBack([archer.id]).ok,true);
+  g.api.step(3);assert.equal(Math.floor(archer.x),24);
+  assert.equal(g.api.toKeep([archer.id]).ok,true);
+});
+
+test('zombie: preparation coverage exposes cover counts, announced entry routes and warnings',()=>{
+  const g=zombieGame();
+  for(const archer of g.z.archers) assert.equal(g.api.post(archer.id,25,29).ok,true);
+  const overlay=g.api.coverage();
+  assert.ok(overlay.counts instanceof Uint8Array);assert.equal(overlay.counts.length,4096);
+  assert.equal(overlay.counts[tile(25,28)],12,'actual overlapping cover count');
+  assert.equal(overlay.counts[tile(1,1)],0);
+  assert.equal(overlay.routes.length,3);
+  for(const route of overlay.routes) {
+    assert.ok(route.entryId!==undefined);assert.ok(route.points.length>2);
+    assert.ok(route.points.every(p=>Number.isFinite(p.x)&&Number.isFinite(p.y)&&[0,1].includes(p.layer)));
+    assert.ok(route.uncovered.length>0);
+    assert.ok(route.uncovered.every(index=>overlay.counts[index]===0));
+  }
+  assert.deepEqual(g.api.coverage(),overlay,'unchanged preparation gives identical cached coverage');
+  const readOnly=g.api.coverage();readOnly.counts.fill(99);
+  assert.deepEqual(g.api.coverage(),overlay,'observations cannot mutate the cached coverage');
+  place(g,'wall',24,28);
+  assert.notDeepEqual(g.api.coverage().counts,overlay.counts,'a structural revision invalidates coverage');
+});
+
+test('zombie: text saves preserve prep exactly and defeat retry restores the exact pre-siege snapshot',()=>{
+  const g=zombieGame();
+  place(g,'stairs',25,27);line(g,'wall',26,27,29,27);
+  assert.equal(g.api.post(g.z.archers[0].id,27,27,1).ok,true);
+  const wall=g.z.structures.find(s=>s.x===28);wall.hp-=27;
+  const saved=g.api.saveZombie();assert.equal(typeof saved,'string');
+  const loaded=zombieGame(8);
+  assert.equal(loaded.api.loadZombie(saved).ok,true);
+  assert.equal(loaded.api.saveZombie(),saved);
+  assert.ok(loaded.z.corpses instanceof Uint16Array);
+  const before=loaded.api.saveZombie();
+  assert.equal(loaded.api.loadZombie('{bad json').ok,false);
+  const invalid=JSON.parse(saved);invalid.state.gold=-1;
+  assert.equal(loaded.api.loadZombie(JSON.stringify(invalid)).ok,false);
+  invalid.state.gold=100;invalid.state.zombie.keep.x++;
+  assert.equal(loaded.api.loadZombie(JSON.stringify(invalid)).ok,false);
+  assert.equal(loaded.api.saveZombie(),before,'invalid saves are atomic');
+  assert.equal(loaded.api.startSiege().ok,true);
+  assert.equal(loaded.api.saveZombie(),null,'save is preparation only');
+  loaded.z.keep.hp=0;loaded.api.step(1/60);
+  assert.equal(loaded.state.phase,'defeat');
+  assert.equal(loaded.api.retry().ok,true);
+  assert.equal(loaded.api.saveZombie(),saved,'retry restores gold, RNG, roster, posts, structures and damage');
+});
+
+test('zombie: kills pay live, victory pays once, escalation rotates entries and replacements grow with survival',()=>{
+  const g=zombieGame();
+  const wall=place(g,'wall',25,27);wall.hp=70;
+  quietSiege(g);
+  const enemy=zombie(g,1,1);const gold=g.state.gold;
+  damageZombie(g.state,enemy,100);
+  assert.equal(g.state.gold,gold+1);assert.equal(g.z.killed,1);assert.equal(g.z.bountyGold,1);
+  g.z.corpses[tile(20,20)]=9;
+  g.z.archers[0].hp=0;
+  g.api.step(1/60);
+  assert.equal(g.state.phase,'victory');assert.equal(g.state.gold,gold+1);
+  const results=g.api.results();assert.ok(results);assert.equal(results.bountyGold,1);assert.equal(results.payout,300);
+  const paid=g.state.gold;g.api.step(1);assert.equal(g.state.gold,paid,'payout occurs once');
+  assert.equal(g.api.continue().ok,true);
+  assert.equal(g.state.gold,gold+301,'Continue collects the victory payout once');
+  assert.equal(g.api.continue().ok,false);
+  assert.equal(g.state.phase,'prep');assert.equal(g.state.siegeIndex,2);
+  assert.equal(g.z.totalZombies,155);assert.equal(g.z.entries.length,5);
+  assert.equal(g.z.structures.find(s=>s.id===wall.id).hp,70);
+  assert.equal(g.z.corpses.reduce((sum,n)=>sum+n,0),0,'corpses are burned');
+  assert.equal(g.api.observations().archerCap,14);
+  const beforeRecruit=g.state.gold;
+  assert.equal(g.api.recruit(1).ok,true);assert.equal(g.state.gold,beforeRecruit-60);
+  assert.ok(g.z.archers.filter(a=>a.hp>0).length<=14);
+  while(g.z.archers.filter(a=>a.hp>0).length<14&&g.state.gold>=60) assert.equal(g.api.recruit().ok,true);
+  assert.equal(g.api.recruit().ok,false,'cap or funds rejects replacement');
+  assert.equal(hordeSize(3),240);assert.equal(hordeSize(20),900);
+  assert.equal(announcedEntries(3).length,8);
+  assert.notDeepEqual(announcedEntries(1).map(e=>e.id),announcedEntries(2).slice(0,3).map(e=>e.id),'announced approaches rotate');
+});
+
+test('zombie: pause and speed validate inputs, step remains a deterministic fixed-duration API',()=>{
+  const a=zombieGame(),b=zombieGame();quietSiege(a);quietSiege(b);
+  zombie(a,1,1);zombie(b,1,1);
+  assert.equal(a.api.setSpeed(3),false);assert.equal(a.api.setSpeed(4),true);
+  assert.equal(b.api.pause(),true);
+  a.api.step(1);b.api.step(1);
+  assert.equal(a.state.tick,b.state.tick);assert.deepEqual(a.z.zombies,b.z.zombies);
+  assert.equal(a.api.returnToTitle(),true);assert.equal(a.state.phase,'title');
+});
