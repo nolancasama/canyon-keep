@@ -1,8 +1,8 @@
 import { CONFIG } from '../../config.js';
 import { ZOMBIE_MAP } from '../../data/zombie/map.js';
 import { createRng } from '../rng.js';
-import { W, N, nodeOf, centerOf, graph, route, flow, groundReadiness, keepBaseNodes, keepRoofNodes } from './graph.js';
-import { canShoot, spawnZombie, stepCombat } from './combat.js';
+import { W, N, nodeOf, centerOf, graph, route, flow, groundReadiness, keepBaseNodes, keepRoofNodes, carriesDeck, blocksGround, pileHeight } from './graph.js';
+import { canShoot, spawnZombie, stepCombat, pileProgress } from './combat.js';
 
 const rules = () => CONFIG.zombie;
 const fail = reason => ({ok:false, reason});
@@ -11,6 +11,12 @@ const at = (state,x,y) => state.zombie.structures.find(s=>s.x===x&&s.y===y);
 const hidden = (object,key,value) => Object.defineProperty(object,key,{value,writable:true,configurable:true});
 const alive = a => a.hp>0;
 const validTile = (x,y) => Number.isInteger(x)&&Number.isInteger(y)&&x>=0&&y>=0&&x<W&&y<W;
+const hpOf = type => rules().pieceHp[type] ?? rules().wallHp;
+const sideOf = (state,x,y) => {const s=validTile(x,y)&&at(state,x,y);return !!s&&s.type!=='bridge'&&!s.rubble;};
+// Anchors are the non-bridge decks a span rests on, at both ends.
+const anchorAt = (state,x,y) => {const s=validTile(x,y)&&at(state,x,y);return !!s&&s.type!=='bridge'&&carriesDeck(s);};
+const anchoring = (state,s) => state.zombie.structures.some(b=>b.type==='bridge'&&b.anchors?.some(p=>p.x===s.x&&p.y===s.y));
+const spanOf = (state,s) => state.zombie.structures.filter(b=>b.type==='bridge'&&b.span===s.span);
 
 export function announcedEntries(index) {
   const entries=ZOMBIE_MAP.spawns, count=rules().entriesBySiege[Math.min(index-1,rules().entriesBySiege.length-1)];
@@ -45,7 +51,7 @@ function changed(state) {
     if(target>=0) {Object.assign(a,centerOf(target));a.node=target;a.route=null;delete a.climb;delete a._moveTo;}
   }
 }
-function supported(g,n) {return n>=0&&n<2*N&&(n<N?!!g.walk[n]:!!(g.walls[n-N]||g.roof[n-N]));}
+function supported(g,n) {return n>=0&&n<2*N&&(n<N?!!g.walk[n]:!!(g.decks[n-N]||g.roof[n-N]));}
 
 export function serializeZombie(state) {
   if(state.stageId!=='zombie'||state.phase!=='prep') return null;
@@ -66,8 +72,10 @@ export function deserializeZombie(text) {
   for(const s of z.structures) {
     if(!Object.hasOwn(rules().prices,s.type)||!validTile(s.x,s.y)||ZOMBIE_MAP.map[s.y][s.x]!=='.'||
       (s.x>=k.x&&s.x<k.x+k.w&&s.y>=k.y&&s.y<k.y+k.h)||occupied.has(s.y*W+s.x)||
-      !Number.isSafeInteger(s.id)||ids.has(s.id)||!Number.isFinite(s.hp)||s.hp<0||s.hp>rules().wallHp||
-      s.maxHp!==rules().wallHp||!Number.isFinite(s.cost)||s.cost<0) throw new Error('Invalid saved structure');
+      !Number.isSafeInteger(s.id)||ids.has(s.id)||!Number.isFinite(s.hp)||s.hp<0||s.hp>hpOf(s.type)||
+      s.maxHp!==hpOf(s.type)||!Number.isFinite(s.cost)||s.cost<0||
+      s.type==='gate'&&typeof s.open!=='boolean'||
+      s.type==='bridge'&&(!Number.isSafeInteger(s.span)||!Array.isArray(s.anchors)||s.anchors.length!==2||!s.anchors.every(p=>validTile(p?.x,p?.y)))) throw new Error('Invalid saved structure');
     occupied.add(s.y*W+s.x);ids.add(s.id);
   }
   if(z.archers.length>rules().startingArchers+rules().capGrowth*z.survived) throw new Error('Invalid archer roster');
@@ -116,40 +124,86 @@ export function zombieApi(getState,setState,returnToTitle) {
   const prep=state=>state.phase==='prep';
   const api={
     price:type=>Object.hasOwn(rules().prices,type)?rules().prices[type]:null,
-    preview:run((state,type,x,y)=>{
-      const cost=api.price(type);
+    // `planned` holds tiles of the same drag line, so a two-tile gate can be
+    // laid in one stroke between its walls.
+    preview:run((state,type,x,y,planned=null)=>{
+      let cost=api.price(type);
       if(!prep(state)) return {...fail('Preparation only'),cost};
       if(cost===null) return {...fail('Unknown piece'),cost};
+      if(type==='bridge') return {...fail('Drag a flying bridge from wall to wall'),cost};
       if(!validTile(x,y)||ZOMBIE_MAP.map[y][x]!=='.') return {...fail('Unbuildable ground'),cost};
       const k=state.zombie.keep;
       if(x>=k.x&&x<k.x+k.w&&y>=k.y&&y<k.y+k.h) return {...fail('The keep is permanent'),cost};
-      if(at(state,x,y)) return {...fail('Tile occupied; repair or demolish first'),cost};
+      const existing=at(state,x,y);
+      if(type==='gate') {
+        // A gate is cut into a wall line: it needs a wall-family piece (or a
+        // gate of this stroke) on both sides along one axis.
+        const side=(px,py)=>sideOf(state,px,py)||!!planned?.has(py*W+px);
+        if(!(side(x-1,y)&&side(x+1,y)||side(x,y-1)&&side(x,y+1))) return {...fail('Gates go between two wall sections'),cost};
+        if(existing) {
+          if(existing.type!=='wall'||existing.rubble||existing.destroyed) return {...fail('Gates replace intact plain walls only'),cost};
+          cost=Math.max(0,cost-existing.cost*existing.hp/existing.maxHp);
+        }
+      } else if(existing) return {...fail('Tile occupied; repair or demolish first'),cost};
       if(state.gold<cost) return {...fail('Not enough gold'),cost};
-      return {ok:true,cost};
+      return {ok:true,cost,...(existing?{replaces:existing.id}:{})};
     }),
-    place:run((state,type,x,y)=>{
-      const check=api.preview(type,x,y);if(!check.ok) return check;
-      const s={id:state.nextId++,type,x,y,hp:rules().wallHp,maxHp:rules().wallHp,cost:check.cost,destroyed:false,rubble:false};
-      state.gold-=s.cost;state.zombie.structures.push(s);changed(state);return {ok:true,id:s.id,cost:s.cost};
+    place:run((state,type,x,y,planned=null)=>{
+      const check=api.preview(type,x,y,planned);if(!check.ok) return check;
+      const z=state.zombie;
+      if(check.replaces) z.structures.splice(z.structures.findIndex(s=>s.id===check.replaces),1);
+      const s={id:state.nextId++,type,x,y,hp:hpOf(type),maxHp:hpOf(type),cost:check.replaces?api.price(type):check.cost,destroyed:false,rubble:false};
+      if(type==='gate') s.open=false;
+      state.gold-=check.cost;z.structures.push(s);changed(state);return {ok:true,id:s.id,cost:check.cost};
     }),
-    previewLine:run((state,type,x0,y0,x1,y1)=>line(state,type,x0,y0,x1,y1,true)),
-    placeLine:run((state,type,x0,y0,x1,y1)=>line(state,type,x0,y0,x1,y1,false)),
+    previewLine:run((state,type,x0,y0,x1,y1)=>type==='bridge'?bridge(state,x0,y0,x1,y1,true):line(state,type,x0,y0,x1,y1,true)),
+    placeLine:run((state,type,x0,y0,x1,y1)=>type==='bridge'?bridge(state,x0,y0,x1,y1,false):line(state,type,x0,y0,x1,y1,false)),
+    previewBridge:run((state,x0,y0,x1,y1)=>bridge(state,x0,y0,x1,y1,true)),
+    placeBridge:run((state,x0,y0,x1,y1)=>bridge(state,x0,y0,x1,y1,false)),
+    // Gates swing in preparation and battle. A gate cannot close on a unit
+    // standing in or stepping into its passage.
+    setGate:run((state,id,open)=>{
+      if(!['prep','siege'].includes(state.phase)) return fail('Preparation or battle only');
+      const s=state.zombie.structures.find(s=>s.id===id);
+      if(!s||s.type!=='gate'||!carriesDeck(s)) return fail('Choose an intact gate');
+      open=open===undefined?!s.open:!!open;
+      if(s.open===open) return {ok:true,open};
+      const tile=s.y*W+s.x;
+      if(!open&&[...state.zombie.archers,...state.zombie.zombies].some(u=>alive(u)&&u.layer===0&&
+        (Math.floor(u.y)*W+Math.floor(u.x)===tile||nodeOf(u)===tile||u._moveTo===tile))) return fail('Gateway obstructed');
+      s.open=open;
+      if(prep(state)) changed(state); else {state.zombie.structureRevision++;}
+      return {ok:true,open};
+    }),
+    pileAt:run((state,x,y)=>{
+      if(!validTile(x,y)) return null;
+      const s=at(state,x,y),g=graph(state);
+      if(s&&blocksGround(s)) return {progress:pileProgress(state,x,y),wall:true};
+      const tile=y*W+x,base=g.walk[tile]&&[[1,0],[-1,0],[0,1],[0,-1]].some(([dx,dy])=>validTile(x+dx,y+dy)&&g.walls[(y+dy)*W+x+dx]);
+      return {progress:pileHeight(state.zombie.corpses,g.walk,g.walls,tile)/rules().rampAt,count:state.zombie.corpses[tile],wall:false,base};
+    }),
     demolish:run((state,x,y)=>{
       if(!prep(state)) return fail('Preparation only');
       const s=at(state,x,y);if(!s) return fail('Choose a wall piece');
-      const refund=s.rubble?0:s.cost*s.hp/s.maxHp;
-      state.gold+=refund;state.zombie.structures.splice(state.zombie.structures.indexOf(s),1);changed(state);
+      if(s.type!=='bridge'&&anchoring(state,s)) return fail('Anchors a flying bridge; demolish the bridge first');
+      const pieces=s.type==='bridge'?spanOf(state,s):[s];
+      const refund=pieces.reduce((sum,p)=>sum+(p.rubble?0:p.cost*p.hp/p.maxHp),0);
+      state.gold+=refund;state.zombie.structures=state.zombie.structures.filter(p=>!pieces.includes(p));changed(state);
       return {ok:true,refund};
     }),
     repairPrice:run((state,x,y)=>{
       const s=at(state,x,y);if(!s) return null;
-      return s.destroyed||s.rubble||s.hp<=0?s.cost:s.cost*rules().repairRate*(1-s.hp/s.maxHp);
+      const price=p=>p.destroyed||p.rubble||p.hp<=0?p.cost:p.cost*rules().repairRate*(1-p.hp/p.maxHp);
+      return (s.type==='bridge'?spanOf(state,s):[s]).reduce((sum,p)=>sum+price(p),0);
     }),
     repair:run((state,x,y)=>{
       if(!prep(state)) return fail('Preparation only');
       const cost=api.repairPrice(x,y);if(cost===null) return fail('Choose a wall piece');
+      const s=at(state,x,y);
+      if(s.type==='bridge'&&!s.anchors.every(p=>anchorAt(state,p.x,p.y))) return fail('Rebuild both bridge anchors first');
       if(state.gold<cost) return fail('Not enough gold');
-      const s=at(state,x,y);state.gold-=cost;s.hp=s.maxHp;s.destroyed=false;s.rubble=false;delete s.fuse;
+      state.gold-=cost;
+      for(const p of s.type==='bridge'?spanOf(state,s):[s]) {p.hp=p.maxHp;p.destroyed=false;p.rubble=false;delete p.fuse;}
       changed(state);return {ok:true,cost};
     }),
     post:run((state,id,x,y,layer=0)=>{
@@ -194,7 +248,7 @@ export function zombieApi(getState,setState,returnToTitle) {
     observations:run(state=>{
       const z=state.zombie,g=graph(state),compromised=new Set();
       for(const a of z.zombies) if(alive(a)&&a.layer===1&&g.components[nodeOf(a)]>=0) compromised.add(g.components[nodeOf(a)]);
-      return {compromisedComponents:[...compromised].sort((a,b)=>a-b),battlementComponents:g.components.slice(N),corpses:z.corpses.slice(),ramps:g.ramps.map(r=>({...r})),entries:structuredClone(z.entries),
+      return {compromisedComponents:[...compromised].sort((a,b)=>a-b),battlementComponents:g.components.slice(N),corpses:z.corpses.slice(),pileHeights:pileHeights(state,g),ramps:g.ramps.map(r=>({...r})),entries:structuredClone(z.entries),
         totalZombies:z.totalZombies,remaining:Math.max(0,z.totalZombies-z.spawned)+z.zombies.filter(a=>alive(a)&&!a.neutralised).length,
         archerCap:rules().startingArchers+rules().capGrowth*z.survived};
     }),
@@ -241,16 +295,65 @@ export function zombieApi(getState,setState,returnToTitle) {
     while(x!==x1) {x+=Math.sign(x1-x);coords.push({x,y});}
     while(y!==y1) {y+=Math.sign(y1-y);coords.push({x,y});}
     let budget=state.gold;
-    const tiles=coords.map(({x,y})=>{let check=api.preview(type,x,y);
+    const planned=type==='gate'?new Set(coords.map(({x,y})=>y*W+x)):null;
+    const tiles=coords.map(({x,y})=>{let check=api.preview(type,x,y,planned);
       if(check.ok&&budget<check.cost) check={...check,...fail('Not enough gold')};
-      if(check.ok) {budget-=check.cost;if(!preview) check=api.place(type,x,y);}
+      if(check.ok) {budget-=check.cost;if(!preview) check=api.place(type,x,y,planned);}
       return {x,y,...check};});
     const ok=tiles.some(t=>t.ok),cost=tiles.filter(t=>t.ok).reduce((sum,t)=>sum+t.cost,0);
     return {ok,tiles,cost,...(tiles.some(t=>!t.ok)?{reason:tiles.find(t=>!t.ok).reason}:{})};
   }
+  // A flying bridge is all-or-nothing: a straight span of open ground tiles
+  // whose two ends rest on wall-family battlements. Dragging may start on the
+  // anchors or on the first open tile; anchors are found one tile beyond.
+  function bridge(state,x0,y0,x1,y1,preview) {
+    const price=rules().prices.bridge,none={ok:false,tiles:[],cost:0,anchors:[],groundClear:true};
+    if(!prep(state)) return {...none,reason:'Preparation only'};
+    if(![x0,y0,x1,y1].every(Number.isInteger)||!validTile(x0,y0)||!validTile(x1,y1)) return {...none,reason:'Invalid line'};
+    if(x0!==x1&&y0!==y1) return {...none,reason:'Bridges run in a straight line'};
+    const axes=x0===x1&&y0===y1?[[1,0],[0,1]]:[[Math.sign(x1-x0),Math.sign(y1-y0)]];
+    let best=null;
+    for(const [dx,dy] of axes) {
+      const coords=[];
+      for(let x=x0,y=y0;;x+=dx,y+=dy) {coords.push({x,y});if(x===x1&&y===y1) break;}
+      if(!anchorAt(state,coords[0].x,coords[0].y)) coords.unshift({x:coords[0].x-dx,y:coords[0].y-dy});
+      const last=coords.at(-1);
+      if(!anchorAt(state,last.x,last.y)) coords.push({x:last.x+dx,y:last.y+dy});
+      const ends=[coords[0],coords.at(-1)],span=coords.slice(1,-1);
+      const k=state.zombie.keep,tiles=span.map(({x,y})=>{
+        let reason=null;
+        if(!validTile(x,y)||ZOMBIE_MAP.map[y][x]!=='.') reason='Unbuildable ground';
+        else if(x>=k.x&&x<k.x+k.w&&y>=k.y&&y<k.y+k.h) reason='The keep is permanent';
+        else if(at(state,x,y)) reason='Bridges span open ground only';
+        return {x,y,ok:!reason,cost:price,...(reason?{reason}:{})};
+      });
+      const anchored=ends.every(p=>anchorAt(state,p.x,p.y));
+      let reason=tiles.find(t=>!t.ok)?.reason??null;
+      if(!reason&&!anchored) reason='Both ends must rest on a wall battlement';
+      if(!reason&&!span.length) reason='Drag across the open ground between two walls';
+      if(!reason&&span.length>rules().bridgeMaxSpan) reason=`Longest span is ${rules().bridgeMaxSpan} tiles`;
+      const cost=span.length*price;
+      if(!reason&&state.gold<cost) reason='Not enough gold';
+      const plan={ok:!reason,tiles:reason?tiles.map(t=>({...t,ok:false,reason:t.reason??reason})):tiles,cost,
+        anchors:ends.map(p=>({...p,ok:anchorAt(state,p.x,p.y)})),groundClear:true,...(reason?{reason}:{})};
+      if(!best||plan.ok&&!best.ok) best=plan;
+    }
+    if(preview||!best.ok) return best;
+    const span=state.nextId,anchors=best.anchors.map(({x,y})=>({x,y}));
+    for(const t of best.tiles) state.zombie.structures.push({id:state.nextId++,type:'bridge',x:t.x,y:t.y,hp:hpOf('bridge'),maxHp:hpOf('bridge'),
+      cost:price,destroyed:false,rubble:false,span,anchors:anchors.map(p=>({...p}))});
+    state.gold-=best.cost;changed(state);
+    return {...best,span};
+  }
   return api;
 }
 
+// Rendered heap heights, in bodies; zero where nothing lies.
+function pileHeights(state,g) {
+  const corpses=state.zombie.corpses,out=new Float32Array(N);
+  for(let t=0;t<N;t++) if(corpses[t]) out[t]=pileHeight(corpses,g.walk,g.walls,t);
+  return out;
+}
 function destination(state,x,y,layer) {
   if(!validTile(x,y)||![0,1].includes(layer)) return null;
   const n=layer*N+y*W+x,g=graph(state);

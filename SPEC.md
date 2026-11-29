@@ -1079,7 +1079,8 @@ forest clumps for texture. None of them forms a natural wall, and there is no
 river. At least eight spawn entries spread over all four edges, and room for
 three concentric rings.
 
-**Start.** 1000 G and 12 archers, all in or beside the keep. Arrows are
+**Start.** 1500 G for a new campaign (raised from 1000 on 2026-11-29;
+existing saves keep their treasury) and 12 archers, all in or beside the keep. Arrows are
 unlimited. There are no other resources. Every number is configurable.
 
 **Construction (preparation only).**
@@ -1088,18 +1089,40 @@ unlimited. There are no other resources. Every number is configurable.
 - **Stairs:** 15 G. A wall piece with a ground access point.
 - **Scuttle connector:** 30 G. A wall piece that behaves exactly like a wall
   until it is detonated.
+- **Gate:** 40 G, 120 HP. Placed between two wall-family pieces on one axis
+  (or a gate of the same drag stroke), or cut into an intact plain wall for
+  40 G minus that wall's HP-scaled refund. Built closed. Open/close in
+  preparation and battle (select it, G); it cannot close on a unit standing in
+  or stepping into its passage. Closed: blocks ground for everyone, is bashed
+  like a wall but with a breach cost of 8 instead of 25, so the horde assaults
+  it rather than the walls. Open: ground passes. Destroyed: a passable breach
+  with no walkway. Its walkway joins adjacent battlements whatever its state.
+- **Flying bridge:** 20 G per span tile, 100 HP each. A straight span of 1–6
+  open ground tiles whose two ends rest on wall-family pieces (not the keep,
+  not another bridge). The ground below stays walkable; the deck is at
+  battlement height. Units on it fall to the ground (10 damage) if either
+  anchor is destroyed or detonated, which drops the whole span as non-blocking
+  debris. Anchors can't be demolished while a span rests on them. Demolish,
+  refund and rebuild act on the whole span; rebuilding needs both anchors.
 
 Drag lines work as in Castle Builder. Demolishing refunds the price paid ×
 the remaining HP fraction. Between sieges, repairs cost 50% of the price
 pro-rata, and destroyed or detonated pieces are rebuilt at their price. There
-is one wall height. Start Siege checks that every active entry still has an
-open ground route to the keep's base (as Canyon checks its road), so the
-player can't seal the keep. Zombies can still bash through walls.
+is one wall height. Start Siege checks that every active entry still has a
+ground route to the keep's base (as Canyon checks its road), so the player
+can't seal the keep. Closed gates count as part of that route, being
+legitimate attackable entrances; solid walls don't. Zombies can still bash through walls.
 
-**Layers.** Two layers: ground and battlement. Battlement nodes are wall,
-stairs and connector tiles, joined by orthogonal adjacency. Units change layer
-only at stairs, walls touching the keep, and corpse ramps. Nothing teleports.
-Wall sections that aren't connected are separate battlement components.
+**Layers.** Two layers share every tile: ground and battlement. A piece may
+block the ground (wall, stairs, connector, closed gate), carry a deck (every
+intact piece, including open gates and bridges), or both. Same-level rule:
+any living unit, friendly or zombie, crosses directly adjacent decks or
+adjacent open ground, whatever the construction types; there are no
+faction-specific restrictions. Units change layer only at stairs, solid walls
+touching the keep, and corpse ramps against a solid face. Nothing teleports.
+Disconnected deck sections are separate battlement components. Ground and
+deck units on one tile never melee or aggro each other; bridge decks do not
+block sight lines, gates and walls do.
 
 **Archers.**
 - HP 40. Range 7 tiles, +2 on a battlement. They use the castle height, eye
@@ -1126,7 +1149,7 @@ Wall sections that aren't connected are separate battlement components.
   the archers on it.
 
 **Zombies.**
-- HP 22. Speed 0.9 tiles/s, varying ±10% per zombie.
+- HP 36 (three arrows). Speed 1.35 tiles/s, varying ±10% per zombie.
 - Melee: 6 damage/s against archers, 8 HP/s against walls.
 - Movement uses one shared flow field toward the keep base over the two-layer
   graph, ramps included. It is recomputed whenever the structure or ramp
@@ -1136,7 +1159,9 @@ Wall sections that aren't connected are separate battlement components.
   its next step is a wall.
 - Aggro: a zombie diverts to an archer only when the archer is on the same
   layer and battlement component and within 4 tiles. Elevated archers on
-  other components are ignored, which is what makes salients work.
+  other components are ignored, which is what makes salients work. The one
+  exception: a ground zombie on or beside a corpse ramp senses archers on
+  that ramp's battlement within 7 tiles and climbs after them.
 - Anti-idle: a zombie that makes no flow progress for 8 s bashes the cheapest
   adjacent wall along its field.
 - Crowds use light separation, not physics, updated in O(n) per tick through
@@ -1145,15 +1170,24 @@ Wall sections that aren't connected are separate battlement components.
   On the keep roof they attack the roof archers.
 
 **Corpses.**
-- Each death adds 1 corpse unit to its tile. A death within 1 tile of a wall
-  slides to that wall's base tile (the pile-up rule).
-- Counts are stored per tile in a typed array and drawn as aggregated mounds,
+- A death on a solid wall falls to an adjacent ground tile; under a bridge it
+  lands beneath. From there a body rolls up to 2 ground steps (never through a
+  wall) to the wall-base tile whose unfinished heap scores best (distance
+  minus 2.5 × √fill); a finished ramp overflows to its neighbours. Away from
+  walls a body stays put, and a full open-field heap spills onto a neighbour.
+- Counts are stored per tile in a typed array and drawn as aggregated heaps,
   never one entity per body.
-- Piles of 4 or more slow ground movement (×0.85).
-- A ground tile orthogonally adjacent to a wall-family tile becomes a **ramp**
-  at 14 units (configurable). A ramp adds ground↔battlement edges at that wall
-  tile and bumps the ramp revision, so the flow field updates. Climbing takes
-  a visible 1.5 s.
+- **Heap height** at a wall base = its own bodies + 0.5 × each orthogonal
+  wall-base neighbour's, so a fought-over stretch of wall piles up together.
+- Heaps of 4 or more bodies slow ground movement (×0.85).
+- A wall-base tile becomes a **ramp** at height 14 (configurable). A ramp adds
+  ground↔battlement edges at that solid wall and bumps the ramp revision, so
+  the flow field updates. Climbing takes a visible 1.5 s.
+- Heaps draw in five stages by height/14: scattered bodies (<20%), small
+  mound, growing heap (≥45%), large pile leaning on the wall (≥70%), corpse
+  ramp onto the parapet (≥100%). Piles ≥80% get a dashed warning ring;
+  climbable ones glow. Selecting a wall or hovering a pile in battle shows
+  "Corpse pile: N%", "— climbing imminent" from 80%, or "climbable".
 - Corpses last the whole siege and are burned between sieges.
 
 **Battlement combat.** On a battlement, zombies follow the flow field along
@@ -1185,8 +1219,8 @@ salient full of zombies is a legitimate way to finish.
 - The overlay is recomputed when something changes, not every frame.
 
 **Sieges and progression.**
-- Siege n has round(100 × 1.55^(n−1)) zombies, capped at 900. They spawn in
-  groups over about 60 s.
+- Siege n has round(180 × 1.55^(n−1)) zombies, capped at 900. They spawn in
+  groups of 16 over about 45 s.
 - Entries rotate: 3 announced for siege 1, 5 for siege 2, all 8 afterwards.
   Preparation shows the entry markers.
 - Victory pays 300 G. Kills pay 1 G each, live, and are listed in the results.

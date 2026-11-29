@@ -290,19 +290,28 @@ for (const type of ['shop', 'warehouse', 'workshop', 'barn']) CONFIG.structures[
 
 // Zombie Siege has independent balance and no Castle/Frontier resources.
 CONFIG.zombie = {
-  startingGold: 1000, startingArchers: 12,
+  startingGold: 1500, startingArchers: 12,
   keepHp: 2200, keepDamageFactor: 0.5, keepHeight: 3,
-  wallHeight: 2, wallHp: 150, prices: { wall: 10, stairs: 15, connector: 30 },
+  wallHeight: 2, wallHp: 150, prices: { wall: 10, stairs: 15, connector: 30, gate: 40, bridge: 20 },
+  // Per-piece durability. Gates are the weak point a horde prefers to breach;
+  // bridges are never bashed and instead collapse when an anchor is lost.
+  pieceHp: { wall: 150, stairs: 150, connector: 150, gate: 120, bridge: 100 },
+  gateBreachCost: 8, bridgeMaxSpan: 6, fallDamage: 10,
   archerHp: 40, archerRange: 7, elevatedRange: 2, archerDamage: 12,
   archerRate: 1, archerSpeed: 2, meleeRadius: 0.8, priorityRadius: 3,
   eyeHeight: 1, meleeFireFactor: 0.5,
   rescueRadius: 2, roofCapacity: 6,
-  zombieHp: 22, zombieSpeed: 0.9, speedVariation: 0.1,
+  zombieHp: 36, zombieSpeed: 1.35, speedVariation: 0.1,
   unitDps: 6, wallDps: 8, aggroRange: 4, antiIdleSeconds: 8, breachCost: 25,
   corpseSlowAt: 4, corpseSlow: 0.85, rampAt: 14, climbSeconds: 1.5,
+  // Deaths within corpseGatherSteps ground steps of a wall base roll to the
+  // fullest unfinished pile there, so heaps form instead of thin smears.
+  corpseGatherSteps: 2, corpseAttraction: 2.5, pileSpread: 0.5,
+  // Zombies on or beside a ramp sense archers on its battlement from further.
+  rampAggroBonus: 3,
   fuseSeconds: 1, blastDamage: 30, neutralSeconds: 15,
-  baseHorde: 100, escalation: 1.55, maxHorde: 900, spawnSeconds: 60,
-  spawnGroupSize: 10, spawnGroupWindow: 0.4,
+  baseHorde: 180, escalation: 1.55, maxHorde: 900, spawnSeconds: 45,
+  spawnGroupSize: 16, spawnGroupWindow: 0.4,
   victoryGold: 300, killGold: 1, recruitCost: 60, capGrowth: 2,
   roofOverrun: 8, repairRate: 0.5,
   separationRadius: 0.3, separationStrength: 0.2, separationSamples: 8,

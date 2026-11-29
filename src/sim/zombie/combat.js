@@ -1,6 +1,6 @@
 import { CONFIG } from '../../config.js';
 import { random } from '../rng.js';
-import { W, N, nodeOf, centerOf, graph, flow, route, invalidate } from './graph.js';
+import { W, N, nodeOf, centerOf, graph, flow, route, invalidate, breachCostOf, carriesDeck, pileHeight } from './graph.js';
 
 const directions = [[1, 0], [0, 1], [-1, 0], [0, -1]];
 const rules = () => CONFIG.zombie;
@@ -40,9 +40,10 @@ export function canShoot(state, archer, target) {
     if (index === start || (tx === endX && ty === endY)) return false;
     if (tx < 0 || ty < 0 || tx >= W || ty >= W) return true;
     if (onKeep(state, index)) return rules().keepHeight >= eye;
-    if (activeWall(nav.walls[index])) return rules().wallHeight >= eye;
+    if (nav.tall[index]) return rules().wallHeight >= eye;
     // Rubble blocks travel but carries no standing surface or intact parapet.
-    return !nav.walk[index] && !nav.walls[index];
+    // A bridge deck is a thin span: arrows pass beneath and beside it.
+    return !nav.walk[index] && !nav.decks[index];
   };
   while (x !== endX || y !== endY) {
     if (Math.abs(nextX - nextY) < 1e-10) {
@@ -60,12 +61,29 @@ function sameLayerComponent(nav, a, b) {
     ((a.layer ?? 0) === 0 || nav.components[nodeOf(a)] >= 0 && nav.components[nodeOf(a)] === nav.components[nodeOf(b)]);
 }
 
+// Battlement components a ground zombie can scale from where it stands: those
+// reached by a corpse ramp on, or beside, its tile.
+function rampComponents(nav, tile) {
+  if (!nav.rampReach) {
+    nav.rampReach = new Map();
+    for (const r of nav.ramps) for (const ground of [r.ground, ...neighbourIndices(r.ground)]) {
+      if (!nav.walk[ground]) continue;
+      if (!nav.rampReach.has(ground)) nav.rampReach.set(ground, new Set());
+      nav.rampReach.get(ground).add(nav.components[N + r.wall]);
+    }
+  }
+  return nav.rampReach.get(tile);
+}
+
 export function aggroTarget(state, zombie) {
-  const nav = graph(state);
-  let best = null, bestDistance = rules().aggroRange;
+  const nav = graph(state), scalable = zombie.layer === 0 ? rampComponents(nav, nodeOf(zombie) % N) : null;
+  let best = null, bestDistance = rules().aggroRange + (scalable ? rules().rampAggroBonus : 0);
   for (const archer of state.zombie.archers) {
-    if (!alive(archer) || !sameLayerComponent(nav, zombie, archer)) continue;
+    // A heap against the wall makes the archers above it reachable prey.
+    const viaRamp = scalable && archer.layer === 1 && scalable.has(nav.components[nodeOf(archer)]);
+    if (!alive(archer) || !viaRamp && !sameLayerComponent(nav, zombie, archer)) continue;
     const d = distance(zombie, archer);
+    if (!viaRamp && d > rules().aggroRange) continue;
     if (d <= bestDistance && (!best || d < bestDistance || archer.id < best.id)) { best = archer; bestDistance = d; }
   }
   return best;
@@ -91,31 +109,59 @@ export function chooseTarget(state, archer) {
   return best;
 }
 
-// A corpse on a wall slides onto the closest adjacent ground tile. A corpse
-// already beside that wall stays at its base, rather than crossing the wall.
+const wallBase = (nav, tile) => nav.walk[tile] && neighbourIndices(tile).some(i => nav.walls[i]);
+
+// Bodies gather into heaps at wall bases. A death on a solid wall falls off
+// to an adjacent ground tile; a death under a bridge lands beneath it. From
+// there the body rolls at most corpseGatherSteps over open ground (never
+// through a wall) to the wall-base tile whose unfinished pile is fullest, so
+// one fought-over wall section grows a real ramp. A finished ramp overflows
+// to its neighbours and widens. Bodies far from any wall stay where they fell.
 export function addCorpse(state, unit) {
-  const z = state.zombie, nav = graph(state), index = tileOf(unit), x = index % W, y = Math.floor(index / W);
+  const z = state.zombie, nav = graph(state), r = rules(), index = tileOf(unit);
+  const origins = nav.walk[index] ? [index] : neighbourIndices(index).filter(i => nav.walk[i]);
   let destination = index, best = Infinity;
-  for (const [dx, dy] of [[0, 0], ...directions]) {
-    const wx = x + dx, wy = y + dy, wi = wy * W + wx;
-    if (wx < 0 || wy < 0 || wx >= W || wy >= W || !activeWall(nav.walls[wi])) continue;
-    for (const [gx, gy] of directions) {
-      const bx = wx + gx, by = wy + gy, bi = by * W + bx;
-      if (bx < 0 || by < 0 || bx >= W || by >= W || !nav.walk[bi]) continue;
-      const d = Math.hypot(unit.x - bx - .5, unit.y - by - .5);
-      if (d < best || d === best && bi < destination) { destination = bi; best = d; }
+  if (origins.length) {
+    const steps = new Map(origins.map(i => [i, 0])), queue = [...origins];
+    for (let head = 0; head < queue.length; head++) {
+      const tile = queue[head], d = steps.get(tile);
+      if (d >= r.corpseGatherSteps) continue;
+      for (const other of neighbourIndices(tile)) if (nav.walk[other] && !steps.has(other)) { steps.set(other, d + 1); queue.push(other); }
+    }
+    const nearest = i => Math.hypot(unit.x - i % W - .5, unit.y - Math.floor(i / W) - .5);
+    for (const [tile, d] of steps) {
+      let score;
+      if (wallBase(nav, tile)) {
+        const count = pileHeight(z.corpses, nav.walk, nav.walls, tile);
+        // Square-root fill: even a small heap draws bodies from a step away.
+        score = d + (count >= r.rampAt ? r.corpseAttraction : -r.corpseAttraction * Math.sqrt(count / r.rampAt));
+      } else if (d <= 1) {
+        // Open ground: a body stays put unless a wall base is near, and a
+        // full heap spills onto its neighbours rather than towering.
+        score = r.corpseAttraction + 1 + d * 2 + (z.corpses[tile] >= r.rampAt ? 10 : 0);
+      } else continue;
+      score += nearest(tile) * 1e-3;
+      if (score < best || score === best && tile < destination) { best = score; destination = tile; }
     }
   }
-  const before = z.corpses[destination];
-  z.corpses[destination] = Math.min(65535, before + 1);
-  if (before < rules().rampAt && z.corpses[destination] >= rules().rampAt) {
-    const bx = destination % W, by = Math.floor(destination / W);
-    if (directions.some(([dx, dy]) => bx + dx >= 0 && by + dy >= 0 && bx + dx < W && by + dy < W &&
-      activeWall(nav.walls[(by + dy) * W + bx + dx]))) {
-      z.rampRevision++; invalidate(state);
-    }
+  // A body raises its own heap and, by spread, its neighbours' heaps.
+  const affected = [destination, ...neighbourIndices(destination)].filter(t => wallBase(nav, t));
+  const height = t => pileHeight(z.corpses, nav.walk, nav.walls, t);
+  const before = affected.map(height);
+  z.corpses[destination] = Math.min(65535, z.corpses[destination] + 1);
+  if (affected.some((t, i) => before[i] < r.rampAt && height(t) >= r.rampAt)) {
+    z.rampRevision++; invalidate(state);
   }
   return { tile: destination, count: z.corpses[destination] };
+}
+
+/** Climb progress of the fullest pile against a wall piece, 0..1+. */
+export function pileProgress(state, x, y) {
+  const z = state.zombie, tile = y * W + x;
+  let most = 0;
+  const nav = graph(state);
+  for (const other of neighbourIndices(tile)) most = Math.max(most, pileHeight(z.corpses, nav.walk, nav.walls, other));
+  return most / rules().rampAt;
 }
 
 export function damageZombie(state, zombie, damage) {
@@ -165,7 +211,7 @@ function putAt(unit, node) {
 function landing(state, unit, nav, excluded = -1) {
   const index = excluded >= 0 ? excluded : nodeOf(unit) % N;
   let candidates = neighbourIndices(index).map(i => (unit.layer === 1 ? N : 0) + i)
-    .filter(n => n !== excluded && (n < N ? nav.walk[n] : nav.walls[n - N] || nav.roof[n - N]));
+    .filter(n => n !== excluded && (n < N ? nav.walk[n] : nav.decks[n - N] || nav.roof[n - N]));
   if (!candidates.length) candidates = [index, ...neighbourIndices(index)].filter(i => i !== excluded && nav.walk[i]);
   candidates.sort((a, b) => distance(unit, centerOf(a)) - distance(unit, centerOf(b)) || a - b);
   if (candidates.length) { putAt(unit, candidates[0]); unit.route = null; return true; }
@@ -175,6 +221,37 @@ function landing(state, unit, nav, excluded = -1) {
   return false;
 }
 
+// Units on a lost bridge deck fall to the open ground beneath it.
+function dropFromDeck(state, unit, nav, tile) {
+  if (!nav.walk[tile]) { landing(state, unit, nav); return; }
+  putAt(unit, tile); unit.route = null;
+  if (state.zombie.zombies.includes(unit)) damageZombie(state, unit, rules().fallDamage);
+  else damageArcher(state, unit, rules().fallDamage);
+}
+
+// A span needs both anchors. Losing one brings down every tile of the span;
+// the debris is not a rubble plug, so the corridor below stays open.
+export function collapseUnsupported(state) {
+  const z = state.zombie, fallen = [];
+  const anchored = p => z.structures.some(s => s.x === p.x && s.y === p.y && s.type !== 'bridge' && carriesDeck(s));
+  for (const s of z.structures) {
+    if (s.type !== 'bridge' || !carriesDeck(s) || s.anchors?.every(anchored)) continue;
+    for (const piece of z.structures) if (piece.span === s.span && piece.type === 'bridge' && carriesDeck(piece)) {
+      piece.hp = 0; piece.destroyed = true; fallen.push(piece.y * W + piece.x);
+    }
+  }
+  if (!fallen.length) return 0;
+  z.structureRevision++; invalidate(state);
+  const nav = graph(state), tiles = new Set(fallen);
+  for (const unit of [...z.archers, ...z.zombies]) {
+    if (!alive(unit) || unit.layer !== 1) continue;
+    const tile = nodeOf(unit) % N;
+    if (tiles.has(tile)) dropFromDeck(state, unit, nav, tile);
+    else if (unit._moveTo != null && tiles.has(unit._moveTo % N) || unit.climb && tiles.has(unit.climb.to % N)) { unit._moveTo = null; unit.climb = null; }
+  }
+  return fallen.length;
+}
+
 function destroyWall(state, wall) {
   wall.hp = 0; wall.destroyed = true;
   state.zombie.structureRevision++; invalidate(state);
@@ -182,6 +259,7 @@ function destroyWall(state, wall) {
   for (const unit of [...state.zombie.archers, ...state.zombie.zombies]) {
     if (alive(unit) && unit.layer === 1 && (nodeOf(unit) % N === tile || unit._moveTo === N + tile)) landing(state, unit, nav);
   }
+  collapseUnsupported(state);
 }
 
 function tickFuses(state, dt) {
@@ -210,6 +288,7 @@ function tickFuses(state, dt) {
         unit._moveTo = null; unit.climb = null;
       }
     }
+    collapseUnsupported(state);
     flow(state); // The field is valid immediately, including observations this tick.
   }
 }
@@ -250,7 +329,7 @@ function tickArchers(state, dt) {
   for (const archer of state.zombie.archers) {
     if (!alive(archer)) continue;
     const nav = graph(state);
-    if (archer.layer === 1 && !nav.adj[nodeOf(archer)]?.length && !onKeep(state, nodeOf(archer) % N) && !activeWall(nav.walls[nodeOf(archer) % N])) landing(state, archer, nav);
+    if (archer.layer === 1 && !nav.adj[nodeOf(archer)]?.length &&  !onKeep(state, nodeOf(archer) % N) && !nav.decks[nodeOf(archer) % N]) landing(state, archer, nav);
     if (archer.route?.length) {
       const destination = archer.route[archer.route.length - 1];
       if (archer.routeRevision !== revision(state)) {
@@ -283,7 +362,7 @@ function antiIdleWall(state, zombie, field) {
   for (const tile of neighbourIndices(current % N)) {
     const wall = nav.walls[tile];
     if (!activeWall(wall)) continue;
-    const cost = field.dist[tile] + rules().breachCost * wall.hp / wall.maxHp;
+    const cost = field.dist[tile] + breachCostOf(wall) * wall.hp / wall.maxHp;
     if (cost < bestCost || cost === bestCost && wall.id < best?.id) { best = wall; bestCost = cost; }
   }
   return best;
@@ -321,7 +400,7 @@ function tickZombie(state, zombie, dt) {
   zombie.neutralised = zombie.noRouteSeconds >= rules().neutralSeconds - 1e-9;
   if (zombie.neutralised) return;
   const target = aggroTarget(state, zombie);
-  if (target && distance(zombie, target) <= rules().meleeRadius) {
+  if (target && distance(zombie, target) <= rules().meleeRadius && sameLayerComponent(nav, zombie, target)) {
     damageArcher(state, target, rules().unitDps * dt); zombie.idleSeconds = (zombie.idleSeconds ?? 0) + dt; return;
   }
   if (zombie.layer === 0 && (field.dist[current] === 0 || onKeep(state, current % N))) {

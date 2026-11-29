@@ -23,7 +23,7 @@ function defence(kind) {
     const x=kind==='ring'?(i<6?29:32):(i<6?28:34),y=kind==='ring'?26:12;
     assert.equal(g.api.post(g.z.archers[i].id,x,y,1).ok,true);
   }
-  assert.equal(g.state.gold,590);
+  assert.equal(g.state.gold,1090);
   quietSiege(g);
   // A compact opening wave deliberately exceeds one volley's capacity. The
   // very thin default 60-second trickle would let both plans kill everyone,

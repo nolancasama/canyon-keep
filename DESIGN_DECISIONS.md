@@ -1313,3 +1313,45 @@ Castle Builder only; Canyon and Frontier untouched.
   full-map overview (0.625×), which shrinks zombies further.
 - **Keep HP / roof labels draw after archers and arrows**, so roof defenders
   never cover the keep's status.
+
+## 2026-11-29 — Zombie Siege: gates, flying bridges, corpse heaps, balance
+
+Source: the user's "Gates, Elevated Bridges, Corpse Piles and Battle Balance"
+plan, accepted with the amendments below. Rules: SPEC §16.
+
+- **Two physical layers per tile, split by role.** The graph keeps `walls`
+  (ground blockers: bashable, breach edges) separate from `decks` (any intact
+  piece with a walkable top). An open gate and a bridge are deck-only; a
+  closed gate is both. Movement is purely physical, so archers and zombies
+  share every route. Rejected: archer-only bridges (would undo containment).
+- **Gates are the horde's preferred breach** (breach cost 8 vs 25, 120 HP),
+  so zombies assault a closed gate instead of stalling. Start Siege accepts a
+  closed gate as a legitimate entrance but still refuses a solid ring.
+  Gates can be cut into an existing wall for the price difference. Rejected:
+  a destroyed gate keeping its walkway (simpler and consistent: a destroyed
+  gate is an open breach with no deck); bridges ending on the keep roof
+  (different height).
+- **Bridges depend on both anchors.** Losing one drops the whole span (10 fall
+  damage, non-blocking debris), which ties bridges into scuttle connectors.
+  Bridges are never bashed; HP matters for repair/refund only (limitation).
+- **Corpse heaps aggregate over an area.** Height = own + ½ × neighbouring
+  base tiles; bodies roll ≤2 steps to the best unfinished heap (√fill
+  attraction 2.5). Measured: a five-tile stretch ramps at ~33 bodies, ~7 per
+  tile. Rejected: lowering `rampAt` (piles would still smear thinly).
+- **Ramps attract climbers.** A ground zombie on/beside a ramp hunts archers
+  on that battlement within 7 tiles. Without this, ramps formed but nobody
+  climbed (flow never prefers a ramp when an open route exists). Ground zombies
+  never melee elevated archers.
+- **Balance (initial targets adopted as-is):** 1500 G, 180 zombies, speed
+  1.35, HP 36 (three arrows), 45 s spawn, groups of 16. Measured (seed 11,
+  real siege-1 schedule, three entries): twelve archers with no walls lose at
+  71 s; a 530 G ring with two bridges wins with 180 kills, no keep damage,
+  4–6 ramps and a few climbers. Browser run of a corridor/gate/bridge castle:
+  victory at 77 s, keep 1729/2200, seven ramps, climbers on the corridor tip.
+- **Crossfire comparison** (`node test/zombie-probe.js 279 150`, one northern
+  entry, real schedule, twelve archers): straight wall 250 G — 97 kills before
+  keep damage, 3193 zombie-seconds under fire; corridor+bridge 610 G — 118 and
+  4642; salient 265 G — 112 and 1271 but overrun via its corpse ramps (32
+  climbers) despite a scripted retreat and scuttle. At 180 zombies all three
+  win; the corridor keeps the horde under fire 2.3× longer. Concentrated
+  killing builds dangerous ramps; that tradeoff is intentional.

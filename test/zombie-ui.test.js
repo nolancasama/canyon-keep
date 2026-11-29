@@ -85,15 +85,15 @@ test('zombie UI: drag previews, partial invalid tiles, refunds and autosave use 
   const {game,ui,event}=interfaceFixture(t),api=game.api.zombie;
   ui.select('wall');ui.pointerDown(event(20,22));ui.pointerMove(event(23,24));
   assert.equal(ui.previewCells.length,6);assert.equal(ui.lineCost,60);
-  assert.equal(game.state.gold,1000,'preview cannot charge');
+  assert.equal(game.state.gold,1500,'preview cannot charge');
   ui.pointerUp(event(23,24));
-  assert.equal(game.state.zombie.structures.length,6);assert.equal(game.state.gold,940);
+  assert.equal(game.state.zombie.structures.length,6);assert.equal(game.state.gold,1440);
   assert.equal(zombieSave.valid(),true);
   const saved=createGame({stage:'zombie'});assert.equal(saved.api.zombie.loadZombie(zombieSave.load()).ok,true);
   assert.equal(saved.state.zombie.structures.length,6);
   ui.hover={x:20,y:22};ui.preview();assert.equal(ui.previewCells[0].ok,false);
   ui.select('demolish');ui.preview();assert.match(ui.statusText(),/refund 10 G/);
-  ui.pointerDown(event(20,22));ui.pointerUp(event(20,22));assert.equal(game.state.gold,950);
+  ui.pointerDown(event(20,22));ui.pointerUp(event(20,22));assert.equal(game.state.gold,1450);
   let coverageCalls=0;const coverage=api.coverage;api.coverage=()=>{coverageCalls++;return coverage();};
   ui.syncData(true);const cached=ui.coverageData;
   for(let i=0;i<30;i++)ui.update(1/60);

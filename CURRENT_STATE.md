@@ -1,6 +1,18 @@
 # Current State
 
 ## Status
+**Zombie Siege gates, flying bridges, corpse heaps and balance (2026-11-29).**
+Gates (open/close in prep and battle, preferred breach, closed gates satisfy
+Start Siege), flying bridges (anchored spans over open ground, collapse when
+an anchor falls), a ground/deck layer split shared by archers and zombies,
+area-aggregated corpse heaps in five visible stages with ramp climbing and
+pile warnings, and revised balance (1500 G, 180 × 36 HP zombies at 1.35).
+SPEC §16 updated; decisions and measurements in DESIGN_DECISIONS 2026-11-29.
+`npm test`: 349 tests, 336 pass, the same 13 known Frontier failures.
+Browser-verified on hardware Chromium (Apple GPU): siege 1 with a corridor,
+gates and bridge — heaps grow, ramps form, zombies climb. Not human-playtested;
+probe crossfire with `node test/zombie-probe.js [count] [seconds]`.
+
 **Zombie Siege playable UI and renderer (2026-11-29).** Fourth title mode
 with validated New/Continue and preparation autosave; separate canvas,
 zoom/pan/overview, drag construction/refunds/repairs, recruitment and posts,
