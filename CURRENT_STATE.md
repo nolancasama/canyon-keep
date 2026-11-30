@@ -601,14 +601,28 @@ No browser suites, controller acceptance checks or screenshots were run/produced
 UI layout at 1366×768 and final aesthetics remain for controller/Claude review.
 
 ## Known Issues / Next Steps
-- **Next: the 13 Frontier failures.** Causes, from their errors: fixtures in
-  frontier.test.js / frontier-balance.test.js place canyon towers that break
-  the later "towers must adjoin a supporting wall" rule (15403fe), which
-  gives HARNESS_PRECONDITION_FAILED. The generator and fronts drifted: a 'K'
-  where '#' is expected (twin seed 23 river), keep not central (compact/0),
-  and an invalid-contract check no longer rejects. Some construction, gate
-  and balance assertions probably cascade from those. Fix the underlying
-  defects; don't weaken the tests.
+- **Next: the 13 Frontier failures. Root cause found by bisect (2026-12-01):**
+  Frontier test files pass at 427e4b3 and break at fcc336c. That starts the
+  2026-10-25 series of 20 small commits ("Expand Frontier world…", "Support
+  square Frontier…", "Fix square Frontier tile generation…", "Require
+  significant attacks on 2-4 sides…", fcc336c..ee74868), which made the
+  Frontier map 64×64 (was 64×36) and added the CI workflow. Not 15403fe.
+  The handcrafted map was redrawn non-uniformly: town, keep and town lanes
+  +14 rows; hamlet lanes +7..+9; farm lanes +16..+20; districts re-sized
+  (hamlet y4→14 h10→14, farms y23→41 h10→15); rocks moved. Meanwhile
+  `frontierSettlement()` shifts every authored property a flat +14, so
+  outlying properties no longer match their districts and roads. Test
+  fixtures (`test/fixtures/frontier-reference.js` and the hard-coded
+  coordinates in frontier.test.js, frontier-balance.test.js and
+  frontier-construction.test.js) were never shifted. Their towers land off
+  their walls, giving "Canyon towers must adjoin a supporting wall". Generator
+  and fronts tests also fail: a 'K' where '#' is expected (twin seed 23), keep
+  not central (compact/0), an invalid contract no longer rejected. Some files
+  still import the canyon HEIGHT (36): build.js, construction.js,
+  settlement.js. Fix: first decide the intended handcrafted 64×64 layout and
+  reconcile properties/districts/roads with it; then move the fixtures onto
+  it and fix the generator's height assumptions. Don't weaken the tests.
+  This is multi-file and needs a design decision about the map.
 - Zombie Siege: human playtest of the archer update. Are the dead-ground bands
   legible, is the door choke point fair, do routs feel right or too frequent,
   and is box selection discoverable? A desktop 600-zombie FPS measurement is
