@@ -114,7 +114,7 @@ test('zombie UI: elevated posts, shift selection, refused battle orders, detonat
   const p=point(other.x,other.y);p.y-=2*ui.camera.zoom;ui.inspect(p,true);
   assert.equal(ui.selectedIds.size,2);
   ui.action('move');ui.inspect(point(20.5,20.5));
-  assert.match(ui.toast.text,/Cannot reach/);assert.equal(ui.selectedIds.size,2);
+  assert.match(ui.toast.text,/No route|Cannot reach/);assert.equal(ui.selectedIds.size,2);
   assert.equal(archer.route,null,'a refused atomic order leaves existing routes alone');
   ui.movePending=false;ui.selectedIds.clear();
   ui.inspect(point(27.5,31.5));
@@ -125,6 +125,87 @@ test('zombie UI: elevated posts, shift selection, refused battle orders, detonat
   ui.action('detonate');const connector=game.state.zombie.structures.find(s=>s.type==='connector');
   assert.equal(connector.fuse,1);api.step(1.1);assert.equal(connector.rubble,true);
   ui.action('pause');assert.equal(game.state.speed,0);ui.action('speed','4');assert.equal(game.state.speed,4);
+});
+
+test('zombie UI: box selection spans heights; a drag deploys a group; a battle click moves it, spread out',t=>{
+  const {game,ui,event}=interfaceFixture(t),api=game.api.zombie,z=()=>game.state.zombie;
+  api.place('stairs',19,20);for(let x=20;x<=26;x++)api.place('wall',x,20);
+  const [a,b,c,d,e,f]=z().archers;
+  api.post(a.id,22,20,1);api.post(b.id,24,20,1);api.post(c.id,22,23);api.post(d.id,24,23);api.post(e.id,40,40);api.post(f.id,31,31,1);
+  ui.syncData(true);
+  // One click selects, Shift-click adds.
+  ui.pointerDown(event(22,23));ui.pointerUp(event(22,23));assert.deepEqual([...ui.selectedIds],[c.id]);
+  ui.pointerDown(event(24,23,{shiftKey:true}));ui.pointerUp(event(24,23,{shiftKey:true}));assert.deepEqual([...ui.selectedIds].sort((p,q)=>p-q),[c.id,d.id]);
+  // A box over the wall and the ground below picks wall-top and ground archers alike.
+  ui.pointerDown(event(21,19));ui.pointerMove(event(25,24));assert.ok(ui.box);ui.pointerUp(event(25,24));
+  assert.deepEqual([...ui.selectedIds].sort((p,q)=>p-q),[a.id,b.id,c.id,d.id].sort((p,q)=>p-q));
+  assert.match(ui.toast.text,/4 archers selected/);
+  // Archer post tool: drag along the wall to lay the four out evenly.
+  ui.select('post');ui.selectedIds=new Set([a.id,b.id,c.id,d.id]);
+  ui.pointerDown(event(20,20));ui.pointerMove(event(26,20));
+  assert.equal(ui.previewCells.filter(p=>p.ok).length,4,'preview shows four positions');
+  assert.equal(c.layer,0,'preview moves nobody');
+  ui.pointerUp(event(26,20));
+  assert.ok([a,b,c,d].every(u=>u.layer===1&&u.y===20.5));assert.equal(new Set([a,b,c,d].map(u=>u.x)).size,4);
+  // Battle: box-select the four, then Move to the ground below; they spread out and walk.
+  ui.action('start');assert.equal(game.state.phase,'siege');
+  // A distant, motionless zombie keeps the siege running.
+  game.state.zombie.zombies.push({id:9999,x:1.5,y:1.5,layer:0,hp:1e9,maxHp:1e9,speed:0,neutralised:false,noRouteSeconds:0,idleSeconds:0,climb:null});
+  game.state.zombie.totalZombies=game.state.zombie.spawned=game.state.zombie.zombies.length;game.state.zombie.schedule=[];
+  ui.pointerDown(event(19,19));ui.pointerMove(event(27,21));ui.pointerUp(event(27,21));
+  assert.equal(ui.selectedIds.size,4);
+  ui.action('move');assert.equal(ui.movePending,true);
+  ui.hover={x:23,y:26};ui.preview();assert.equal(ui.previewCells.filter(p=>p.ok).length,4,'destination preview');
+  ui.pointerDown(event(23,26));ui.pointerUp(event(23,26));
+  assert.equal(ui.movePending,false);assert.ok([a,b,c,d].every(u=>u.route?.length),'every archer has a route');
+  assert.equal(new Set([a,b,c,d].map(u=>u.route.at(-1))).size,4,'distinct destinations');
+  assert.equal(ui.orderMarks.cells.length,4);
+  api.step(.1);assert.ok([a,b,c,d].every(u=>u.y<21.5),'nobody teleports');
+  // Hold and Rally act on the whole selection.
+  ui.action('hold');assert.ok([a,b,c,d].every(u=>u.hold));
+  ui.action('rally');assert.ok([a,b,c,d].every(u=>u.rallyReady>game.state.time));
+});
+
+test('zombie UI: right-click and Escape cancel only the unfinished action; panning is middle or Space drag',t=>{
+  const {game,ui,event}=interfaceFixture(t),api=game.api.zombie;
+  const snapshot=()=>JSON.stringify({gold:game.state.gold,structures:game.state.zombie.structures,archers:game.state.zombie.archers.map(a=>[a.x,a.y,a.layer,a.route])});
+  // Cancel a wall drag: nothing is built or charged, the preview disappears.
+  ui.select('wall');ui.pointerDown(event(20,22));ui.pointerMove(event(24,22));
+  assert.equal(ui.previewCells.length,5);const before=snapshot();
+  ui.pointerDown(event(24,22,{button:2,pointerId:2}));
+  assert.equal(ui.drag,null);assert.equal(ui.previewCells.length,0);
+  ui.pointerUp(event(24,22));assert.equal(snapshot(),before,'releasing the left button afterwards builds nothing');
+  assert.equal(ui.tool,'wall','the tool stays for the next stroke');
+  ui.pointerDown(event(24,22,{button:2}));assert.equal(ui.tool,'select','a second right-click leaves the tool');
+  // A gate and a bridge stroke are cancelled the same way.
+  for(const x of [20,22])api.place('wall',x,25);api.place('wall',26,25);
+  for(const tool of ['gate','bridge']){ui.select(tool);ui.pointerDown(event(21,25));ui.pointerMove(event(25,25));ui.pointerDown(event(25,25,{button:2}));ui.pointerUp(event(25,25));}
+  assert.equal(game.state.zombie.structures.length,3,'no gate or bridge was placed');
+  // Demolish tool armed: right-click demolishes nothing.
+  ui.select('demolish');ui.hover={x:20,y:25};ui.preview();const armed=snapshot();
+  ui.pointerDown(event(20,25,{button:2}));ui.pointerUp(event(20,25,{button:2}));assert.equal(snapshot(),armed);assert.equal(ui.tool,'select');
+  // Group deployment drag cancelled.
+  const [a,b]=game.state.zombie.archers;ui.select('post');ui.selectedIds=new Set([a.id,b.id]);
+  ui.pointerDown(event(30,40));ui.pointerMove(event(34,40));const deploy=snapshot();
+  ui.pointerDown(event(34,40,{button:2}));ui.pointerUp(event(34,40));assert.equal(snapshot(),deploy);assert.equal(ui.deploy,null);
+  // Battle: a pending move is cancelled first, then the selection.
+  ui.action('start');ui.selectedIds=new Set([a.id,b.id]);ui.action('move');
+  const battle=snapshot();
+  ui.pointerDown(event(30,40,{button:2}));assert.equal(ui.movePending,false);assert.equal(ui.selectedIds.size,2);
+  ui.pointerDown(event(30,40,{button:2}));assert.equal(ui.selectedIds.size,0);
+  assert.equal(snapshot(),battle,'no archer moved');
+  // Escape does exactly the same.
+  ui.selectedIds=new Set([a.id]);ui.action('move');
+  const key=k=>ui.keydown({key:k,code:k,target:{tagName:'CANVAS'},preventDefault(){}});
+  key('Escape');assert.equal(ui.movePending,false);assert.equal(ui.selectedIds.size,1);
+  key('Escape');assert.equal(ui.selectedIds.size,0);
+  // Camera: right-drag never pans; middle-drag and Space+left-drag do.
+  const cam=()=>({...ui.camera});ui.camera={x:200,y:200,zoom:1};
+  let c0=cam();ui.pointerDown(event(30,30,{button:2}));ui.pointerMove(event(34,34,{button:2}));ui.pointerUp(event(34,34,{button:2}));assert.deepEqual(cam(),c0);
+  ui.pointerDown(event(30,30,{button:1}));ui.pointerMove(event(34,34));ui.pointerUp(event(34,34,{button:1}));assert.notDeepEqual(cam(),c0);
+  c0=cam();ui.keydown({key:' ',code:'Space',target:{tagName:'CANVAS'},preventDefault(){}});
+  ui.pointerDown(event(30,30));ui.pointerMove(event(26,26));ui.pointerUp(event(26,26));ui.keyup?.({code:'Space'});
+  assert.notDeepEqual(cam(),c0);assert.equal(ui.selectedIds.size,0,'a Space-drag pans instead of box-selecting');
 });
 
 test('zombie renderer: 600 figures are batched into five paths and leave observations unchanged',()=>{

@@ -1119,14 +1119,16 @@ intact piece, including open gates and bridges), or both. Same-level rule:
 any living unit, friendly or zombie, crosses directly adjacent decks or
 adjacent open ground, whatever the construction types; there are no
 faction-specific restrictions. Units change layer only at stairs, solid walls
-touching the keep, and corpse ramps against a solid face. Nothing teleports.
+touching the keep, corpse ramps against a solid face, and the keep's own
+internal stair (§16.1), the one route zombies must earn by breaking a door.
+Nothing teleports.
 Disconnected deck sections are separate battlement components. Ground and
 deck units on one tile never melee or aggro each other; bridge decks do not
 block sight lines, gates and walls do.
 
 **Archers.**
-- HP 40. Range 7 tiles, +2 on a battlement. They use the castle height, eye
-  and LOS rule: walls and the keep hide targets from a lower eye.
+- HP 40. Range 7 tiles, +2 on a battlement. Shots follow the elevation
+  geometry of §16.3: dead ground under walls and the keep, masonry in the way.
 - 1 shot/s for 12 damage. Ammunition is unlimited.
 - Target priority:
   1. zombies on the archer's own battlement component within 3 tiles;
@@ -1134,19 +1136,41 @@ block sight lines, gates and walls do.
   3. zombies within 2 tiles of another archer;
   4. otherwise the zombie nearest the keep (smallest flow distance).
 - An archer in melee (a zombie within 0.8 tiles) fires at half rate.
-- *Preparation:* click an archer, then a destination. The destination must be
-  a battlement or ground tile with a route from the keep. The archer is placed
-  there instantly, because preparation isn't timed.
-- *Battle:* select one or more archers, then:
-  - click a destination for a **Move** order;
-  - **Fall Back** sends them to their preparation post, or the nearest
+- *Selection:* click an archer; Shift-click adds or removes; a left-drag on
+  open ground draws a selection box that takes every living archer whose
+  figure (drawn at its own height) lies inside it. The count of selected
+  archers is shown on the map and in the panel.
+- *Preparation:* click one archer, then a destination, to post it exactly
+  there. With several selected, a click spreads them over the nearest free
+  positions on that level; with the **Archer post** tool, a drag along a
+  walkway (from open ground or from one of the selected archers) lays them
+  evenly along that section, round corners, ends included. A tile another
+  archer holds is skipped. Every assignment is validated first; if the group
+  doesn't fit, nobody moves and the reason says how many fit. Destinations
+  must have a route from the keep. Placement is instant: preparation isn't timed.
+- *Battle:* select archers, then:
+  - click a destination (or **Move** [E], then click) — the group spreads
+    over free positions around it, keeping its formation where it can;
+  - **Fall Back** [B] sends them to their preparation post, or the nearest
     connected node to it;
-  - **To Keep** sends them to the keep.
-- In battle, archers walk two-layer routes. If no route exists, the order is
-  refused with an on-screen "cannot reach".
-- The keep roof (height 3) holds up to 6 archers. It can be reached only
-  through walls touching the keep, and zombies must reach the roof to hurt
-  the archers on it.
+  - **To Keep** [K] sends them through the keep's door and stair (or any
+    wall joined to the roof), one per roof tile while there is room, then to
+    the keep's foot;
+  - **Hold** [H] and **Rally** [R] (§16.2).
+  Archers that can't go stay put and are named with the reason (for example
+  "Cut off on a walkway with no stairs", "Keep roof is full"); the rest go.
+  The order fails only if nobody can go. Player orders override a rout.
+- In battle, archers walk two-layer routes, rechecked after topology changes.
+- The keep roof (height 3) holds up to 6 archers. It is always reachable
+  through the keep's own door and stair (§16.1); walls touching the keep and
+  bridges are optional extra routes. Zombies must reach the roof to hurt the
+  archers on it.
+- *Cancel:* right-click anywhere on the map, or Escape, drops the innermost
+  unfinished action: a construction, bridge or deployment drag or a selection
+  box; then a pending destination; then the active tool; then the selection.
+  It never builds, refunds, moves archers, swings gates or lights fuses.
+  Right-drag no longer pans: pan with the middle button, Space+drag, or the
+  keyboard. The browser context menu is suppressed on the map.
 
 **Zombies.**
 - HP 36 (three arrows). Speed 1.35 tiles/s, varying ±10% per zombie.
@@ -1211,8 +1235,12 @@ is dead, neutralised zombies are cleared and the siege is won, so trapping a
 salient full of zombies is a legitimate way to finish.
 
 **Coverage overlay (preparation; toggle C).**
-- Each ground tile is shaded by how many posted archers can hit it (range +
-  LOS): 0, 1, 2 or 3+.
+- It uses the bow's own geometry (`shotCheck`), tile by tile. With one archer
+  selected it shows that archer's coverage, otherwise the whole garrison's.
+- Each ground tile is shaded by how many posted archers can hit it: 0, 1, 2
+  or 3+. Dead ground is hatched: red where nobody covers it (darker under the
+  keep), green where another archer's supporting fire covers it. Grey marks
+  tiles in range but blocked by masonry for everyone.
 - Uncovered tiles on predicted zombie routes are tinted warning red.
 - Predicted routes are drawn as lines from each announced entry along the
   flow field.
@@ -1234,9 +1262,90 @@ the keep still stands. Defeat: the keep's HP reaches 0, or 8 zombies reach the
 keep roof and the refuge is overrun. Defeat offers an exact retry from the
 pre-siege snapshot, or a return to the title screen.
 
+### 16.1 The keep's door and internal stair (2026-12-01)
+
+The keep is self-sufficient: it has a permanent doorway on its south face
+(ground tile `keepDoor` 31,33) and a built-in stair to the roof tile above
+it (31,32). The stair is a timed edge (`stairSeconds` 3 s, shown as a faded
+figure moving between doorway and stair head); nobody jumps floors in battle.
+Nothing can be built in the doorway. No other edge crosses the keep's walls.
+
+- Friendly archers always use the stair. Preparation posts to the roof are
+  instant, with nothing built.
+- Zombies can't use it while the door holds (`doorHp` 260): it is absent
+  from the horde's flow field and from hostile routes. Zombies at the keep's
+  foot, or within `doorSense` 2 tiles of the doorway, sense the archers on
+  the roof and make for the door, battering it like a wall (8 HP/s each)
+  instead of the keep. A broken door stays open for the siege. The stair
+  then joins the flow field, and zombies enter it one at a time, every
+  `stairGap` 0.75 s. A breached keep is a choke point its roof can hold for
+  a while, not an instant loss. A zombie that reaches the roof by stair or by
+  a joined wall is the same zombie; 8 on the roof is still defeat.
+- Units on the stair are inside the keep: they can't shoot or be shot, and
+  zombies can't reach an archer on it while the door holds.
+- The door is rehung at full HP between sieges (on Continue). Saves keep its
+  HP; a pre-door save gains a full door, and a piece built in the doorway is
+  removed with its HP-scaled value refunded.
+
+### 16.2 Morale, rout and retreat (2026-12-01)
+
+Each archer has morale 0–100 and a state: **steady**, **shaken** (below 60,
+back to steady at 75; fires at 0.7×) or **routing** (below 25, or 12 when
+holding). Fear comes only from nearby, concrete danger, per second:
+zombies on the archer's own walkway (14 each within 3 tiles, 4 within 6),
+zombies climbing onto it (7), heaps of 60%+ of a ramp leaning on it (up to
+2.5 each), zombies within 2.5 tiles of a ground archer (8), zombies on a
+neighbouring walkway (2.5), a crowd beyond 10 within 4 tiles (0.25 each, 30%
+of that for an elevated archer), and being cornered (3). An archer dying within 4 tiles
+costs 18 at once. Friends on the same level within 3 tiles damp fear
+(15% each, up to 50%), as do Hold (×0.6), a deliberate order while walking
+it (×0.5), Rally's calm (×0.5 for 4 s) and standing on the keep roof, the
+last stronghold (×0.5). Fixed per-archer courage (±18%, from its id) scales
+fear, so a squad doesn't break at once. Morale recovers at 5/s, or 12/s with
+no zombie within 7 tiles, minus the current fear: mild pressure alone never
+breaks an archer.
+
+A routing archer stops shooting and flees by real routes to the cheapest
+safe node: no zombie within 7 tiles on its level (same walkway for decks),
+roof capacity respected. Routes avoid zombie-occupied tiles completely and
+are penalised near them. This can mean another stretch of wall, across a
+bridge, down stairs to the ground, or through the keep door to the roof.
+The flight is replanned if the refuge turns dangerous. With nowhere safe to
+go, the archer makes a **last stand** where it is and fires at 0.7×. It
+recovers (to shaken) once it has stopped, at least 4 s after breaking, with
+morale 55+. Player orders override a rout: the archer walks where it is sent.
+
+**Hold** [H] (preparation or battle) toggles for the selection. **Rally**
+[R] (battle) adds 35 morale to each selected archer not rallied in the last
+20 s. A rallied archer with 55+ stops fleeing. Rally doesn't make anyone
+immune to fresh fear.
+
+### 16.3 Firing geometry (2026-12-01)
+
+Heights in wall units: ground 0, walls/gates/bridges 2, keep roof 3. A
+shooter's eye is 1.1 above its feet; it aims at 0.6 above the target's feet
+(a ramp climber rises with its climb). The shooter steps up to the parapet
+facing the target, so the arrow starts `parapetReach` 0.3 inside the edge of
+the surface it stands on. The arrow flies straight and must clear:
+- the shooter's own parapet lip (its surface + 0.6) where it leaves that
+  surface. Failing this is **dead ground** ('blind'): about 1.2 tiles beyond
+  a wall's face, about 1.8 beyond the keep's;
+- the top + 0.6 parapet of every taller surface it crosses (walls, the keep);
+  rock and rubble stop it outright. Failing this is 'obstructed'.
+The target's own tile never blocks. Two archers on one walkway (same height)
+shoot each other's targets without any parapet test. A bridge deck is a thin
+span: arrows pass beneath it. So a wall can't shoot the zombies at its own
+foot, but a perpendicular salient can, along the base of the main wall.
+
 **HUD.** Gold, siege number, zombies remaining and killed, archers alive, keep
 HP, pause and 1×/2×/4× speed. A selection panel for archers and connectors
-holds Move, Fall Back, To Keep and Detonate.
+holds Move, Fall Back, To Keep, Hold, Rally and Detonate. It shows the
+selection's morale (steady/shaken/fleeing/holding) and the keep door's state.
+The roster marks shaken and fleeing archers and holders. On the map,
+shaken archers tremble under an amber "!"; fleeing ones show a red "!!" and
+speed lines; a last stand has a red ring; Hold shows a small shield. A morale
+bar sits under the HP pips once nerve has slipped. Arrows are drawn at the
+zombie actually shot.
 
 **Tests.** `test/zombie*.test.js` covers:
 - map rules, keep immovability, placement and refunds;
@@ -1285,13 +1394,25 @@ and result objects are defensive copies. No API method touches storage or DOM.
   defender whose supporting tile disappears/is blocked to the nearest valid
   ground tile; its saved preparation post remains the Fall Back destination.
 - `post(id,x,y,layer=0)` returns `{ok:true}` in preparation, instantly posting
-  one living archer only if reachable from the keep. `move(ids,x,y,layer=0)`,
-  `fallBack(ids)`, and `toKeep(ids)` return `{ok:true}` in battle; `ids` is a
-  nonempty array of distinct living archer IDs. Orders are atomic across the
-  selected archers. Fall Back uses the saved post, or the closest reachable
-  node to it. To Keep prefers reachable roof slots, then ground perimeter
-  tiles; roof capacity includes incoming orders. Routes are walked and
-  rechecked after topology changes, and refused orders include a reason.
+  one living archer only if reachable from the keep.
+  `previewGroup(ids,x0,y0,x1=x0,y1=y0,layer=0)` / `postGroup(...)` return
+  `{ok,assignments:[{id,x,y,layer,node}],cells,reason?}`: a click (same
+  start and end) spreads the group nearest-first on that level; a drag
+  lays it evenly along the same-level path between the two tiles. All or
+  nothing; preview changes nothing.
+  `move(ids,x,y,layer=0)`, `previewMove(...)`, `fallBack(ids)` and
+  `toKeep(ids)` work in battle; `ids` is a nonempty array of distinct living
+  archer IDs. They return `{ok:true,assignments,refused:[{id,reason}]}`,
+  or `{ok:false,reason,refused}` when nobody can go. Move spreads the group
+  over distinct free positions around the target. Fall Back uses the saved
+  post, or the closest reachable node to it. To Keep prefers free roof tiles
+  (capacity includes incoming orders), then the keep's foot. Routes are
+  walked and rechecked after topology changes. Orders set `ordered:true`
+  until the route ends.
+  `hold(ids,on?)` (preparation or battle) returns `{ok:true,hold}`, toggling
+  when `on` is omitted. `rally(ids)` (battle) returns
+  `{ok:true,rallied,refused}`, or a failure when every archer was rallied
+  in the last 20 s.
   `recruit(count=1)` is preparation-only and returns `{ok:true,ids,cost}`;
   invalid counts, insufficient gold, blocked keep access or exceeding the
   surviving-siege roster cap are refused.
@@ -1302,7 +1423,13 @@ and result objects are defensive copies. No API method touches storage or DOM.
   requires an open ground route from every announced entry to the keep base.
   `startSiege()` returns `{ok:true}` or the readiness failure, saves the exact
   preparation snapshot, and starts the scheduled groups.
-- `coverage()` returns `{counts:Uint8Array(4096),routes}`. Index arrays by
+- `coverage(archerId=null)` returns `{counts:Uint8Array(4096),
+  classes:Uint8Array(4096),routes,archerId}` for that archer or, with null,
+  every living archer. `classes` (exported `COVER`): 0 none, 1 one archer,
+  2 overlapping, 3 wall dead ground, 4 dead ground covered by supporting
+  fire, 5 in range but obstructed, 6 keep dead ground.
+  `shotAt(id,x,y)` returns that archer's `'ok'|'range'|'blind'|'obstructed'`
+  for a ground tile. Index arrays by
   `y*64+x`; counts are overlapping living-archer ground coverage, saturated
   at the array limit of 255 (display
   `Math.min(3,count)` as 3+), zero on blocked tiles. Routes contain
@@ -1312,7 +1439,8 @@ and result objects are defensive copies. No API method touches storage or DOM.
   use this overlay in preparation.
   `observations()` returns `{compromisedComponents:number[],
   battlementComponents:Int32Array(4096),corpses:Uint16Array(4096),
-  ramps:[{ground,wall}],entries,totalZombies,remaining,archerCap}`.
+  ramps:[{ground,wall}],entries,totalZombies,remaining,archerCap,
+  door:{ground,roof,hp,maxHp,secure}}` (door nodes are graph node indices).
   `ground`/`wall` are tile indices. A component map value of -1 means no
   battlement; other values identify components for that topology revision.
   Compromised IDs hold a live zombie. `remaining` includes unspawned and live,
@@ -1345,17 +1473,20 @@ and result objects are defensive copies. No API method touches storage or DOM.
 Observable state: outer fields are `stageId:'zombie'`,
 `phase:'prep'|'siege'|'victory'|'defeat'`, `siegeIndex`, `gold`, `time` (siege
 seconds), `tick`, `speed`, `rng`, `nextId`, optional `snapshot` and `results`.
-`state.zombie` contains `keep:{x,y,w,h,hp,maxHp}`, `structures`, `archers`,
+`state.zombie` contains `keep:{x,y,w,h,hp,maxHp,door:{hp,maxHp,nextEntry?}}`, `structures`, `archers`,
 `zombies`, `corpses`, `entries`, `survived`, `totalZombies`, `spawned`,
 `spawnIndex`, `schedule` (timed entry records), `killed`, `bountyGold`,
 `keepReached`, `structureRevision`, `rampRevision` and `postingRevision`.
 Pieces contain `{id,type,x,y,hp,maxHp,cost,destroyed,rubble,fuse?}`. Archers
-contain `{id,x,y,layer,hp,maxHp,post:{x,y,layer},route,cooldown,node?,climb?}`;
+contain `{id,x,y,layer,hp,maxHp,post:{x,y,layer},route,cooldown,node?,climb?,
+morale,moraleState:'steady'|'shaken'|'routing',fear,hold,lastStand,ordered,
+rallyReady,calmUntil,lastTargetId?}`;
 zombies contain `{id,x,y,layer,hp,maxHp,speed,neutralised,noRouteSeconds,
 idleSeconds,node?,climb?}`. `route` is a node-index array or `null`;
 ground node=`y*64+x`, battlement node=`4096+y*64+x`. A moving unit's `node`
 is the source until it completes the edge; use `x,y` for drawing. `climb`
-is absent/null or `{from,to,remaining}` (seconds) during a ramp transition.
+is absent/null or `{from,to,remaining,total,stair?}` (seconds) during a ramp
+or keep-stair transition (`stair:true`).
 Fields prefixed `_` and navigation/coverage caches are implementation details.
 There is no `state.castle`, settlement, logistics or resource stock branch.
 For generic callers, the existing `game.api` placement/preview/price,

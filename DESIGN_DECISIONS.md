@@ -1355,3 +1355,62 @@ plan, accepted with the amendments below. Rules: SPEC §16.
   climbers) despite a scripted retreat and scuttle. At 180 zombies all three
   win; the corridor keeps the horde under fire 2.3× longer. Concentrated
   killing builds dangerous ramps; that tradeoff is intentional.
+
+## 2026-12-01 — Zombie Siege: archer deployment, keep door, blind spots, morale, group commands (SPEC §16.1–16.3)
+
+Source: two user plans ("Archer Deployment, Morale, Blind Spots and Keep
+Access" and "Group Archer Commands and Right-Click Cancellation"), accepted
+with the amendments below.
+
+- **The keep has its own door and internal stair.** It is one timed graph edge
+  (doorway tile 31,33 to roof tile 31,32, 3 s), not an interior. Friendly
+  units always use it. It is left out of the horde's flow field and of hostile
+  routes until the door (260 HP) is battered down. Rejected: a rendered
+  interior, as out of scope.
+- **Zombies at the keep's foot go for the door when the roof is manned.**
+  Without this, a north/east horde never found the south door and simply
+  wore the keep down. Those zombies batter the door, not the keep. The
+  broken door then feeds them up the stair one at a time (`stairGap` 0.75 s),
+  so a breach is a choke point, not instant defeat. Measured keep-only
+  defence (six roof archers, siege 1, seeds 5/6): door breached at 45 s, roof
+  overrun at 82–83 s, 70–76 kills. Before the morale fixes below, the roof
+  fell 13 s after the breach. The baseline commit (no door) lost the keep's
+  HP at ~60 s.
+- **The door is rehung for free between sieges.** It is a fixed part of the
+  keep, not a player piece. Rejected: paid door repair (an extra rule with no
+  real choice).
+- **Firing geometry replaces the eye-height rule.** The arrow flies straight
+  from the eye (feet + 1.1) to the body (feet + 0.6). It must clear the
+  shooter's parapet lip (+0.6) where it leaves its own surface, stepping to
+  within 0.3 of the edge, and the top + parapet of every taller surface it
+  crosses. Dead ground is ~1.2 tiles beyond a wall face and ~1.8 beyond the
+  keep's. A consequence (accepted): a wall no longer shoots ground just behind
+  another same-height wall two tiles ahead. Rejected: fixed immunity radii.
+- **Morale: recovery minus fear.** First version: morale fell whenever any
+  fear existed. Measured, it broke every corridor archer on a secure wall in
+  ~25 s, from crowd and heap fear alone (corridor kills before keep damage
+  fell 118 → 95). Final: morale recovers at 5/s (12/s when safe) minus fear.
+  A crowd below an elevated archer counts 30%, and heaps only from 60% of a
+  ramp. Same probe after the change: corridor 118, straight wall 91 (97
+  before), salient 77. Straight-wall archers whose deck is overrun now rout
+  and survive (12 alive vs 6). Archers on the keep roof take half fear (the
+  last stronghold).
+- **Never flee through a zombie.** Refuge search skips zombie-held tiles. With
+  no route left, a cornered archer makes a last stand (fires at 0.7×). Before
+  this, roof archers ran down the breached stair into the horde.
+- **Battle group orders are per-archer, not atomic.** Reachable archers go;
+  the others are named with the reason. This replaces SPEC's earlier "orders
+  are atomic" (the second plan asked for named refusals). Preparation group
+  deployment stays all-or-nothing, as the first plan asked.
+- **Player orders override a rout.** A routing archer sent somewhere walks
+  there instead of fleeing on its own ("manual retreat takes priority").
+- **Right-click is cancel only; right-drag no longer pans.** Cancel drops the
+  innermost unfinished action (drag/box → pending destination → tool →
+  selection) and never has side effects; Escape matches. Pan is middle-drag,
+  Space+drag or the keyboard. Left-drag on open ground is now a selection box.
+- **Archer post tool drag may start on a selected archer.** Wall sections are
+  usually manned, so a drag starting on one of the chosen archers deploys the
+  line instead of starting a selection box (found in the browser check).
+- **Test entry point gap fixed.** `npm test` resolves to `test/index.js`,
+  which never imported `zombie-structures.test.js` (since 2026-11-29). It and
+  the new `zombie-archers.test.js` are now included.

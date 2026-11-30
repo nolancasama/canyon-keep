@@ -1,8 +1,9 @@
 import { CONFIG } from '../../config.js';
 import { ZOMBIE_MAP } from '../../data/zombie/map.js';
 import { createRng } from '../rng.js';
-import { W, N, nodeOf, centerOf, graph, route, flow, groundReadiness, keepBaseNodes, keepRoofNodes, carriesDeck, blocksGround, pileHeight } from './graph.js';
-import { canShoot, spawnZombie, stepCombat, pileProgress } from './combat.js';
+import { W, N, nodeOf, centerOf, graph, route, flow, groundReadiness, keepBaseNodes, keepRoofNodes, carriesDeck, blocksGround, pileHeight, doorNodes, doorSecure } from './graph.js';
+import { shotCheck, spawnZombie, stepCombat, pileProgress } from './combat.js';
+import { resetMorale } from './morale.js';
 
 const rules = () => CONFIG.zombie;
 const fail = reason => ({ok:false, reason});
@@ -25,7 +26,7 @@ export function announcedEntries(index) {
 export const hordeSize = index => Math.min(rules().maxHorde,Math.round(rules().baseHorde*rules().escalation**(index-1)));
 
 export function createZombieState(seed=CONFIG.seed) {
-  const keep={...ZOMBIE_MAP.keep,hp:rules().keepHp,maxHp:rules().keepHp};
+  const keep={...ZOMBIE_MAP.keep,hp:rules().keepHp,maxHp:rules().keepHp,door:{hp:rules().doorHp,maxHp:rules().doorHp}};
   const state={stageId:'zombie',phase:'prep',siegeIndex:1,gold:rules().startingGold,time:0,tick:0,speed:1,rng:createRng(seed),nextId:1,
     zombie:{keep,structures:[],archers:[],zombies:[],corpses:new Uint16Array(N),structureRevision:0,rampRevision:0,postingRevision:0,
       survived:0,spawned:0,spawnIndex:0,totalZombies:hordeSize(1),killed:0,bountyGold:0,entries:announcedEntries(1),schedule:[],keepReached:false}};
@@ -35,8 +36,10 @@ export function createZombieState(seed=CONFIG.seed) {
 }
 function newArcher(state,node) {
   const p=centerOf(node);
-  return {id:state.nextId++, ...p,hp:rules().archerHp,maxHp:rules().archerHp,post:{...p},route:null,cooldown:0};
+  const a={id:state.nextId++, ...p,hp:rules().archerHp,maxHp:rules().archerHp,post:{...p},route:null,cooldown:0};
+  resetMorale(a);return a;
 }
+const isDoorTile=(x,y)=>{const d=rules().keepDoor;return x===d.x&&y===d.y;};
 function changed(state) {
   state.zombie.structureRevision++;state.zombie.postingRevision++;
   // Preparation construction is instantaneous; leave displaced defenders on
@@ -68,9 +71,21 @@ export function deserializeZombie(text) {
     !Array.isArray(z.structures)||!Array.isArray(z.archers)||!z.keep||
     ['x','y','w','h'].some(key=>z.keep[key]!==k[key])||!Number.isFinite(z.keep.hp)||z.keep.hp<=0||z.keep.hp>rules().keepHp||
     !Number.isInteger(z.survived)||z.survived!==state.siegeIndex-1) throw new Error('Invalid Zombie Siege state');
+  // Saves from before the keep had its own door: add it, and clear (with a
+  // full refund of the HP-scaled value) any piece built in the doorway.
+  if(z.keep.door===undefined) {
+    z.keep.door={hp:rules().doorHp,maxHp:rules().doorHp};
+    const blocked=z.structures.filter(s=>isDoorTile(s.x,s.y));
+    if(blocked.some(s=>s.type==='bridge')) throw new Error('Invalid saved structure');
+    for(const s of blocked) state.gold+=Number.isFinite(s.cost)&&Number.isFinite(s.hp)&&s.maxHp>0?s.cost*s.hp/s.maxHp:0;
+    z.structures=z.structures.filter(s=>!isDoorTile(s.x,s.y));
+  }
+  const door=z.keep.door;
+  if(!door||door.maxHp!==rules().doorHp||!Number.isFinite(door.hp)||door.hp<0||door.hp>door.maxHp) throw new Error('Invalid keep door');
+  delete door.nextEntry;
   const occupied=new Set(),ids=new Set();
   for(const s of z.structures) {
-    if(!Object.hasOwn(rules().prices,s.type)||!validTile(s.x,s.y)||ZOMBIE_MAP.map[s.y][s.x]!=='.'||
+    if(!Object.hasOwn(rules().prices,s.type)||!validTile(s.x,s.y)||ZOMBIE_MAP.map[s.y][s.x]!=='.'||isDoorTile(s.x,s.y)||
       (s.x>=k.x&&s.x<k.x+k.w&&s.y>=k.y&&s.y<k.y+k.h)||occupied.has(s.y*W+s.x)||
       !Number.isSafeInteger(s.id)||ids.has(s.id)||!Number.isFinite(s.hp)||s.hp<0||s.hp>hpOf(s.type)||
       s.maxHp!==hpOf(s.type)||!Number.isFinite(s.cost)||s.cost<0||
@@ -81,8 +96,9 @@ export function deserializeZombie(text) {
   if(z.archers.length>rules().startingArchers+rules().capGrowth*z.survived) throw new Error('Invalid archer roster');
   for(const a of z.archers) {
     if(!Number.isSafeInteger(a.id)||ids.has(a.id)||!validTile(Math.floor(a.x),Math.floor(a.y))||![0,1].includes(a.layer)||
-      !Number.isFinite(a.hp)||a.hp<=0||a.hp>rules().archerHp||!a.post||!validTile(Math.floor(a.post.x),Math.floor(a.post.y))||![0,1].includes(a.post.layer)) throw new Error('Invalid saved archer');
-    ids.add(a.id);a.route=null;delete a.climb;
+      !Number.isFinite(a.hp)||a.hp<=0||a.hp>rules().archerHp||!a.post||!validTile(Math.floor(a.post.x),Math.floor(a.post.y))||![0,1].includes(a.post.layer)||
+      a.hold!==undefined&&typeof a.hold!=='boolean') throw new Error('Invalid saved archer');
+    ids.add(a.id);a.route=null;delete a.climb;resetMorale(a);
   }
   if([...ids].some(id=>id>=state.nextId)) throw new Error('Invalid saved identifier');
   if(!z.corpses||Object.keys(z.corpses).length!==N||Object.values(z.corpses).some(v=>v!==0)) throw new Error('Preparation corpses must be burned');
@@ -134,6 +150,7 @@ export function zombieApi(getState,setState,returnToTitle) {
       if(!validTile(x,y)||ZOMBIE_MAP.map[y][x]!=='.') return {...fail('Unbuildable ground'),cost};
       const k=state.zombie.keep;
       if(x>=k.x&&x<k.x+k.w&&y>=k.y&&y<k.y+k.h) return {...fail('The keep is permanent'),cost};
+      if(isDoorTile(x,y)) return {...fail('Keep the keep entrance clear'),cost};
       const existing=at(state,x,y);
       if(type==='gate') {
         // A gate is cut into a wall line: it needs a wall-family piece (or a
@@ -215,17 +232,58 @@ export function zombieApi(getState,setState,returnToTitle) {
       Object.assign(a,centerOf(target));a.node=target;a.post={x:a.x,y:a.y,layer};a.route=null;delete a._moveTo;delete a.climb;
       state.zombie.postingRevision++;return {ok:true};
     }),
-    move:run((state,ids,x,y,layer=0)=>{
-      const target=destination(state,x,y,layer);if(target===null) return fail('Invalid destination');
-      return order(state,ids,()=>[target]);
-    }),
+    // Group deployment in preparation: a click spreads the selection over the
+    // nearest free positions on that level; a drag lays it evenly along the
+    // walkway section between the two tiles, round corners included. All
+    // assignments are validated before any archer moves.
+    previewGroup:run((state,ids,x0,y0,x1=x0,y1=y0,layer=0)=>group(state,ids,x0,y0,x1,y1,layer,true)),
+    postGroup:run((state,ids,x0,y0,x1=x0,y1=y0,layer=0)=>group(state,ids,x0,y0,x1,y1,layer,false)),
+    // Battle move: the group spreads over free positions around the clicked
+    // tile, keeping its formation where it can. Archers that cannot get
+    // there stay put and are listed in `refused` with the reason.
+    previewMove:run((state,ids,x,y,layer=0)=>groupMove(state,ids,x,y,layer,true)),
+    move:run((state,ids,x,y,layer=0)=>groupMove(state,ids,x,y,layer,false)),
     fallBack:run((state,ids)=>order(state,ids,a=>{
       const target=nodeOf(a.post),exact=route(state,nodeOf(a),[target]);if(exact) return [target];
       const g=graph(state),seen=new Set([nodeOf(a)]),queue=[nodeOf(a)];
       for(let i=0;i<queue.length;i++) for(const edge of g.adj[queue[i]]) if(!seen.has(edge.node)) {seen.add(edge.node);queue.push(edge.node);}
       return queue.sort((a,b)=>{const p=centerOf(a),q=centerOf(b),t=centerOf(target);return Math.hypot(p.x-t.x,p.y-t.y)-Math.hypot(q.x-t.x,q.y-t.y)||a-b;});
-    })),
-    toKeep:run((state,ids)=>order(state,ids,()=>[...keepRoofNodes(state),...keepBaseNodes(state)])),
+    },'No route back to its post')),
+    // To Keep: through the keep's own door and stair (or any wall joined to
+    // the roof), one archer per roof tile while there is room, then the
+    // keep's foot.
+    toKeep:run((state,ids)=>order(state,ids,(a,planned)=>{
+      const held=heldNodes(state,ids),ends=new Set(planned.map(p=>p.path.at(-1)));
+      const roof=keepRoofNodes(state),door=doorNodes().roof;
+      const near=n=>Math.hypot(centerOf(n).x-a.x,centerOf(n).y-a.y);
+      const free=roof.filter(n=>!held.has(n)&&!ends.has(n)).sort((p,q)=>(p===door)-(q===door)||near(p)-near(q)||p-q);
+      const base=keepBaseNodes(state).sort((p,q)=>near(p)-near(q)||p-q),open=base.filter(n=>!held.has(n)&&!ends.has(n));
+      return [...free,...roof.filter(n=>!free.includes(n)),...open,...base.filter(n=>!open.includes(n))];
+    },'No route to the keep')),
+    // Hold Position steadies archers (fear ×0.6, rout only when desperate).
+    hold:run((state,ids,on)=>{
+      if(!['prep','siege'].includes(state.phase)) return fail('Preparation or battle only');
+      const archers=living(state,ids);if(!archers) return fail('Choose archers');
+      on=on===undefined?!archers.every(a=>a.hold):!!on;
+      for(const a of archers) a.hold=on;
+      return {ok:true,hold:on};
+    }),
+    // Rally restores heart to shaken or fleeing archers. Each archer can be
+    // rallied once per cooldown; it does not shield them from new fear.
+    rally:run((state,ids)=>{
+      if(state.phase!=='siege') return fail('Battle only');
+      const archers=living(state,ids);if(!archers) return fail('Choose archers');
+      const m=rules().morale,rallied=[],refused=[];
+      for(const a of archers) {
+        if(state.time<a.rallyReady-1e-9) {refused.push({id:a.id,reason:`Rallied recently (${Math.ceil(a.rallyReady-state.time)} s)`});continue;}
+        a.morale=Math.min(100,a.morale+m.rallyBoost);a.calmUntil=state.time+m.rallyCalm;a.rallyReady=state.time+m.rallyCooldown;
+        if(a.moraleState==='routing'&&a.morale>=m.recoverAbove) {a.moraleState='shaken';a.lastStand=false;if(!a.ordered) a.route=null;}
+        if(a.moraleState==='shaken'&&a.morale>=m.steadyAbove) a.moraleState='steady';
+        rallied.push(a.id);
+      }
+      if(!rallied.length) return {...fail(refused[0].reason),refused};
+      return {ok:true,rallied,refused};
+    }),
     recruit:run((state,count=1)=>{
       if(!prep(state)) return fail('Preparation only');
       if(!Number.isSafeInteger(count)||count<1) return fail('Invalid recruit count');
@@ -244,18 +302,23 @@ export function zombieApi(getState,setState,returnToTitle) {
       s.fuse=rules().fuseSeconds;return {ok:true};
     }),
     readiness:run(state=>state.phase==='prep'?groundReadiness(state,state.zombie.entries):{...fail('Preparation only'),blockedEntries:[]}),
-    coverage:run(state=>coverage(state)),
+    coverage:run((state,archerId=null)=>coverage(state,archerId)),
+    // The full reason one archer can or cannot hit a ground tile: the same
+    // geometry the bow uses ('ok'|'range'|'blind'|'obstructed').
+    shotAt:run((state,id,x,y)=>{const a=state.zombie.archers.find(a=>a.id===id&&alive(a));return a&&validTile(x,y)?shotCheck(state,a,{x:x+.5,y:y+.5,layer:0}):null;}),
     observations:run(state=>{
       const z=state.zombie,g=graph(state),compromised=new Set();
       for(const a of z.zombies) if(alive(a)&&a.layer===1&&g.components[nodeOf(a)]>=0) compromised.add(g.components[nodeOf(a)]);
       return {compromisedComponents:[...compromised].sort((a,b)=>a-b),battlementComponents:g.components.slice(N),corpses:z.corpses.slice(),pileHeights:pileHeights(state,g),ramps:g.ramps.map(r=>({...r})),entries:structuredClone(z.entries),
         totalZombies:z.totalZombies,remaining:Math.max(0,z.totalZombies-z.spawned)+z.zombies.filter(a=>alive(a)&&!a.neutralised).length,
-        archerCap:rules().startingArchers+rules().capGrowth*z.survived};
+        archerCap:rules().startingArchers+rules().capGrowth*z.survived,
+        door:{...doorNodes(),hp:z.keep.door.hp,maxHp:z.keep.door.maxHp,secure:doorSecure(state)}};
     }),
     startSiege:run(state=>{
       const check=api.readiness();if(!check.ok) return check;
       state.snapshot=structuredClone(state);state.phase='siege';state.time=0;state.tick=0;state.speed=1;
       const z=state.zombie;z.killed=0;z.bountyGold=0;z.spawned=0;z.spawnIndex=0;z.keepReached=false;z.zombies=[];
+      for(const a of z.archers) resetMorale(a);
       z.totalZombies=hordeSize(state.siegeIndex);
       const groupSize=rules().spawnGroupSize,groups=Math.ceil(z.totalZombies/groupSize);
       z.schedule=Array.from({length:z.totalZombies},(_,i)=>({
@@ -276,7 +339,9 @@ export function zombieApi(getState,setState,returnToTitle) {
       state.phase='prep';state.time=0;state.tick=0;state.speed=1;
       z.zombies=[];z.corpses.fill(0);z.rampRevision++;z.archers=z.archers.filter(alive);
       for(const s of z.structures) delete s.fuse;
-      for(const a of z.archers) {a.route=null;a.cooldown=0;delete a.climb;}
+      // The keep's carpenters rehang the door between sieges.
+      z.keep.door.hp=z.keep.door.maxHp;delete z.keep.door.nextEntry;delete z.doorBreachedAt;
+      for(const a of z.archers) {a.route=null;a.cooldown=0;delete a.climb;resetMorale(a);}
       z.schedule=[];z.spawnIndex=0;z.spawned=0;z.totalZombies=hordeSize(state.siegeIndex);z.entries=announcedEntries(state.siegeIndex);
       delete state.snapshot;delete state.results;changed(state);return {ok:true};
     }),
@@ -324,6 +389,7 @@ export function zombieApi(getState,setState,returnToTitle) {
         let reason=null;
         if(!validTile(x,y)||ZOMBIE_MAP.map[y][x]!=='.') reason='Unbuildable ground';
         else if(x>=k.x&&x<k.x+k.w&&y>=k.y&&y<k.y+k.h) reason='The keep is permanent';
+        else if(isDoorTile(x,y)) reason='Keep the keep entrance clear';
         else if(at(state,x,y)) reason='Bridges span open ground only';
         return {x,y,ok:!reason,cost:price,...(reason?{reason}:{})};
       });
@@ -365,30 +431,177 @@ function roofRoom(state,ids,target,planned=[]) {
     (isRoof(state,nodeOf(a))||isRoof(state,a.route?.at(-1)))).length;
   return others+planned.filter(n=>isRoof(state,n)).length+1<=rules().roofCapacity;
 }
-function order(state,ids,goalsFor) {
+function living(state,ids) {
+  if(!Array.isArray(ids)||ids.length===0||new Set(ids).size!==ids.length) return null;
+  const archers=ids.map(id=>state.zombie.archers.find(a=>a.id===id&&alive(a)));
+  return archers.every(Boolean)?archers:null;
+}
+// Battle orders. Each archer gets the first goal it can reach (roof capacity
+// counts archers already heading there). Unreachable archers are refused
+// individually; the order fails only if nobody can go.
+function order(state,ids,goalsFor,unreachable='Cannot reach destination') {
   if(state.phase!=='siege') return fail('Battle only');
   if(!Array.isArray(ids)||ids.length===0||new Set(ids).size!==ids.length) return fail('Choose archers');
-  const planned=[];
+  const planned=[],refused=[];
   for(const id of ids) {
     const a=state.zombie.archers.find(a=>a.id===id&&alive(a));if(!a) return fail('Choose living archers');
-    let path=null;
-    for(const goal of goalsFor(a)) {
-      if(!roofRoom(state,ids,goal,planned.map(p=>p.path.at(-1)))) continue;
+    let path=null,full=false;
+    for(const goal of goalsFor(a,planned)) {
+      if(!roofRoom(state,ids,goal,planned.map(p=>p.path.at(-1)))) {full=true;continue;}
       path=route(state,nodeOf(a),[goal]);if(path) break;
     }
-    if(!path) return fail('Cannot reach destination');
-    planned.push({a,path});
+    // "Full" only when the roof was the obstacle, not the route.
+    if(path) planned.push({a,path});
+    else refused.push({id,reason:full&&route(state,nodeOf(a),keepRoofNodes(state))?'Keep roof is full':unreachableReason(state,a,unreachable)});
   }
-  for(const {a,path} of planned) {a.route=path;delete a.climb;}
-  return {ok:true};
+  if(!planned.length) return {...fail(refused[0].reason),refused};
+  commit(state,planned);
+  return {ok:true,refused,assignments:planned.map(({a,path})=>({id:a.id,...centerOf(path.at(-1))}))};
 }
-function coverage(state) {
-  const z=state.zombie,key=`${z.structureRevision}:${z.rampRevision}:${z.postingRevision}`;
+function commit(state,planned) {
+  const rev=`${state.zombie.structureRevision}:${state.zombie.rampRevision}`;
+  for(const {a,path} of planned) {a.route=path;a.routeRevision=rev;a.ordered=true;a.lastStand=false;delete a.climb;}
+}
+// Why an archer has no route: name the physical cause where it is clear.
+function unreachableReason(state,a,fallback) {
+  const g=graph(state),here=nodeOf(a);
+  if(here>=N&&!g.adj[here].some(edge=>edge.node<N)) {
+    const seen=new Set([here]),queue=[here];
+    for(let i=0;i<queue.length;i++) for(const edge of g.adj[queue[i]]) {
+      if(edge.node<N) return fallback;
+      if(!seen.has(edge.node)) {seen.add(edge.node);queue.push(edge.node);}
+    }
+    return 'Cut off on a walkway with no stairs';
+  }
+  return fallback;
+}
+// Tiles other archers hold or are walking to.
+function heldNodes(state,ids) {
+  const held=new Set();
+  for(const a of state.zombie.archers) if(alive(a)&&!ids.includes(a.id)) {held.add(nodeOf(a));if(a.route?.length) held.add(a.route.at(-1));}
+  return held;
+}
+// Neighbours on the same level: no stairs, ramps or keep stair.
+const level=(g,n)=>g.adj[n].filter(edge=>(edge.node>=N)===(n>=N)&&!edge.stair&&!edge.climb).map(edge=>edge.node);
+function levelPath(g,start,end) {
+  const previous=new Map([[start,start]]),queue=[start];
+  for(let i=0;i<queue.length;i++) {
+    const n=queue[i];
+    if(n===end) {const path=[n];while(path.at(-1)!==start) path.push(previous.get(path.at(-1)));return path.reverse();}
+    for(const m of level(g,n)) if(!previous.has(m)) {previous.set(m,n);queue.push(m);}
+  }
+  return null;
+}
+/**
+ * Up to `count` free standing nodes on one level: evenly along `line` when
+ * given, then the nearest free nodes outward from it (or from `start`).
+ * Roof capacity counts archers outside the group already there or heading there.
+ */
+function spread(state,start,count,ids,line=null) {
+  const g=graph(state),held=heldNodes(state,ids),roof=new Set(keepRoofNodes(state));
+  let roofLeft=rules().roofCapacity-state.zombie.archers.filter(a=>alive(a)&&!ids.includes(a.id)&&(roof.has(nodeOf(a))||roof.has(a.route?.at(-1)))).length;
+  const out=[],used=new Set();
+  const take=n=>{
+    if(out.length>=count||used.has(n)||held.has(n)) return;
+    if(roof.has(n)) {if(roofLeft<=0) return;roofLeft--;}
+    used.add(n);out.push(n);
+  };
+  const seeds=line??[start];
+  if(line) {
+    const free=line.filter(n=>!held.has(n));
+    if(free.length>=count) for(let i=0;i<count;i++) take(free[count===1?Math.floor((free.length-1)/2):Math.round(i*(free.length-1)/(count-1))]);
+    else free.forEach(take);
+  }
+  const seen=new Set(seeds),queue=[...seeds];
+  for(let i=0;i<queue.length&&out.length<count;i++) {
+    take(queue[i]);
+    for(const m of level(g,queue[i])) if(!seen.has(m)) {seen.add(m);queue.push(m);}
+  }
+  return out;
+}
+// Match archers to positions. Along a line: in order of their projection on
+// it. Otherwise: keep each archer's offset from the group's centre (capped),
+// greedily by the closest pairs.
+function arrange(archers,nodes,line=null) {
+  if(line) {
+    const a0=centerOf(line[0]),a1=centerOf(line.at(-1)),dx=a1.x-a0.x,dy=a1.y-a0.y;
+    const index=new Map(line.map((n,i)=>[n,i]));
+    const sortedNodes=[...nodes].sort((p,q)=>(index.get(p)??1e9)-(index.get(q)??1e9));
+    const sortedArchers=[...archers].sort((p,q)=>(p.x*dx+p.y*dy)-(q.x*dx+q.y*dy)||p.id-q.id);
+    return sortedArchers.map((a,i)=>({a,node:sortedNodes[i]}));
+  }
+  const cx=archers.reduce((s,a)=>s+a.x,0)/archers.length,cy=archers.reduce((s,a)=>s+a.y,0)/archers.length;
+  const anchor=centerOf(nodes[0]),pairs=[];
+  for(const a of archers) {
+    let ox=a.x-cx,oy=a.y-cy;const length=Math.hypot(ox,oy);if(length>2) {ox*=2/length;oy*=2/length;}
+    for(const n of nodes) {const p=centerOf(n);pairs.push({a,node:n,d:Math.hypot(p.x-anchor.x-ox,p.y-anchor.y-oy)});}
+  }
+  pairs.sort((p,q)=>p.d-q.d||p.a.id-q.a.id||p.node-q.node);
+  const result=[],doneA=new Set(),doneN=new Set();
+  for(const p of pairs) if(!doneA.has(p.a)&&!doneN.has(p.node)) {doneA.add(p.a);doneN.add(p.node);result.push(p);}
+  return result;
+}
+function group(state,ids,x0,y0,x1,y1,layer,preview) {
+  if(state.phase!=='prep') return fail('Preparation only');
+  const archers=living(state,ids);if(!archers) return fail('Choose living archers');
+  const start=destination(state,x0,y0,layer),end=destination(state,x1,y1,layer);
+  if(start===null||end===null) return {...fail('Invalid destination'),cells:[]};
+  if(!keepBaseNodes(state).some(n=>route(state,n,[start]))) return {...fail('Cannot reach from keep'),cells:[]};
+  const g=graph(state),line=start===end?null:levelPath(g,start,end);
+  if(start!==end&&!line) return {...fail('Drag along one connected walkway or open ground'),cells:[]};
+  const nodes=spread(state,start,archers.length,ids,line);
+  const cells=nodes.map(n=>({...centerOf(n),node:n}));
+  if(nodes.length<archers.length) {
+    const roof=keepRoofNodes(state).includes(start);
+    return {...fail(roof?`Keep roof is full: room for ${nodes.length} of ${archers.length}`:`Room for ${nodes.length} of ${archers.length} archers here`),cells};
+  }
+  const plan=arrange(archers,nodes,line),assignments=plan.map(({a,node})=>({id:a.id,...centerOf(node),node}));
+  if(preview) return {ok:true,assignments,cells};
+  for(const {a,node} of plan) {
+    Object.assign(a,centerOf(node));a.node=node;a.post={x:a.x,y:a.y,layer:a.layer};a.route=null;delete a._moveTo;delete a.climb;
+  }
+  state.zombie.postingRevision++;
+  return {ok:true,assignments,cells};
+}
+function groupMove(state,ids,x,y,layer,preview) {
+  if(state.phase!=='siege') return fail('Battle only');
+  const archers=living(state,ids);if(!archers) return fail('Choose living archers');
+  const target=destination(state,x,y,layer);if(target===null) return {...fail('Invalid destination'),cells:[]};
+  // Spare positions let an archer that can't reach its first spot take another.
+  const nodes=spread(state,target,archers.length*2,ids),cells=nodes.map(n=>({...centerOf(n),node:n}));
+  if(!nodes.length) return {...fail(keepRoofNodes(state).includes(target)?'Keep roof is full':'No free position there'),cells};
+  const plan=arrange(archers,nodes.slice(0,archers.length)),taken=new Set(),planned=[],refused=[];
+  const roof=new Set(keepRoofNodes(state));
+  for(const {a,node} of [...plan,...archers.filter(a=>!plan.some(p=>p.a===a)).map(a=>({a,node:null}))]) {
+    let path=null;
+    for(const goal of [node,...nodes].filter(n=>n!==null&&!taken.has(n))) {path=route(state,nodeOf(a),[goal]);if(path) break;}
+    if(path) {taken.add(path.at(-1));planned.push({a,path});}
+    else refused.push({id:a.id,reason:roof.has(target)&&node===null?'Keep roof is full':unreachableReason(state,a,'No route from its position')});
+  }
+  const assignments=planned.map(({a,path})=>({id:a.id,...centerOf(path.at(-1)),node:path.at(-1)}));
+  if(!planned.length) return {...fail(refused[0]?.reason??'Cannot reach destination'),refused,cells};
+  if(!preview) commit(state,planned);
+  return {ok:true,assignments,refused,cells};
+}
+// Coverage classes, per ground tile: 0 none, 1 one archer, 2 overlapping,
+// 3 wall dead ground, 4 dead ground covered by supporting fire, 5 in range
+// but obstructed, 6 keep dead ground. One selected archer, or everyone.
+export const COVER={NONE:0,ONE:1,OVERLAP:2,BLIND:3,SUPPORTED:4,OBSTRUCTED:5,KEEP_BLIND:6};
+function coverage(state,archerId=null) {
+  const z=state.zombie,key=`${z.structureRevision}:${z.rampRevision}:${z.postingRevision}:${archerId}:${state.phase==='siege'?state.tick:''}`;
   if(z.coverageCache?.key===key) return structuredClone(z.coverageCache.value);
-  const counts=new Uint8Array(N),g=graph(state);
+  const counts=new Uint8Array(N),classes=new Uint8Array(N),g=graph(state);
+  const archers=z.archers.filter(a=>alive(a)&&(archerId==null||a.id===archerId)),roof=new Set(keepRoofNodes(state));
   for(let i=0;i<N;i++) if(g.walk[i]) {
-    const target=centerOf(i);
-    for(const a of z.archers) if(alive(a)&&canShoot(state,a,target)) counts[i]=Math.min(255,counts[i]+1);
+    const target=centerOf(i);let ok=0,blind=0,keepBlind=0,obstructed=0;
+    for(const a of archers) {
+      const shot=shotCheck(state,a,target);
+      if(shot==='ok') ok++;
+      else if(shot==='blind') {blind++;if(roof.has(nodeOf(a))) keepBlind++;}
+      else if(shot==='obstructed') obstructed++;
+    }
+    counts[i]=Math.min(255,ok);
+    classes[i]=ok?(blind?COVER.SUPPORTED:ok>1?COVER.OVERLAP:COVER.ONE):keepBlind?COVER.KEEP_BLIND:blind?COVER.BLIND:obstructed?COVER.OBSTRUCTED:COVER.NONE;
   }
   const f=flow(state),routes=z.entries.map(entry=>{
     const points=[],uncovered=[];let node=nodeOf({...entry,layer:0});const seen=new Set();
@@ -398,5 +611,5 @@ function coverage(state) {
     }
     return {entryId:entry.id,points,uncovered};
   });
-  const value={counts,routes};hidden(z,'coverageCache',{key,value});return structuredClone(value);
+  const value={counts,classes,routes,archerId};hidden(z,'coverageCache',{key,value});return structuredClone(value);
 }

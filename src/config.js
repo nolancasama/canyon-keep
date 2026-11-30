@@ -316,4 +316,32 @@ CONFIG.zombie = {
   roofOverrun: 8, repairRate: 0.5,
   separationRadius: 0.3, separationStrength: 0.2, separationSamples: 8,
   entriesBySiege: [3, 5, 8], dt: SIM_DT,
+  // The keep's own doorway and internal stair (SPEC §16.1). The door tile is
+  // the ground tile outside the doorway; the stair lands on the roof tile
+  // inside it. Zombies must batter the door down before using the stair.
+  // Zombies enter the stair one at a time (stairGap seconds apart), so a
+  // breached keep is still a choke point its roof archers can hold.
+  keepDoor: { x: 31, y: 33, roofX: 31, roofY: 32 }, doorHp: 260, stairSeconds: 3, stairGap: 0.75,
+  // Zombies within doorSense tiles of the doorway hunt the roof's archers.
+  doorSense: 2,
+  // Firing geometry (heights in wall units). An arrow must clear every surface
+  // it crosses and a parapet lip wherever surfaces change height. Archers on a
+  // wide deck step to the parapet facing their target (parapetReach inside it).
+  // With these values the dead ground is ~1.2 tiles beyond a wall face and
+  // ~1.8 tiles beyond the keep's.
+  parapetHeight: 0.6, parapetReach: 0.3, targetHeight: 0.6, archerEye: 1.1,
+  // Morale (SPEC §16.2). 0–100; thresholds have hysteresis.
+  morale: {
+    evalSeconds: 0.25, shakenBelow: 60, steadyAbove: 75, routBelow: 25, holdRoutBelow: 12, recoverAbove: 55,
+    minRoutSeconds: 4, recovery: 5, safeRecovery: 12, shakenFire: 0.7, courageSpread: 0.18,
+    // Fear per second for each source near the archer.
+    sameDeck: 14, sameDeckRadius: 3, sameDeckNear: 4, sameDeckNearRadius: 6, climbing: 7, climbRadius: 4,
+    // Morale recovers at `recovery` (safeRecovery with no zombie within
+    // safeRadius) minus the current fear, so fear must exceed it to erode.
+    // Heaps from pileFrom of a ramp worry archers on the wall they lean on.
+    pileWarn: 2.5, pileFrom: 0.6, groundNear: 8, groundRadius: 2.5, crowd: 0.25, crowdBelow: 0.3, crowdRadius: 4, crowdFree: 10,
+    neighbourCompromised: 2.5, neighbourRadius: 6, trapped: 3, deathShock: 18, deathRadius: 4,
+    supportRadius: 3, supportEach: 0.15, supportMax: 0.5, holdFactor: 0.6, withdrawFactor: 0.5, keepFactor: 0.5,
+    rallyBoost: 35, rallyCooldown: 20, rallyCalm: 4, safeRadius: 7,
+  },
 };

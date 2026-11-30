@@ -13,13 +13,17 @@ test('zombie: ground/elevated range and castle eye-height LOS are respected',()=
   place(g,'wall',26,25);
   assert.equal(canShoot(g.state,a,{...at(28,25),hp:22}),false,'height-two wall blocks ground eye');
   place(g,'wall',24,25);position(a,24,25,1);
-  assert.equal(canShoot(g.state,a,{...at(28,25),hp:22}),true,'eye three sees over standard wall');
-  assert.equal(canShoot(g.state,a,{...at(33,25),hp:22}),true,'elevation adds two range');
-  assert.equal(canShoot(g.state,a,{x:33.51,y:25.5,layer:0,hp:22}),false);
+  // An arrow must clear the top and parapet of a wall it passes over, so a
+  // wall two tiles ahead hides the ground just behind it from a same-height wall.
+  assert.equal(canShoot(g.state,a,{...at(28,25),hp:22}),false,'a wall top + parapet in the way hides close ground behind it');
+  assert.equal(canShoot(g.state,a,{...at(24,28),hp:22}),true,'clear ground in range');
+  assert.equal(canShoot(g.state,a,{...at(24,33),hp:22}),true,'elevation adds two range (eight tiles)');
+  assert.equal(canShoot(g.state,a,{x:24.5,y:34.51,layer:0,hp:22}),false,'beyond seven + two');
   place(g,'wall',29,31);position(a,29,31,1);
   assert.equal(canShoot(g.state,a,{...at(34,31),hp:22}),false,'keep height three blocks eye three');
   position(a,31,31,1);
-  assert.equal(canShoot(g.state,a,{...at(34,31),hp:22}),true,'roof eye four sees past the keep');
+  assert.equal(canShoot(g.state,a,{...at(34,31),hp:22}),false,'two tiles out is the keep roof\'s dead ground');
+  assert.equal(canShoot(g.state,a,{...at(35,31),hp:22}),true,'roof eye four sees past the keep beyond it');
 });
 
 test('zombie: elevated archers on another component never attract aggro',()=>{
@@ -39,10 +43,11 @@ test('zombie: elevated archers on another component never attract aggro',()=>{
 test('zombie: archer targeting prioritises own wall, climbers, threatened allies, then keep flow distance',()=>{
   const g=zombieGame();line(g,'wall',23,25,26,25);
   const a=g.z.archers[0],ally=g.z.archers[1];
-  position(a,25,25,1);position(ally,28,27);g.z.archers=[a,ally];
+  position(a,25,25,1);position(ally,26,29);g.z.archers=[a,ally];
   const own=zombie(g,23,25,{layer:1});
-  const climber=zombie(g,26,24,{climb:{from:node(26,24),to:node(26,25,1),remaining:1}});
-  const rescue=zombie(g,28,26);
+  // Most of the way up its climb, so it has risen out of the wall's dead ground.
+  const climber=zombie(g,26,24,{climb:{from:node(26,24),to:node(26,25,1),remaining:.2}});
+  const rescue=zombie(g,26,28);
   const nearKeep=zombie(g,29,29);
   assert.equal(chooseTarget(g.state,a)?.id,own.id);
   own.hp=0;assert.equal(chooseTarget(g.state,a)?.id,climber.id);
@@ -58,7 +63,8 @@ test('zombie: unlimited arrows deal twelve damage at one shot/s and melee halves
     return 1e6-target.hp;
   };
   assert.equal(damage(2),24);assert.equal(damage(.5),12);
-  assert.equal(damage(2,40),480,'archer keeps firing beyond a Castle-style quiver');
+  // Three tiles: outside the ground archer's fear radius, so it never flees.
+  assert.equal(damage(3,40),480,'archer keeps firing beyond a Castle-style quiver');
 });
 
 test('zombie: shared breach-cost flow prefers an open detour and eight idle seconds trigger wall bashing',()=>{
@@ -191,10 +197,12 @@ test('zombie: restoring a route resets the continuous neutralisation timer',()=>
 
 test('zombie: keep receives half damage, roof archers require roof attackers, and eight roof zombies overrun',()=>{
   const g=zombieGame();quietSiege(g);
-  const a=g.z.archers[0];position(a,30,31,1);a.cooldown=100;g.z.archers=[a];
+  // With the roof empty, a zombie at the keep's foot batters the keep itself
+  // (a garrisoned roof would send it to the door instead).
+  const a=g.z.archers[0];position(a,10,10);a.cooldown=100;g.z.archers=[a];
   const z=zombie(g,29,31,{x:29.9,speed:0,hp:1e6}),hp=g.z.keep.hp;
   stepCombat(g.state,1);assert.equal(g.z.keep.hp,hp-4);assert.equal(a.hp,40);
-  position(z,30,31,1);
+  position(a,30,31,1);position(z,30,31,1);
   stepCombat(g.state,1);assert.equal(a.hp,34,'roof attackers can melee roof archers');
   g.z.archers=[];
   for(let i=1;i<8;i++) zombie(g,31,31,{layer:1,hp:1e6,speed:0});

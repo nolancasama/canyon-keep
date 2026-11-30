@@ -38,3 +38,5 @@ import './zombie-combat.test.js';
 import './zombie-balance.test.js';
 import './zombie-performance.test.js';
 import './zombie-ui.test.js';
+import './zombie-structures.test.js';
+import './zombie-archers.test.js';

@@ -130,7 +130,8 @@ test('zombie layers: wall, gate, connector, bridge and stairs join one battlemen
   // Only the stairs offer ground access; the bridge tile's ground node has no
   // edge to its own deck, and no plain wall offers one.
   const climbs = [];
-  for (let t = 0; t < 4096; t++) for (const e of nav.adj[t]) if (e.node >= 4096) climbs.push(e.node - 4096);
+  // (The keep's own internal stair is the one built-in exception.)
+  for (let t = 0; t < 4096; t++) for (const e of nav.adj[t]) if (e.node >= 4096 && !e.stair) climbs.push(e.node - 4096);
   assert.deepEqual([...new Set(climbs)], [tile(18, 15)]);
   assert.equal(route(g.state, node(24, 18), [node(24, 17, 1)]).includes(node(18, 15, 1)), true, 'up only via the stairs');
 });

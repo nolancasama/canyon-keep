@@ -1,6 +1,23 @@
 # Current State
 
 ## Status
+**Zombie Siege archer update (2026-12-01), implemented directly by Claude
+(user said "no router").** It covers two user plans. The keep has its own
+door and a timed internal stair (zombies must batter the door first, then
+climb one at a time). Elevation-aware dead ground under walls and the keep,
+with supporting fire from salients. Morale (steady/shaken/routing), panic
+retreat by real routes including into the keep, last stands, Hold and Rally.
+Group deployment (click-spread or drag along a wall). Box and Shift
+selection. Battle group Move/Fall Back/To Keep, which spread the group out
+and name the archers that can't go. Right-click/Escape cancel (right-drag no
+longer pans). Coverage overlay classes (dead ground, supported, blocked),
+per selected archer. Rules: SPEC §16, §16.1–16.3; decisions and
+measurements: DESIGN_DECISIONS 2026-12-01. See Verification for tests and
+the browser check.
+
+**Still open from that plan: the 13 Frontier failures** (CI run
+46273850680, unchanged by this work). Their causes are in Known Issues.
+
 **Zombie Siege gates, flying bridges, corpse heaps and balance (2026-11-29).**
 Gates (open/close in prep and battle, preferred breach, closed gates satisfy
 Start Siege), flying bridges (anchored spans over open ground, collapse when
@@ -313,6 +330,20 @@ The third victory's payout is applied by Continue before `complete` is entered.
 
 ## Verification
 
+2026-12-01 Zombie Siege archer update: `npm run test:zombie` **64 passed,
+0 failed** (18 new in `test/zombie-archers.test.js`, 2 new UI controller
+tests; existing fixtures updated only where a rule deliberately changed:
+dead ground, morale, the stair edge, the door drawing keep-foot zombies).
+Three deliberate source mutations (door never secure, no parapet lip, refuge
+through zombies) each failed their tests; restored sources pass. Full
+`npm test` before adding the zombie files to `test/index.js`: **337 tests,
+324 pass, 13 fail**, the same 13 Frontier tests by name. Browser:
+hardware Chromium (GTX 1080 via ANGLE D3D11), 1366×768. Screenshots of the
+coverage classes, per-archer coverage, box selection, deployment drag
+preview, right-click cancel, battle move preview, door damaged/broken, stair
+transit and morale markers. No console errors except a 404 (favicon).
+Not human-playtested. No FPS measurement.
+
 2026-11-29 Zombie Siege UI: `npm run test:zombie` **30 passed, 0 failed**
 (2.19 s reported test duration), including six new controller/storage/render
 checks. These verify isolated save validation and storage failure, inverse
@@ -570,11 +601,19 @@ No browser suites, controller acceptance checks or screenshots were run/produced
 UI layout at 1366×768 and final aesthetics remain for controller/Claude review.
 
 ## Known Issues / Next Steps
-- Zombie Siege: Claude's aesthetic review, hardware GPU Chromium browser
-  verification/screenshots and a desktop 600-live-zombie FPS measurement
-  remain pending. A project npm browser script using the machine-wide test
-  lock is needed for that run. Human balance playtests and declared behavioral
-  acceptance remain pending; the headless checks do not establish either.
+- **Next: the 13 Frontier failures.** Causes, from their errors: fixtures in
+  frontier.test.js / frontier-balance.test.js place canyon towers that break
+  the later "towers must adjoin a supporting wall" rule (15403fe), which
+  gives HARNESS_PRECONDITION_FAILED. The generator and fronts drifted: a 'K'
+  where '#' is expected (twin seed 23 river), keep not central (compact/0),
+  and an invalid-contract check no longer rejects. Some construction, gate
+  and balance assertions probably cascade from those. Fix the underlying
+  defects; don't weaken the tests.
+- Zombie Siege: human playtest of the archer update. Are the dead-ground bands
+  legible, is the door choke point fair, do routs feel right or too frequent,
+  and is box selection discoverable? A desktop 600-zombie FPS measurement is
+  still pending. There is still no project npm browser script; screenshots
+  came from a scratch Playwright script run under the shared test lock.
 - Settlement growth next steps: (1) Human playtest of S2/S3. Economy sieges
   are now thinned (DESIGN_DECISIONS, balance-pass entry). Headless: every
   opening wins S1; a stone ring + 6 towers holds S2 at keep 55 HP; weaker

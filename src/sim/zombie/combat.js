@@ -1,6 +1,7 @@
 import { CONFIG } from '../../config.js';
 import { random } from '../rng.js';
-import { W, N, nodeOf, centerOf, graph, flow, route, invalidate, breachCostOf, carriesDeck, pileHeight } from './graph.js';
+import { W, N, nodeOf, centerOf, graph, flow, route, invalidate, breachCostOf, carriesDeck, pileHeight, doorNodes, doorSecure, isDoorEdge } from './graph.js';
+import { updateMorale, deathShock, fireFactor } from './morale.js';
 
 const directions = [[1, 0], [0, 1], [-1, 0], [0, -1]];
 const rules = () => CONFIG.zombie;
@@ -19,42 +20,95 @@ function hidden(state, name, value) {
   return value;
 }
 
-function standingHeight(state, unit) {
-  return unit.layer === 1 ? (onKeep(state, nodeOf(unit) % N) ? rules().keepHeight : rules().wallHeight) : 0;
+// Height of a unit's feet in wall units: ground 0, wall decks and bridges
+// wallHeight, the keep roof keepHeight; a ramp climber rises with its climb.
+export function heightOf(state, unit) {
+  const r = rules();
+  if (unit.climb && !unit.climb.stair) {
+    const p = 1 - Math.max(0, unit.climb.remaining) / (unit.climb.total ?? r.climbSeconds);
+    return (unit.climb.to >= N ? p : 1 - p) * r.wallHeight;
+  }
+  if (unit.layer !== 1) return 0;
+  return onKeep(state, nodeOf(unit) % N) ? r.keepHeight : r.wallHeight;
 }
 
-// The Castle Builder eye rule, with the same supercover corner traversal. Both
-// endpoints are exempt: an archer can shoot a zombie standing on a parapet.
-export function canShoot(state, archer, target) {
-  const range = rules().archerRange + (archer.layer === 1 ? rules().elevatedRange : 0);
-  if (distance(archer, target) > range) return false;
-  const nav = graph(state), eye = standingHeight(state, archer) + rules().eyeHeight;
-  let x = Math.floor(archer.x), y = Math.floor(archer.y);
-  const start = y * W + x, endX = Math.floor(target.x), endY = Math.floor(target.y);
-  const dx = target.x - archer.x, dy = target.y - archer.y, sx = Math.sign(dx), sy = Math.sign(dy);
+// Cells crossed by the segment a→b, each with its entry/exit parameter in
+// [0,1]. An exact corner crossing also lists both side cells (zero length),
+// so an arrow can't slip diagonally between two pieces of masonry.
+function cellsAlong(a, b) {
+  const cells = [];
+  let x = Math.floor(a.x), y = Math.floor(a.y);
+  const endX = Math.floor(b.x), endY = Math.floor(b.y), dx = b.x - a.x, dy = b.y - a.y, sx = Math.sign(dx), sy = Math.sign(dy);
   const deltaX = dx ? Math.abs(1 / dx) : Infinity, deltaY = dy ? Math.abs(1 / dy) : Infinity;
-  let nextX = dx ? (sx > 0 ? x + 1 - archer.x : archer.x - x) / Math.abs(dx) : Infinity;
-  let nextY = dy ? (sy > 0 ? y + 1 - archer.y : archer.y - y) / Math.abs(dy) : Infinity;
-  const blocked = (tx, ty) => {
-    const index = ty * W + tx;
-    if (index === start || (tx === endX && ty === endY)) return false;
-    if (tx < 0 || ty < 0 || tx >= W || ty >= W) return true;
-    if (onKeep(state, index)) return rules().keepHeight >= eye;
-    if (nav.tall[index]) return rules().wallHeight >= eye;
-    // Rubble blocks travel but carries no standing surface or intact parapet.
-    // A bridge deck is a thin span: arrows pass beneath and beside it.
-    return !nav.walk[index] && !nav.decks[index];
-  };
-  while (x !== endX || y !== endY) {
+  let nextX = dx ? (sx > 0 ? x + 1 - a.x : a.x - x) / Math.abs(dx) : Infinity;
+  let nextY = dy ? (sy > 0 ? y + 1 - a.y : a.y - y) / Math.abs(dy) : Infinity;
+  let t = 0;
+  for (let guard = 0; guard < 4 * W; guard++) {
+    const done = x === endX && y === endY, leave = done ? 1 : Math.min(1, nextX, nextY);
+    cells.push({ x, y, t0: t, t1: leave });
+    if (done || leave >= 1) break;
     if (Math.abs(nextX - nextY) < 1e-10) {
-      if (blocked(x + sx, y) || blocked(x, y + sy)) return false;
-      x += sx; y += sy; nextX += deltaX; nextY += deltaY;
-    } else if (nextX < nextY) { x += sx; nextX += deltaX; }
-    else { y += sy; nextY += deltaY; }
-    if (blocked(x, y)) return false;
+      cells.push({ x: x + sx, y, t0: nextX, t1: nextX }, { x, y: y + sy, t0: nextX, t1: nextX });
+      t = nextX; x += sx; y += sy; nextX += deltaX; nextY += deltaY;
+    } else if (nextX < nextY) { t = nextX; x += sx; nextX += deltaX; }
+    else { t = nextY; y += sy; nextY += deltaY; }
   }
-  return true;
+  return cells;
 }
+
+/**
+ * Full shot test: 'ok', or why not — 'range', 'blind' (dead ground below the
+ * archer's own parapet) or 'obstructed' (masonry, rock or the keep between).
+ * The arrow flies straight from the archer's eye to the target's body. The
+ * archer steps up to the parapet facing the target, so its eye starts
+ * parapetReach inside the edge of the surface it stands on. The arrow must
+ * clear that parapet lip, and the top + parapet of every taller surface it
+ * crosses. The target's own tile never blocks: a zombie on a parapet is exposed.
+ */
+export function shotCheck(state, archer, target) {
+  const r = rules(), D = distance(archer, target);
+  if (D > r.archerRange + (archer.layer === 1 ? r.elevatedRange : 0)) return 'range';
+  // Units inside the keep's stair are behind solid walls.
+  if (archer.climb?.stair || target.climb?.stair) return 'obstructed';
+  const nav = graph(state), standing = heightOf(state, archer), eye = standing + r.archerEye;
+  const aim = heightOf(state, target) + r.targetHeight;
+  const startTile = Math.floor(archer.y) * W + Math.floor(archer.x), endTile = Math.floor(target.y) * W + Math.floor(target.x);
+  if (startTile === endTile || D < 1e-9) return 'ok';
+  const surface = (x, y) => {
+    if (x < 0 || y < 0 || x >= W || y >= W) return Infinity;
+    const index = y * W + x;
+    if (onKeep(state, index)) return r.keepHeight;
+    if (nav.tall[index]) return r.wallHeight;
+    // Rock and rubble stop arrows; a bridge deck is a thin span arrows pass under.
+    return !nav.walk[index] && !nav.decks[index] ? Infinity : 0;
+  };
+  const standable = (x, y) => {
+    const index = y * W + x;
+    return (nav.decks[index] || nav.roof[index]) && (onKeep(state, index) ? r.keepHeight : r.wallHeight) === standing;
+  };
+  const cells = cellsAlong(archer, target);
+  // Walk off the archer's own surface (same deck height) toward the target.
+  let k = 1;
+  if (archer.layer === 1) while (k < cells.length && cells[k].y * W + cells[k].x !== endTile && standable(cells[k].x, cells[k].y)) k++;
+  if (k >= cells.length) return 'ok';
+  // Same-level combat along one walkway: no parapet between them.
+  if (archer.layer === 1 && target.layer === 1 && !target.climb && standable(Math.floor(target.x), Math.floor(target.y)) && cells.slice(k).every(c => c.y * W + c.x === endTile)) return 'ok';
+  const sExit = cells[k].t0 * D, origin = archer.layer === 1 ? Math.max(0, sExit - r.parapetReach) : 0;
+  const heightAt = s => D - origin > 1e-9 ? eye + (aim - eye) * (Math.max(origin, s) - origin) / (D - origin) : aim;
+  if (archer.layer === 1 && heightAt(sExit) < standing + r.parapetHeight - 1e-9) return 'blind';
+  for (let i = k; i < cells.length; i++) {
+    const c = cells[i];
+    if (c.y * W + c.x === endTile) continue;
+    const top = surface(c.x, c.y);
+    if (top === Infinity) return 'obstructed';
+    if (top <= 0) continue;
+    const need = top + r.parapetHeight - 1e-9;
+    if (heightAt(c.t0 * D) < need || heightAt(c.t1 * D) < need) return 'obstructed';
+  }
+  return 'ok';
+}
+
+export const canShoot = (state, archer, target) => shotCheck(state, archer, target) === 'ok';
 
 function sameLayerComponent(nav, a, b) {
   return (a.layer ?? 0) === (b.layer ?? 0) &&
@@ -75,13 +129,23 @@ function rampComponents(nav, tile) {
   return nav.rampReach.get(tile);
 }
 
+// An archer inside the keep's stair is behind its door until the door falls.
+const sheltered = (state, archer) => !!archer.climb?.stair && doorSecure(state);
+
 export function aggroTarget(state, zombie) {
   const nav = graph(state), scalable = zombie.layer === 0 ? rampComponents(nav, nodeOf(zombie) % N) : null;
-  let best = null, bestDistance = rules().aggroRange + (scalable ? rules().rampAggroBonus : 0);
+  // Zombies at the keep's foot or near its doorway sense the defenders on its
+  // roof and make for the door.
+  const door = doorNodes(), atDoor = zombie.layer === 0 && (distance(zombie, centerOf(door.ground)) <= rules().doorSense ||
+    neighbourIndices(nodeOf(zombie) % N).some(i => onKeep(state, i)));
+  const roofComponent = nav.components[door.roof];
+  let best = null, bestDistance = rules().aggroRange + (scalable || atDoor ? rules().rampAggroBonus : 0);
   for (const archer of state.zombie.archers) {
+    if (!alive(archer) || sheltered(state, archer)) continue;
     // A heap against the wall makes the archers above it reachable prey.
-    const viaRamp = scalable && archer.layer === 1 && scalable.has(nav.components[nodeOf(archer)]);
-    if (!alive(archer) || !viaRamp && !sameLayerComponent(nav, zombie, archer)) continue;
+    const viaRamp = scalable && archer.layer === 1 && scalable.has(nav.components[nodeOf(archer)]) ||
+      atDoor && archer.layer === 1 && onKeep(state, nodeOf(archer) % N) && nav.components[nodeOf(archer)] === roofComponent;
+    if (!viaRamp && !sameLayerComponent(nav, zombie, archer)) continue;
     const d = distance(zombie, archer);
     if (!viaRamp && d > rules().aggroRange) continue;
     if (d <= bestDistance && (!best || d < bestDistance || archer.id < best.id)) { best = archer; bestDistance = d; }
@@ -179,7 +243,18 @@ export function damageZombie(state, zombie, damage) {
 function damageArcher(state, archer, damage) {
   if (!alive(archer)) return;
   archer.hp = Math.max(0, archer.hp - damage);
-  if (!alive(archer)) { addCorpse(state, archer); archer.route = null; }
+  if (!alive(archer)) { addCorpse(state, archer); archer.route = null; deathShock(state, archer); }
+}
+
+// The keep door is battered like a wall; once down it stays open (rubble in
+// the doorway) and the internal stair joins the horde's field.
+function bashDoor(state, dt) {
+  const door = state.zombie.keep.door;
+  door.hp = Math.max(0, door.hp - rules().wallDps * dt);
+  if (door.hp <= 1e-9) {
+    door.hp = 0; state.zombie.doorBreachedAt = state.time;
+    state.zombie.structureRevision++; invalidate(state);
+  }
 }
 
 export function spawnZombie(state, entry) {
@@ -309,8 +384,12 @@ function travel(state, unit, next, amount, dt, canClimb) {
     unit._moveTo = null;
   }
   const edge = nav.adj[current].find(e => e.node === next);
-  if (canClimb && (edge.climb || unit.climb)) {
-    if (!unit.climb || unit.climb.to !== next) unit.climb = { from: current, to: next, remaining: rules().climbSeconds };
+  // Ramps and the keep's internal stair are timed transitions, never jumps.
+  if (canClimb && (edge.climb || edge.stair || unit.climb)) {
+    if (!unit.climb || unit.climb.to !== next) {
+      const total = edge.stair ? rules().stairSeconds : rules().climbSeconds;
+      unit.climb = { from: current, to: next, remaining: total, total, ...(edge.stair ? { stair: true } : {}) };
+    }
     unit.climb.remaining -= dt;
     if (unit.climb.remaining <= 1e-9) { putAt(unit, next); return true; }
     return false;
@@ -341,12 +420,20 @@ function tickArchers(state, dt) {
       if (archer.route?.length && travel(state, archer, archer.route[0], rules().archerSpeed * slow * dt, dt, true)) archer.route.shift();
       if (archer.route && !archer.route.length) archer.route = null;
     }
+    if (!archer.route && !archer.climb) archer.ordered = false;
+    updateMorale(state, archer, dt);
+    if (!alive(archer)) continue;
+    const bow = fireFactor(archer);
+    if (!bow) { archer.cooldown = Math.max(archer.cooldown ?? 0, 0); continue; }
     const melee = state.zombie.zombies.some(zombie => alive(zombie) && !zombie.neutralised &&
       sameLayerComponent(graph(state), archer, zombie) && distance(archer, zombie) <= rules().meleeRadius);
-    archer.cooldown = Math.max(0, (archer.cooldown ?? 0) - dt * (melee ? rules().meleeFireFactor : 1));
+    archer.cooldown = Math.max(0, (archer.cooldown ?? 0) - dt * bow * (melee ? rules().meleeFireFactor : 1));
     if (archer.cooldown > 1e-9) continue;
     const target = chooseTarget(state, archer);
-    if (target) { damageZombie(state, target, rules().archerDamage); archer.cooldown += 1 / rules().archerRate; }
+    if (target) {
+      archer.lastTargetId = target.id; archer.shots = (archer.shots ?? 0) + 1;
+      damageZombie(state, target, rules().archerDamage); archer.cooldown += 1 / rules().archerRate;
+    }
   }
 }
 
@@ -400,10 +487,12 @@ function tickZombie(state, zombie, dt) {
   zombie.neutralised = zombie.noRouteSeconds >= rules().neutralSeconds - 1e-9;
   if (zombie.neutralised) return;
   const target = aggroTarget(state, zombie);
-  if (target && distance(zombie, target) <= rules().meleeRadius && sameLayerComponent(nav, zombie, target)) {
+  if (target && !zombie.climb && distance(zombie, target) <= rules().meleeRadius && sameLayerComponent(nav, zombie, target)) {
     damageArcher(state, target, rules().unitDps * dt); zombie.idleSeconds = (zombie.idleSeconds ?? 0) + dt; return;
   }
-  if (zombie.layer === 0 && (field.dist[current] === 0 || onKeep(state, current % N))) {
+  // A zombie hunting the roof's defenders makes for the door, not the masonry.
+  const huntingRoof = target && target.layer === 1 && zombie.layer === 0 && onKeep(state, nodeOf(target) % N);
+  if (zombie.layer === 0 && !huntingRoof && !zombie.climb && (field.dist[current] === 0 || onKeep(state, current % N))) {
     state.zombie.keep.hp = Math.max(0, state.zombie.keep.hp - rules().wallDps * rules().keepDamageFactor * dt);
     state.zombie.keepReached = true; return;
   }
@@ -428,6 +517,13 @@ function tickZombie(state, zombie, dt) {
   zombie.idleSeconds = (zombie.idleSeconds ?? 0) + dt;
   if (next != null && next < N && activeWall(nav.walls[next])) {
     bash(state, nav.walls[next], dt); return;
+  }
+  if (next != null && !zombie.climb && isDoorEdge(current, next)) {
+    if (doorSecure(state)) { bashDoor(state, dt); return; }
+    // The narrow stair takes one zombie at a time.
+    const door = state.zombie.keep.door;
+    if (state.time < (door.nextEntry ?? 0) - 1e-9) return;
+    door.nextEntry = state.time + rules().stairGap;
   }
   if (zombie.idleSeconds >= rules().antiIdleSeconds) {
     const wall = antiIdleWall(state, zombie, field);

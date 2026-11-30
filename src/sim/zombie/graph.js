@@ -56,6 +56,19 @@ export function centerOf(node) {
 
 export function invalidate(state) { cache.delete(branch(state)); }
 
+// The keep's own doorway: a ground tile outside it and the roof tile its
+// internal stair lands on. The stair is a timed edge between them. Friendly
+// units always use it; hostile movement needs the door battered down first.
+export function doorNodes() {
+  const d = CONFIG.zombie.keepDoor;
+  return { ground: d.y * W + d.x, roof: N + d.roofY * W + d.roofX };
+}
+export const doorSecure = state => (branch(state).keep?.door?.hp ?? 1) > 0;
+export const isDoorEdge = (from, to) => {
+  const d = doorNodes();
+  return from === d.ground && to === d.roof || from === d.roof && to === d.ground;
+};
+
 export function graph(state) {
   const zombie = branch(state), old = cache.get(zombie);
   if (old && old.structureRevision === zombie.structureRevision && old.rampRevision === zombie.rampRevision) return old;
@@ -112,7 +125,14 @@ export function graph(state) {
     }
     componentCount++;
   }
-  const result = { adj, components, componentCount, walk, walls, decks, tall, ramps, rubble, roof, terrain,
+  // Internal stair: built into the keep, so it never depends on walls.
+  const door = doorNodes();
+  if (walk[door.ground] && roof[door.roof - N]) {
+    const cost = CONFIG.zombie.stairSeconds * CONFIG.zombie.archerSpeed;
+    adj[door.ground].push({ node: door.roof, cost, stair: true });
+    adj[door.roof].push({ node: door.ground, cost, stair: true });
+  }
+  const result = { adj, components, componentCount, doorSecure: doorSecure(state), walk, walls, decks, tall, ramps, rubble, roof, terrain,
     structureRevision: zombie.structureRevision, rampRevision: zombie.rampRevision };
   cache.set(zombie, result);
   return result;
@@ -130,7 +150,8 @@ export function keepRoofNodes(state) {
   return result;
 }
 
-export function route(state, startNode, goalNodes) {
+// `hostile` routes may not use the keep stair while its door holds.
+export function route(state, startNode, goalNodes, { hostile = false } = {}) {
   const g = graph(state), goals = new Set(typeof goalNodes === 'number' ? [goalNodes] : goalNodes);
   if (startNode < 0 || startNode >= N * 2 || (startNode < N ? !g.walk[startNode] : !g.decks[startNode - N] && !g.roof[startNode - N])) return null;
   const previous = new Int32Array(N * 2).fill(-1), queue = [startNode]; previous[startNode] = startNode;
@@ -141,7 +162,7 @@ export function route(state, startNode, goalNodes) {
       while (path[path.length - 1] !== startNode) path.push(previous[path[path.length - 1]]);
       return path.reverse();
     }
-    for (const edge of g.adj[node]) if (previous[edge.node] < 0) { previous[edge.node] = node; queue.push(edge.node); }
+    for (const edge of g.adj[node]) if (previous[edge.node] < 0 && !(hostile && edge.stair && g.doorSecure)) { previous[edge.node] = node; queue.push(edge.node); }
   }
   return null;
 }
@@ -171,7 +192,8 @@ function pop(heap) {
 export function flow(state) {
   const g = graph(state);
   if (g.flow) return g.flow;
-  const adj = g.adj.map(edges => edges.slice());
+  // The horde's field: the keep stair only once the door has fallen.
+  const adj = g.adj.map(edges => g.doorSecure ? edges.filter(edge => !edge.stair) : edges.slice());
   // Enemy-only ground edges through intact walls carry a breach penalty.
   // Rubble has neither these edges nor a battlement, so cannot be breached.
   for (let tile = 0; tile < N; tile++) if (g.walls[tile]) {
