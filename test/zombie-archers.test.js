@@ -226,7 +226,9 @@ test('morale: a group under attack does not all break together; the routed flee 
   for (const a of six) { a.cooldown = 1e9; a.hp = 1e6; }
   const raiders = [zombie(g, 33, 20, { layer: 1, speed: 0, hp: 1e6 }), zombie(g, 32, 20, { layer: 1, speed: 0, hp: 1e6 })];
   const paths = new Map();
-  for (let i = 0; i < 8 * 60; i++) {
+  // Hold Ground (the default stance since SPEC §16.5) damps fear, so even the
+  // archers beside the raiders take ~11 s to break, but they do break.
+  for (let i = 0; i < 14 * 60; i++) {
     g.api.step(1 / 60);
     for (const a of six) if (a.moraleState === 'routing' && a.route && !paths.has(a.id)) paths.set(a.id, [nodeOf(a), ...a.route.filter(n => n !== nodeOf(a))]);
   }
@@ -260,16 +262,19 @@ test('morale: a cornered archer stands and fights instead of running through zom
   assert.equal(a.moraleState, 'routing'); assert.equal(a.lastStand, true); assert.equal(a.route, null);
 });
 
-test('hold and rally: Hold resists panic; Rally restores nerve on a cooldown and is battle-only', () => {
-  const run = hold => {
-    const g = zombieGame(); place(g, 'stairs', 19, 20); line(g, 'wall', 20, 20, 30, 20);
-    const a = g.z.archers[0]; g.api.post(a.id, 25, 20, 1); g.z.archers = [a];
-    assert.equal(g.api.hold([a.id], hold).ok, true); quietSiege(g); keepAlive(g);
+test('stance and rally: Hold Ground resists panic better than Keep Distance; Rally restores nerve on a cooldown and is battle-only', () => {
+  // A wall with no stairs: neither archer can go anywhere, so only nerve differs.
+  const run = stance => {
+    const g = zombieGame(); line(g, 'wall', 20, 20, 30, 20);
+    const a = g.z.archers[0]; position(a, 25, 20, 1); a.post = at(25, 20, 1); g.z.archers = [a];
+    assert.equal(g.api.stance([a.id], stance).ok, true); quietSiege(g); keepAlive(g);
     a.cooldown = 1e9; a.hp = 1e6; zombie(g, 27, 20, { layer: 1, speed: 0, hp: 1e6 });
     g.api.step(6); return { g, a };
   };
-  const steady = run(true).a, scared = run(false);
+  assert.equal(zombieGame().z.archers[0].stance, 'hold', 'Hold Ground is the default');
+  const steady = run('hold').a, scared = run('distance');
   assert.ok(steady.morale > scared.a.morale, `hold ${steady.morale} vs ${scared.a.morale}`);
+  assert.equal(scared.a.withdrawKind, 'cornered', 'Keep Distance with nowhere to go stands');
   const { g, a } = scared;
   assert.equal(createGame({ stage: 'zombie' }).api.zombie.rally([1]).ok, false, 'not in preparation');
   a.morale = 10; a.moraleState = 'routing';

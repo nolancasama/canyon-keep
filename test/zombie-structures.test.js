@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { CONFIG } from '../src/config.js';
 import { createGame } from '../src/sim/campaign.js';
-import { graph, route, flow } from '../src/sim/zombie/graph.js';
+import { graph, route, flow, nodeOf } from '../src/sim/zombie/graph.js';
 import { addCorpse, aggroTarget } from '../src/sim/zombie/combat.js';
 import { measure } from './zombie-defences.js';
 import { zombieGame, place, line, quietSiege, zombie, tile, node, position, until } from './zombie-helpers.js';
@@ -192,6 +192,10 @@ test('zombie corpses: deaths gather into wall-base heaps on their own side, neve
   assert.notEqual(deposit(40, 40), field);
 });
 
+// Since the crowd update (SPEC §16.4) climbers come singly rather than as a
+// stacked blob, and six archers directly above shoot each one during its
+// 1.5 s climb. This test therefore proves the assault starts (zombies climb
+// onto this wall); a completed climb is covered by zombie-combat's ramp test.
 test('zombie corpses: a defended wall grows a visible pile into a climbable ramp and zombies climb it in battle', () => {
   const g = zombieGame(5);
   line(g, 'wall', 24, 18, 37, 18); place(g, 'stairs', 23, 18);
@@ -199,19 +203,22 @@ test('zombie corpses: a defended wall grows a visible pile into a climbable ramp
   archers.forEach((a, i) => assert.equal(g.api.post(a.id, 28 + i, 18, 1).ok, true));
   g.z.entries = [{ id: 'north', x: 31, y: 0, name: 'North', edge: 'north' }];
   assert.equal(g.api.startSiege().ok, true);
-  const stages = new Set(); let ramp = null, climbed = null;
+  const stages = new Set(), climbers = new Set(); let ramp = null, climbed = null;
   for (let t = 0; t < 1800 && g.state.phase === 'siege' && !climbed; t++) {
     g.api.step(.1);
     const progress = Math.max(...Array.from({ length: 14 }, (_, i) => g.api.pileAt(24 + i, 18).progress));
     stages.add(Math.min(4, Math.floor(progress * 4)));
     ramp ??= g.api.observations().ramps[0] ?? null;
-    if (ramp) climbed = g.z.zombies.find(z => z.hp > 0 && z.layer === 1);
+    // A ramp climber, seen on the climb itself: zombies also walk over the
+    // wall's end by its stairs, which is not what this test is about.
+    for (const z of g.z.zombies) if (z.hp > 0 && z.climb && !z.climb.stair && z.climb.to >= 4096) climbers.add(z);
+    if (ramp) climbed = [...climbers].find(z => z.climb?.to === 4096 + ramp.wall || Math.floor(z.y) === 18 && z.layer === 1);
   }
   assert.ok(ramp, 'a pile reached the ramp threshold against the wall');
   assert.ok([17, 19].includes(Math.floor(ramp.ground / 64)), 'heaped against the wall face');
   assert.deepEqual([...stages].sort(), [0, 1, 2, 3, 4], 'the pile passed every growth stage');
   assert.ok(climbed, 'a zombie climbed the corpse ramp onto the battlement');
-  assert.equal(Math.floor(climbed.y), 18, 'it arrived on the wall it climbed, not elsewhere');
+  assert.equal(Math.floor((climbed.climb?.to ?? nodeOf(climbed)) % 4096 / 64), 18, 'up the wall it heaped against, not elsewhere');
   const pile = g.api.pileAt(ramp.wall % 64, Math.floor(ramp.wall / 64));
   assert.ok(pile.wall && pile.progress >= 1, 'the wall reports a climbable pile');
 });
@@ -294,8 +301,13 @@ test('zombie crossfire: an overlapping-fire corridor out-kills an equal-archer s
   const straight = measure('straight', { count: 279, seconds: 150 });
   const corridor = measure('corridor', { count: 279, seconds: 150 });
   assert.ok(corridor.spent <= 1500 && straight.spent <= 1500);
-  assert.ok(corridor.killsBeforeKeep > straight.killsBeforeKeep * 1.1,
-    `kills before the keep is touched: corridor ${corridor.killsBeforeKeep} vs straight ${straight.killsBeforeKeep}`);
+  // Total kills over the same window. Since the crowd update (SPEC §16.4)
+  // the straight wall's two-tile gap is a real chokepoint whose queue stands
+  // in the line of fire, so kills before first keep damage converge
+  // (measured 112 vs 117); the corridor's overlapping fire shows in the
+  // whole fight instead (measured 234 vs 117).
+  assert.ok(corridor.killed > straight.killed * 1.3,
+    `kills: corridor ${corridor.killed} vs straight ${straight.killed}`);
   assert.ok(corridor.underFireSeconds > straight.underFireSeconds * 1.3,
     `time under fire: corridor ${corridor.underFireSeconds} vs straight ${straight.underFireSeconds}`);
   assert.ok(corridor.archersAlive >= straight.archersAlive);

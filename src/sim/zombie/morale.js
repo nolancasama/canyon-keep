@@ -1,5 +1,6 @@
 import { CONFIG } from '../../config.js';
 import { W, N, nodeOf, graph, keepRoofNodes, doorNodes, doorSecure } from './graph.js';
+import { resetStance, fallbackFlight } from './stance.js';
 
 // Archer morale (SPEC §16.2). Fear comes only from nearby, concrete danger:
 // zombies on the archer's own walkway, climbers, heaps nearly reaching it,
@@ -18,24 +19,28 @@ const revision = state => `${state.zombie.structureRevision}:${state.zombie.ramp
 export const courageOf = id => 1 + M().courageSpread * (((Math.imul(id, 2654435761) >>> 0) / 4294967296) * 2 - 1);
 
 export function resetMorale(archer) {
-  archer.morale = 100; archer.moraleState = 'steady'; archer.fear = 0; archer.hold = !!archer.hold;
+  archer.morale = 100; archer.moraleState = 'steady'; archer.fear = 0; resetStance(archer);
   archer.routSeconds = 0; archer.lastStand = false; archer.ordered = false; archer.trapped = false;
   archer.rallyReady = 0; archer.calmUntil = 0; archer.moraleClock = 0;
   delete archer.refugeClock;
 }
 
 // Zombie counts per node for this tick. A climber counts on both the ground
-// tile it is leaving and the battlement node it is climbing onto.
-function danger(state) {
+// tile it is leaving and the battlement node it is climbing onto. Morale
+// reads `counts` as danger. Crowd steering reads `crowd`: each body once, on
+// the node it stands on or is already stepping onto.
+export function danger(state) {
   const z = state.zombie;
   if (z._danger?.tick === state.tick && z._danger.revision === revision(state)) return z._danger;
-  const counts = new Uint16Array(2 * N);
+  const counts = new Uint16Array(2 * N), crowd = new Uint16Array(2 * N);
   for (const zombie of z.zombies) if (live(zombie)) {
     const n = nodeOf(zombie);
     if (n >= 0) counts[n]++;
     if (zombie.climb && zombie.climb.to !== n) counts[zombie.climb.to]++;
+    const at = zombie.climb?.to ?? zombie._moveTo ?? n;
+    if (at >= 0) crowd[at]++;
   }
-  const value = { tick: state.tick, revision: revision(state), counts };
+  const value = { tick: state.tick, revision: revision(state), counts, crowd };
   Object.defineProperty(z, '_danger', { value, writable: true, configurable: true, enumerable: false });
   return value;
 }
@@ -68,7 +73,7 @@ export function isSafe(state, node) {
   return true;
 }
 
-function roofOccupancy(state, except) {
+export function roofOccupancy(state, except) {
   const roof = roofSet(state);
   return state.zombie.archers.filter(a => alive(a) && a !== except &&
     (roof.has(nodeOf(a)) || roof.has(a.route?.at(-1)))).length;
@@ -167,7 +172,8 @@ function setFlight(state, archer, path) {
 function startRout(state, archer) {
   archer.moraleState = 'routing'; archer.routSeconds = 0; archer.ordered = false; archer.refugeClock = 0;
   if (isSafe(state, nodeOf(archer))) { archer.route = null; archer.lastStand = false; return; }
-  setFlight(state, archer, findRefuge(state, archer));
+  // A designated fallback is the first place a breaking archer runs to.
+  setFlight(state, archer, fallbackFlight(state, archer) ?? findRefuge(state, archer));
 }
 
 /** One morale step. Called every simulation tick; evaluates every evalSeconds. */
@@ -180,10 +186,10 @@ export function updateMorale(state, archer, dt) {
   const step = archer.moraleClock; archer.moraleClock = 0;
   const raw = fearOf(state, archer), here = nodeOf(archer);
   let factor = supportOf(state, archer) / courageOf(archer.id);
-  if (archer.hold) factor *= m.holdFactor;
+  if (archer.stance !== 'distance') factor *= m.holdFactor;
   // The keep roof is the last stronghold: there is nowhere further to run.
   if (archer.layer === 1 && roofSet(state).has(here)) factor *= m.keepFactor;
-  if (archer.ordered && archer.route?.length) factor *= m.withdrawFactor;
+  if ((archer.ordered || archer.withdrawing) && archer.route?.length) factor *= m.withdrawFactor;
   if (state.time < archer.calmUntil) factor *= .5;
   archer.fear = raw * factor;
   // Nerve recovers at a steady rate (faster out of danger); only fear beyond
@@ -215,7 +221,7 @@ export function updateMorale(state, archer, dt) {
     }
     return;
   }
-  if (archer.morale < (archer.hold ? m.holdRoutBelow : m.routBelow)) { startRout(state, archer); return; }
+  if (archer.morale < (archer.stance !== 'distance' ? m.holdRoutBelow : m.routBelow)) { startRout(state, archer); return; }
   if (archer.moraleState === 'steady' && archer.morale < m.shakenBelow) archer.moraleState = 'shaken';
   else if (archer.moraleState === 'shaken' && archer.morale >= m.steadyAbove) archer.moraleState = 'steady';
 }

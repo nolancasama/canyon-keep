@@ -292,11 +292,16 @@ for (const type of ['shop', 'warehouse', 'workshop', 'barn']) CONFIG.structures[
 CONFIG.zombie = {
   startingGold: 1500, startingArchers: 12,
   keepHp: 2200, keepDamageFactor: 0.5, keepHeight: 3,
-  wallHeight: 2, wallHp: 150, prices: { wall: 10, stairs: 15, connector: 30, gate: 40, bridge: 20 },
+  wallHeight: 2, wallHp: 150, prices: { wall: 10, stairs: 15, connector: 30, gate: 40, bridge: 20, drawbridge: 45 },
   // Per-piece durability. Gates are the weak point a horde prefers to breach;
-  // bridges are never bashed and instead collapse when an anchor is lost.
-  pieceHp: { wall: 150, stairs: 150, connector: 150, gate: 120, bridge: 100 },
+  // spans are never bashed and instead collapse when an anchor is lost.
+  pieceHp: { wall: 150, stairs: 150, connector: 150, gate: 120, bridge: 100, drawbridge: 120 },
   gateBreachCost: 8, bridgeMaxSpan: 6, fallDamage: 10,
+  // Retractable drawbridge (SPEC §16.6): a shorter, dearer span the player
+  // raises and lowers in drawbridgeSeconds. Each zombie standing on its deck
+  // wears it by drawbridgeWear HP/s (shared over the span); below jamBelow of
+  // its HP the winch jams until repaired; at 0 the span falls.
+  drawbridgeMaxSpan: 4, drawbridgeSeconds: 3, drawbridgeWear: 2, jamBelow: 0.35,
   archerHp: 40, archerRange: 7, elevatedRange: 2, archerDamage: 12,
   archerRate: 1, archerSpeed: 2, meleeRadius: 0.8, priorityRadius: 3,
   eyeHeight: 1, meleeFireFactor: 0.5,
@@ -307,14 +312,26 @@ CONFIG.zombie = {
   // Deaths within corpseGatherSteps ground steps of a wall base roll to the
   // fullest unfinished pile there, so heaps form instead of thin smears.
   corpseGatherSteps: 2, corpseAttraction: 2.5, pileSpread: 0.5,
-  // Zombies on or beside a ramp sense archers on its battlement from further.
-  rampAggroBonus: 3,
+  // Zombies within rampSense steps of a ramp sense archers on its battlement
+  // from further. 2 was tried with the spread crowd (SPEC §16.4): ramp
+  // assaults then overran corridor archers and a corridor lost to a plain wall.
+  rampAggroBonus: 3, rampSense: 1,
   fuseSeconds: 1, blastDamage: 30, neutralSeconds: 15,
   baseHorde: 180, escalation: 1.55, maxHorde: 900, spawnSeconds: 45,
   spawnGroupSize: 16, spawnGroupWindow: 0.4,
   victoryGold: 300, killGold: 1, recruitCost: 60, capGrowth: 2,
   roofOverrun: 8, repairRate: 0.5,
-  separationRadius: 0.3, separationStrength: 0.2, separationSamples: 8,
+  // Crowd movement (SPEC §16.4). Each zombie walks to its own spot inside a
+  // tile (laneGround/laneDeck from the tile centre) and picks among equally
+  // short next tiles by crowding (crowdWeight per body), favouring the
+  // field's own choice by steerBias. Soft separation (radius, strength per
+  // second, at most separationStep a tick, separationSamples neighbours per
+  // tile) keeps silhouettes apart. A zombie following the field waits rather
+  // than step into a tile already holding crowdFull, so a bottleneck grows a
+  // pressing crowd instead of a stack. No general slowdown: a 45% crowd slow
+  // made a two-tile gap out-kill a salient (DESIGN_DECISIONS 2026-12-01).
+  separationRadius: 0.55, separationStrength: 7, separationStep: 0.05, separationSamples: 12,
+  laneGround: 0.33, laneDeck: 0.18, crowdFull: 8, crowdWeight: 1, steerBias: 0.9,
   entriesBySiege: [3, 5, 8], dt: SIM_DT,
   // The keep's own doorway and internal stair (SPEC §16.1). The door tile is
   // the ground tile outside the doorway; the stair lands on the roof tile
@@ -332,7 +349,7 @@ CONFIG.zombie = {
   parapetHeight: 0.6, parapetReach: 0.3, targetHeight: 0.6, archerEye: 1.1,
   // Morale (SPEC §16.2). 0–100; thresholds have hysteresis.
   morale: {
-    evalSeconds: 0.25, shakenBelow: 60, steadyAbove: 75, routBelow: 25, holdRoutBelow: 12, recoverAbove: 55,
+    evalSeconds: 0.25, shakenBelow: 60, steadyAbove: 75, routBelow: 25, holdRoutBelow: 18, recoverAbove: 55,
     minRoutSeconds: 4, recovery: 5, safeRecovery: 12, shakenFire: 0.7, courageSpread: 0.18,
     // Fear per second for each source near the archer.
     sameDeck: 14, sameDeckRadius: 3, sameDeckNear: 4, sameDeckNearRadius: 6, climbing: 7, climbRadius: 4,
@@ -341,7 +358,17 @@ CONFIG.zombie = {
     // Heaps from pileFrom of a ramp worry archers on the wall they lean on.
     pileWarn: 2.5, pileFrom: 0.6, groundNear: 8, groundRadius: 2.5, crowd: 0.25, crowdBelow: 0.3, crowdRadius: 4, crowdFree: 10,
     neighbourCompromised: 2.5, neighbourRadius: 6, trapped: 3, deathShock: 18, deathRadius: 4,
-    supportRadius: 3, supportEach: 0.15, supportMax: 0.5, holdFactor: 0.6, withdrawFactor: 0.5, keepFactor: 0.5,
+    // Hold Ground (the default stance) damps fear by holdFactor and routs only
+    // below holdRoutBelow; Keep Distance takes fear undamped and routs below
+    // routBelow (SPEC §16.5). Hold Ground was the old opt-in Hold at 0.6/12.
+    supportRadius: 3, supportEach: 0.15, supportMax: 0.5, holdFactor: 0.8, withdrawFactor: 0.5, keepFactor: 0.5,
     rallyBoost: 35, rallyCooldown: 20, rallyCalm: 4, safeRadius: 7,
   },
+  // Keep Distance (SPEC §16.5). Every evalSeconds an archer counts zombies
+  // that could reach it within threatSteps of hostile walking (ramps cost
+  // their climb; a secure keep door is shut). Any such zombie starts a
+  // withdrawal, to its fallback first. The bow is idle on the move and for
+  // settleSeconds after arriving; a new withdrawal waits cooldown seconds.
+  // sectionSearch bounds the other positions tried on a fallback section.
+  stance: { evalSeconds: 0.25, threatSteps: 5, settleSeconds: 0.75, cooldown: 1.5, sectionSearch: 12 },
 };

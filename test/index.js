@@ -40,3 +40,6 @@ import './zombie-performance.test.js';
 import './zombie-ui.test.js';
 import './zombie-structures.test.js';
 import './zombie-archers.test.js';
+import './zombie-crowd.test.js';
+import './zombie-orders.test.js';
+import './zombie-drawbridge.test.js';

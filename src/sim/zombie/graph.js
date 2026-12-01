@@ -10,13 +10,20 @@ const branch = state => state.zombie ?? state;
 
 // Two physical layers share every tile. A piece may block the ground, carry a
 // walkable deck at wall height, or both: walls/stairs/connectors/closed gates
-// do both, an open gate and a flying bridge only carry the deck. Movement is
-// purely physical: any unit crosses adjacent decks or adjacent open ground.
-export const blocksGround = s => !!s && alive(s) && s.type !== 'bridge' && !(s.type === 'gate' && s.open);
-export const carriesDeck = s => !!s && alive(s);
-// Tall pieces stop sight lines and gather corpse piles; a bridge is a thin
-// span with open air beneath it.
-export const isTall = s => !!s && alive(s) && s.type !== 'bridge';
+// do both, an open gate and a span (flying bridge or drawbridge) only carry
+// the deck. Movement is purely physical: any unit crosses adjacent decks or
+// adjacent open ground.
+export const isSpan = s => s?.type === 'bridge' || s?.type === 'drawbridge';
+// A drawbridge carries its deck while lowered and while it is being raised
+// (units may still get off); raised or being lowered, there is nothing there.
+const drawbridgeDown = s => s.type !== 'drawbridge' || !s.raised && s.motion?.to !== 'lowered';
+export const blocksGround = s => !!s && alive(s) && !isSpan(s) && !(s.type === 'gate' && s.open);
+export const carriesDeck = s => !!s && alive(s) && drawbridgeDown(s);
+// A drawbridge being raised: its deck can be left but not entered.
+export const unstableDeck = s => !!s && s.type === 'drawbridge' && alive(s) && s.motion?.to === 'raised';
+// Tall pieces stop sight lines and gather corpse piles; a span is a thin
+// deck with open air beneath it.
+export const isTall = s => !!s && alive(s) && !isSpan(s);
 export const breachCostOf = s => s?.type === 'gate' ? CONFIG.zombie.gateBreachCost : CONFIG.zombie.breachCost;
 
 function neighbours(tile) {
@@ -93,12 +100,18 @@ export function graph(state) {
     if (!adj[a].some(edge => edge.node === b)) adj[a].push({ node: b, cost, ...(climb ? { climb: true } : {}) });
     if (!adj[b].some(edge => edge.node === a)) adj[b].push({ node: a, cost, ...(climb ? { climb: true } : {}) });
   };
-  const ramps = [];
+  const ramps = [], unstable = new Uint8Array(N);
+  for (let tile = 0; tile < N; tile++) unstable[tile] = unstableDeck(decks[tile]) ? 1 : 0;
+  const exit = (a, b) => { if (!adj[a].some(edge => edge.node === b)) adj[a].push({ node: b, cost: 1 }); };
   for (let tile = 0; tile < N; tile++) {
     for (const other of neighbours(tile)) {
       if (walk[tile] && walk[other]) link(tile, other);
-      // Same-level rule: any two adjacent decks join, whatever their type.
-      if ((decks[tile] || roof[tile]) && (decks[other] || roof[other])) link(N + tile, N + other);
+      // Same-level rule: any two adjacent decks join, whatever their type,
+      // except that a rising drawbridge only lets units off onto steady decks.
+      if ((decks[tile] || roof[tile]) && (decks[other] || roof[other])) {
+        if (unstable[tile] === unstable[other]) link(N + tile, N + other);
+        else if (unstable[tile]) exit(N + tile, N + other);
+      }
     }
     // Ground access needs stairs, a keep-touching solid wall, or a corpse
     // ramp heaped against a solid face. Open gates and bridges have neither.
@@ -120,7 +133,8 @@ export function graph(state) {
     if (!(decks[tile] || roof[tile]) || components[start] >= 0) continue;
     const queue = [start]; components[start] = componentCount;
     for (let head = 0; head < queue.length; head++) for (const edge of adj[queue[head]]) {
-      if (edge.node < N || components[edge.node] >= 0) continue;
+      // A rising drawbridge is its own walkway: it no longer joins two walls.
+      if (edge.node < N || components[edge.node] >= 0 || unstable[queue[head] - N] !== unstable[edge.node - N]) continue;
       components[edge.node] = componentCount; queue.push(edge.node);
     }
     componentCount++;
@@ -132,10 +146,21 @@ export function graph(state) {
     adj[door.ground].push({ node: door.roof, cost, stair: true });
     adj[door.roof].push({ node: door.ground, cost, stair: true });
   }
-  const result = { adj, components, componentCount, doorSecure: doorSecure(state), walk, walls, decks, tall, ramps, rubble, roof, terrain,
+  const result = { adj, components, componentCount, doorSecure: doorSecure(state), walk, walls, decks, tall, ramps, rubble, roof, terrain, unstable,
     structureRevision: zombie.structureRevision, rampRevision: zombie.rampRevision };
   cache.set(zombie, result);
   return result;
+}
+
+// Neighbours on the same level: no stairs, ramps or keep stair.
+export const levelNeighbours = (g, n) => g.adj[n].filter(edge => (edge.node >= N) === (n >= N) && !edge.stair && !edge.climb).map(edge => edge.node);
+
+// Standing nodes of one section (walkway, roof or patch of ground): `node`
+// and up to `limit` more reached along its own level, nearest first.
+export function sectionNodes(g, node, limit) {
+  const seen = new Set([node]), queue = [node];
+  for (let i = 0; i < queue.length && queue.length <= limit; i++) for (const m of levelNeighbours(g, queue[i])) if (!seen.has(m)) { seen.add(m); queue.push(m); }
+  return queue.slice(0, limit + 1);
 }
 
 export function keepBaseNodes(state) {
@@ -168,12 +193,12 @@ export function route(state, startNode, goalNodes, { hostile = false } = {}) {
 }
 
 // A compact binary heap keeps the single shared reverse Dijkstra inexpensive.
-function push(heap, item) {
+export function heapPush(heap, item) {
   let i = heap.length; heap.push(item);
   while (i > 0) { const parent = (i - 1) >> 1; if (heap[parent][0] <= item[0]) break; heap[i] = heap[parent]; i = parent; }
   heap[i] = item;
 }
-function pop(heap) {
+export function heapPop(heap) {
   const first = heap[0], last = heap.pop();
   if (heap.length) {
     let i = 0;
@@ -205,14 +230,14 @@ export function flow(state) {
   const incoming = Array.from({ length: N * 2 }, () => []);
   for (let node = 0; node < adj.length; node++) for (const edge of adj[node]) incoming[edge.node].push({ node, cost: edge.cost });
   const dist = new Float64Array(N * 2).fill(Infinity), next = new Int32Array(N * 2).fill(-1), heap = [];
-  for (const goal of keepBaseNodes(state)) { dist[goal] = 0; push(heap, [0, goal]); }
+  for (const goal of keepBaseNodes(state)) { dist[goal] = 0; heapPush(heap, [0, goal]); }
   while (heap.length) {
-    const [distance, node] = pop(heap);
+    const [distance, node] = heapPop(heap);
     if (distance !== dist[node]) continue;
     for (const edge of incoming[node]) {
       const candidate = distance + edge.cost;
       if (candidate >= dist[edge.node]) continue;
-      dist[edge.node] = candidate; next[edge.node] = node; push(heap, [candidate, edge.node]);
+      dist[edge.node] = candidate; next[edge.node] = node; heapPush(heap, [candidate, edge.node]);
     }
   }
   g.flow = { dist, next, graph: g, adj };
