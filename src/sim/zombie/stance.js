@@ -110,8 +110,10 @@ export function withdrawalPath(state, archer) {
     for (const seed of sectionSeeds(nav, target)) for (const n of sectionNodes(nav, seed, S().sectionSearch)) if (usable(n)) section.add(n);
     for (const n of section) { const path = safeRoute(state, here, [n]); if (path) return { path, kind: 'section' }; }
   }
-  // The nearest place out of reach, and calm enough to shoot from.
-  const refuge = escape(state, here, n => usable(n) && isSafe(state, n));
+  // The nearest place out of reach and calm enough to shoot from: a wall
+  // top or the roof first (a defensive position), open ground only if no
+  // battlement can be reached.
+  const refuge = escape(state, here, n => n >= N && usable(n) && isSafe(state, n)) ?? escape(state, here, n => usable(n) && isSafe(state, n));
   if (refuge) return { path: refuge, kind: 'refuge' };
   const keep = [...roof].filter(usable), path = roomOnRoof ? safeRoute(state, here, keep) : null;
   return path ? { path, kind: 'keep' } : null;

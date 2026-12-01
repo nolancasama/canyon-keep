@@ -1,6 +1,28 @@
 # Current State
 
 ## Status
+**Zombie Siege: horde crowding, standing orders, fallbacks and drawbridges
+(2026-12-01), implemented directly by Claude (user: "no router").**
+Rules: SPEC §16.4–16.6. Decisions and measurements: DESIGN_DECISIONS
+2026-12-01 (horde crowding …).
+- Crowds: lanes inside tiles, straight-front flow field, crowding-aware
+  steering, waiting at full tiles, soft separation on a tile hash. 900
+  zombies on 8 entries: 816/816 distinguishable figures (was 11), about
+  0.15 ms/tick.
+- Stances: Hold Ground (default; the old Hold folds in) and Keep Distance,
+  which withdraws only from zombies with a walking route to it. Fallback
+  positions per archer or group (click or drag), shown for the selection
+  with status. Used by Keep Distance, Fall Back and routs. New module
+  `src/sim/zombie/stance.js`.
+- Drawbridges: 45 G/tile, at most 4 tiles, raise/lower in 3 s, exit-only
+  while rising, units left on it fall, deck wear, a jammed winch below 35%.
+- UI: stance buttons (H), Set Fallback (F) / Clear, Fall Back (B), Drawbridge
+  tool, Raise/Lower (G). Successful orders clear the selection unless Shift
+  is held.
+
+See Verification for tests and the browser check. Balance shifted (see Known
+Issues): crowds no longer hit the keep all at once.
+
 **Zombie Siege archer update (2026-12-01), implemented directly by Claude
 (user said "no router").** It covers two user plans. The keep has its own
 door and a timed internal stair (zombies must batter the door first, then
@@ -330,6 +352,20 @@ The third victory's payout is applied by Continue before `complete` is entered.
 
 ## Verification
 
+2026-12-01 crowding / stances / fallbacks / drawbridges: `npm run test:zombie`
+**86 passed, 0 failed** (21 new: `zombie-crowd`, `zombie-orders`,
+`zombie-drawbridge`, plus one UI test). Each new suite was mutation-checked
+(separation off, queuing off, ramps ignored, a distance-only threat, a
+raised span dropping nobody, a rising span that can be entered) and failed as
+expected. Full `npm test` (zombie files now in `test/index.js`): **391 tests,
+378 pass, 13 fail**, exactly the 13 known Frontier failures by name; Canyon
+and Castle pass. Browser (scratch Playwright under the shared test lock):
+hardware Chromium, `ANGLE Metal, Apple A18 Pro`, 1366×768. Screenshots of
+prep fallbacks, the Set Fallback drag preview, a siege-3 horde on open
+ground and close up, a drawbridge mid-raise and raised, and a later battle.
+60 fps (vsync cap) with about 230 live zombies; that is a Mac figure, not a
+Chromebook one. Only console error: the favicon 404. Not human-playtested.
+
 2026-12-01 Zombie Siege archer update: `npm run test:zombie` **64 passed,
 0 failed** (18 new in `test/zombie-archers.test.js`, 2 new UI controller
 tests; existing fixtures updated only where a rule deliberately changed:
@@ -623,11 +659,21 @@ UI layout at 1366×768 and final aesthetics remain for controller/Claude review.
   reconcile properties/districts/roads with it; then move the fixtures onto
   it and fix the generator's height assumptions. Don't weaken the tests.
   This is multi-file and needs a design decision about the map.
-- Zombie Siege: human playtest of the archer update. Are the dead-ground bands
-  legible, is the door choke point fair, do routs feel right or too frequent,
-  and is box selection discoverable? A desktop 600-zombie FPS measurement is
-  still pending. There is still no project npm browser script; screenshots
-  came from a scratch Playwright script run under the shared test lock.
+- Zombie Siege balance after the crowd update (needs a playtest). Crowds no
+  longer hit the keep all at once, so every defence lasts longer, and siege 1
+  is likely easier. Gated rings and gaps are now real chokepoints. Single
+  climbers rarely survive point-blank archers (ramp sense kept at 1; at 2,
+  corridor archers were overrun). Consider more zombies or HP if sieges feel
+  soft. The worst case (900 through one entry) still queues and overlaps at
+  the spawn; real sieges spread over 3–8 entries.
+- Zombie Siege playtest questions: is Keep Distance legible (chevron, flags,
+  "withdrawing")? Is 5 walking steps the right threat range? Does
+  clear-on-order with Shift feel right? Is the 3 s drawbridge time and the
+  35% jam fair? Also the older ones: dead-ground legibility, door choke,
+  rout frequency.
+- No real Chromebook FPS figure (the browser check ran on this Mac). There is
+  still no project npm browser script; screenshots came from a scratch
+  Playwright script run under the shared test lock.
 - Settlement growth next steps: (1) Human playtest of S2/S3. Economy sieges
   are now thinned (DESIGN_DECISIONS, balance-pass entry). Headless: every
   opening wins S1; a stone ring + 6 towers holds S2 at keep 55 HP; weaker

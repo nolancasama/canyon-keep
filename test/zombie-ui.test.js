@@ -107,6 +107,7 @@ test('zombie UI: elevated posts, shift selection, refused battle orders, detonat
   const archer=game.state.zombie.archers[0];
   ui.action('archer',archer.id);ui.inspect(point(28.5,31.5));
   assert.equal(archer.layer,1);assert.equal(archer.x,28.5);
+  assert.equal(ui.selectedIds.size,0,'a successful post clears the selection');ui.action('archer',archer.id);
   ui.inspect(point(27.5,31.5));assert.equal(archer.x,27.5,'a selected archer can post onto a connector');
   ui.action('start');assert.equal(game.state.phase,'siege');
   ui.action('archer',archer.id);
@@ -162,7 +163,10 @@ test('zombie UI: box selection spans heights; a drag deploys a group; a battle c
   assert.equal(ui.orderMarks.cells.length,4);
   api.step(.1);assert.ok([a,b,c,d].every(u=>u.y<21.5),'nobody teleports');
   // Hold and Rally act on the whole selection.
-  ui.action('hold');assert.ok([a,b,c,d].every(u=>u.hold));
+  assert.equal(ui.selectedIds.size,0,'a successful order clears the selection');
+  // Stance and Rally act on the whole selection and keep it.
+  ui.selectedIds=new Set([a.id,b.id,c.id,d.id]);
+  ui.action('stance','distance');assert.ok([a,b,c,d].every(u=>u.stance==='distance'));assert.equal(ui.selectedIds.size,4);
   ui.action('rally');assert.ok([a,b,c,d].every(u=>u.rallyReady>game.state.time));
 });
 
@@ -217,4 +221,42 @@ test('zombie renderer: 600 figures are batched into five paths and leave observa
   renderer.zombies(context,units);
   assert.equal(calls.beginPath,5);assert.equal(calls.fill,4);assert.equal(calls.stroke,4);
   assert.deepEqual(units,before);
+});
+
+test('zombie UI: orders clear the selection unless Shift is held; Set Fallback by click or drag; G works a drawbridge; lost fallbacks are reported',t=>{
+  const {game,ui,event}=interfaceFixture(t),api=game.api.zombie,z=()=>game.state.zombie;
+  api.place('stairs',19,20);for(let x=20;x<=26;x++)api.place('wall',x,20);
+  api.place('stairs',19,26);for(let x=20;x<=23;x++)api.place('wall',x,26);for(let x=27;x<=29;x++)api.place('wall',x,26);
+  assert.equal(api.placeBridge(23,26,27,26,'drawbridge').ok,true);
+  const [a,b,c]=z().archers;ui.syncData(true);
+  // Shift on the destination keeps the selection; a plain click clears it.
+  ui.selectedIds=new Set([a.id]);ui.pointerDown(event(30,40,{shiftKey:true}));ui.pointerUp(event(30,40,{shiftKey:true}));
+  assert.equal(a.x,30.5);assert.deepEqual([...ui.selectedIds],[a.id],'Shift keeps it');
+  ui.pointerDown(event(31,40));ui.pointerUp(event(31,40));assert.equal(a.x,31.5);assert.equal(ui.selectedIds.size,0,'cleared');
+  assert.ok(ui.orderMarks?.cells.length,'the destination is still marked');
+  // An invalid order keeps the selection and explains.
+  ui.selectedIds=new Set([a.id]);ui.pointerDown(event(31,31));ui.pointerUp(event(31,31));
+  ui.selectedIds=new Set([a.id]);ui.pointerDown(event(10,12));ui.pointerUp(event(10,12));
+  assert.deepEqual([...ui.selectedIds],[a.id]);assert.ok(ui.toast.text);
+  // Stance keeps the selection; Set Fallback (F) then a drag along the wall assigns three spread positions.
+  ui.selectedIds=new Set([a.id,b.id,c.id]);ui.action('stance','distance');assert.equal(ui.selectedIds.size,3);
+  const key=k=>ui.keydown({key:k,code:k,target:{tagName:'CANVAS'},preventDefault(){}});
+  key('f');assert.equal(ui.fallbackPending,true);
+  ui.pointerDown(event(21,20));ui.pointerMove(event(25,20));
+  assert.equal(ui.previewCells.filter(p=>p.ok&&p.fallback).length,3,'preview');assert.ok([a,b,c].every(u=>!u.fallback));
+  ui.pointerUp(event(25,20));
+  assert.ok([a,b,c].every(u=>u.fallback?.layer===1&&u.fallback.y===20.5));assert.equal(new Set([a,b,c].map(u=>u.fallback.x)).size,3);
+  assert.equal(ui.selectedIds.size,0);assert.equal(ui.fallbackPending,false);assert.equal(ui.orderMarks.kind,'fallback');
+  // Right-click and Escape cancel a pending Set Fallback without assigning anything.
+  ui.selectedIds=new Set([a.id]);key('f');ui.pointerDown(event(22,20,{button:2}));assert.equal(ui.fallbackPending,false);assert.equal(ui.selectedIds.size,1);
+  key('f');key('Escape');assert.equal(ui.fallbackPending,false);assert.equal(a.fallback.x!==undefined,true);
+  // Selecting the archers shows their fallbacks; demolishing one's wall is reported.
+  ui.selectedIds=new Set([a.id,b.id,c.id]);ui.refresh();assert.equal(ui.selectedFallbacks.length,3);
+  ui.selectedIds.clear();ui.select('demolish');const lost=Math.floor(a.fallback.x);
+  ui.pointerDown(event(lost,20));ui.pointerUp(event(lost,20));
+  assert.match(ui.toast.text,/fallback position.* lost or cut off/);
+  // A plain click selects the drawbridge; G raises it (instantly in preparation).
+  ui.select('select');ui.pointerDown(event(25,26));ui.pointerUp(event(25,26));
+  assert.equal(z().structures.find(s=>s.id===ui.selectedStructureId)?.type,'drawbridge');
+  key('g');assert.ok(z().structures.filter(s=>s.type==='drawbridge').every(s=>s.raised));
 });

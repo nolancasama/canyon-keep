@@ -229,15 +229,24 @@ export function flow(state) {
   }
   const incoming = Array.from({ length: N * 2 }, () => []);
   for (let node = 0; node < adj.length; node++) for (const edge of adj[node]) incoming[edge.node].push({ node, cost: edge.cost });
-  const dist = new Float64Array(N * 2).fill(Infinity), next = new Int32Array(N * 2).fill(-1), heap = [];
-  for (const goal of keepBaseNodes(state)) { dist[goal] = 0; heapPush(heap, [0, goal]); }
+  const dist = new Float64Array(N * 2).fill(Infinity), next = new Int32Array(N * 2).fill(-1), goal = new Int32Array(N * 2).fill(-1), heap = [];
+  for (const base of keepBaseNodes(state)) { dist[base] = 0; goal[base] = base; heapPush(heap, [0, base]); }
+  // Equally short ways on are common on a grid. Taking whichever the heap
+  // offers first gives L-shaped routes that merge whole streams onto one
+  // line; preferring the step that stays nearest the straight line to its
+  // goal gives staircase diagonals instead, so a stream arrives as a front.
+  const offLine = n => { const t = n % N, o = goal[n] % N; return Math.hypot(t % W - o % W, Math.floor(t / W) - Math.floor(o / W)); };
   while (heap.length) {
     const [distance, node] = heapPop(heap);
     if (distance !== dist[node]) continue;
     for (const edge of incoming[node]) {
       const candidate = distance + edge.cost;
-      if (candidate >= dist[edge.node]) continue;
-      dist[edge.node] = candidate; next[edge.node] = node; heapPush(heap, [candidate, edge.node]);
+      if (candidate > dist[edge.node] + 1e-9) continue;
+      if (candidate > dist[edge.node] - 1e-9) {
+        if (next[edge.node] >= 0 && offLine(node) < offLine(next[edge.node]) - 1e-9) { next[edge.node] = node; goal[edge.node] = goal[node]; }
+        continue;
+      }
+      dist[edge.node] = candidate; next[edge.node] = node; goal[edge.node] = goal[node]; heapPush(heap, [candidate, edge.node]);
     }
   }
   g.flow = { dist, next, graph: g, adj };

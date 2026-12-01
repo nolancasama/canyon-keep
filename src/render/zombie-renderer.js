@@ -4,6 +4,7 @@ import { ZOMBIE_MAP, ZOMBIE_SIZE } from '../data/zombie/map.js';
 export const TILE = 20;
 export const VIEW = { width: 1280, height: 800 };
 const ZS = 1.4; // zombie sprite scale: readable at 1x on a scaled-down canvas
+const SPANS = new Set(['bridge', 'drawbridge']);
 const WORLD = ZOMBIE_SIZE * TILE, N = ZOMBIE_SIZE * ZOMBIE_SIZE, TAU = Math.PI * 2;
 const hash = (x, y, seed = 0) => {
   const a = Math.sin(x * 127.1 + y * 311.7 + seed * 19.9) * 43758.5453;
@@ -70,13 +71,13 @@ export class ZombieRenderer {
     c.imageSmoothingEnabled = true; c.drawImage(this.terrain, 0, 0);
     this.byTile = new Map(z.structures.map(s => [s.y * ZOMBIE_SIZE + s.x, s]));
     const chosen = z.structures.find(s => s.id === ui.selectedStructureId);
-    this.selectedSpan = chosen?.type === 'bridge' ? chosen.span : null;
+    this.selectedSpan = SPANS.has(chosen?.type) ? chosen.span : null;
     if (state.phase === 'prep' && ui.coverageVisible && ui.coverageData) {
       this.cacheCoverage(ui.coverageData); c.drawImage(this.coverage, 0, 0);
     }
     // Layer order: masonry, heaps against it, the ground crowd, bridge decks
     // over that crowd, then everyone standing at battlement height.
-    for (const s of z.structures) if (s.type !== 'bridge') this.wall(c, s, ui);
+    for (const s of z.structures) if (!SPANS.has(s.type)) this.wall(c, s, ui);
     this.keep(c, z.keep);
     this.door(c, z.keep, state.phase);
     if (state.phase === 'prep' && ui.selectedIds?.size) this.roofSlots(c, z);
@@ -85,9 +86,10 @@ export class ZombieRenderer {
     this.selectedRanges(c, state, ui);
     this.zombies(c, z.zombies, 0);
     for (const a of z.archers) if (a.hp > 0 && a.layer !== 1) this.archer(c, a, ui.selectedIds?.has(a.id));
-    for (const s of z.structures) if (s.type === 'bridge') this.bridge(c, s, ui);
+    for (const s of z.structures) if (s.type === 'bridge') this.bridge(c, s, ui); else if (s.type === 'drawbridge') this.drawbridge(c, s, ui);
     this.zombies(c, z.zombies, 1);
     for (const a of z.archers) if (a.hp > 0 && a.layer === 1) this.archer(c, a, ui.selectedIds?.has(a.id));
+    this.fallbacks(c, state, ui);
     this.arrows(c, state);
     this.keepLabels(c, z.keep, z.archers, z.zombies);
     this.preview(c, ui);
@@ -158,7 +160,7 @@ export class ZombieRenderer {
   // Gate passages run across their wall line: horizontal walls get a
   // north–south passage, vertical walls an east–west one.
   gateAxis(s) {
-    const solid = (x, y) => { const o = this.byTile?.get(y * ZOMBIE_SIZE + x); return o && o.type !== 'bridge'; };
+    const solid = (x, y) => { const o = this.byTile?.get(y * ZOMBIE_SIZE + x); return o && !SPANS.has(o.type); };
     return solid(s.x - 1, s.y) || solid(s.x + 1, s.y) ? 'h' : 'v';
   }
 
@@ -235,6 +237,67 @@ export class ZombieRenderer {
     if (component >= 0 && ui.observation?.compromisedComponents.includes(component)) { c.fillStyle = '#c0584a55'; h ? c.fillRect(x, y + 1, TILE, 10) : c.fillRect(x + 4, y - 3, 12, TILE); }
     if (s.hp < s.maxHp) { c.fillStyle = '#242e26'; c.fillRect(x + 2, y + 12, 16, 2); c.fillStyle = '#e5a479'; c.fillRect(x + 2, y + 12, 16 * s.hp / s.maxHp, 2); }
     if (this.selectedSpan != null && s.span === this.selectedSpan) { c.strokeStyle = '#ffce70'; c.lineWidth = 2; h ? c.strokeRect(x, y - 1, TILE, 14) : c.strokeRect(x + 2, y - 5, 16, 24); }
+  }
+
+  /**
+   * A drawbridge: an iron-banded timber deck in two leaves, one hinged at each
+   * anchor. Raising swings each leaf up toward its anchor, so the deck shrinks
+   * back from the middle and the leaves stand as dark bars at the wall faces;
+   * a raised span leaves a dashed gap. Drawn per tile from the shared motion.
+   */
+  drawbridge(c, s, ui) {
+    const x = s.x * TILE, y = s.y * TILE, [a0, a1] = s.anchors, h = a0.y === a1.y;
+    if (s.destroyed || s.hp <= 0) { this.bridge(c, s, ui); return; }
+    const up = s.motion ? (s.motion.to === 'raised' ? 1 - s.motion.remaining / s.motion.total : s.motion.remaining / s.motion.total) : s.raised ? 1 : 0;
+    const pos = h ? s.x : s.y, lo = Math.min(h ? a0.x : a0.y, h ? a1.x : a1.y), hi = Math.max(h ? a0.x : a0.y, h ? a1.x : a1.y);
+    const half = (hi - lo - 1) / 2, reach = (1 - up) * half;
+    // Deck present on this tile: [lo+1, lo+1+reach] ∪ [hi-reach, hi], clipped to [pos, pos+1].
+    const segments = [[lo + 1, lo + 1 + reach], [hi - reach, hi]].map(([p, q]) => [Math.max(pos, p), Math.min(pos + 1, q)]).filter(([p, q]) => q - p > 1e-3);
+    const rect = (p, q, inset, width) => h ? [p * TILE, y + inset, (q - p) * TILE, width] : [x + inset, p * TILE, width, (q - p) * TILE];
+    if (up > .02) {
+      // The open gap: a faint dashed outline of the deck that is not there.
+      c.strokeStyle = '#c9b48a66'; c.lineWidth = 1; c.setLineDash([3, 3]);
+      h ? c.strokeRect(x + .5, y + 1.5, TILE - 1, 9) : c.strokeRect(x + 4.5, y + .5, 11, TILE - 1); c.setLineDash([]);
+    }
+    const compromised = (() => { const k = ui.observation?.battlementComponents[s.y * ZOMBIE_SIZE + s.x]; return k >= 0 && ui.observation?.compromisedComponents.includes(k); })();
+    for (const [p, q] of segments) {
+      c.fillStyle = '#0e171340'; c.fillRect(...rect(p, q, h ? 12 : 6, h ? 6 : 10));
+      c.fillStyle = compromised ? '#8a5446' : '#6b5132'; c.fillRect(...rect(p, q, h ? 1 : 4, h ? 10 : 12));
+      // Iron bands across the planks.
+      c.fillStyle = '#3b4246';
+      for (let k = Math.ceil(p * 4); k / 4 < q; k++) { const at = k / 4; if (at > p) c.fillRect(...(h ? [at * TILE - .8, y + 1, 1.6, 10] : [x + 4, at * TILE - .8, 12, 1.6])); }
+      c.strokeStyle = '#2b2116'; c.lineWidth = 1.2; c.strokeRect(...rect(p, q, h ? 1 : 4, h ? 10 : 12));
+    }
+    // Leaves standing at the wall faces, with their chains to the anchors.
+    for (const [face, dir] of [[lo + 1, 1], [hi, -1]]) {
+      if (up <= .02 || !(face === pos + (dir > 0 ? 0 : 1))) continue;
+      const fx = h ? face * TILE : x + 10, fy = h ? y + 6 : face * TILE, thick = 2 + 4 * up;
+      c.fillStyle = '#2e2418'; h ? c.fillRect(fx - (dir > 0 ? 0 : thick), y - 1, thick, 14) : c.fillRect(x + 3, fy - (dir > 0 ? 0 : thick), 14, thick);
+      c.strokeStyle = '#a6acb0'; c.lineWidth = 1; c.setLineDash([1.5, 1.5]);
+      const tip = (1 - up) * half * TILE * dir;
+      h ? (line(c, fx, y + 2, fx + tip, y + 2, '#a6acb0', 1), line(c, fx, y + 10, fx + tip, y + 10, '#a6acb0', 1))
+        : (line(c, x + 5, fy, x + 5, fy + tip, '#a6acb0', 1), line(c, x + 15, fy, x + 15, fy + tip, '#a6acb0', 1));
+      c.setLineDash([]);
+    }
+    if (s.hp < s.maxHp) { c.fillStyle = '#242e26'; c.fillRect(x + 2, y + 12, 16, 2); c.fillStyle = '#e5a479'; c.fillRect(x + 2, y + 12, 16 * s.hp / s.maxHp, 2); }
+    if (this.selectedSpan != null && s.span === this.selectedSpan) { c.strokeStyle = '#ffce70'; c.lineWidth = 2; h ? c.strokeRect(x, y - 1, TILE, 14) : c.strokeRect(x + 2, y - 2, 16, 24); }
+  }
+
+  // Assigned fallbacks of the selected archers: a thin line from each archer
+  // to a small flag, green when reachable, amber when cut off, red when gone.
+  fallbacks(c, state, ui) {
+    if (!ui.selectedFallbacks?.length) return;
+    const color = { available: '#9ff0c9', blocked: '#ffb35c', lost: '#ff6f6f' };
+    for (const f of ui.selectedFallbacks) {
+      const a = state.zombie.archers.find(u => u.id === f.id);
+      if (!a || a.hp <= 0) continue;
+      const fx = f.x * TILE, fy = f.y * TILE - (f.layer ? 7 : 2), col = color[f.status] ?? color.available;
+      c.globalAlpha = .95; c.setLineDash([4, 3]);
+      line(c, a.x * TILE, a.y * TILE - (a.layer ? 7 : 2), fx, fy, col, 1.6); c.setLineDash([]); c.globalAlpha = 1;
+      line(c, fx, fy + 4, fx, fy - 9, '#1b2420', 2.4); line(c, fx, fy + 4, fx, fy - 9, col, 1.2);
+      c.fillStyle = col; c.beginPath(); c.moveTo(fx, fy - 9); c.lineTo(fx + 7, fy - 6.5); c.lineTo(fx, fy - 4); c.closePath(); c.fill();
+      if (f.status === 'lost') { line(c, fx - 4, fy - 1, fx + 4, fy + 7, col, 1.6); line(c, fx + 4, fy - 1, fx - 4, fy + 7, col, 1.6); }
+    }
   }
 
   wall(c, s, ui) {
@@ -324,11 +387,11 @@ export class ZombieRenderer {
   orderMarks(c, ui) {
     const m = ui.orderMarks, now = performance.now();
     if (!m || m.until < now) return;
-    const a = Math.min(1, (m.until - now) / 600);
+    const a = Math.min(1, (m.until - now) / 600), rgb = m.kind === 'fallback' ? '159,240,201' : '255,228,160';
     for (const p of m.cells) {
-      c.strokeStyle = `rgba(255,228,160,${a})`; c.lineWidth = 1.6;
+      c.strokeStyle = `rgba(${rgb},${a})`; c.lineWidth = 1.6;
       c.beginPath(); c.ellipse((p.x + .5) * TILE, (p.y + .5) * TILE + 2, 7, 4.5, 0, 0, TAU); c.stroke();
-      line(c, (p.x + .5) * TILE, (p.y + .5) * TILE - 6, (p.x + .5) * TILE, (p.y + .5) * TILE, `rgba(255,228,160,${a})`, 1.4);
+      line(c, (p.x + .5) * TILE, (p.y + .5) * TILE - 6, (p.x + .5) * TILE, (p.y + .5) * TILE, `rgba(${rgb},${a})`, 1.4);
     }
   }
 
@@ -375,7 +438,7 @@ export class ZombieRenderer {
     const x = n % ZOMBIE_SIZE, y = Math.floor(n / ZOMBIE_SIZE);
     for (const [dx, dy] of [[0, 1], [0, -1], [1, 0], [-1, 0]]) {
       const o = this.byTile?.get((y + dy) * ZOMBIE_SIZE + x + dx);
-      if (o && o.type !== 'bridge' && !o.destroyed && !o.rubble && o.hp > 0 && !(o.type === 'gate' && o.open)) return [dx, dy];
+      if (o && !SPANS.has(o.type) && !o.destroyed && !o.rubble && o.hp > 0 && !(o.type === 'gate' && o.open)) return [dx, dy];
     }
     return null;
   }
@@ -529,7 +592,8 @@ export class ZombieRenderer {
     // Nerve: a thin bar under the HP pips once it has been shaken.
     const morale = a.morale ?? 100;
     if (morale < 99.5) { c.fillStyle = '#162923'; c.fillRect(x - 7, y - 11.5, 13.5, 1.8); c.fillStyle = morale >= 60 ? '#e6d48a' : morale >= 25 ? '#f0a35c' : '#ff6b5a'; c.fillRect(x - 7, y - 11.5, 13.5 * morale / 100, 1.8); }
-    if (a.hold) { c.fillStyle = '#d9c27a'; c.beginPath(); c.moveTo(x - 10, y - 6); c.lineTo(x - 6, y - 6); c.lineTo(x - 6, y - 2); c.lineTo(x - 8, y); c.lineTo(x - 10, y - 2); c.closePath(); c.fill(); }
+    // Keep Distance: a small backward chevron (Hold Ground, the default, is unmarked).
+    if (a.stance === 'distance') { c.strokeStyle = a.withdrawing ? '#ffe4a0' : '#9fd3e6'; c.lineWidth = 1.6; c.beginPath(); c.moveTo(x - 6, y - 7); c.lineTo(x - 10, y - 4); c.lineTo(x - 6, y - 1); c.stroke(); }
     if (a.moraleState === 'shaken') this.label(c, '!', x + 7, y - 13, '#ffd36b', 'bold 9px system-ui');
     else if (a.moraleState === 'routing') {
       if (a.lastStand) { c.strokeStyle = '#ff6b5a'; c.lineWidth = 1.4; c.beginPath(); c.arc(x, y - 2, 9, 0, TAU); c.stroke(); }
@@ -572,6 +636,13 @@ export class ZombieRenderer {
     if (!ui.previewCells?.length) return;
     for (const p of ui.previewCells) {
       const x = p.x * TILE, y = p.y * TILE;
+      if (p.fallback && p.ok) {
+        // A planned fallback: a green flag, not a filled destination.
+        c.strokeStyle = '#9ff0c9'; c.lineWidth = 1.2; c.setLineDash([2, 2]); c.strokeRect(x + 2, y + 2, 16, 16); c.setLineDash([]);
+        line(c, x + 9, y + 16, x + 9, y + 3, '#9ff0c9', 1.4);
+        c.fillStyle = '#9ff0c9'; c.beginPath(); c.moveTo(x + 9, y + 3); c.lineTo(x + 16, y + 5.5); c.lineTo(x + 9, y + 8); c.closePath(); c.fill();
+        continue;
+      }
       c.fillStyle = p.ok ? '#a7eadb66' : '#df6f6266'; c.fillRect(x + 1, y + 1, 18, 18);
       c.strokeStyle = p.ok ? '#d9fff0' : '#ffab98'; c.lineWidth = 1.2; c.strokeRect(x + 1, y + 1, 18, 18);
       if (!p.ok) { line(c, x + 5, y + 5, x + 15, y + 15, '#ffd2b7', 1.5); line(c, x + 15, y + 5, x + 5, y + 15, '#ffd2b7', 1.5); }

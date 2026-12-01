@@ -1414,3 +1414,75 @@ with the amendments below.
 - **Test entry point gap fixed.** `npm test` resolves to `test/index.js`,
   which never imported `zombie-structures.test.js` (since 2026-11-29). It and
   the new `zombie-archers.test.js` are now included.
+
+## 2026-12-01 — Zombie Siege: horde crowding, standing orders, fallbacks, drawbridges (SPEC §16.4–16.6)
+
+Source: user plan "Horde Crowding, Archer Standing Orders, Planned Retreats
+and Retractable Bridges", accepted with the modifications below and
+implemented directly by Claude (user: "no router").
+
+- **Crowd root cause was not the separation numbers.** `travel()` walked
+  every zombie to the tile centre, and the field gave every zombie on a tile
+  the same next tile: single file, stacked figures. Measured before: 816
+  live zombies (900, one entry) were 11 distinguishable figures on 30 tiles.
+  Fixed with per-zombie lanes, crowding-aware steering on the shared field,
+  waiting at full tiles (8) and soft separation on a tile hash. After: 900
+  zombies on 8 entries give 816/816 figures; worst case (900 through one
+  entry) 623/816, still queued at the spawn. Sim cost 0.12–0.15 ms/tick for
+  900 (was 0.13). Rejected: simply raising the separation radius (no effect
+  on centre-seeking), and a rigid-body solver.
+- **Arrival on the step's axis.** Lane targets plus separation once froze
+  zombies mid-step forever (separation outpushed travel sideways). Arrival
+  is now judged along the step's axis; sideways gaps close later.
+- **Straight fronts in the field.** The browser check still showed long single
+  files: equal-distance ties taken in heap order made L-shaped routes that
+  merged whole streams onto one line. The field now breaks ties toward the
+  straight line to the goal. Rejected: sidesteps one step longer for
+  crowded files. They thinned the whole horde (474 → 612 tiles for 816) and
+  flipped the corridor comparison.
+- **No crowd slowdown.** A 45% slowdown behind crowded tiles made a two-tile
+  gap so strong that a gated ring killed the whole 180-zombie blob (old:
+  ring 40, salient 68 kills before keep damage). Waiting at full tiles only:
+  ring 73–87, salient 84–86, so the salient still wins. Physical crowding
+  makes every defence last longer: the old stacked horde hit the keep all at
+  once (all plans fell in 26–29 s). Needs playtesting; siege 1 is likely
+  easier.
+- **Ramp sense stays 1 step.** With spread crowds, climbers come singly and
+  six archers above shoot each mid-climb. 2 steps restored mass assaults but
+  the corridor's archers were overrun (2/12 alive; corridor 112 kills vs
+  straight 131, even with Keep Distance). The ramp battle test now asserts
+  that the assault starts (zombies climb onto that wall); a landed climb is
+  covered by the mechanic test.
+- **Crossfire claim measured on total kills.** The straight wall's two-tile
+  gap is now a real chokepoint whose queue stands in its line of fire, so
+  kills before first keep damage converged (112 vs 117). Over the same 150 s
+  the corridor kills about twice as many (254 vs 130); the test requires 1.3×.
+- **Hold folded into Hold Ground, now the default.** The old opt-in Hold was
+  ×0.6 fear and rout at 12. Making that the default would have made every
+  archer much braver, so Hold Ground is ×0.8 / 18 and Keep Distance ×1 / 25
+  (the old baseline). Old saves load as Hold Ground.
+- **Threat means a walking route, not distance.** Keep Distance counts
+  zombies within 5 hostile walking steps (ramps cost their climb; a secure
+  door shuts the stair). Rejected: a radius check (mutation-tested: it fails
+  the "harmless zombies below an intact wall" requirement).
+- **Withdrawals keep clear of the horde and prefer battlements.** First
+  version: morale's refuge (only the first safe node) and a route that only
+  avoided zombie tiles. It filed archers past the crowd's feet to the keep,
+  or onto open plain far from any wall (seen in the browser check). Now one
+  penalised search with explicit acceptance: wall tops/roof first. A fallback
+  section is tried nearest the fallback first, because a walkway can run on
+  across a bridge back toward the danger.
+- **Fall Back means the fallback** when one is set, else the post.
+- **Orders clear the selection; Shift keeps it.** No queued orders.
+  Keys: H stance toggle, F Set Fallback, B Fall Back (F no longer aliases it),
+  G gate or drawbridge.
+- **Drawbridge damage by deck wear.** Zombies never bash spans, so wear comes
+  from zombies standing on the lowered deck (2 HP/s each), with a jammed
+  winch below 35% and a fall at 0 or when an anchor falls. Prep operation is
+  instant; no reversal mid-motion. Rising spans are exit-only by one-way
+  edges and their own walkway component.
+- **Verification.** `npm run test:zombie` 86/86, including 21 new tests
+  (crowd, orders, drawbridge), each mutation-checked. Browser: hardware
+  Chromium (ANGLE Metal, Apple A18 Pro) at 1366×768. Siege-3 horde at
+  60 fps (vsync cap) with ~230 live zombies. The only console error is the
+  favicon 404. Not human-playtested; no Chromebook available.

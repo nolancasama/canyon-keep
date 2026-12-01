@@ -1151,12 +1151,15 @@ block sight lines, gates and walls do.
 - *Battle:* select archers, then:
   - click a destination (or **Move** [E], then click) — the group spreads
     over free positions around it, keeping its formation where it can;
-  - **Fall Back** [B] sends them to their preparation post, or the nearest
+  - **Fall Back** [B] sends them to their designated fallback (§16.5) or
+    another free spot on its section, else to their preparation post, or the nearest
     connected node to it;
   - **To Keep** [K] sends them through the keep's door and stair (or any
     wall joined to the roof), one per roof tile while there is room, then to
     the keep's foot;
-  - **Hold** [H] and **Rally** [R] (§16.2).
+  - **Hold Ground / Keep Distance** [H], **Set Fallback** [F] (§16.5) and
+    **Rally** [R] (§16.2). A successful order clears the selection unless
+    Shift is held; a failed one keeps it (§16.5).
   Archers that can't go stay put and are named with the reason (for example
   "Cut off on a walkway with no stairs", "Keep roof is full"); the rest go.
   The order fails only if nobody can go. Player orders override a rout.
@@ -1290,15 +1293,15 @@ Nothing can be built in the doorway. No other edge crosses the keep's walls.
 ### 16.2 Morale, rout and retreat (2026-12-01)
 
 Each archer has morale 0–100 and a state: **steady**, **shaken** (below 60,
-back to steady at 75; fires at 0.7×) or **routing** (below 25, or 12 when
-holding). Fear comes only from nearby, concrete danger, per second:
+back to steady at 75; fires at 0.7×) or **routing** (below 25 under Keep
+Distance, 18 under Hold Ground, §16.5). Fear comes only from nearby, concrete danger, per second:
 zombies on the archer's own walkway (14 each within 3 tiles, 4 within 6),
 zombies climbing onto it (7), heaps of 60%+ of a ramp leaning on it (up to
 2.5 each), zombies within 2.5 tiles of a ground archer (8), zombies on a
 neighbouring walkway (2.5), a crowd beyond 10 within 4 tiles (0.25 each, 30%
 of that for an elevated archer), and being cornered (3). An archer dying within 4 tiles
 costs 18 at once. Friends on the same level within 3 tiles damp fear
-(15% each, up to 50%), as do Hold (×0.6), a deliberate order while walking
+(15% each, up to 50%), as do Hold Ground (×0.8, the default stance, §16.5), a deliberate order or withdrawal while walking
 it (×0.5), Rally's calm (×0.5 for 4 s) and standing on the keep roof, the
 last stronghold (×0.5). Fixed per-archer courage (±18%, from its id) scales
 fear, so a squad doesn't break at once. Morale recovers at 5/s, or 12/s with
@@ -1315,7 +1318,8 @@ go, the archer makes a **last stand** where it is and fires at 0.7×. It
 recovers (to shaken) once it has stopped, at least 4 s after breaking, with
 morale 55+. Player orders override a rout: the archer walks where it is sent.
 
-**Hold** [H] (preparation or battle) toggles for the selection. **Rally**
+A routing archer with a free, unthreatened, reachable fallback runs there
+first. Hold Ground archers rout below 18, Keep Distance below 25. **Rally**
 [R] (battle) adds 35 morale to each selected archer not rallied in the last
 20 s. A rallied archer with 55+ stops fleeing. Rally doesn't make anyone
 immune to fresh fear.
@@ -1339,11 +1343,14 @@ foot, but a perpendicular salient can, along the base of the main wall.
 
 **HUD.** Gold, siege number, zombies remaining and killed, archers alive, keep
 HP, pause and 1×/2×/4× speed. A selection panel for archers and connectors
-holds Move, Fall Back, To Keep, Hold, Rally and Detonate. It shows the
-selection's morale (steady/shaken/fleeing/holding) and the keep door's state.
-The roster marks shaken and fleeing archers and holders. On the map,
+holds Move, Fall Back, To Keep, Rally, Hold Ground / Keep Distance, Set and Clear
+Fallback, Detonate and Raise/Lower drawbridge. It shows the
+selection's morale, stance and fallback status, and the keep door's state.
+The roster marks shaken and fleeing archers, Keep Distance (⇠) and a set
+fallback (⚑). On the map,
 shaken archers tremble under an amber "!"; fleeing ones show a red "!!" and
-speed lines; a last stand has a red ring; Hold shows a small shield. A morale
+speed lines; a last stand has a red ring; Keep Distance shows a small
+backward chevron (pale gold while withdrawing). A morale
 bar sits under the HP pips once nerve has slipped. Arrows are drawn at the
 zombie actually shot.
 
@@ -1361,6 +1368,9 @@ zombie actually shot.
 - refusal of a move order with no route;
 - persistence, escalation, save and load;
 - a 600-zombie performance smoke check (a sim ticks-per-second budget);
+- crowds (§16.4): separate bodies at 180/600/900, a pressing but bounded
+  crowd at a narrow gate, walking under bridges, 900 zombies in budget;
+- standing orders and fallbacks (§16.5) and drawbridges (§16.6);
 - Canyon/Frontier/Castle isolation: their suites keep their current pass/fail
   set.
 
@@ -1493,3 +1503,127 @@ For generic callers, the existing `game.api` placement/preview/price,
 demolish/repair/repairPrice, readiness/canStart, startSiege/setSpeed,
 stepSeconds, recruit, retrySiege and continueCampaign names dispatch to the
 corresponding zombie methods while this mode is active.
+
+### 16.4 Crowd movement (2026-12-01)
+
+The horde is many separate bodies, not files of stacked figures. All of it
+runs on the one shared flow field: no per-zombie pathfinding.
+- **Lanes.** Each zombie has its own spot inside every tile, fixed by its id
+  (up to 0.33 tile from the centre on the ground, 0.18 on a deck), and walks
+  to it. A step ends once the zombie is level with its spot along the step's
+  axis, so jostling sideways never stalls it.
+- **Straight fronts.** Where several next tiles are equally short, the field
+  takes the one nearest the straight line to its goal. Streams arrive as
+  broad diagonal fronts instead of L-shaped routes merging onto one line.
+- **Steering.** A zombie following the field picks among equally short
+  next tiles: the field's choice is favoured (0.9), each body already on or
+  stepping onto a tile counts 1 against it, and a small per-zombie, per-tile
+  preference breaks ties. Bodies count where they are stepping to, at once,
+  so a group deciding in the same tick does not pile onto one "empty" tile.
+- **Pressure.** A field-following zombie waits rather than step into a tile
+  already holding 8; hunters, climbers and the keep stair are never held. A
+  narrow gate or a keep's foot therefore grows a dense, pressing crowd that
+  stays outside masonry. There is no general slowdown: a 45% crowd slow made
+  a two-tile gap out-kill a salient and was rejected.
+- **Separation.** Soft collision on a tile-bucket hash (12 neighbours per
+  tile, radius 0.55, strength 7/s, at most 0.05 tile a tick). A unit is
+  clamped to its graph tile (to the step's two tiles while crossing, pushed
+  only sideways), so separation never carries it through a wall, gate, ramp
+  or deck edge. Corpse gathering is by tile and unaffected.
+- **Spawning.** A spawn group spills onto the least crowded of the entry
+  tile and its two neighbours either side along the map edge that are open
+  and lead to the keep. No RNG is used.
+- **Ramps.** Zombies within 1 step of a corpse ramp sense its battlement's
+  archers from 7 tiles. Climbers now arrive singly, so six archers directly
+  above shoot each one during its 1.5 s climb. 2 steps was tried: ramp
+  assaults then overran corridor archers and a corridor lost to a plain wall.
+
+### 16.5 Standing orders and fallback positions (2026-12-01)
+
+Every archer has a persistent stance, set in preparation or battle (the
+selection is kept, so a fallback can be set next):
+- **Hold Ground** (default, recruits too): stays at its post, shoots, never
+  withdraws because enemies approach. Fear ×0.8; routs below 18. It still
+  breaks under enough pressure. It replaces the old opt-in Hold (×0.6, 12),
+  and old saves load as Hold Ground.
+- **Keep Distance**: fear undamped, routs below 25, but withdraws first.
+  Every 0.25 s it counts zombies that could *walk* to it within 5 steps:
+  plain steps 1, a corpse ramp its climb (about 2), the keep stair only once
+  the door is down. Zombies below an intact wall with no stairs, ramp or
+  bridge nearby are no threat. Zombies on its walkway, crossing a bridge to
+  it, climbing a ramp beside it or crossing open ground toward a ground
+  archer are. A threatened archer withdraws to, in order:
+  1. its designated fallback, if free, unthreatened and reachable;
+  2. another free, unthreatened spot on the fallback's section, nearest the
+     fallback first (a lost fallback's section continues from standing
+     positions within two tiles of it);
+  3. the nearest safe spot (no zombie within 7 on its level and no threat
+     within 5): a wall top or the roof first, open ground only if no
+     battlement can be reached;
+  4. the keep roof, if there is room;
+  5. otherwise it stands and shoots where it is.
+  Routes never step onto a zombie and are costed to keep clear of them. No
+  teleporting. The bow is idle while withdrawing and for 0.75 s after
+  arriving; another withdrawal waits 1.5 s. A withdrawal whose route is cut
+  (a drawbridge raised, a connector blown) or whose goal turns dangerous is
+  replanned at once. A routing archer, or one under an explicit order, is not
+  driven by its stance.
+- **Fallback positions.** Select archers, **Set Fallback** [F], then click a
+  spot or drag along a walkway. A group spreads over free positions on that
+  level, laid along the drag, avoiding positions other archers are posted to
+  or fall back to, within the keep roof's 6 places. Each archer needs a route
+  from its post (in battle, from where it stands); unreachable ones are named
+  and refused. Valid on ground, wall tops, gatehouse walkways, bridges and the
+  keep roof (via its door and stair). Saved with the castle. **Fall Back** [B]
+  goes to the fallback (or its section), else the post. A breaking archer
+  runs to a free, safe, reachable fallback before anywhere else. **Clear
+  fallback** removes them.
+- **Display.** Fallbacks show only for the selected archers: a dashed line
+  to a flag, green when reachable, amber when cut off, red with a cross when
+  the position is gone. The panel summarises "Fallback: 3 set · 1 cut off".
+  A preparation change that strands more fallbacks says so.
+- **Selection.** A successful Move, group move, post, Fall Back, To Keep or
+  Set Fallback clears the selection (its destinations stay marked briefly).
+  Holding Shift while confirming keeps it. There are no queued orders. A
+  failed order keeps the selection and explains. Stance changes keep it.
+  Right-click and Escape cancel a pending Set Fallback like a pending Move.
+
+API: `stance(ids, 'hold'|'distance'?)` (omitted toggles), `previewFallback`
+/ `setFallback(ids, x0, y0, x1?, y1?, layer)` →
+`{ok, assignments, refused, cells}`, `clearFallback(ids)`,
+`fallbacks(ids?)` → `[{id, x, y, layer, status}]` with status `'available'`,
+`'blocked'` or `'lost'`. Archers expose `stance`, `fallback`, `withdrawing`
+and `withdrawKind` (`fallback|section|refuge|keep|cornered`).
+
+### 16.6 Drawbridges (2026-12-01)
+
+A **drawbridge** is built like a flying bridge (a straight span over open
+ground between two wall-family battlements) but costs 45 G a tile (a bridge
+20), spans at most 4 tiles (a bridge 6) and has 120 HP a tile. It starts
+lowered.
+- **Lowered:** exactly a flying bridge. Both factions cross it, units stand
+  on it, it joins the two walkways, and the ground beneath stays open.
+- **Raising** (3 s): the deck can be left but not entered. It is its own
+  walkway and no longer joins the walls. Idle archers on it make for the
+  nearer end. When it is up, anyone still on it falls to the ground below
+  (fall damage 10), and steps onto it are cancelled.
+- **Raised:** no deck and no connection; the ground beneath is unaffected.
+- **Lowering** (3 s): there is no deck until it is down; then it joins again.
+- The flow field, chase paths and archer routes update when it changes;
+  withdrawals are replanned (§16.5). A drawbridge already moving must finish
+  before it can be moved again.
+- In preparation it moves instantly, and cannot be raised with archers posted
+  on it. Between sieges any movement finishes; its state is saved.
+- **Damage.** Zombies standing on the lowered deck wear it by 2 HP/s each,
+  shared over the span. Below 35% of its HP the winch jams (it cannot move)
+  until repaired between sieges. At 0, or when an anchor falls, the span
+  falls like a flying bridge with everyone on it. Fallen spans are rebuilt by
+  the ordinary Repair.
+- A flying bridge is permanent until destroyed; a drawbridge opens and
+  closes; a scuttle connector severs a route for good until rebuilt.
+
+API: `placeBridge(x0, y0, x1, y1, 'drawbridge')`, `previewLine` and
+`placeLine` with type `'drawbridge'`; `operateDrawbridge(id, raise?)`
+→ `{ok, raised, seconds?}` (omitted toggles). Pieces expose `raised` and,
+while moving, `motion {to, remaining, total}`. The UI has a Drawbridge
+tool; G raises or lowers the selected drawbridge.
