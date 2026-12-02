@@ -1684,3 +1684,54 @@ GPU figure, not a Chromebook one. The only console error is the known
 favicon 404. Not human-playtested. Balance of recovery versus the old
 bounty is roughly neutral for arrow-only play (1 G per intact corpse either
 way, now paid at the end) and lower when charges are used, by design.
+
+## 2026-12-03 — Zombie Siege: half-wall joins, stair access and archer deployment (SPEC §16.9)
+
+The user's plan of fixes, accepted with the amendments marked *(amended)*.
+
+Root causes found:
+- **Clicks selected instead of posting.** A wall archer is drawn half a tile
+  north of its tile, within the selection radius of the next wall top's
+  centre. Going north along a vertical wall, each click reselected the
+  previous archer. Below 1x zoom horizontal walls were affected too.
+- **Stairs always defaulted to north.** On a wall north of the keep, or in a
+  closed ring, the entrance opened onto ground the garrison can't reach.
+- **Closed gates** cut the garrison's route and nothing said so.
+- The graph's own stair, height and cache rules were sound.
+
+Decisions:
+- **Free wall tops win clicks** while archers are selected, unless the press is
+  within 5 map pixels of a figure. Rejected: a smaller radius everywhere, which
+  makes archers hard to select when zoomed out.
+- **The stair tool faces the keep by walking distance until R is pressed**
+  *(amended: the plan only asked for a display of the direction)*.
+- **Isolated stairs warn, never refuse.** Outposts are legitimate.
+- **Closed gates still block deployment.** Preparation placement is instant but
+  must match a walk that works in battle. The refusal names the gate.
+  Rejected: treating gates as open in preparation.
+- **One archer per position**, now for single posts too. Saves that already
+  stack archers still load.
+- **Keep-touching walls are no way up from the ground**, but the 1 s climb down
+  stays *(amended)*. Removing both directions would strand zombies that come
+  over a corpse ramp, because their only way on was down beside the keep.
+- **A connected half wall is one vault**, then a walk at 0.8 speed. Two rows
+  side by side therefore cost one vault, not two: thickness buys nothing. At
+  full speed the horde's field sometimes walked a tile along the stones.
+- **Refusals suggest only fixes that work.** "Rotate the stair" is offered only
+  if the stair's walkway reaches the target without its present entrance.
+- **One search from the keep door per castle**, cached with the graph.
+  Rejected: a route search per hover.
+
+Tests changed because a rule changed: fixtures that stacked archers on one tile
+now spread them (`postRoof`, the salient/ring comparison); the keep-touching
+wall test now asserts descent only.
+
+Verification: `npm run test:zombie` 149 pass, 0 fail (25 new: `zombie-access`
+and two UI tests; seven source mutations each failed them). Full `npm test`:
+454 tests, 441 pass, 13 fail. The 13 match an unmodified copy of f227910 by
+name (the known Frontier set). After that run only captions, toasts and stale
+hover text changed; the zombie suite and browser check were repeated.
+Browser: hardware Chromium (GTX 1080, ANGLE D3D11), 1366×768, 20/20 checks with
+real mouse input, including eight archers posted up a vertical wall at zoom 2, 1
+and 0.7. Screenshots reviewed. Only console error: the favicon 404. No FPS
+measurement. Not human-playtested.

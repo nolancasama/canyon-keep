@@ -145,12 +145,13 @@ test('zombie elevation: high walls need the high corpse-ramp threshold', () => {
   assert.equal(edge(g, node(24, 19), node(24, 20, 1))?.seconds, R.climbSeconds);
 });
 
-test('zombie elevation: keep-touching walls retain ground access and join the taller roof through timed edges', () => {
+test('zombie elevation: keep-touching walls give no way up from the ground and join the taller roof through timed edges', () => {
   const g = zombieGame();
   place(g, 'wall', 29, 31);
   const wall = node(29, 31, 1), roof = node(30, 31, 1), ground = node(28, 31);
   assert.equal(edge(g, wall, roof)?.seconds, R.keepJoinSeconds);
-  assert.equal(edge(g, ground, wall)?.seconds, R.keepJoinSeconds);
+  assert.equal(edge(g, ground, wall), undefined, 'touching the keep is not an exterior staircase');
+  assert.equal(edge(g, wall, ground)?.seconds, R.keepJoinSeconds, 'units can still scramble down beside the keep');
   assert.equal(graph(g.state).deckHeight[tile(30, 31)], 3.5);
   assert.notEqual(graph(g.state).components[wall], graph(g.state).components[roof]);
   assert.ok(route(g.state, ground, roof));

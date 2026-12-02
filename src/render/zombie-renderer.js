@@ -21,9 +21,44 @@ export const pileStage = (height,threshold=CONFIG.zombie.rampAt) => {
   const p = height / threshold;
   return p >= 1 ? 4 : p >= .7 ? 3 : p >= .45 ? 2 : p >= .2 ? 1 : 0;
 };
+/**
+ * Half-wall masonry for one tile, in tile pixels, for a mask of joined sides
+ * (1 north, 2 east, 4 south, 8 west): the walkable-over top, the stone faces
+ * below its south edges and the outline of its open edges. Arms reach the tile
+ * border exactly where a neighbour continues, so runs have no gaps. The
+ * sixteen shapes are built once.
+ */
+const HALF = { a: 6, b: 14, face: 4 };
+const halfShapes = [];
+export function halfWallShape(mask) {
+  if (halfShapes[mask]) return halfShapes[mask];
+  const { a, b, face } = HALF, n = mask & 1, e = mask & 2, s = mask & 4, w = mask & 8;
+  // A lone piece or a line's end still spans most of its tile.
+  const flat = !n && !s, x0 = w ? 0 : flat ? 1 : a, x1 = e ? TILE : flat ? TILE - 1 : b;
+  const upright = !e && !w && !flat, y0 = n ? 0 : upright ? 2 : a, y1 = s ? TILE : upright ? TILE - 5 : b;
+  const top = [[x0, a, x1 - x0, b - a]], faces = [], edges = [];
+  if (y0 < a) top.push([a, y0, b - a, a - y0]);
+  if (y1 > b) top.push([a, b, b - a, y1 - b]);
+  if (s) { if (x0 < a) faces.push([x0, b, a - x0, face]); if (x1 > b) faces.push([b, b, x1 - b, face]); }
+  else if (y1 > b) { faces.push([a, y1, b - a, face]); }
+  else faces.push([x0, b, x1 - x0, face]);
+  // North, then south, then the sides: only where no masonry continues.
+  if (n || y0 < a) { if (x0 < a) edges.push([x0, a, a, a]); if (x1 > b) edges.push([b, a, x1, a]); edges.push([a, y0, a, a], [b, y0, b, a]); if (!n) edges.push([a, y0, b, y0]); }
+  else edges.push([x0, a, x1, a]);
+  if (y1 > b) { edges.push([a, b, a, y1], [b, b, b, y1]); if (!s) edges.push([a, y1, b, y1]); }
+  if (!w && flat) edges.push([x0, a, x0, b]); else if (!w) edges.push([a, a, a, b]);
+  if (!e && flat) edges.push([x1, a, x1, b]); else if (!e) edges.push([b, a, b, b]);
+  return halfShapes[mask] = { top, faces, edges, across: !!(e || w) || flat, along: !!(n || s) };
+}
+/** Sides where a half wall's masonry continues: other half walls, and the faces of tall walls, gates or the keep. */
+export function halfWallMask(nav, x, y) {
+  const joins = (px, py) => px >= 0 && py >= 0 && px < ZOMBIE_SIZE && py < ZOMBIE_SIZE && (nav.halfwalls[py * ZOMBIE_SIZE + px] || nav.tall[py * ZOMBIE_SIZE + px] || nav.roof[py * ZOMBIE_SIZE + px]);
+  return (joins(x, y - 1) ? 1 : 0) | (joins(x + 1, y) ? 2 : 0) | (joins(x, y + 1) ? 4 : 0) | (joins(x - 1, y) ? 8 : 0);
+}
 const nodeX = n => ((n % N) % ZOMBIE_SIZE + .5) * TILE;
 const nodeY = n => (Math.floor((n % N) / ZOMBIE_SIZE) + .5) * TILE;
 const HEIGHT_PX = 4;
+const ACCESS = { connected: '#8ff0c0', isolated: '#ffb35c', blocked: '#ff8a78' };
 // Shared with selection hit tests, so figures remain selectable at every height.
 export function unitPosition(stateOrGraph, unit, base = 0) {
   return {x:unitX(unit),y:unitY(stateOrGraph,unit,base)};
@@ -74,7 +109,7 @@ export class ZombieRenderer {
     const view = this.canvas, c = view.getContext('2d'), z = state.zombie, cam = ui.camera;
     if (view.width !== VIEW.width || view.height !== VIEW.height) { view.width = VIEW.width; view.height = VIEW.height; }
     this.time += dt;
-    this.nav = graph(state); this.state=state;
+    this.nav = graph(state); this.state=state; this.cutStairs=ui.cutStairs;
     c.setTransform(1, 0, 0, 1, 0, 0); c.fillStyle = '#182723'; c.fillRect(0, 0, view.width, view.height);
     // The interface uses precisely the inverse of this transform for all hits.
     c.setTransform(cam.zoom, 0, 0, cam.zoom, -cam.x * cam.zoom, -cam.y * cam.zoom);
@@ -363,15 +398,23 @@ export class ZombieRenderer {
     c.save();c.beginPath();c.rect(x,y,TILE,TILE);c.clip();c.translate(x+10,y+10);c.rotate(angle);
     c.fillStyle='#263b40';c.fillRect(-6,-8,12,16);
     for(let i=0;i<6;i++){c.fillStyle=i%2?'#688b8e':'#a7c7c2';c.fillRect(-5,-7+i*2.5,10,1.8);}
-    c.restore();this.entranceArrow(c,x,y,s.dir);
+    // Amber: in preparation, an entrance the garrison cannot walk to.
+    c.restore();this.entranceArrow(c,x,y,s.dir,this.cutStairs?.has(s.id)?'#ffb35c':undefined);
     if(s.type==='highstairs')this.label(c,'3',x+3,y+4,'#effaff','bold 6px system-ui');
   }
 
   halfwall(c,s,ui){
     const x=s.x*TILE,y=s.y*TILE;
-    if(s.destroyed||s.hp<=0){c.fillStyle='#6c6a5655';c.fillRect(x+3,y+8,14,5);return;}
-    c.fillStyle='#20291d80';c.fillRect(x+1,y+10,19,7);
-    for(let i=0;i<5;i++){const py=y+7+(i%2)*2;c.fillStyle=i%2?'#92947a':'#afb095';c.fillRect(x+i*4,py,4,6);line(c,x+i*4,py,x+i*4+4,py,'#d3c6a2',1);}
+    // A fallen segment is a gap with a few loose stones, never a low band.
+    if(s.destroyed||s.hp<=0){for(let i=0;i<4;i++){c.fillStyle=i%2?'#8a8b7299':'#6c6a5699';c.fillRect(x+3+hash(s.x,s.y,i)*12,y+4+hash(s.x,s.y,i+4)*12,3,2);}return;}
+    const shape=halfWallShape(halfWallMask(this.nav,s.x,s.y));
+    c.fillStyle='#20291d70';for(const [px,py,w,h] of shape.top)c.fillRect(x+px+(shape.across?0:3),y+py+(shape.across?6:2),w,h);
+    c.fillStyle='#74775f';for(const [px,py,w,h] of shape.faces)c.fillRect(x+px,y+py,w,h);
+    c.fillStyle='#b0b196';for(const [px,py,w,h] of shape.top)c.fillRect(x+px,y+py,w,h);
+    // Paler capstones and joints, at a spacing that runs on across tiles.
+    c.fillStyle='#c4c2a3';
+    for(const [px,py,w,h] of shape.top){if(w>=h){for(let i=Math.ceil(px/10)*10;i<px+w;i+=10)c.fillRect(x+i,y+py+1,Math.min(5,px+w-i),h-2);}else for(let i=Math.ceil(py/10)*10;i<py+h;i+=10)c.fillRect(x+px+1,y+i,w-2,Math.min(5,py+h-i));}
+    c.strokeStyle='#5a5d49';c.lineWidth=1;c.beginPath();for(const [ax,ay,bx,by] of shape.edges){c.moveTo(x+ax,y+ay);c.lineTo(x+bx,y+by);}c.stroke();
     if(s.hp<s.maxHp){c.fillStyle='#242e26';c.fillRect(x+2,y+17,16,2);c.fillStyle='#e5a479';c.fillRect(x+2,y+17,16*s.hp/s.maxHp,2);}
     if(s.id===ui.selectedStructureId){c.strokeStyle='#ffce70';c.lineWidth=2;c.strokeRect(x-1,y+4,22,15);}
   }
@@ -761,9 +804,19 @@ export class ZombieRenderer {
       c.strokeStyle = p.ok ? '#9ff0c9' : '#ff9f8a'; c.lineWidth = 2; c.setLineDash([3, 2]);
       c.strokeRect(x - 1.5, y - 1.5, TILE + 3, TILE + 3); c.setLineDash([]);
     }
+    if (ui.selectedStair && !ui.previewCells?.length) this.stairEntrance(c, ui.selectedStair);
     if (!ui.previewCells?.length) return;
+    if (ui.accessPlan) this.accessPath(c, ui);
     for (const p of ui.previewCells) {
       const x = p.x * TILE, y = p.y * TILE;
+      if (p.access && p.ok) {
+        // A proposed staircase: its treads, its entrance tile and its status.
+        this.stairs(c, { x: p.x, y: p.y, dir: p.dir, type: p.type });
+        this.stairEntrance(c, p.access);
+        c.strokeStyle = ACCESS[p.access.status]; c.lineWidth = 2; c.strokeRect(x, y, TILE, TILE);
+        this.chip(c, ui, p.x, p.y - (p.dir === 'n' ? 1 : 0), `${p.access.message} · ${p.cost} G`, ACCESS[p.access.status]);
+        continue;
+      }
       if (p.fallback && p.ok) {
         // A planned fallback: a green flag, not a filled destination.
         c.strokeStyle = '#9ff0c9'; c.lineWidth = 1.2; c.setLineDash([2, 2]); c.strokeRect(x + 2, y + 2, 16, 16); c.setLineDash([]);
@@ -776,6 +829,56 @@ export class ZombieRenderer {
       if(p.dir)this.entranceArrow(c,x,y,p.dir,p.ok?'#d5ffe9':'#ffd1ad');
       if (!p.ok) { line(c, x + 5, y + 5, x + 15, y + 15, '#ffd2b7', 1.5); line(c, x + 15, y + 5, x + 5, y + 15, '#ffd2b7', 1.5); }
     }
+    // Deployment and stairs say beside the pointer what will happen, or why not.
+    const bad = ui.previewCells.find(p => !p.ok);
+    if (ui.hover && this.state.phase === 'prep' && (ui.groupPlan || bad && ui.tool === 'stairs')) {
+      const text = bad ? bad.reason : ui.accessPlan?.ok ? ui.surfaceName(ui.accessPlan) : null;
+      if (text) this.chip(c, ui, ui.hover.x, ui.hover.y, text, bad ? ACCESS.blocked : ACCESS.connected);
+    }
+  }
+
+  // The tile a staircase opens onto, in its status colour, with a way-in arrow.
+  stairEntrance(c, access) {
+    if (!access.entrance) return;
+    const x = access.entrance.x * TILE, y = access.entrance.y * TILE, color = ACCESS[access.status];
+    c.globalAlpha = .28; c.fillStyle = color; c.fillRect(x + 1, y + 1, 18, 18); c.globalAlpha = 1;
+    c.strokeStyle = color; c.lineWidth = 1.5; c.setLineDash([4, 2]); c.strokeRect(x + 1, y + 1, 18, 18); c.setLineDash([]);
+    if (access.valid) this.entranceArrow(c, x, y, { n: 's', s: 'n', e: 'w', w: 'e' }[access.dir], color);
+  }
+
+  // The way from the keep to a deployment position: over ground, up stairs and
+  // along the battlements at their own heights, or the piece that blocks it.
+  accessPath(c, ui) {
+    const plan = ui.accessPlan;
+    if (plan.path?.length > 1) {
+      c.lineJoin = 'round';
+      for (const [color, width] of [['#12221dcc', 4], ['#8ff0c0', 2]]) {
+        c.strokeStyle = color; c.lineWidth = width; c.beginPath();
+        plan.path.forEach((p, i) => {
+          const px = p.x * TILE, py = p.y * TILE - Math.max(0, surfaceHeight(this.nav, p)) * HEIGHT_PX;
+          i ? c.lineTo(px, py) : c.moveTo(px, py);
+        });
+        c.stroke();
+      }
+      c.lineJoin = 'miter';
+    }
+    for (const s of this.state.zombie.structures) if (plan.stairs?.includes(s.id)) { c.strokeStyle = '#8ff0c0'; c.lineWidth = 2; c.strokeRect(s.x * TILE - 1, s.y * TILE - 1, TILE + 2, TILE + 2); }
+    if (plan.fix) {
+      const x = plan.fix.x * TILE, y = plan.fix.y * TILE;
+      c.strokeStyle = ACCESS.isolated; c.lineWidth = 2; c.strokeRect(x - 1, y - 1, TILE + 2, TILE + 2);
+      if (plan.fix.dir) this.entranceArrow(c, x, y, plan.fix.dir, ACCESS.isolated);
+    }
+  }
+
+  // A short caption above a tile, at constant screen size and kept in view.
+  chip(c, ui, tx, ty, text, color) {
+    // Sized for a 1280-wide canvas shown at about two thirds scale.
+    const k = 1.35 / ui.camera.zoom, cam = ui.camera;
+    c.font = `600 ${11 * k}px system-ui`;
+    const w = c.measureText(text).width + 14 * k, left = cam.x + 4 * k, right = cam.x + VIEW.width / cam.zoom - w - 4 * k;
+    const x = Math.max(left, Math.min(right, (tx + .5) * TILE - w / 2)), y = Math.max(cam.y + 4 * k, ty * TILE - 14 - 19 * k);
+    c.fillStyle = '#15241fee'; c.fillRect(x, y, w, 19 * k); c.strokeStyle = color; c.lineWidth = k; c.strokeRect(x, y, w, 19 * k);
+    this.label(c, text, x + w / 2, y + 13.5 * k, '#f3f0dc', `600 ${11 * k}px system-ui`);
   }
 
   label(c, text, x, y, color, font) { c.fillStyle = color; c.font = font; c.textAlign = 'center'; c.fillText(text, x, y); c.textAlign = 'left'; }

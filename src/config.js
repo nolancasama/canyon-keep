@@ -310,7 +310,7 @@ CONFIG.zombie = {
   },
   // Integrated stairs have one entrance and a fixed traversal time for both
   // factions. Ditches fill before bodies contribute to a ramp (SPEC §16.7).
-  stairClimbSeconds: 1.2, keepJoinSeconds: 1, vaultSeconds: 1.75, halfWallWear: 1,
+  stairClimbSeconds: 1.2, keepJoinSeconds: 1, vaultSeconds: 1.75, halfWallSpeed: 0.8, halfWallWear: 1,
   ditchDepth: 1, ditchInSeconds: 0.6, ditchOutSeconds: 2.2, ditchSpeed: 0.6, ditchFillMass: 10, ditchFillBuckets: 4,
   gateBreachCost: 8, bridgeMaxSpan: 6, fallDamage: 10,
   // Retractable drawbridge (SPEC §16.6): a shorter, dearer span the player

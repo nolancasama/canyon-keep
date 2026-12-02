@@ -6,7 +6,7 @@ import { stageFor } from '../src/data/stages.js';
 import { graph, route, keepBaseNodes, keepRoofNodes } from '../src/sim/zombie/graph.js';
 import { damageZombie } from '../src/sim/zombie/combat.js';
 import { announcedEntries, hordeSize } from '../src/sim/zombie/zombie.js';
-import { zombieGame, place, line, quietSiege, zombie, tile, node } from './zombie-helpers.js';
+import { zombieGame, place, line, quietSiege, zombie, tile, node, postRoof } from './zombie-helpers.js';
 
 test('zombie: handcrafted map, fixed keep and seeded standalone state',()=>{
   const a=zombieGame(),b=zombieGame(),map=stageFor(a.state).map;
@@ -95,7 +95,7 @@ test('zombie: stairs and keep-touching walls join layers; isolated battlements r
 test('zombie: keep roof capacity is six and battle orders walk routes or refuse unreachable destinations',()=>{
   const g=zombieGame();
   place(g,'stairs',28,31);place(g,'wall',29,31);
-  for(const archer of g.z.archers.slice(0,6)) assert.equal(g.api.post(archer.id,31,31,1).ok,true);
+  postRoof(g,g.z.archers.slice(0,6));
   assert.equal(g.api.post(g.z.archers[6].id,31,31,1).ok,false,'roof capacity');
   const archer=g.z.archers[7];
   assert.equal(g.api.post(archer.id,24,30,0).ok,true);
@@ -115,7 +115,7 @@ test('zombie: keep roof capacity is six and battle orders walk routes or refuse 
 
 test('zombie: preparation coverage exposes cover counts, announced entry routes and warnings',()=>{
   const g=zombieGame();
-  for(const archer of g.z.archers) assert.equal(g.api.post(archer.id,25,29).ok,true);
+  g.z.archers.forEach((archer,i)=>assert.equal(g.api.post(archer.id,24+i%3,28+Math.floor(i/3)).ok,true));
   const overlay=g.api.coverage();
   assert.ok(overlay.counts instanceof Uint8Array);assert.equal(overlay.counts.length,4096);
   assert.equal(overlay.counts[tile(25,28)],12,'actual overlapping cover count');

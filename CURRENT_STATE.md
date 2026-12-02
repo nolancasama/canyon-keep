@@ -1,6 +1,15 @@
 # Current State
 
 ## Status
+**Zombie Siege access fixes (2026-12-03).** Half walls join visually and are one
+vault per connected line. Stairs face the keep by default and report connected /
+isolated / blocked. Archer deployment previews the route from the keep or names
+the missing link; free wall tops take clicks beside posted archers; one archer
+per position. Keep-touching walls can no longer be climbed from the ground.
+New module `src/sim/zombie/access.js`. Rules: SPEC §16.9; causes and
+verification: DESIGN_DECISIONS 2026-12-03. `npm test`: 454 tests, 441 pass, the
+same 13 Frontier failures. Not human-playtested.
+
 **Zombie Siege fortifications, explosives and corpse economy (2026-12-02).**
 The user's 8-phase plan, accepted with amendments (DESIGN_DECISIONS
 2026-12-02: frozen design, order A details, order B decisions and

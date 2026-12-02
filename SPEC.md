@@ -1120,8 +1120,8 @@ block the ground (wall, stairs, connector, closed gate), carry a deck (every
 intact piece, including open gates and bridges), or both. Same-level rule:
 any living unit, friendly or zombie, crosses directly adjacent equal-height decks or
 adjacent open ground, whatever the construction types; there are no
-faction-specific restrictions. Units change layer only at stairs, solid walls
-touching the keep, corpse ramps against a solid face, and the keep's own
+faction-specific restrictions. Units change layer only at stairs, corpse ramps against a solid face,
+down from solid walls touching the keep (§16.7), and the keep's own
 internal stair (§16.1), the one route zombies must earn by breaking a door.
 Nothing teleports.
 Disconnected or unequal-height deck sections are separate battlement components. Ground and
@@ -1655,8 +1655,9 @@ identity stays `layer*4096+tile`: ground is layer 0, every deck is layer 1.
 standard stairs; 3 for high walls and high stairs; 3.5 for the keep roof.
 Spans inherit their two equal-height anchors. Unequal anchors are refused.
 Adjacent decks link directly only at equal height; battlement components
-likewise connect only equal heights. A wall touching the keep retains its
-ground access and joins the roof through timed 1 s `keep-join` edges.
+likewise connect only equal heights. A wall touching the keep joins the roof
+through timed 1 s `keep-join` edges. It gives **no way up from the ground**;
+units on it can only scramble down to the ground beside it (1 s, one way).
 The keep's door and internal stair remain as in §16.1.
 
 **Integrated stairs.** Place an intact standard or high wall first, then
@@ -1691,8 +1692,10 @@ cleared on entry. Same-walkway exemption requires equal height. High
 archers can hit zombies on captured lower decks when this geometry clears.
 
 **Half walls.** 4 G, 60 HP, no deck, no anchor or ramp. Ground remains
-walkable. Entering takes a timed 1.75 s vault for either faction; feet
-rise over the stone during the transition. Zombies on or vaulting onto
+walkable. Adjacent half walls are one obstacle: getting onto it takes a timed
+1.75 s vault for either faction (feet rise over the stone), following it or
+turning its corners is a walk at 0.8 speed, and stepping off is free. A
+crossing is therefore one vault, whatever the route along the stones. Zombies on or vaulting onto
 it wear it at 1 HP/s each. At zero it becomes open ground and invalidates
 navigation. Readiness treats it as passable.
 
@@ -1790,3 +1793,42 @@ hold no corpses. `bountyGold` from older saves is dropped.
 `configureCharge(id,{mode?,threshold?})` → `{ok,mode,threshold}`,
 `detonateCharge(id)` → `{ok}`. Charge pieces expose `mode`, `threshold`,
 `state` ('armed'|'triggering'|'detonated'), `detected`, `triggerTime`.
+
+### 16.9 Access: stairs, deployment and route previews (2026-12-03)
+
+**From the keep.** "Reachable" means a friendly walk from the keep's door
+tile over the navigation graph. Closed gates and raised drawbridges cut it.
+`keepReach(state)` runs one search per castle and is cached with the graph;
+previews, posting and stair status all read it (`src/sim/zombie/access.js`).
+
+**Stair status** (`stairAccess(id)`, also `access` in `preview('stairs')`):
+- `connected`: the garrison can walk to the entrance;
+- `isolated`: the entrance is sound but cut off from the keep. Allowed (an
+  outpost, or an unfinished wall), with a warning;
+- `blocked`: nothing to step onto there. New stairs refuse this.
+
+The Stairs tool faces the side with the shortest walk from the keep
+(`bestStairDir`) until R turns it by hand. The preview shows the treads, the
+entrance tile, the status and the cost: green connected, amber isolated, red
+invalid. A selected stair shows its status and entrance tile. In preparation
+an isolated stair's arrow is amber, and work that cuts stairs off says so.
+
+**Deployment.** In preparation each archer needs its own free position with a
+route from the keep. `post` refuses an occupied tile. Pointing at a position
+with archers selected (Inspect or Archer post) previews it (`previewPost`,
+`previewGroup`): destination tiles, the walk from the keep over ground, stairs
+and walkways, the stairs used, and the surface's height. A refusal names the
+cause and marks the piece to change: a stair facing away, a closed gate, a
+raised drawbridge, a missing standard/high transition, no staircase, a full
+roof, an occupied or ruined tile. Group refusals move nobody. Battle Move
+shows the route from the first archer's position. Shift-click in the roster
+adds or removes an archer.
+
+**Clicking wall tops.** Wall archers are drawn half a tile north of their own
+tile. With archers selected, a press on a free wall top means that position
+unless it lands within 5 map pixels of a figure's centre.
+
+**Half-wall masonry** joins by neighbours (half walls, tall walls, gates,
+keep): line, corner, T, cross, end or lone piece. The sixteen shapes are built
+once and the neighbours are read from the cached graph, so every change of
+structure updates them. A fallen segment is a visible gap.

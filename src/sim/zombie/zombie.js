@@ -1,7 +1,8 @@
 import { CONFIG } from '../../config.js';
 import { ZOMBIE_MAP } from '../../data/zombie/map.js';
 import { createRng } from '../rng.js';
-import { W, N, nodeOf, centerOf, graph, route, flow, groundReadiness, keepBaseNodes, keepRoofNodes, carriesDeck, blocksGround, pileHeight, doorNodes, doorSecure, levelNeighbours, sectionNodes, isSpan, pieceHeight, ditchDepth } from './graph.js';
+import { W, N, nodeOf, centerOf, graph, route, flow, groundReadiness, keepBaseNodes, keepRoofNodes, carriesDeck, blocksGround, pileHeight, doorNodes, doorSecure, levelNeighbours, sectionNodes, isSpan, pieceHeight, ditchDepth, stairEntry, fromKeep } from './graph.js';
+import { accessReport, stairStatus, missingSurface } from './access.js';
 import { shotCheck, spawnZombie, stepCombat, pileProgress, startDrawbridge, settleDrawbridges, drawbridgeJammed, detonateCharge } from './combat.js';
 import { resetMorale } from './morale.js';
 import { STANCES, fallbackStatus } from './stance.js';
@@ -18,10 +19,9 @@ const sideOf = (state,x,y) => {const s=validTile(x,y)&&at(state,x,y);return !!s&
 const DIRS={n:[0,-1],e:[1,0],s:[0,1],w:[-1,0]};
 function stairEntrance(state,s,dir) {
   if(!Object.hasOwn(DIRS,dir)) return fail('Choose an entrance direction: n, e, s or w');
-  const [dx,dy]=DIRS[dir],x=s.x+dx,y=s.y+dy;
-  if(!validTile(x,y)) return fail('Stair entrance is outside the map');
-  const g=graph(state),t=y*W+x;
-  return g.walk[t]||g.deckHeight[t]===pieceHeight(s)-1?{ok:true}:fail('Stair entrance needs walkable ground or a deck exactly one level lower');
+  const [dx,dy]=DIRS[dir];
+  if(!validTile(s.x+dx,s.y+dy)) return fail('Stair entrance is outside the map');
+  return stairEntry(graph(state),s.y*W+s.x,dir,pieceHeight(s))!==null?{ok:true}:fail('Stair entrance needs walkable ground or a deck exactly one level lower');
 }
 const CHARGE_MODES=['proximity','manual'];
 const validThreshold=t=>Number.isInteger(t)&&t>=rules().charge.minThreshold&&t<=rules().charge.maxThreshold;
@@ -132,7 +132,7 @@ export function deserializeZombie(text) {
   if(saved.version===1) {
     // Preserve the castle and treasury; choose the first reachable ground
     // entrance in n/e/s/w order, then any walkable side, or refund the stairs.
-    const g=graph(state),seen=new Set(keepBaseNodes(state)),queue=[...seen];
+    const g=graph(state),seen=new Set([doorNodes().ground]),queue=[...seen];
     for(let i=0;i<queue.length;i++) for(const edge of g.adj[queue[i]]) if(edge.node<N&&!seen.has(edge.node)) {seen.add(edge.node);queue.push(edge.node);}
     for(const s of z.structures) if(s.type==='stairs'&&s.dir===undefined) {
       const sides=Object.entries(DIRS).filter(([, [dx,dy]])=>validTile(s.x+dx,s.y+dy)&&g.walk[(s.y+dy)*W+s.x+dx]);
@@ -214,7 +214,7 @@ export function zombieApi(getState,setState,returnToTitle) {
         const entrance=stairEntrance(state,existing,dir);
         if(!entrance.ok) return {...entrance,cost};
         if(state.gold<cost) return {...fail('Not enough gold'),cost};
-        return {ok:true,cost,replaces:existing.id,conversion:true,type:stairType,dir};
+        return {ok:true,cost,replaces:existing.id,conversion:true,type:stairType,dir,access:stairStatus(state,existing,dir)};
       } else if(type==='highwall'&&existing?.type==='wall'&&!existing.destroyed&&!existing.rubble&&existing.hp>0) {
         if(state.zombie.structures.some(s=>isSpan(s)&&s.anchors?.some(p=>p.x===x&&p.y===y))) return {...fail('Demolish the anchored span before changing its height'),cost};
         cost-=api.price('wall');
@@ -254,6 +254,23 @@ export function zombieApi(getState,setState,returnToTitle) {
       const check=stairEntrance(state,s,dir);if(!check.ok) return check;
       s.dir=dir;changed(state);return {ok:true,dir};
     }),
+    // Where a stair opens and whether the garrison can walk there from the
+    // keep: {dir,entrance,status:'connected'|'isolated'|'blocked',message}.
+    stairAccess:run((state,id)=>{
+      const s=state.zombie.structures.find(s=>s.id===id);
+      return s&&['stairs','highstairs'].includes(s.type)&&carriesDeck(s)?stairStatus(state,s,s.dir):null;
+    }),
+    // The most useful entrance for a stair in this wall: the side with the
+    // shortest walk from the keep, else any physically valid side, else null.
+    bestStairDir:run((state,x,y)=>{
+      const s=at(state,x,y);if(!s||!['wall','highwall','stairs','highstairs'].includes(s.type)||!carriesDeck(s)) return null;
+      const open=Object.keys(DIRS).map(dir=>stairStatus(state,s,dir)).filter(a=>a.valid);
+      return open.reduce((best,a)=>!best||a.distance<best.distance?a:best,null)?.dir??null;
+    }),
+    // One archer's deployment, checked without moving it: `access` holds the
+    // quickest walk from the keep ({path,stairs,height}), or the reason there
+    // is none and the tile that would `fix` it (SPEC §16.9).
+    previewPost:run((state,id,x,y,layer=0)=>postCheck(state,id,x,y,layer)),
     unstair:run((state,x,y)=>{
       if(!prep(state)) return fail('Preparation only');
       const s=at(state,x,y);
@@ -337,11 +354,8 @@ export function zombieApi(getState,setState,returnToTitle) {
       changed(state);return {ok:true,cost};
     }),
     post:run((state,id,x,y,layer=0)=>{
-      if(!prep(state)) return fail('Preparation only');
-      const a=state.zombie.archers.find(a=>a.id===id&&alive(a));if(!a) return fail('Choose a living archer');
-      const target=destination(state,x,y,layer);if(target===null) return fail('Invalid destination');
-      if(!roofRoom(state,[id],target)) return fail('Keep roof is full');
-      if(!keepBaseNodes(state).some(n=>route(state,n,[target]))) return fail('Cannot reach from keep');
+      const check=postCheck(state,id,x,y,layer);if(!check.ok) return check;
+      const a=state.zombie.archers.find(a=>a.id===id),target=check.node;
       Object.assign(a,centerOf(target));a.node=target;a.post={x:a.x,y:a.y,layer};a.route=null;delete a._moveTo;delete a.climb;
       state.zombie.postingRevision++;return {ok:true};
     }),
@@ -431,7 +445,7 @@ export function zombieApi(getState,setState,returnToTitle) {
       const z=state.zombie,cap=rules().startingArchers+rules().capGrowth*z.survived;
       if(z.archers.filter(alive).length+count>cap) return fail('Archer cap reached');
       const cost=count*rules().recruitCost;if(state.gold<cost) return fail('Not enough gold');
-      const base=keepBaseNodes(state);if(!base.length) return fail('Keep access is blocked');
+      const base=keepBaseNodes(state).filter(n=>fromKeep(state,n));if(!base.length) return fail('Keep access is blocked');
       state.gold-=cost;const ids=[];
       for(let i=0;i<count;i++) {const a=newArcher(state,base[0]);z.archers.push(a);ids.push(a.id);}
       z.postingRevision++;return {ok:true,ids,cost};
@@ -706,14 +720,24 @@ function arrange(archers,nodes,line=null) {
   for(const p of pairs) if(!doneA.has(p.a)&&!doneN.has(p.node)) {doneA.add(p.a);doneN.add(p.node);result.push(p);}
   return result;
 }
+function postCheck(state,id,x,y,layer) {
+  if(state.phase!=='prep') return fail('Preparation only');
+  if(!state.zombie.archers.some(a=>a.id===id&&alive(a))) return fail('Choose a living archer');
+  const target=destination(state,x,y,layer);if(target===null) return fail(missingSurface(state,x,y,layer));
+  if(!roofRoom(state,[id],target)) return fail('Keep roof is full');
+  const access=accessReport(state,target);if(!access.ok) return {...fail(access.reason),access};
+  if(state.zombie.archers.some(a=>a.id!==id&&alive(a)&&nodeOf(a)===target)) return fail('Another archer is posted there');
+  return {ok:true,node:target,access};
+}
 function group(state,ids,x0,y0,x1,y1,layer,preview) {
   if(state.phase!=='prep') return fail('Preparation only');
   const archers=living(state,ids);if(!archers) return fail('Choose living archers');
   const start=destination(state,x0,y0,layer),end=destination(state,x1,y1,layer);
-  if(start===null||end===null) return {...fail('Invalid destination'),cells:[]};
-  if(!keepBaseNodes(state).some(n=>route(state,n,[start]))) return {...fail('Cannot reach from keep'),cells:[]};
+  if(start===null||end===null) return {...fail(start===null?missingSurface(state,x0,y0,layer):missingSurface(state,x1,y1,layer)),cells:[]};
+  // Every position lies on one level section, so one route serves them all.
+  const access=accessReport(state,start);if(!access.ok) return {...fail(access.reason),access,cells:[]};
   const g=graph(state),line=start===end?null:levelPath(g,start,end);
-  if(start!==end&&!line) return {...fail('Drag along one connected walkway or open ground'),cells:[]};
+  if(start!==end&&!line) return {...fail(layer===1&&g.deckHeight[start-N]!==g.deckHeight[end-N]?'These walls have different heights: deploy to each separately':'Drag along one connected walkway or open ground'),cells:[]};
   const nodes=spread(state,start,archers.length,ids,line);
   const cells=nodes.map(n=>({...centerOf(n),node:n}));
   if(nodes.length<archers.length) {
@@ -721,12 +745,12 @@ function group(state,ids,x0,y0,x1,y1,layer,preview) {
     return {...fail(roof?`Keep roof is full: room for ${nodes.length} of ${archers.length}`:`Room for ${nodes.length} of ${archers.length} archers here`),cells};
   }
   const plan=arrange(archers,nodes,line),assignments=plan.map(({a,node})=>({id:a.id,...centerOf(node),node}));
-  if(preview) return {ok:true,assignments,cells};
+  if(preview) return {ok:true,assignments,cells,access};
   for(const {a,node} of plan) {
     Object.assign(a,centerOf(node));a.node=node;a.post={x:a.x,y:a.y,layer:a.layer};a.route=null;delete a._moveTo;delete a.climb;
   }
   state.zombie.postingRevision++;
-  return {ok:true,assignments,cells};
+  return {ok:true,assignments,cells,access};
 }
 function fallbackPlan(state,ids,x0,y0,x1,y1,layer,preview) {
   if(!['prep','siege'].includes(state.phase)) return fail('Preparation or battle only');
@@ -774,7 +798,7 @@ function groupMove(state,ids,x,y,layer,preview) {
   const assignments=planned.map(({a,path})=>({id:a.id,...centerOf(path.at(-1)),node:path.at(-1)}));
   if(!planned.length) return {...fail(refused[0]?.reason??'Cannot reach destination'),refused,cells};
   if(!preview) commit(state,planned);
-  return {ok:true,assignments,refused,cells};
+  return {ok:true,assignments,refused,cells,path:planned[0].path.map(centerOf)};
 }
 // Coverage classes, per ground tile: 0 none, 1 one archer, 2 overlapping,
 // 3 wall dead ground, 4 dead ground covered by supporting fire, 5 in range

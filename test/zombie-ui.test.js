@@ -54,8 +54,8 @@ function interfaceFixture(t){
   const originals=['document','window'].map(key=>[key,Object.getOwnPropertyDescriptor(globalThis,key)]);
   const elements=new Map();
   const element=()=>({innerHTML:'',hidden:false,classList:{toggle(){}},addEventListener(){},querySelectorAll:()=>[],querySelector:()=>null,
-    focus(){},setPointerCapture(){},getBoundingClientRect:()=>({left:24,top:36,width:640,height:400})});
-  Object.defineProperty(globalThis,'document',{configurable:true,value:{getElementById(id){if(!elements.has(id))elements.set(id,element());return elements.get(id);},addEventListener(){}}});
+    append(){},focus(){},setPointerCapture(){},getBoundingClientRect:()=>({left:24,top:36,width:640,height:400})});
+  Object.defineProperty(globalThis,'document',{configurable:true,value:{getElementById(id){if(!elements.has(id))elements.set(id,element());return elements.get(id);},createElement:element,addEventListener(){}}});
   Object.defineProperty(globalThis,'window',{configurable:true,value:{addEventListener(){}}});
   t.after(()=>{for(const [key,descriptor] of originals){if(descriptor)Object.defineProperty(globalThis,key,descriptor);else delete globalThis[key];}});
   const game=createGame({stage:'zombie',seed:42}),canvas=element(),ui=new ZombieInterface(game,canvas,{unlock(){},toggle(){return false;}});
@@ -127,6 +127,45 @@ test('zombie UI: elevated posts, shift selection, refused battle orders, detonat
   ui.action('detonate');const connector=game.state.zombie.structures.find(s=>s.type==='connector');
   assert.equal(connector.fuse,1);api.step(1.1);assert.equal(connector.rubble,true);
   ui.action('pause');assert.equal(game.state.speed,0);ui.action('speed','4');assert.equal(game.state.speed,4);
+});
+
+test('zombie UI: a free wall top beside a posted archer takes the next one, with its route previewed',t=>{
+  const {game,ui,event}=interfaceFixture(t),api=game.api.zombie,archers=game.state.zombie.archers;
+  api.placeLine('wall',24,26,24,33);api.place('stairs',24,30,{dir:'e'});ui.syncData(true);
+  const click=(x,y,extra)=>{ui.pointerMove(event(x,y));ui.pointerDown(event(x,y,extra));ui.pointerUp(event(x,y,extra));};
+  // A figure is drawn half a tile north of its tile: going north, each press
+  // lands within reach of the previous archer's figure.
+  for(const zoom of [2,1,.7]){
+    ui.camera.zoom=zoom;ui.centerOn({x:28,y:30});
+    archers.forEach((a,i)=>{assert.equal(api.post(a.id,40+i,45).ok,true);});
+    for(let i=0;i<8;i++){
+      ui.action('archer',archers[i].id);ui.pointerMove(event(24,33-i));
+      assert.equal(ui.previewCells[0].ok,true);assert.ok(ui.accessPlan.path.length>1);assert.deepEqual(ui.accessPlan.stairs,[game.state.zombie.structures.find(s=>s.type==='stairs').id]);
+      assert.match(ui.statusText(),/Battlement, height 2 · reached from the keep by 1 staircase/);
+      click(24,33-i);assert.equal(archers[i].layer,1,`archer ${i} at zoom ${zoom}`);assert.equal(Math.floor(archers[i].y),33-i);assert.equal(ui.selectedIds.size,0);
+    }
+  }
+  // Shift-click in the roster gathers a group; an unreachable wall refuses it whole.
+  ui.action('archer',archers[8].id);ui.action('archer',archers[9].id,true);assert.equal(ui.selectedIds.size,2);
+  api.placeLine('wall',20,40,23,40);ui.pointerMove(event(21,40));
+  assert.ok(ui.previewCells.every(c=>!c.ok));assert.match(ui.statusText(),/No staircase connects this wall/);
+  click(21,40);assert.equal(ui.selectedIds.size,2,'a refusal keeps the selection');assert.equal(archers[8].layer,0);
+  ui.pointerDown(event(21,40,{button:2}));ui.cancel();assert.equal(ui.selectedIds.size,0);
+  assert.doesNotMatch(ui.statusText(),/No staircase|will stand/,'a cancelled plan leaves no text behind');
+});
+
+test('zombie UI: the stair tool faces the keep until R turns it, and warns about isolated entrances',t=>{
+  const {game,ui,event}=interfaceFixture(t),api=game.api.zombie,key=k=>ui.keydown({key:k,code:'',target:{tagName:'CANVAS'},preventDefault(){}});
+  game.state.gold=5000;for(const l of [[26,26,36,26],[36,27,36,38],[35,38,26,38],[26,37,26,27]])api.placeLine('wall',...l);
+  ui.select('stairs');
+  for(const [x,y,dir] of [[30,38,'n'],[30,26,'s'],[26,32,'e'],[36,32,'w']]){ui.pointerMove(event(x,y));assert.equal(ui.stairDir,dir);assert.equal(ui.previewCells[0].access.status,'connected');}
+  key('r');assert.equal(ui.stairDir,'n');assert.equal(ui.previewCells[0].ok,false,'into the next wall');
+  key('r');assert.equal(ui.stairDir,'e');assert.equal(ui.previewCells[0].access.status,'isolated');assert.match(ui.statusText(),/Stair entrance: East — isolated from keep · 5 G/);
+  ui.pointerDown(event(36,32));ui.pointerUp(event(36,32));
+  const s=game.state.zombie.structures.find(s=>s.type==='stairs');assert.equal(s.dir,'e','a deliberate outpost is allowed');
+  assert.ok(ui.cutStairs.has(s.id));assert.match(ui.toast.text,/isolated from keep/);
+  key('Escape');ui.selectedStructureId=s.id;ui.refresh();assert.match(ui.structureInfo(s),/East — isolated from keep/);
+  key('r');assert.equal(s.dir,'w');assert.equal(ui.cutStairs.size,0);assert.equal(ui.selectedStair.connected,true);
 });
 
 test('zombie UI: box selection spans heights; a drag deploys a group; a battle click moves it, spread out',t=>{

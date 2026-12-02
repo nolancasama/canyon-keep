@@ -109,6 +109,19 @@ export const isDoorEdge = (from, to) => {
 };
 export const edgeCost = (edge, speed = CONFIG.zombie.zombieSpeed) => edge.seconds != null ? edge.seconds * speed : edge.cost;
 
+const STEP = { n: [0, -1], e: [1, 0], s: [0, 1], w: [-1, 0] };
+/**
+ * The node a stair at `tile` facing `dir` opens onto, or null: a deck exactly
+ * one level below its own (preferred when a span crosses the ground there),
+ * else walkable ground. The one definition of a physically valid entrance.
+ */
+export function stairEntry(g, tile, dir, height) {
+  const step = STEP[dir]; if (!step) return null;
+  const x = tile % W + step[0], y = Math.floor(tile / W) + step[1]; if (!inside(x, y)) return null;
+  const other = y * W + x;
+  return g.deckHeight[other] > 0 && height - g.deckHeight[other] === 1 ? N + other : g.walk[other] ? other : null;
+}
+
 export function graph(state) {
   const zombie = branch(state), old = cache.get(zombie);
   if (old && old.structureRevision === zombie.structureRevision && old.rampRevision === zombie.rampRevision) return old;
@@ -151,11 +164,14 @@ export function graph(state) {
   const ramps = [], unstable = new Uint8Array(N);
   for (let tile = 0; tile < N; tile++) unstable[tile] = unstableDeck(decks[tile]) ? 1 : 0;
   const ditchFraction = tile => ditches[tile] ? 1 - ditchFillBucket(zombie.corpses, tile) / CONFIG.zombie.ditchFillBuckets : 0;
-  const direction = { n: -W, e: 1, s: W, w: -1 };
   for (let tile = 0; tile < N; tile++) {
     for (const other of neighbours(tile)) {
       if (walk[tile] && walk[other]) {
         if (ditches[tile] && ditches[other]) edge(tile, other, 1 / CONFIG.zombie.ditchSpeed);
+        // A line of half walls is one obstacle: vaulted once to get onto it,
+        // then followed along and round corners at a walk. The footing is a
+        // little slower than open ground, so routes cross it straight over.
+        else if (halfwalls[tile] && halfwalls[other]) edge(tile, other, 1 / CONFIG.zombie.halfWallSpeed);
         else if (halfwalls[other]) timed(tile, other, CONFIG.zombie.vaultSeconds + CONFIG.zombie.ditchOutSeconds * ditchFraction(tile), 'vault', false);
         else if (ditches[other]) timed(tile, other, CONFIG.zombie.ditchInSeconds, 'ditch-in', false);
         else if (ditchFraction(tile) > 0) timed(tile, other, CONFIG.zombie.ditchOutSeconds * ditchFraction(tile), 'ditch-out', false);
@@ -170,25 +186,22 @@ export function graph(state) {
         } else if (walls[tile] && roof[other]) timed(N + tile, N + other, CONFIG.zombie.keepJoinSeconds, 'keep-join');
       }
     }
-    // Ground access needs stairs, a keep-touching solid wall, or a corpse
-    // ramp heaped against a solid face. Open gates and bridges have neither.
+    // Climbing from the ground needs stairs or a corpse ramp heaped against a
+    // solid face. Touching the keep joins a wall to the roof; it is no way up
+    // from outside, only a scramble down the corner of the keep.
     if (!walls[tile] || !decks[tile]) continue;
-    const around = neighbours(tile);
-    const access = around.some(other => roof[other]);
+    const around = neighbours(tile), byKeep = around.some(other => roof[other]);
     for (const other of around) if (walk[other]) {
       const threshold = deckHeight[tile] >= CONFIG.zombie.highWallHeight ? CONFIG.zombie.rampAtHigh : CONFIG.zombie.rampAt;
       const ramp = pileHeight(zombie.corpses, walk, walls, other, ditches) >= threshold;
       if (ramp) ramps.push({ ground: other, wall: tile });
       if (ramp) timed(other, N + tile, CONFIG.zombie.climbSeconds, 'ramp');
-      else if (access) timed(other, N + tile, CONFIG.zombie.keepJoinSeconds, 'keep-join');
+      else if (byKeep) timed(N + tile, other, CONFIG.zombie.keepJoinSeconds, 'keep-join', false);
     }
     const s = walls[tile];
     if (s.type === 'stairs' || s.type === 'highstairs') {
-      const other = tile + direction[s.dir];
-      if (around.includes(other)) {
-        if ((decks[other] || roof[other]) && deckHeight[tile] - deckHeight[other] === 1) timed(N + other, N + tile, CONFIG.zombie.stairClimbSeconds, 'stair');
-        else if (walk[other]) timed(other, N + tile, CONFIG.zombie.stairClimbSeconds, 'stair');
-      }
+      const entry = stairEntry({ walk, deckHeight }, tile, s.dir, deckHeight[tile]);
+      if (entry !== null) timed(entry, N + tile, CONFIG.zombie.stairClimbSeconds, 'stair');
     }
   }
   // Components deliberately ignore ground/stair edges. Two separate walls
@@ -240,6 +253,36 @@ export function keepRoofNodes(state) {
   const g = graph(state), result = [];
   for (let tile = 0; tile < N; tile++) if (g.roof[tile]) result.push(N + tile);
   return result;
+}
+
+/**
+ * Every node a friendly unit can walk to from the keep's door, with the
+ * quickest way there: one search per castle, kept with its graph and shared by
+ * deployment, previews and stair status. Closed gates and raised drawbridges
+ * cut it, exactly as they cut a walk in battle.
+ */
+export function keepReach(state) {
+  const g = graph(state);
+  if (g.keepReach) return g.keepReach;
+  const start = doorNodes().ground, dist = new Float64Array(N * 2).fill(Infinity), previous = new Int32Array(N * 2).fill(-1), heap = [[0, start]];
+  dist[start] = 0;
+  while (heap.length) {
+    const [cost, node] = heapPop(heap);
+    if (cost !== dist[node]) continue;
+    for (const edge of g.adj[node]) {
+      const candidate = cost + edgeCost(edge, CONFIG.zombie.archerSpeed);
+      if (candidate < dist[edge.node]) { dist[edge.node] = candidate; previous[edge.node] = node; heapPush(heap, [candidate, edge.node]); }
+    }
+  }
+  g.keepReach = { dist, previous };
+  return g.keepReach;
+}
+export const fromKeep = (state, node) => Number.isFinite(keepReach(state).dist[node]);
+export function keepPath(state, node) {
+  if (!fromKeep(state, node)) return null;
+  const { previous } = keepReach(state), path = [node];
+  while (previous[path.at(-1)] >= 0) path.push(previous[path.at(-1)]);
+  return path.reverse();
 }
 
 // `hostile` routes may not use the keep stair while its door holds.

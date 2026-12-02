@@ -9,7 +9,7 @@ import { graph, route, flow, doorNodes, keepRoofNodes, nodeOf } from '../src/sim
 import { shotCheck, canShoot, stepCombat } from '../src/sim/zombie/combat.js';
 import { courageOf, findRefuge } from '../src/sim/zombie/morale.js';
 import { COVER } from '../src/sim/zombie/zombie.js';
-import { zombieGame, place, line, quietSiege, zombie, tile, node, at, position, until } from './zombie-helpers.js';
+import { zombieGame, place, line, quietSiege, zombie, tile, node, at, position, until, postRoof } from './zombie-helpers.js';
 
 const R = CONFIG.zombie;
 const onRoof = (g, a) => a.layer === 1 && keepRoofNodes(g.state).includes(nodeOf(a));
@@ -30,7 +30,7 @@ test('keep door: a new siege has a permanent doorway and stair; six archers reac
   assert.ok(stair?.stair, 'the doorway tile has the internal stair edge');
   assert.ok(route(g.state, node(31, 40), [node(31, 31, 1)]), 'outside ground → entrance → stair → roof');
   assert.ok(route(g.state, node(31, 31, 1), [node(31, 40)]), 'and back down');
-  for (const a of g.z.archers.slice(0, 6)) assert.equal(g.api.post(a.id, 31, 31, 1).ok, true);
+  postRoof(g, g.z.archers.slice(0, 6));
   assert.equal(g.api.post(g.z.archers[6].id, 30, 30, 1).reason, 'Keep roof is full', 'a seventh archer is refused');
   assert.equal(g.api.place('wall', R.keepDoor.x, R.keepDoor.y).ok, false, 'the doorway cannot be built over');
 });
@@ -95,7 +95,7 @@ test('keep door: zombies cannot use a secured entrance, batter it down, then fil
 
 test('keep door: the breached keep stays defensible and its door is rehung between sieges', () => {
   const g = zombieGame();
-  for (const a of g.z.archers.slice(0, 6)) assert.equal(g.api.post(a.id, 31, 31, 1).ok, true);
+  postRoof(g, g.z.archers.slice(0, 6));
   g.z.archers = g.z.archers.slice(0, 6); quietSiege(g); keepAlive(g);
   g.z.keep.door.hp = 0; g.z.structureRevision++;
   for (let i = 0; i < 10; i++) zombie(g, 31 + (i % 3) - 1, 35 + Math.floor(i / 3));
@@ -139,9 +139,11 @@ test('deployment: a drag lays a group evenly along a walkway round a corner; fai
   assert.ok(tiles.has('20.5,20.5') && tiles.has('24.5,24.5'), 'both ends of the drag are manned');
   assert.ok(five.some(a => a.x === 24.5 && a.y > 20.5) && five.some(a => a.y === 20.5 && a.x < 24.5), 'both legs of the corner');
   // An occupied tile is skipped, not stacked.
-  const other = g.z.archers[6]; assert.equal(g.api.post(other.id, 22, 20, 1).ok, true);
+  const other = g.z.archers[6];
+  assert.equal(g.api.post(other.id, 22, 20, 1).reason, 'Another archer is posted there');
+  assert.equal(g.api.post(other.id, 21, 20, 1).ok, true);
   const again = g.api.postGroup(ids(five), 20, 20, 24, 24, 1);
-  assert.equal(again.ok, true); assert.ok(five.every(a => !(a.x === 22.5 && a.y === 20.5)));
+  assert.equal(again.ok, true); assert.ok(five.every(a => !(a.x === 21.5 && a.y === 20.5)));
   // Ten archers do not fit on ten deck tiles minus one held: atomic refusal.
   const ten = g.z.archers.filter(a => a !== other).slice(0, 10), was = ten.map(a => `${a.x},${a.y},${a.layer}`);
   const full = g.api.postGroup(ids(ten), 20, 20, 24, 24, 1);

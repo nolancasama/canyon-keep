@@ -20,8 +20,9 @@ function defence(kind) {
   assert.equal(positions.length,40);
   for(const p of positions) place(g,p.type,p.x,p.y);
   for(let i=0;i<12;i++) {
-    const x=kind==='ring'?(i<6?29:32):(i<6?28:34),y=kind==='ring'?26:12;
-    assert.equal(g.api.post(g.z.archers[i].id,x,y,1).ok,true);
+    // One archer per position, as near the gap (or the corridor mouth) as fits.
+    const k=i%6,left=i<6,x=kind==='ring'?(left?Math.max(25,29-k):Math.min(36,32+k)):(left?28:34),y=kind==='ring'?(k===5?27:26):10+k;
+    const posted=g.api.post(g.z.archers[i].id,x,y,1);assert.equal(posted.ok,true,`${kind} (${x},${y}): ${posted.reason}`);
   }
   assert.equal(g.state.gold,1090);
   quietSiege(g);

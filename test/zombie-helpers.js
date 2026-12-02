@@ -20,6 +20,11 @@ export function place(g,type,x,y,options) {
   return g.z.structures.find(s=>s.x===x&&s.y===y&&!s.destroyed);
 }
 
+// Six distinct roof tiles: one archer per position.
+export function postRoof(g,archers) {
+  archers.forEach((a,i)=>assert.equal(g.api.post(a.id,30+i%3,30+Math.floor(i/3),1).ok,true));
+}
+
 export function line(g,type,x0,y0,x1,y1) {
   const result=g.api.placeLine(type,x0,y0,x1,y1);
   assert.equal(result.ok,true,`${type} line: ${result.reason??''}`);
