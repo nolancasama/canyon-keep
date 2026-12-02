@@ -291,11 +291,16 @@ for (const type of ['shop', 'warehouse', 'workshop', 'barn']) CONFIG.structures[
 // Zombie Siege has independent balance and no Castle/Frontier resources.
 CONFIG.zombie = {
   startingGold: 1500, startingArchers: 12,
-  keepHp: 2200, keepDamageFactor: 0.5, keepHeight: 3,
-  wallHeight: 2, wallHp: 150, prices: { wall: 10, stairs: 15, connector: 30, gate: 40, bridge: 20, drawbridge: 45 },
+  keepHp: 2200, keepDamageFactor: 0.5, keepHeight: 3.5,
+  wallHeight: 2, highWallHeight: 3, halfWallHeight: 0.55, wallHp: 150,
+  prices: { wall: 10, stairs: 15, highwall: 28, highstairs: 33, halfwall: 4, ditch: 6, connector: 30, gate: 40, bridge: 20, drawbridge: 45 },
   // Per-piece durability. Gates are the weak point a horde prefers to breach;
   // spans are never bashed and instead collapse when an anchor is lost.
-  pieceHp: { wall: 150, stairs: 150, connector: 150, gate: 120, bridge: 100, drawbridge: 120 },
+  pieceHp: { wall: 150, stairs: 150, highwall: 270, highstairs: 270, halfwall: 60, ditch: 1, connector: 150, gate: 120, bridge: 100, drawbridge: 120 },
+  // Integrated stairs have one entrance and a fixed traversal time for both
+  // factions. Ditches fill before bodies contribute to a ramp (SPEC §16.7).
+  stairClimbSeconds: 1.2, keepJoinSeconds: 1, vaultSeconds: 1.75, halfWallWear: 1,
+  ditchDepth: 1, ditchInSeconds: 0.6, ditchOutSeconds: 2.2, ditchSpeed: 0.6, ditchFillMass: 10, ditchFillBuckets: 4,
   gateBreachCost: 8, bridgeMaxSpan: 6, fallDamage: 10,
   // Retractable drawbridge (SPEC §16.6): a shorter, dearer span the player
   // raises and lowers in drawbridgeSeconds. Each zombie standing on its deck
@@ -308,7 +313,7 @@ CONFIG.zombie = {
   rescueRadius: 2, roofCapacity: 6,
   zombieHp: 36, zombieSpeed: 1.35, speedVariation: 0.1,
   unitDps: 6, wallDps: 8, aggroRange: 4, antiIdleSeconds: 8, breachCost: 25,
-  corpseSlowAt: 4, corpseSlow: 0.85, rampAt: 14, climbSeconds: 1.5,
+  corpseSlowAt: 4, corpseSlow: 0.85, rampAt: 14, rampAtHigh: 22, climbSeconds: 1.5,
   // Deaths within corpseGatherSteps ground steps of a wall base roll to the
   // fullest unfinished pile there, so heaps form instead of thin smears.
   corpseGatherSteps: 2, corpseAttraction: 2.5, pileSpread: 0.5,

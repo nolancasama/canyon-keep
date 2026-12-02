@@ -1,5 +1,5 @@
 import { CONFIG } from '../../config.js';
-import { N, nodeOf, graph, route, keepRoofNodes, doorSecure, sectionNodes, heapPush, heapPop } from './graph.js';
+import { N, nodeOf, graph, route, keepRoofNodes, doorSecure, sectionNodes, heapPush, heapPop, edgeCost } from './graph.js';
 import { danger, isSafe, roofOccupancy } from './morale.js';
 
 // Standing orders and fallback positions (SPEC §16.5). Hold Ground archers
@@ -21,7 +21,13 @@ const standing = (nav, n) => n >= 0 && n < 2 * N && (n < N ? !!nav.walk[n] : !!(
 export function threatAt(state, node) {
   if (node < 0) return 0;
   const r = CONFIG.zombie, nav = graph(state), counts = danger(state).counts, limit = S().threatSteps;
-  const secure = doorSecure(state), climb = r.climbSeconds * r.zombieSpeed, stair = r.stairSeconds * r.zombieSpeed;
+  const secure = doorSecure(state);
+  // Search incoming edges: a trench's climb out and drop in differ, and a
+  // rising drawbridge is exit-only. Threats must have a route toward us.
+  if (!nav.threatIncoming) {
+    nav.threatIncoming = Array.from({ length: 2 * N }, () => []);
+    for (let from = 0; from < nav.adj.length; from++) for (const e of nav.adj[from]) nav.threatIncoming[e.node].push({ ...e, node: from });
+  }
   const best = new Map([[node, 0]]), open = [[0, node]];
   let total = 0;
   while (open.length) {
@@ -30,9 +36,9 @@ export function threatAt(state, node) {
     const [d, n] = open[i]; open[i] = open[open.length - 1]; open.pop();
     if (d !== best.get(n)) continue;
     total += counts[n];
-    for (const e of nav.adj[n]) {
+    for (const e of nav.threatIncoming[n]) {
       if (e.stair && secure) continue;
-      const next = d + (e.climb ? climb : e.stair ? stair : 1);
+      const next = d + edgeCost(e, r.zombieSpeed);
       if (next > limit + 1e-9 || next >= (best.get(e.node) ?? Infinity)) continue;
       best.set(e.node, next); open.push([next, e.node]);
     }
@@ -68,7 +74,7 @@ function escape(state, start, accept) {
     }
     for (const e of nav.adj[n]) {
       if (counts[e.node]) continue;
-      const next = cost + e.cost + penalty(e.node);
+      const next = cost + edgeCost(e, CONFIG.zombie.archerSpeed) + penalty(e.node);
       if (next < best[e.node]) { best[e.node] = next; previous[e.node] = n; heapPush(heap, [next, e.node]); }
     }
   }

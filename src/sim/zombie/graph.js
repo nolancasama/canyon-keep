@@ -8,23 +8,37 @@ const inside = (x, y) => x >= 0 && y >= 0 && x < W && y < W;
 const alive = structure => !structure.destroyed && !structure.rubble && structure.hp > 0;
 const branch = state => state.zombie ?? state;
 
-// Two physical layers share every tile. A piece may block the ground, carry a
-// walkable deck at wall height, or both: walls/stairs/connectors/closed gates
-// do both, an open gate and a span (flying bridge or drawbridge) only carry
-// the deck. Movement is purely physical: any unit crosses adjacent decks or
-// adjacent open ground.
+// Node identity keeps two layers; numeric deck heights describe elevation.
+// Low obstacles remain walkable ground and never acquire a deck or anchor.
 export const isSpan = s => s?.type === 'bridge' || s?.type === 'drawbridge';
 // A drawbridge carries its deck while lowered and while it is being raised
 // (units may still get off); raised or being lowered, there is nothing there.
 const drawbridgeDown = s => s.type !== 'drawbridge' || !s.raised && s.motion?.to !== 'lowered';
-export const blocksGround = s => !!s && alive(s) && !isSpan(s) && !(s.type === 'gate' && s.open);
-export const carriesDeck = s => !!s && alive(s) && drawbridgeDown(s);
+const lowObstacle = s => s?.type === 'halfwall' || s?.type === 'ditch';
+export const blocksGround = s => !!s && alive(s) && !isSpan(s) && !lowObstacle(s) && !(s.type === 'gate' && s.open);
+export const carriesDeck = s => !!s && alive(s) && !lowObstacle(s) && drawbridgeDown(s);
 // A drawbridge being raised: its deck can be left but not entered.
 export const unstableDeck = s => !!s && s.type === 'drawbridge' && alive(s) && s.motion?.to === 'raised';
 // Tall pieces stop sight lines and gather corpse piles; a span is a thin
 // deck with open air beneath it.
-export const isTall = s => !!s && alive(s) && !isSpan(s);
+export const isTall = s => !!s && alive(s) && !isSpan(s) && !lowObstacle(s);
 export const breachCostOf = s => s?.type === 'gate' ? CONFIG.zombie.gateBreachCost : CONFIG.zombie.breachCost;
+export const pieceHeight = s => !s || lowObstacle(s) ? 0 : s.type === 'highwall' || s.type === 'highstairs' ? CONFIG.zombie.highWallHeight : isSpan(s) && Number.isFinite(s.height) ? s.height : CONFIG.zombie.wallHeight;
+export const corpseMass = (corpses, tile) => corpses?.[tile] ?? 0;
+export const ditchFillBucket = (corpses, tile) => Math.min(CONFIG.zombie.ditchFillBuckets, Math.floor(corpseMass(corpses, tile) / CONFIG.zombie.ditchFillMass * CONFIG.zombie.ditchFillBuckets));
+export const pileMass = (corpses, tile, ditches) => Math.max(0, corpseMass(corpses, tile) - (ditches?.[tile] ? CONFIG.zombie.ditchFillMass : 0));
+
+/** Effective ditch depth; bucketed depths are used only by cached path costs. */
+export function ditchDepth(stateOrGraph, tile, { bucketed = false } = {}) {
+  const nav = stateOrGraph?.adj ? stateOrGraph : graph(stateOrGraph);
+  if (!nav.ditches[tile]) return 0;
+  const filled = bucketed ? ditchFillBucket(nav.corpses, tile) / CONFIG.zombie.ditchFillBuckets : Math.min(1, corpseMass(nav.corpses, tile) / CONFIG.zombie.ditchFillMass);
+  return CONFIG.zombie.ditchDepth * (1 - filled);
+}
+export function rampThreshold(stateOrGraph, tile) {
+  const nav = stateOrGraph?.adj ? stateOrGraph : graph(stateOrGraph);
+  return nav.deckHeight[tile] >= CONFIG.zombie.highWallHeight ? CONFIG.zombie.rampAtHigh : CONFIG.zombie.rampAt;
+}
 
 function neighbours(tile) {
   const x = tile % W, y = Math.floor(tile / W), result = [];
@@ -39,11 +53,11 @@ function neighbours(tile) {
 // plus half of each neighbouring base tile's. This aggregates deaths across a
 // short stretch of wall, so a ramp needs a fought-over section rather than
 // fourteen bodies landing on exactly one tile.
-export function pileHeight(corpses, walk, walls, tile) {
+export function pileHeight(corpses, walk, walls, tile, ditches) {
   const base = t => walk[t] && neighbours(t).some(o => walls[o]);
-  if (!corpses || !base(tile)) return corpses?.[tile] ?? 0;
-  let height = corpses[tile];
-  for (const other of neighbours(tile)) if (corpses[other] && base(other)) height += corpses[other] * CONFIG.zombie.pileSpread;
+  if (!corpses || !base(tile)) return pileMass(corpses, tile, ditches);
+  let height = pileMass(corpses, tile, ditches);
+  for (const other of neighbours(tile)) if (base(other)) height += pileMass(corpses, other, ditches) * CONFIG.zombie.pileSpread;
   return height;
 }
 
@@ -61,6 +75,23 @@ export function centerOf(node) {
   return { x: tile % W + 0.5, y: Math.floor(tile / W) + 0.5, layer: node >= N ? 1 : 0 };
 }
 
+/** Feet height on a standing surface, or interpolated through a timed edge. */
+export function surfaceHeight(stateOrGraph, unitOrNode) {
+  const nav = stateOrGraph?.adj ? stateOrGraph : graph(stateOrGraph);
+  const height = node => node >= N ? nav.deckHeight[node % N] : 0 - ditchDepth(nav, node % N);
+  if (typeof unitOrNode === 'number') return height(unitOrNode);
+  const climb = unitOrNode?.climb;
+  if (climb) {
+    const progress = Math.max(0, Math.min(1, 1 - climb.remaining / climb.total));
+    const from = height(climb.from), to = height(climb.to);
+    // A vault's feet crest the low stone before returning to ground level.
+    if (climb.transition === 'vault') return from + (to - from) * progress + CONFIG.zombie.halfWallHeight * Math.sin(Math.PI * progress);
+    return from + (to - from) * progress;
+  }
+  const node = nodeOf(unitOrNode ?? {});
+  return node < 0 ? 0 : height(node);
+}
+
 export function invalidate(state) { cache.delete(branch(state)); }
 
 // The keep's own doorway: a ground tile outside it and the roof tile its
@@ -75,6 +106,7 @@ export const isDoorEdge = (from, to) => {
   const d = doorNodes();
   return from === d.ground && to === d.roof || from === d.roof && to === d.ground;
 };
+export const edgeCost = (edge, speed = CONFIG.zombie.zombieSpeed) => edge.seconds != null ? edge.seconds * speed : edge.cost;
 
 export function graph(state) {
   const zombie = branch(state), old = cache.get(zombie);
@@ -84,44 +116,78 @@ export function graph(state) {
   // every piece with a walkable top, including open gates and bridges.
   const walk = new Uint8Array(N), walls = new Array(N).fill(null), decks = new Array(N).fill(null);
   const rubble = new Uint8Array(N), roof = new Uint8Array(N), terrain = new Uint8Array(N), tall = new Uint8Array(N);
+  const deckHeight = new Float32Array(N), halfwalls = new Array(N).fill(null), ditches = new Array(N).fill(null);
   const keep = zombie.keep ?? ZOMBIE_MAP.keep;
-  for (let y = keep.y; y < keep.y + keep.h; y++) for (let x = keep.x; x < keep.x + keep.w; x++) roof[y * W + x] = 1;
+  for (let y = keep.y; y < keep.y + keep.h; y++) for (let x = keep.x; x < keep.x + keep.w; x++) {
+    roof[y * W + x] = 1; deckHeight[y * W + x] = CONFIG.zombie.keepHeight;
+  }
   for (let tile = 0; tile < N; tile++) terrain[tile] = ZOMBIE_MAP.map[Math.floor(tile / W)][tile % W] !== '#';
   for (const structure of zombie.structures) {
     if (!inside(structure.x, structure.y)) continue;
     const tile = structure.y * W + structure.x;
     if (structure.rubble) rubble[tile] = 1;
     if (blocksGround(structure)) walls[tile] = structure;
-    if (carriesDeck(structure)) decks[tile] = structure;
+    if (carriesDeck(structure)) { decks[tile] = structure; deckHeight[tile] = pieceHeight(structure); }
     if (isTall(structure)) tall[tile] = 1;
+    if (alive(structure) && structure.type === 'halfwall') halfwalls[tile] = structure;
+    if (alive(structure) && structure.type === 'ditch') ditches[tile] = structure;
+  }
+  // Height is derived from anchors, including old saves with no stored height.
+  for (let tile = 0; tile < N; tile++) if (isSpan(decks[tile])) {
+    const anchors = decks[tile].anchors?.map(p => p.y * W + p.x) ?? [];
+    if (anchors.length === 2 && deckHeight[anchors[0]] === deckHeight[anchors[1]] && deckHeight[anchors[0]] > 0) deckHeight[tile] = deckHeight[anchors[0]];
   }
   for (let tile = 0; tile < N; tile++) walk[tile] = terrain[tile] && !roof[tile] && !walls[tile] && !rubble[tile] ? 1 : 0;
-  const link = (a, b, cost = 1, climb = false) => {
-    if (!adj[a].some(edge => edge.node === b)) adj[a].push({ node: b, cost, ...(climb ? { climb: true } : {}) });
-    if (!adj[b].some(edge => edge.node === a)) adj[b].push({ node: a, cost, ...(climb ? { climb: true } : {}) });
+  const edge = (a, b, cost = 1, details = {}) => {
+    if (!adj[a].some(e => e.node === b)) adj[a].push({ node: b, cost, ...details });
+  };
+  const link = (a, b, cost = 1, details = {}) => { edge(a, b, cost, details); edge(b, a, cost, details); };
+  const timed = (a, b, seconds, transition, both = true) => {
+    const details = { seconds, climb: true, transition };
+    if (both) link(a, b, seconds * CONFIG.zombie.zombieSpeed, details);
+    else edge(a, b, seconds * CONFIG.zombie.zombieSpeed, details);
   };
   const ramps = [], unstable = new Uint8Array(N);
   for (let tile = 0; tile < N; tile++) unstable[tile] = unstableDeck(decks[tile]) ? 1 : 0;
-  const exit = (a, b) => { if (!adj[a].some(edge => edge.node === b)) adj[a].push({ node: b, cost: 1 }); };
+  const ditchFraction = tile => ditches[tile] ? 1 - ditchFillBucket(zombie.corpses, tile) / CONFIG.zombie.ditchFillBuckets : 0;
+  const direction = { n: -W, e: 1, s: W, w: -1 };
   for (let tile = 0; tile < N; tile++) {
     for (const other of neighbours(tile)) {
-      if (walk[tile] && walk[other]) link(tile, other);
+      if (walk[tile] && walk[other]) {
+        if (ditches[tile] && ditches[other]) edge(tile, other, 1 / CONFIG.zombie.ditchSpeed);
+        else if (halfwalls[other]) timed(tile, other, CONFIG.zombie.vaultSeconds + CONFIG.zombie.ditchOutSeconds * ditchFraction(tile), 'vault', false);
+        else if (ditches[other]) timed(tile, other, CONFIG.zombie.ditchInSeconds, 'ditch-in', false);
+        else if (ditchFraction(tile) > 0) timed(tile, other, CONFIG.zombie.ditchOutSeconds * ditchFraction(tile), 'ditch-out', false);
+        else edge(tile, other);
+      }
       // Same-level rule: any two adjacent decks join, whatever their type,
       // except that a rising drawbridge only lets units off onto steady decks.
       if ((decks[tile] || roof[tile]) && (decks[other] || roof[other])) {
-        if (unstable[tile] === unstable[other]) link(N + tile, N + other);
-        else if (unstable[tile]) exit(N + tile, N + other);
+        if (deckHeight[tile] === deckHeight[other]) {
+          if (unstable[tile] === unstable[other]) link(N + tile, N + other);
+          else if (unstable[tile]) edge(N + tile, N + other);
+        } else if (walls[tile] && roof[other]) timed(N + tile, N + other, CONFIG.zombie.keepJoinSeconds, 'keep-join');
       }
     }
     // Ground access needs stairs, a keep-touching solid wall, or a corpse
     // ramp heaped against a solid face. Open gates and bridges have neither.
     if (!walls[tile] || !decks[tile]) continue;
     const around = neighbours(tile);
-    const access = walls[tile].type === 'stairs' || around.some(other => roof[other]);
+    const access = around.some(other => roof[other]);
     for (const other of around) if (walk[other]) {
-      const ramp = pileHeight(zombie.corpses, walk, walls, other) >= CONFIG.zombie.rampAt;
+      const threshold = deckHeight[tile] >= CONFIG.zombie.highWallHeight ? CONFIG.zombie.rampAtHigh : CONFIG.zombie.rampAt;
+      const ramp = pileHeight(zombie.corpses, walk, walls, other, ditches) >= threshold;
       if (ramp) ramps.push({ ground: other, wall: tile });
-      if (ramp || access) link(other, N + tile, ramp ? CONFIG.zombie.climbSeconds * CONFIG.zombie.zombieSpeed : 1, ramp);
+      if (ramp) timed(other, N + tile, CONFIG.zombie.climbSeconds, 'ramp');
+      else if (access) timed(other, N + tile, CONFIG.zombie.keepJoinSeconds, 'keep-join');
+    }
+    const s = walls[tile];
+    if (s.type === 'stairs' || s.type === 'highstairs') {
+      const other = tile + direction[s.dir];
+      if (around.includes(other)) {
+        if ((decks[other] || roof[other]) && deckHeight[tile] - deckHeight[other] === 1) timed(N + other, N + tile, CONFIG.zombie.stairClimbSeconds, 'stair');
+        else if (walk[other]) timed(other, N + tile, CONFIG.zombie.stairClimbSeconds, 'stair');
+      }
     }
   }
   // Components deliberately ignore ground/stair edges. Two separate walls
@@ -134,7 +200,7 @@ export function graph(state) {
     const queue = [start]; components[start] = componentCount;
     for (let head = 0; head < queue.length; head++) for (const edge of adj[queue[head]]) {
       // A rising drawbridge is its own walkway: it no longer joins two walls.
-      if (edge.node < N || components[edge.node] >= 0 || unstable[queue[head] - N] !== unstable[edge.node - N]) continue;
+      if (edge.node < N || components[edge.node] >= 0 || edge.climb || deckHeight[queue[head] - N] !== deckHeight[edge.node - N] || unstable[queue[head] - N] !== unstable[edge.node - N]) continue;
       components[edge.node] = componentCount; queue.push(edge.node);
     }
     componentCount++;
@@ -142,11 +208,11 @@ export function graph(state) {
   // Internal stair: built into the keep, so it never depends on walls.
   const door = doorNodes();
   if (walk[door.ground] && roof[door.roof - N]) {
-    const cost = CONFIG.zombie.stairSeconds * CONFIG.zombie.archerSpeed;
-    adj[door.ground].push({ node: door.roof, cost, stair: true });
-    adj[door.roof].push({ node: door.ground, cost, stair: true });
+    const seconds = CONFIG.zombie.stairSeconds, cost = seconds * CONFIG.zombie.zombieSpeed;
+    adj[door.ground].push({ node: door.roof, cost, seconds, stair: true });
+    adj[door.roof].push({ node: door.ground, cost, seconds, stair: true });
   }
-  const result = { adj, components, componentCount, doorSecure: doorSecure(state), walk, walls, decks, tall, ramps, rubble, roof, terrain, unstable,
+  const result = { adj, components, componentCount, doorSecure: doorSecure(state), walk, walls, decks, deckHeight, halfwalls, ditches, corpses: zombie.corpses, tall, ramps, rubble, roof, terrain, unstable,
     structureRevision: zombie.structureRevision, rampRevision: zombie.rampRevision };
   cache.set(zombie, result);
   return result;
@@ -179,15 +245,22 @@ export function keepRoofNodes(state) {
 export function route(state, startNode, goalNodes, { hostile = false } = {}) {
   const g = graph(state), goals = new Set(typeof goalNodes === 'number' ? [goalNodes] : goalNodes);
   if (startNode < 0 || startNode >= N * 2 || (startNode < N ? !g.walk[startNode] : !g.decks[startNode - N] && !g.roof[startNode - N])) return null;
-  const previous = new Int32Array(N * 2).fill(-1), queue = [startNode]; previous[startNode] = startNode;
-  for (let head = 0; head < queue.length; head++) {
-    const node = queue[head];
+  const previous = new Int32Array(N * 2).fill(-1), best = new Float64Array(N * 2).fill(Infinity), heap = [[0, startNode]];
+  previous[startNode] = startNode; best[startNode] = 0;
+  while (heap.length) {
+    const [cost, node] = heapPop(heap);
+    if (cost !== best[node]) continue;
     if (goals.has(node)) {
       const path = [node];
       while (path[path.length - 1] !== startNode) path.push(previous[path[path.length - 1]]);
       return path.reverse();
     }
-    for (const edge of g.adj[node]) if (previous[edge.node] < 0 && !(hostile && edge.stair && g.doorSecure)) { previous[edge.node] = node; queue.push(edge.node); }
+    for (const edge of g.adj[node]) {
+      if (hostile && edge.stair && g.doorSecure) continue;
+      const candidate = cost + edgeCost(edge, hostile ? CONFIG.zombie.zombieSpeed : CONFIG.zombie.archerSpeed);
+      if (candidate >= best[edge.node]) continue;
+      best[edge.node] = candidate; previous[edge.node] = node; heapPush(heap, [candidate, edge.node]);
+    }
   }
   return null;
 }

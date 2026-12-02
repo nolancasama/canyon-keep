@@ -1610,3 +1610,21 @@ high 22, vaultSeconds 1.75, stairClimbSeconds 1.2, keepJoinSeconds 1.
 **Split.** Two sequential worker orders: A = elevation, stairs, high/half
 walls and ditches (sim, UI, render, tests); B = charges, corpse mass and
 economy. Browser verification and final acceptance are Claude's.
+
+## 2026-12-02 — Order A implementation details
+
+The frozen fortification rules above are unchanged. A high stair whose
+entrance neighbor has both ground and a deck exactly one unit lower uses
+the lower deck, making a stair-to-span transition useful without adding
+another selector. Changing a span anchor's height is refused while its span
+exists; remove the span first so no standing deck silently changes height.
+Existing keep-touching ground access now also takes the 1 s keep-join time,
+so every height change is a visible transition.
+
+Only the keep's internal stair retains `climb.stair`; door security and
+sheltering already use that marker. Other timed crossings expose a named
+`climb.transition`. Ditch path costs use quarter fill buckets while drawing
+and firing use exact current depth. Saves advance to version 2 but keep the
+existing localStorage key, allowing Continue to discover and migrate v1
+castles. Deck coverage is exposed in parallel arrays and drawn as small
+outlined bars, preserving existing ground counts and classes.

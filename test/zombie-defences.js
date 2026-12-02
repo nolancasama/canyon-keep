@@ -32,7 +32,11 @@ export const DEFENCES = {
 };
 
 function put(g, type, x, y) {
-  const r = g.api.place(type, x, y);
+  if(type==='stairs') {
+    const wall=g.api.place('wall',x,y);
+    if(!wall.ok) throw new Error(`wall ${x},${y}: ${wall.reason}`);
+  }
+  const r = g.api.place(type, x, y, type==='stairs'?{dir:y===18?'s':y===29||y===27?'s':'n'}:undefined);
   if (!r.ok) throw new Error(`${type} ${x},${y}: ${r.reason}`);
 }
 

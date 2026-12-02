@@ -4,6 +4,7 @@ import { createGame } from '../src/sim/campaign.js';
 import { zombieSave } from '../src/ui/zombie-save.js';
 import { ZombieInterface } from '../src/ui/zombie-interface.js';
 import { ZombieRenderer, VIEW, TILE } from '../src/render/zombie-renderer.js';
+import { graph } from '../src/sim/zombie/graph.js';
 
 function storageFixture(t){
   const original=Object.getOwnPropertyDescriptor(globalThis,'localStorage');
@@ -17,7 +18,7 @@ function storageFixture(t){
 
 test('zombie UI: Continue accepts only saves accepted by the frozen loader, without replacing the live title',t=>{
   const values=storageFixture(t),game=createGame({stage:'zombie',seed:72});
-  game.api.zombie.place('stairs',29,31);
+  game.api.zombie.place('wall',29,31);game.api.zombie.place('stairs',29,31);
   const saved=game.api.zombie.saveZombie();
   game.api.zombie.returnToTitle();
   const title=game.state;
@@ -102,7 +103,7 @@ test('zombie UI: drag previews, partial invalid tiles, refunds and autosave use 
 
 test('zombie UI: elevated posts, shift selection, refused battle orders, detonation and speed',t=>{
   const {game,ui,point}=interfaceFixture(t),api=game.api.zombie;
-  for(const [type,x,y] of [['stairs',29,31],['wall',28,31],['connector',27,31],['wall',20,20]])assert.equal(api.place(type,x,y).ok,true);
+  for(const [type,x,y] of [['stairs',29,31],['wall',28,31],['connector',27,31],['wall',20,20]]){if(type==='stairs')assert.equal(api.place('wall',x,y).ok,true);assert.equal(api.place(type,x,y).ok,true);}
   ui.syncData(true);
   const archer=game.state.zombie.archers[0];
   ui.action('archer',archer.id);ui.inspect(point(28.5,31.5));
@@ -130,7 +131,7 @@ test('zombie UI: elevated posts, shift selection, refused battle orders, detonat
 
 test('zombie UI: box selection spans heights; a drag deploys a group; a battle click moves it, spread out',t=>{
   const {game,ui,event}=interfaceFixture(t),api=game.api.zombie,z=()=>game.state.zombie;
-  api.place('stairs',19,20);for(let x=20;x<=26;x++)api.place('wall',x,20);
+  api.place('wall',19,20);api.place('stairs',19,20);for(let x=20;x<=26;x++)api.place('wall',x,20);
   const [a,b,c,d,e,f]=z().archers;
   api.post(a.id,22,20,1);api.post(b.id,24,20,1);api.post(c.id,22,23);api.post(d.id,24,23);api.post(e.id,40,40);api.post(f.id,31,31,1);
   ui.syncData(true);
@@ -216,8 +217,8 @@ test('zombie renderer: 600 figures are batched into five paths and leave observa
   const calls={beginPath:0,fill:0,stroke:0};
   const context=new Proxy({}, {get(target,key){if(key in target)return target[key];return (...args)=>{if(key in calls)calls[key]++;};},set(target,key,value){target[key]=value;return true;}});
   const units=Array.from({length:600},(_,i)=>({id:i+1,x:2+i%60,y:2+Math.floor(i/60),layer:0,hp:22}));
-  units[0].climb={from:130,to:4096+131,remaining:.75};
-  const before=structuredClone(units),renderer=Object.create(ZombieRenderer.prototype);renderer.time=1;
+  units[0].climb={from:130,to:4096+131,remaining:.75,total:1.5};
+  const before=structuredClone(units),renderer=Object.create(ZombieRenderer.prototype);renderer.time=1;renderer.nav=graph(createGame({stage:'zombie'}).state);
   renderer.zombies(context,units);
   assert.equal(calls.beginPath,5);assert.equal(calls.fill,4);assert.equal(calls.stroke,4);
   assert.deepEqual(units,before);
@@ -225,8 +226,8 @@ test('zombie renderer: 600 figures are batched into five paths and leave observa
 
 test('zombie UI: orders clear the selection unless Shift is held; Set Fallback by click or drag; G works a drawbridge; lost fallbacks are reported',t=>{
   const {game,ui,event}=interfaceFixture(t),api=game.api.zombie,z=()=>game.state.zombie;
-  api.place('stairs',19,20);for(let x=20;x<=26;x++)api.place('wall',x,20);
-  api.place('stairs',19,26);for(let x=20;x<=23;x++)api.place('wall',x,26);for(let x=27;x<=29;x++)api.place('wall',x,26);
+  api.place('wall',19,20);api.place('stairs',19,20);for(let x=20;x<=26;x++)api.place('wall',x,20);
+  api.place('wall',19,26);api.place('stairs',19,26);for(let x=20;x<=23;x++)api.place('wall',x,26);for(let x=27;x<=29;x++)api.place('wall',x,26);
   assert.equal(api.placeBridge(23,26,27,26,'drawbridge').ok,true);
   const [a,b,c]=z().archers;ui.syncData(true);
   // Shift on the destination keeps the selection; a plain click clears it.

@@ -1086,7 +1086,9 @@ unlimited. There are no other resources. Every number is configurable.
 **Construction (preparation only).**
 - **Standard wall:** 10 G a tile. Height 2, ~150 HP, blocks movement and
   sight, carries a battlement.
-- **Stairs:** 15 G. A wall piece with a ground access point.
+- **Stairs:** convert a standard wall (15 G total) or high wall (33 G total)
+  in place, with one directional entrance and a timed climb (§16.7).
+- **High wall / half wall / ditch:** 28 / 4 / 6 G per tile (§16.7).
 - **Scuttle connector:** 30 G. A wall piece that behaves exactly like a wall
   until it is detonated.
 - **Gate:** 40 G, 120 HP. Placed between two wall-family pieces on one axis
@@ -1108,7 +1110,7 @@ unlimited. There are no other resources. Every number is configurable.
 Drag lines work as in Castle Builder. Demolishing refunds the price paid ×
 the remaining HP fraction. Between sieges, repairs cost 50% of the price
 pro-rata, and destroyed or detonated pieces are rebuilt at their price. There
-is one wall height. Start Siege checks that every active entry still has a
+are numeric deck heights, with timed transitions between them (§16.7). Start Siege checks that every active entry still has a
 ground route to the keep's base (as Canyon checks its road), so the player
 can't seal the keep. Closed gates count as part of that route, being
 legitimate attackable entrances; solid walls don't. Zombies can still bash through walls.
@@ -1116,13 +1118,13 @@ legitimate attackable entrances; solid walls don't. Zombies can still bash throu
 **Layers.** Two layers share every tile: ground and battlement. A piece may
 block the ground (wall, stairs, connector, closed gate), carry a deck (every
 intact piece, including open gates and bridges), or both. Same-level rule:
-any living unit, friendly or zombie, crosses directly adjacent decks or
+any living unit, friendly or zombie, crosses directly adjacent equal-height decks or
 adjacent open ground, whatever the construction types; there are no
 faction-specific restrictions. Units change layer only at stairs, solid walls
 touching the keep, corpse ramps against a solid face, and the keep's own
 internal stair (§16.1), the one route zombies must earn by breaking a door.
 Nothing teleports.
-Disconnected deck sections are separate battlement components. Ground and
+Disconnected or unequal-height deck sections are separate battlement components. Ground and
 deck units on one tile never melee or aggro each other; bridge decks do not
 block sight lines, gates and walls do.
 
@@ -1164,7 +1166,7 @@ block sight lines, gates and walls do.
   "Cut off on a walkway with no stairs", "Keep roof is full"); the rest go.
   The order fails only if nobody can go. Player orders override a rout.
 - In battle, archers walk two-layer routes, rechecked after topology changes.
-- The keep roof (height 3) holds up to 6 archers. It is always reachable
+- The keep roof (height 3.5) holds up to 6 archers. It is always reachable
   through the keep's own door and stair (§16.1); walls touching the keep and
   bridges are optional extra routes. Zombies must reach the roof to hurt the
   archers on it.
@@ -1326,7 +1328,9 @@ immune to fresh fear.
 
 ### 16.3 Firing geometry (2026-12-01)
 
-Heights in wall units: ground 0, walls/gates/bridges 2, keep roof 3. A
+Heights in wall units: ground 0, standard walls/gates 2, high walls 3,
+spans at their anchors' height, keep roof 3.5. Half walls top out at 0.55
+without a deck; ditch feet are at minus effective depth. A
 shooter's eye is 1.1 above its feet; it aims at 0.6 above the target's feet
 (a ramp climber rises with its climb). The shooter steps up to the parapet
 facing the target, so the arrow starts `parapetReach` 0.3 inside the edge of
@@ -1387,8 +1391,12 @@ failure shape. Observations are for reading; returned overlay, observation
 and result objects are defensive copies. No API method touches storage or DOM.
 
 - `price(type)` returns gold cost or `null`; types are `'wall'`, `'stairs'`,
-  `'connector'`. `preview(type,x,y)` returns `{ok,cost,reason?}`, with `cost`
-  a number or `null`. `place(type,x,y)` returns `{ok:true,id,cost}` on success.
+  `'highwall'`, `'highstairs'`, `'halfwall'`, `'ditch'`, `'connector'`,
+  `'gate'`, `'bridge'`, `'drawbridge'`.
+  `preview(type,x,y,options?)` returns `{ok,cost,reason?}`, with `cost`
+  a number or `null`. `place(type,x,y,options?)` returns `{ok:true,id,cost}` on success.
+  Stair options are `{dir:'n'|'e'|'s'|'w'}` (default north), and the Stairs
+  tool chooses high stairs automatically when converting a high wall.
   Construction is preparation-only; terrain/keep/occupied tiles are refused.
   `previewLine(type,x0,y0,x1,y1)` and `placeLine(...)` return
   `{ok,tiles:[{x,y,ok,cost,reason?,id?}],cost,reason?}`. Lines travel horizontally
@@ -1434,12 +1442,15 @@ and result objects are defensive copies. No API method touches storage or DOM.
   `startSiege()` returns `{ok:true}` or the readiness failure, saves the exact
   preparation snapshot, and starts the scheduled groups.
 - `coverage(archerId=null)` returns `{counts:Uint8Array(4096),
-  classes:Uint8Array(4096),routes,archerId}` for that archer or, with null,
+  classes:Uint8Array(4096),deckCounts:Uint8Array(4096),
+  deckClasses:Uint8Array(4096),routes,archerId}` for that archer or, with null,
   every living archer. `classes` (exported `COVER`): 0 none, 1 one archer,
   2 overlapping, 3 wall dead ground, 4 dead ground covered by supporting
   fire, 5 in range but obstructed, 6 keep dead ground.
-  `shotAt(id,x,y)` returns that archer's `'ok'|'range'|'blind'|'obstructed'`
-  for a ground tile. Index arrays by
+  `shotAt(id,x,y,layer=0)` returns that archer's `'ok'|'range'|'blind'|'obstructed'`
+  for a ground or deck tile. `deckCounts` / `deckClasses` describe deck targets,
+  including lower decks; the overlay draws small outlined coverage bars on
+  those tiles. Ground arrays retain their existing meaning. Index arrays by
   `y*64+x`; counts are overlapping living-archer ground coverage, saturated
   at the array limit of 255 (display
   `Math.min(3,count)` as 3+), zero on blocked tiles. Routes contain
@@ -1448,7 +1459,8 @@ and result objects are defensive copies. No API method touches storage or DOM.
   warning tint. Coverage work is cached by structure/ramp/posting revisions;
   use this overlay in preparation.
   `observations()` returns `{compromisedComponents:number[],
-  battlementComponents:Int32Array(4096),corpses:Uint16Array(4096),
+  battlementComponents:Int32Array(4096),deckHeight:Float32Array(4096),
+  ditchDepth:Float32Array(4096),corpses:Uint16Array(4096),
   ramps:[{ground,wall}],entries,totalZombies,remaining,archerCap,
   door:{ground,roof,hp,maxHp,secure}}` (door nodes are graph node indices).
   `ground`/`wall` are tile indices. A component map value of -1 means no
@@ -1487,7 +1499,7 @@ seconds), `tick`, `speed`, `rng`, `nextId`, optional `snapshot` and `results`.
 `zombies`, `corpses`, `entries`, `survived`, `totalZombies`, `spawned`,
 `spawnIndex`, `schedule` (timed entry records), `killed`, `bountyGold`,
 `keepReached`, `structureRevision`, `rampRevision` and `postingRevision`.
-Pieces contain `{id,type,x,y,hp,maxHp,cost,destroyed,rubble,fuse?}`. Archers
+Pieces contain `{id,type,x,y,hp,maxHp,cost,destroyed,rubble,fuse?,dir?}`. Archers
 contain `{id,x,y,layer,hp,maxHp,post:{x,y,layer},route,cooldown,node?,climb?,
 morale,moraleState:'steady'|'shaken'|'routing',fear,hold,lastStand,ordered,
 rallyReady,calmUntil,lastTargetId?}`;
@@ -1495,8 +1507,11 @@ zombies contain `{id,x,y,layer,hp,maxHp,speed,neutralised,noRouteSeconds,
 idleSeconds,node?,climb?}`. `route` is a node-index array or `null`;
 ground node=`y*64+x`, battlement node=`4096+y*64+x`. A moving unit's `node`
 is the source until it completes the edge; use `x,y` for drawing. `climb`
-is absent/null or `{from,to,remaining,total,stair?}` (seconds) during a ramp
-or keep-stair transition (`stair:true`).
+is absent/null or `{from,to,remaining,total,stair?,transition?}` (seconds)
+during a timed transition. Only the keep's internal stair has `stair:true`.
+Other transitions are named `ramp`, `stair`, `keep-join`, `vault`,
+`ditch-in`, or `ditch-out`. `surfaceHeight(stateOrGraph,unitOrNode)` in
+`graph.js` gives feet height, interpolating these transitions.
 Fields prefixed `_` and navigation/coverage caches are implementation details.
 There is no `state.castle`, settlement, logistics or resource stock branch.
 For generic callers, the existing `game.api` placement/preview/price,
@@ -1627,3 +1642,76 @@ API: `placeBridge(x0, y0, x1, y1, 'drawbridge')`, `previewLine` and
 → `{ok, raised, seconds?}` (omitted toggles). Pieces expose `raised` and,
 while moving, `motion {to, remaining, total}`. The UI has a Drawbridge
 tool; G raises or lowers the selected drawbridge.
+
+### 16.7 Elevations, stairs and obstacles (2026-12-02)
+
+The frozen 2026-12-02 fortification design governs these additions. Node
+identity stays `layer*4096+tile`: ground is layer 0, every deck is layer 1.
+`graph().deckHeight[tile]` is 2 for standard walls, gates, connectors and
+standard stairs; 3 for high walls and high stairs; 3.5 for the keep roof.
+Spans inherit their two equal-height anchors. Unequal anchors are refused.
+Adjacent decks link directly only at equal height; battlement components
+likewise connect only equal heights. A wall touching the keep retains its
+ground access and joins the roof through timed 1 s `keep-join` edges.
+The keep's door and internal stair remain as in §16.1.
+
+**Integrated stairs.** Place an intact standard or high wall first, then
+`place('stairs',x,y,{dir})` converts it in its own footprint. Pay the price
+difference: 15−10 or 33−28 G, preserving HP fraction and piece ID. The only
+stair edge joins its deck to its entrance-side neighbor: walkable ground,
+or a deck exactly 1 unit lower. When both exist (a span over ground), the
+lower deck is preferred. Other entrances are refused with a reason. Both
+factions take 1.2 s and expose a visible climb, including descent.
+`setStairDir(id,dir)` rotates for free in preparation, validating the new
+entrance; `unstair(x,y)` restores the corresponding plain wall and refunds
+the price difference times remaining HP fraction. R rotates the tool's
+entrance preview; on a selected stair it chooses the next valid entrance.
+Rally uses R only in battle. Stairs draw recessed steps entirely inside the
+wall tile, with an entrance arrow. No all-sides stair access remains.
+
+**High walls.** Build directly, drag a line, or upgrade an intact standard
+wall for 28−10 G with HP fraction and ID preserved. Maximum HP is 270.
+High stairs cost 33 G total and have the same HP. Standard decks cannot
+step directly to high decks: use a high stair facing the standard deck.
+High-wall corpse ramps need 22 bodies instead of 14. Elevated range stays
++2 at every deck height. Changing the height of a span anchor requires
+removing the span first, to preserve its equal anchors.
+
+**Firing geometry.** Feet height comes from the numeric surface, interpolated
+through climbs; eye is feet+1.1, aim is target feet+0.6. Shots must clear
+their own surface's parapet lip and crossed masonry at top+0.6, including
+lower surfaces. Half walls block at 0.55 without a parapet. Thin spans
+permit arrows beneath them; intersecting their deck/parapet is blocked.
+The target tile never blocks, except its ditch rim (height 0) must be
+cleared on entry. Same-walkway exemption requires equal height. High
+archers can hit zombies on captured lower decks when this geometry clears.
+
+**Half walls.** 4 G, 60 HP, no deck, no anchor or ramp. Ground remains
+walkable. Entering takes a timed 1.75 s vault for either faction; feet
+rise over the stone during the transition. Zombies on or vaulting onto
+it wear it at 1 HP/s each. At zero it becomes open ground and invalidates
+navigation. Readiness treats it as passable.
+
+**Ditches.** 6 G per tile on open buildable ground, excluding keep, door,
+entry tiles and other pieces; line dragging is supported. Ditches cannot
+be damaged; preparation demolition refunds their full price. Entering
+takes 0.6 s; movement within connected ditch tiles costs 1/0.6 of an open
+step; exiting takes 2.2 s times remaining depth fraction. Depth is
+`1*max(0,1-corpses/10)`. Deaths inside stay there; bodies never roll into
+or out of trenches. Only bodies beyond 10 contribute to pile/ramp height.
+Path costs use fill bucketed to quarters, with `rampRevision` changing only
+when a bucket or ramp threshold changes. Actual drawn feet and fill use
+the current corpse count. Shared flow and weighted friendly routes account
+for obstacle delays. Construction and fill revisions cache navigation;
+no per-tick graph rebuild is introduced.
+
+**Persistence and observation.** Save JSON is version 2; old version 1 text
+still loads. Legacy stairs choose the first orthogonal walkable ground side
+in n/e/s/w order with a ground route to the keep, else any walkable side.
+With none they revert to a wall and refund 5 G. Other castle pieces, treasury
+and archers persist. The storage key remains `canyonKeep.zombie.v1` so
+existing Continue slots remain discoverable. `observations()` exposes copies
+of per-tile `deckHeight` and effective `ditchDepth`; piece `dir`, unit
+`climb.transition` and countdowns expose semantic state for read-only harness
+inspection. No charge, fractional-corpse or recovery-economy rules are part
+of this order.

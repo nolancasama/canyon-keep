@@ -1,5 +1,5 @@
 import { CONFIG } from '../../config.js';
-import { W, N, nodeOf, graph, keepRoofNodes, doorNodes, doorSecure } from './graph.js';
+import { W, N, nodeOf, graph, keepRoofNodes, doorNodes, doorSecure, surfaceHeight, pileHeight, rampThreshold, edgeCost } from './graph.js';
 import { resetStance, fallbackFlight } from './stance.js';
 
 // Archer morale (SPEC §16.2). Fear comes only from nearby, concrete danger:
@@ -110,7 +110,7 @@ export function findRefuge(state, archer) {
     for (const edge of nav.adj[node]) {
       // Never flee through a zombie: a cornered archer stands instead.
       if (counts[edge.node]) continue;
-      const next = cost + edge.cost + penalty(edge.node);
+      const next = cost + edgeCost(edge, CONFIG.zombie.archerSpeed) + penalty(edge.node);
       if (next < best[edge.node]) { best[edge.node] = next; previous[edge.node] = node; heap.push([next, edge.node]); }
     }
   }
@@ -138,16 +138,17 @@ function fearOf(state, archer) {
   fear += Math.max(0, crowd - m.crowdFree) * m.crowd * (layer ? m.crowdBelow : 1);
   if (layer && component >= 0) {
     // Heaps closing on this walkway's face: worse the nearer they are to a ramp.
-    const tx = Math.floor(archer.x), ty = Math.floor(archer.y), rampAt = CONFIG.zombie.rampAt;
+    const tx = Math.floor(archer.x), ty = Math.floor(archer.y), rampAt = rampThreshold(nav, here % N);
     const corpses = state.zombie.corpses;
     for (let y = Math.max(0, ty - 2); y <= Math.min(W - 1, ty + 2); y++) for (let x = Math.max(0, tx - 2); x <= Math.min(W - 1, tx + 2); x++) {
       const tile = y * W + x;
-      if (!nav.walk[tile] || corpses[tile] < rampAt * m.pileFrom) continue;
+      const mass = pileHeight(corpses, nav.walk, nav.walls, tile, nav.ditches);
+      if (!nav.walk[tile] || mass < rampAt * m.pileFrom) continue;
       const leans = [[1, 0], [-1, 0], [0, 1], [0, -1]].some(([dx, dy]) => {
         const o = (y + dy) * W + x + dx;
         return x + dx >= 0 && y + dy >= 0 && x + dx < W && y + dy < W && nav.walls[o] && nav.components[N + o] === component;
       });
-      if (leans) fear += m.pileWarn * Math.min(1, (corpses[tile] / rampAt - m.pileFrom) / (1 - m.pileFrom));
+      if (leans) fear += m.pileWarn * Math.min(1, (mass / rampAt - m.pileFrom) / (1 - m.pileFrom));
     }
   }
   if (archer.trapped) fear += m.trapped;
@@ -155,10 +156,11 @@ function fearOf(state, archer) {
 }
 
 function supportOf(state, archer) {
-  const m = M();
+  const m = M(), height = surfaceHeight(state, archer);
   let friends = 0;
   for (const other of state.zombie.archers) {
     if (other === archer || !alive(other) || other.moraleState === 'routing' || (other.layer ?? 0) !== (archer.layer ?? 0)) continue;
+    if (surfaceHeight(state, other) !== height) continue;
     if (dist(other, archer) <= m.supportRadius) friends++;
   }
   return 1 - Math.min(m.supportMax, friends * m.supportEach);

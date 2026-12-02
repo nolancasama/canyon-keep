@@ -83,7 +83,9 @@ test('keep door: zombies cannot use a secured entrance, batter it down, then fil
   assert.ok(flow(g.state).adj[d.ground].some(e => e.node === d.roof), 'the stair joins the horde field once breached');
   const entered = new Map();
   assert.ok(until(g, () => {
-    for (const z of [first, second]) if (z.climb?.stair && !entered.has(z.id)) entered.set(z.id, g.state.time);
+    // Record when the climb began, not when it is first observed: a climb may
+    // already be under way from the coarser steps that broke the door.
+    for (const z of [first, second]) if (z.climb?.stair && !entered.has(z.id)) entered.set(z.id, g.state.time - (z.climb.total - z.climb.remaining));
     return first.layer === 1 && second.layer === 1;
   }, 20, 1 / 60));
   const [t0, t1] = [...entered.values()].sort((p, q) => p - q);

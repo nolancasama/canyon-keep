@@ -7,8 +7,15 @@ export function zombieGame(seed=123) {
   return {game,api:game.api.zombie,get state(){return game.state;},get z(){return game.state.zombie;}};
 }
 
-export function place(g,type,x,y) {
-  const result=g.api.place(type,x,y);
+export function place(g,type,x,y,options) {
+  // Scenario shorthand: erect the wall, then convert its own footprint.
+  // Product conversion/refusal behavior is tested through api.place directly.
+  if(['stairs','highstairs'].includes(type)&&!g.z.structures.some(s=>s.x===x&&s.y===y)) {
+    const wall=g.api.place(type==='highstairs'?'highwall':'wall',x,y);
+    assert.equal(wall.ok,true,wall.reason);
+  }
+  if(['stairs','highstairs'].includes(type)&&options===undefined) options={dir:['s','n','e','w'].find(dir=>g.api.preview(type,x,y,{dir}).ok)??'n'};
+  const result=g.api.place(type,x,y,options);
   assert.equal(result.ok,true,`${type} (${x},${y}): ${result.reason??''}`);
   return g.z.structures.find(s=>s.x===x&&s.y===y&&!s.destroyed);
 }

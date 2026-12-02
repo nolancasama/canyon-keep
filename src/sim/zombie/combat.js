@@ -1,6 +1,6 @@
 import { CONFIG } from '../../config.js';
 import { random } from '../rng.js';
-import { W, N, nodeOf, centerOf, graph, flow, route, invalidate, breachCostOf, carriesDeck, pileHeight, doorNodes, doorSecure, isDoorEdge, isSpan } from './graph.js';
+import { W, N, nodeOf, centerOf, graph, flow, route, invalidate, breachCostOf, carriesDeck, pileHeight, corpseMass, pileMass, ditchDepth, ditchFillBucket, rampThreshold, surfaceHeight, doorNodes, doorSecure, isDoorEdge, isSpan } from './graph.js';
 import { updateMorale, deathShock, fireFactor, danger } from './morale.js';
 import { updateStance, withdrawing } from './stance.js';
 
@@ -21,16 +21,10 @@ function hidden(state, name, value) {
   return value;
 }
 
-// Height of a unit's feet in wall units: ground 0, wall decks and bridges
-// wallHeight, the keep roof keepHeight; a ramp climber rises with its climb.
+// The graph owns physical surface heights; all visible transitions interpolate
+// their endpoints, including stairs between two different deck heights.
 export function heightOf(state, unit) {
-  const r = rules();
-  if (unit.climb && !unit.climb.stair) {
-    const p = 1 - Math.max(0, unit.climb.remaining) / (unit.climb.total ?? r.climbSeconds);
-    return (unit.climb.to >= N ? p : 1 - p) * r.wallHeight;
-  }
-  if (unit.layer !== 1) return 0;
-  return onKeep(state, nodeOf(unit) % N) ? r.keepHeight : r.wallHeight;
+  return surfaceHeight(state, unit);
 }
 
 // Cells crossed by the segment a→b, each with its entry/exit parameter in
@@ -78,14 +72,14 @@ export function shotCheck(state, archer, target) {
   const surface = (x, y) => {
     if (x < 0 || y < 0 || x >= W || y >= W) return Infinity;
     const index = y * W + x;
-    if (onKeep(state, index)) return r.keepHeight;
-    if (nav.tall[index]) return r.wallHeight;
+    if (onKeep(state, index) || nav.tall[index]) return nav.deckHeight[index];
+    if (nav.halfwalls[index]) return r.halfWallHeight;
     // Rock and rubble stop arrows; a bridge deck is a thin span arrows pass under.
     return !nav.walk[index] && !nav.decks[index] ? Infinity : 0;
   };
   const standable = (x, y) => {
     const index = y * W + x;
-    return (nav.decks[index] || nav.roof[index]) && (onKeep(state, index) ? r.keepHeight : r.wallHeight) === standing;
+    return (nav.decks[index] || nav.roof[index]) && nav.deckHeight[index] === standing;
   };
   const cells = cellsAlong(archer, target);
   // Walk off the archer's own surface (same deck height) toward the target.
@@ -93,17 +87,23 @@ export function shotCheck(state, archer, target) {
   if (archer.layer === 1) while (k < cells.length && cells[k].y * W + cells[k].x !== endTile && standable(cells[k].x, cells[k].y)) k++;
   if (k >= cells.length) return 'ok';
   // Same-level combat along one walkway: no parapet between them.
-  if (archer.layer === 1 && target.layer === 1 && !target.climb && standable(Math.floor(target.x), Math.floor(target.y)) && cells.slice(k).every(c => c.y * W + c.x === endTile)) return 'ok';
+  if (archer.layer === 1 && target.layer === 1 && !archer.climb && !target.climb && heightOf(state, target) === standing && standable(Math.floor(target.x), Math.floor(target.y)) && cells.slice(k).every(c => c.y * W + c.x === endTile)) return 'ok';
   const sExit = cells[k].t0 * D, origin = archer.layer === 1 ? Math.max(0, sExit - r.parapetReach) : 0;
   const heightAt = s => D - origin > 1e-9 ? eye + (aim - eye) * (Math.max(origin, s) - origin) / (D - origin) : aim;
   if (archer.layer === 1 && heightAt(sExit) < standing + r.parapetHeight - 1e-9) return 'blind';
+  // The target tile is otherwise exempt from obstruction, but a shot into a
+  // trench still has to pass its near rim before reaching the lowered body.
+  if (target.layer !== 1 && ditchDepth(state, endTile) > 0) {
+    const entry = cells.find(c => c.y * W + c.x === endTile);
+    if (entry && heightAt(entry.t0 * D) < -1e-9) return 'obstructed';
+  }
   for (let i = k; i < cells.length; i++) {
     const c = cells[i];
     if (c.y * W + c.x === endTile) continue;
     const top = surface(c.x, c.y);
     if (top === Infinity) return 'obstructed';
     if (top <= 0) continue;
-    const need = top + r.parapetHeight - 1e-9;
+    const need = top + (nav.halfwalls[c.y * W + c.x] ? 0 : r.parapetHeight) - 1e-9;
     if (heightAt(c.t0 * D) < need || heightAt(c.t1 * D) < need) return 'obstructed';
   }
   return 'ok';
@@ -189,26 +189,28 @@ const wallBase = (nav, tile) => nav.walk[tile] && neighbourIndices(tile).some(i 
 // to its neighbours and widens. Bodies far from any wall stay where they fell.
 export function addCorpse(state, unit) {
   const z = state.zombie, nav = graph(state), r = rules(), index = tileOf(unit);
-  const origins = nav.walk[index] ? [index] : neighbourIndices(index).filter(i => nav.walk[i]);
+  const inDitch = !!nav.ditches[index];
+  const origins = nav.walk[index] ? [index] : neighbourIndices(index).filter(i => nav.walk[i] && !nav.ditches[i]);
   let destination = index, best = Infinity;
-  if (origins.length) {
+  if (origins.length && !inDitch) {
     const steps = new Map(origins.map(i => [i, 0])), queue = [...origins];
     for (let head = 0; head < queue.length; head++) {
       const tile = queue[head], d = steps.get(tile);
       if (d >= r.corpseGatherSteps) continue;
-      for (const other of neighbourIndices(tile)) if (nav.walk[other] && !steps.has(other)) { steps.set(other, d + 1); queue.push(other); }
+      for (const other of neighbourIndices(tile)) if (nav.walk[other] && !nav.ditches[other] && !steps.has(other)) { steps.set(other, d + 1); queue.push(other); }
     }
     const nearest = i => Math.hypot(unit.x - i % W - .5, unit.y - Math.floor(i / W) - .5);
     for (const [tile, d] of steps) {
       let score;
       if (wallBase(nav, tile)) {
-        const count = pileHeight(z.corpses, nav.walk, nav.walls, tile);
+        const count = pileHeight(z.corpses, nav.walk, nav.walls, tile, nav.ditches);
+        const threshold = Math.min(...neighbourIndices(tile).filter(i => nav.walls[i]).map(i => rampThreshold(nav, i)));
         // Square-root fill: even a small heap draws bodies from a step away.
-        score = d + (count >= r.rampAt ? r.corpseAttraction : -r.corpseAttraction * Math.sqrt(count / r.rampAt));
+        score = d + (count >= threshold ? r.corpseAttraction : -r.corpseAttraction * Math.sqrt(count / threshold));
       } else if (d <= 1) {
         // Open ground: a body stays put unless a wall base is near, and a
         // full heap spills onto its neighbours rather than towering.
-        score = r.corpseAttraction + 1 + d * 2 + (z.corpses[tile] >= r.rampAt ? 10 : 0);
+        score = r.corpseAttraction + 1 + d * 2 + (corpseMass(z.corpses, tile) >= r.rampAt ? 10 : 0);
       } else continue;
       score += nearest(tile) * 1e-3;
       if (score < best || score === best && tile < destination) { best = score; destination = tile; }
@@ -216,10 +218,12 @@ export function addCorpse(state, unit) {
   }
   // A body raises its own heap and, by spread, its neighbours' heaps.
   const affected = [destination, ...neighbourIndices(destination)].filter(t => wallBase(nav, t));
-  const height = t => pileHeight(z.corpses, nav.walk, nav.walls, t);
-  const before = affected.map(height);
-  z.corpses[destination] = Math.min(65535, z.corpses[destination] + 1);
-  if (affected.some((t, i) => before[i] < r.rampAt && height(t) >= r.rampAt)) {
+  const height = t => pileHeight(z.corpses, nav.walk, nav.walls, t, nav.ditches);
+  const faces = affected.flatMap(t => neighbourIndices(t).filter(i => nav.walls[i]).map(w => ({ tile: t, threshold: rampThreshold(nav, w) })));
+  const before = faces.map(f => height(f.tile) >= f.threshold);
+  const bucket = nav.ditches[destination] ? ditchFillBucket(z.corpses, destination) : null;
+  z.corpses[destination] = Math.min(65535, corpseMass(z.corpses, destination) + 1);
+  if (bucket !== null && bucket !== ditchFillBucket(z.corpses, destination) || faces.some((f, i) => !before[i] && height(f.tile) >= f.threshold)) {
     z.rampRevision++; invalidate(state);
   }
   return { tile: destination, count: z.corpses[destination] };
@@ -230,8 +234,9 @@ export function pileProgress(state, x, y) {
   const z = state.zombie, tile = y * W + x;
   let most = 0;
   const nav = graph(state);
-  for (const other of neighbourIndices(tile)) most = Math.max(most, pileHeight(z.corpses, nav.walk, nav.walls, other));
-  return most / rules().rampAt;
+  if (!nav.walls[tile] || !nav.decks[tile]) return 0;
+  for (const other of neighbourIndices(tile)) most = Math.max(most, pileHeight(z.corpses, nav.walk, nav.walls, other, nav.ditches));
+  return most / rampThreshold(nav, tile);
 }
 
 export function damageZombie(state, zombie, damage) {
@@ -445,6 +450,22 @@ function tickDrawbridges(state, dt) {
   }
 }
 
+// Half walls are traversable obstacles, worn by zombies standing on them or
+// already committed to scrambling over them. They never become bash targets.
+function tickHalfWalls(state, dt) {
+  const nav = graph(state), wear = new Map();
+  for (const zombie of state.zombie.zombies) {
+    if (!alive(zombie) || zombie.neutralised || zombie.layer === 1) continue;
+    const tile = (zombie.climb?.transition === 'vault' ? zombie.climb.to : nodeOf(zombie)) % N;
+    const wall = nav.halfwalls[tile];
+    if (wall) wear.set(wall, (wear.get(wall) ?? 0) + 1);
+  }
+  for (const [wall, count] of wear) {
+    wall.hp = Math.max(0, wall.hp - rules().halfWallWear * count * dt);
+    if (wall.hp <= 1e-9) destroyWall(state, wall);
+  }
+}
+
 function destroyWall(state, wall) {
   wall.hp = 0; wall.destroyed = true;
   state.zombie.structureRevision++; invalidate(state);
@@ -517,16 +538,17 @@ function travel(state, unit, next, amount, dt, canClimb) {
     unit._moveTo = null;
   }
   const edge = nav.adj[current].find(e => e.node === next);
-  // Ramps and the keep's internal stair are timed transitions, never jumps.
+  // Every height change and obstacle crossing is a timed transition.
   if (canClimb && (edge.climb || edge.stair || unit.climb)) {
     if (!unit.climb || unit.climb.to !== next) {
-      const total = edge.stair ? rules().stairSeconds : rules().climbSeconds;
-      unit.climb = { from: current, to: next, remaining: total, total, ...(edge.stair ? { stair: true } : {}) };
+      const total = edge.seconds ?? (edge.stair ? rules().stairSeconds : rules().climbSeconds);
+      unit.climb = { from: current, to: next, remaining: total, total, ...(edge.stair ? { stair: true } : {}), ...(edge.transition ? { transition: edge.transition } : {}) };
     }
     unit.climb.remaining -= dt;
     if (unit.climb.remaining <= 1e-9) { arrive(unit, next); return true; }
     return false;
   }
+  amount /= edge.cost;
   const target = spotOf(unit, next), dx = target.x - unit.x, dy = target.y - unit.y, d = Math.hypot(dx, dy);
   unit._moveTo = next;
   // A lane walker's step ends once it is level with its spot along the edge's
@@ -559,7 +581,7 @@ function tickArchers(state, dt) {
         archer.routeRevision = revision(state); archer.climb = null;
       }
       while (archer.route?.[0] === nodeOf(archer)) archer.route.shift();
-      const slow = archer.layer === 0 && state.zombie.corpses[nodeOf(archer) % N] >= rules().corpseSlowAt ? rules().corpseSlow : 1;
+      const slow = archer.layer === 0 && pileMass(state.zombie.corpses, nodeOf(archer) % N, nav.ditches) >= rules().corpseSlowAt ? rules().corpseSlow : 1;
       if (archer.route?.length && travel(state, archer, archer.route[0], rules().archerSpeed * slow * dt, dt, true)) archer.route.shift();
       if (archer.route && !archer.route.length) archer.route = null;
     }
@@ -614,9 +636,11 @@ function canReachArcher(state, zombie) {
   let cache = state.zombieArcherReachability;
   if (!cache || cache.key !== key) {
     const reachable = new Uint8Array(2 * N), queue = [...goals], adj = flow(state).adj;
+    const incoming = Array.from({ length: 2 * N }, () => []);
+    for (let from = 0; from < adj.length; from++) for (const edge of adj[from]) incoming[edge.node].push(from);
     for (const goal of goals) reachable[goal] = 1;
-    for (let i = 0; i < queue.length; i++) for (const edge of adj[queue[i]] ?? []) {
-      if (!reachable[edge.node]) { reachable[edge.node] = 1; queue.push(edge.node); }
+    for (let i = 0; i < queue.length; i++) for (const from of incoming[queue[i]] ?? []) {
+      if (!reachable[from]) { reachable[from] = 1; queue.push(from); }
     }
     cache = hidden(state, 'zombieArcherReachability', { key, reachable });
   }
@@ -681,7 +705,7 @@ function tickZombie(state, zombie, dt) {
     // A body committing to a step counts there at once, so zombies deciding
     // later in the same tick see it.
     if (fresh) { crowd[next]++; if (crowd[current]) crowd[current]--; }
-    const slow = zombie.layer === 0 && state.zombie.corpses[current % N] >= rules().corpseSlowAt ? rules().corpseSlow : 1;
+    const slow = zombie.layer === 0 && pileMass(state.zombie.corpses, current % N, nav.ditches) >= rules().corpseSlowAt ? rules().corpseSlow : 1;
     if (travel(state, zombie, next, zombie.speed * slow * dt, dt, true)) {
       zombie._previousNode = current;
       field = flow(state);
@@ -701,10 +725,10 @@ function steer(state, zombie, field, current) {
   if (preferred < 0) return null;
   const nav = field.graph, edge = nav.adj[current].find(e => e.node === preferred);
   if (!edge || edge.climb || edge.stair) return preferred;
-  const counts = danger(state).crowd, best = field.dist[preferred], weight = rules().crowdWeight;
+  const counts = danger(state).crowd, best = edge.cost + field.dist[preferred], weight = rules().crowdWeight;
   let choice = preferred, score = Infinity;
   for (const e of nav.adj[current]) {
-    if (e.climb || e.stair || (e.node >= N) !== (current >= N) || field.dist[e.node] > best + 1e-9) continue;
+    if (e.climb || e.stair || (e.node >= N) !== (current >= N) || Math.abs(e.cost + field.dist[e.node] - best) > 1e-9) continue;
     // The field's own choice is favoured, so open-ground streams stay a
     // mass that widens where it is crowded rather than diffusing.
     const s = counts[e.node] * weight + hashUnit(zombie.id, e.node) - (e.node === preferred ? rules().steerBias : 0);
@@ -774,6 +798,7 @@ function separate(state, dt) {
 export function stepCombat(state, dt) {
   tickFuses(state, dt);
   tickDrawbridges(state, dt);
+  tickHalfWalls(state, dt);
   tickArchers(state, dt);
   for (const zombie of state.zombie.zombies) tickZombie(state, zombie, dt);
   separate(state, dt);
