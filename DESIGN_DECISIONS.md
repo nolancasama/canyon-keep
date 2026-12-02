@@ -1486,3 +1486,127 @@ implemented directly by Claude (user: "no router").
   Chromium (ANGLE Metal, Apple A18 Pro) at 1366×768. Siege-3 horde at
   60 fps (vsync cap) with ~230 live zombies. The only console error is the
   favicon 404. Not human-playtested; no Chromebook available.
+
+## 2026-12-02 — Zombie Siege fortifications, explosives and corpse economy: frozen design
+
+Source: the user's "Major Fortifications, Explosives and Corpse Economy" plan
+(8 phases). Claude accepted it with the amendments below; this entry wins
+where the two disagree. Zombie Siege only: Canyon, Frontier and Castle
+Builder behaviour and balance must not change.
+
+**Elevation model.** Every deck tile has a numeric height taken from its
+piece, in wall units (1 unit ≈ 2 m): half wall 0.55 (no deck), standard
+wall/gate/stairs/connector 2, high wall 3, keep roof 3.5 (raised from 3 so
+the keep stays the tallest surface; keep dead ground grows slightly, which
+is accepted). Spans (flying bridge, drawbridge) take their anchors' height
+and need both anchors at the same height, otherwise placement is refused.
+The graph keeps one ground node and one deck node per tile
+(node = layer*4096 + tile); the deck node's height lives in a per-tile
+`deckHeight` array. Adjacent decks join only at equal height. Different
+heights join only through a timed stair edge. Rejected: one graph layer per
+height (many empty layers, and every existing `layer` check would break).
+- Walls touching the keep still join its roof, now by a timed edge
+  (`keepJoinSeconds` 1 s, the keep's own internal access), and still give
+  ground access as before. Existing castles keep their keep routes.
+
+**Integrated stairs.** A staircase is a conversion of an existing intact
+standard or high wall in its own tile. No protruding piece, and no new tile.
+It has one entrance direction (n/e/s/w, R rotates in placement, shown in the
+preview). The stair edge joins the stair's deck to the tile on the entrance
+side, which must be walkable ground (ground↔deck) or an adjacent deck exactly
+one level lower (high stair ↔ standard deck, the standard↔high transition).
+Anything else is refused with a reason. There is no separate transition
+piece. The edge is timed (`stairClimbSeconds` 1.2 s per stair; zombies and
+archers both take it, visible as a climb). Only the entrance tile has the
+edge, so an inward-facing stair can't be used by zombies outside. Zombies
+holding the battlement can still descend it. Cost = stair price − the wall's
+price (standard 15 − 10, high stair 33 − 28), and the HP fraction is kept.
+Converting back to a plain wall in preparation refunds that difference ×
+the HP fraction. The keep's internal stair (§16.1) is unchanged.
+Migration: an old `stairs` piece gets a direction, the first of the
+orthogonal walkable ground tiles that has a ground route to the keep (else
+any walkable side, else it reverts to a wall, refunding 5 G). Its direction
+can be changed in preparation for free.
+
+**High walls.** 28 G, 270 HP, deck 3, `rampAt` 22 corpse-equivalents
+(standard 14). Built directly, or upgraded from an intact standard wall for
+the price difference with the HP fraction kept. High stairs 33 G. Archers
+post on them. Same +2 elevated range as other decks; the extra height comes
+through the geometry, not a range bonus.
+
+**Line of sight.** §16.3's shotCheck is extended to numeric heights. Eye =
+surface + 1.1, target = feet + 0.6, the parapet lip of the shooter's own
+surface, and every taller surface crossed must be cleared at top + 0.6. Half
+walls block at their top (0.55) with no parapet. A ditch target's feet are
+at −(effective depth), and the arrow must clear the ditch rim (ground level
+0, no parapet) where it enters the ditch. Lower decks on the line are
+crossed like any other surface. The target's own tile never blocks. Same
+walkway rule only for equal heights. The coverage overlay and `shotAt`
+cover zombies on lower decks: `shotAt(id, x, y, layer)`.
+
+**Half walls.** 4 G, 60 HP, height 0.55, no deck, no bridge anchor, no
+corpse ramp. The tile stays a ground node. Entering it is a timed vault
+edge (`vaultSeconds` 1.75 s, archers too). Zombies scrambling over it wear
+it (1 HP/s each, like drawbridge wear). At 0 it is destroyed and becomes
+open ground. It is not a breach target and does not count against readiness.
+
+**Ditches.** 6 G a tile, open buildable ground only (no piece, no keep, no
+door, no entry tile). Depth 1 unit (≈2 m). Entering costs `ditchInSeconds`
+0.6 s, ditch-to-ditch movement runs at ×0.6 speed, and climbing out costs
+`ditchOutSeconds` 2.2 s × the depth fraction. Effective depth = depth ×
+max(0, 1 − mass / `ditchFillMass` 10). Corpse mass on a ditch tile fills it
+first. Only mass beyond `ditchFillMass` counts toward a pile or ramp height.
+Deaths inside a ditch stay in that ditch. Bodies don't roll into or out of
+ditches. Removing a ditch in preparation refunds its full price (it can't be
+damaged). The flow field and archer routes use these timed costs, so zombies
+weigh ditch/vault delays against longer clear routes. Flow costs only
+change when ramp/fill revisions change (fill state is bucketed to quarters),
+never every tick.
+
+**Explosive charge.** One piece type, `charge`, 70 G, placed on walkable
+ground (ditches allowed) in preparation only. It doesn't block or carry a
+deck, and zombies ignore it. Blast radius 2.5 tiles, detection radius 2.5.
+Modes: `proximity` (threshold 5–30, default 12) or `manual`, editable in
+preparation and while armed in battle. Manual detonation always works,
+including in proximity mode. Proximity fires when the count of living,
+non-neutralised zombies within detection (any layer, planar distance) stays
+≥ threshold for 0.3 s continuously. States: armed → triggering (that 0.3 s)
+→ detonated. Detonation happens once. A charge within another charge's blast
+detonates on the next tick (sympathetic, once). Falloff f = 1 − d/R (planar
+distance, any layer):
+- units (zombies and archers, friendly fire on): 150 × f;
+- structures: 220 × f × resistance (wall/stairs/gate/connector/half wall 1,
+  high wall 0.65, bridge/drawbridge 1.3). The keep and keep door are immune.
+  A piece reaching 0 goes through the existing destruction path (spans fall,
+  anchors drop bridges, navigation revisions bump);
+- existing corpse mass on each tile within R loses 0.6 × f of its mass.
+  The lost mass is gone (not recoverable) and is counted in `corpseLost`.
+Presentation: flash, expanding ring, a capped dust/debris burst, a short
+knockback on surviving zombies, and the blast radius shown only while the
+charge is selected or hovered.
+
+**Corpse mass.** `corpses` becomes a Float32Array of corpse-equivalents. An
+arrow or melee kill leaves 1.0. A blast kill leaves
+0.15 + 0.35 × (d/R), so 0.15 at the centre and 0.5 at the edge. Ramps,
+pile stages, slowdown, ditch fill and morale use mass. The kill count is
+separate. Each zombie's death is processed once (guarded by a per-zombie
+flag). The save stores the exact float values. Rounding happens only for
+display and payout.
+
+**Economy.** No gold on kills (`killGold` removed from Zombie Siege; other
+modes untouched). Recovery income = floor(total corpse mass on the map at
+victory + 1.0 for each neutralised zombie cleared at victory). It is paid
+with the 300 G victory reward through the existing pending payout, collected
+once by Continue. Defeat, and Retry from the snapshot, pay nothing. Results
+show zombies eliminated, recoverable corpse-equivalents (1 decimal), corpse
+mass lost to blasts, recovery income, victory reward, total, surviving
+archers, and defence and keep damage. A battle-time gold audit is part of
+the work: no battle action may depend on kill income.
+
+**Prices and values (`CONFIG.zombie`, all tunable):** highWall 28/270 HP,
+highStairs 33, halfWall 4/60 HP, ditch 6, charge 70, rampAt standard 14 /
+high 22, vaultSeconds 1.75, stairClimbSeconds 1.2, keepJoinSeconds 1.
+
+**Split.** Two sequential worker orders: A = elevation, stairs, high/half
+walls and ditches (sim, UI, render, tests); B = charges, corpse mass and
+economy. Browser verification and final acceptance are Claude's.
