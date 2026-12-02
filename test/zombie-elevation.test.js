@@ -170,7 +170,7 @@ test('zombie elevation migration: v1 stairs prefer a side with a ground route to
   assert.deepEqual(roster(copy), expectedRoster);
   assert.deepEqual(copy.z.structures.map(s => ({ id: s.id, type: s.type, x: s.x, y: s.y, hp: s.hp })), expectedPieces);
   assert.equal(copy.z.structures.find(s => s.type === 'stairs').dir, 'e');
-  assert.equal(JSON.parse(copy.api.saveZombie()).version, 2);
+  assert.equal(JSON.parse(copy.api.saveZombie()).version, 3);
 });
 
 test('zombie elevation migration: v1 stairs use an isolated walkable side, or revert and refund 5 G when fully enclosed', () => {
@@ -189,4 +189,34 @@ test('zombie elevation migration: v1 stairs use an isolated walkable side, or re
   assert.equal(restored.type, 'wall'); assert.equal(restored.dir, undefined);
   assert.equal(copy.state.gold, 415); assert.deepEqual(roster(copy), expectedRoster);
   assert.equal(copy.z.structures.length, g.z.structures.length, 'the castle is preserved');
+});
+
+test('zombie elevation: a Keep Distance archer retreats from a captured outer wall to its high-wall fallback by the stair, never stepping straight up', () => {
+  const g = zombieGame();
+  line(g, 'wall', 24, 22, 30, 22); place(g, 'wall', 30, 23);
+  line(g, 'highwall', 24, 24, 30, 24);
+  place(g, 'highstairs', 30, 24, { dir: 'n' });   // high deck ↔ standard deck at (30,23)
+  place(g, 'highstairs', 24, 24, { dir: 's' });   // high deck ↔ inner ground
+  const [a] = g.z.archers;
+  assert.equal(g.api.post(a.id, 28, 22, 1).ok, true, 'reachable: ground, high stair, high wall, transition stair, outer wall');
+  assert.equal(g.api.stance([a.id], 'distance').ok, true);
+  assert.equal(g.api.setFallback([a.id], 27, 24, 27, 24, 1).ok, true);
+  g.z.archers = [a]; quietSiege(g);
+  zombie(g, 1, 1, { speed: 0, hp: 1e9, maxHp: 1e9 });
+  zombie(g, 24, 22, { layer: 1, hp: 1e9, maxHp: 1e9 });   // the outer wall is captured at its far end
+  const nav = graph(g.state), seen = [];
+  assert.equal(nav.deckHeight[tile(28, 22)], R.wallHeight); assert.equal(nav.deckHeight[tile(27, 24)], R.highWallHeight);
+  until(g, () => {
+    const n = a.climb ? null : a.node ?? node(Math.floor(a.x), Math.floor(a.y), a.layer);
+    if (n != null && seen.at(-1) !== n) seen.push(n);
+    return a.layer === 1 && Math.floor(a.x) === 27 && Math.floor(a.y) === 24 && !a.route?.length;
+  }, 30, 1 / 30);
+  assert.equal(Math.floor(a.x), 27); assert.equal(Math.floor(a.y), 24); assert.equal(a.layer, 1);
+  assert.equal(surfaceHeight(g.state, a), R.highWallHeight, 'on the high wall');
+  // Every change of node was a real edge of the graph, and the only change of
+  // height went through the transition stair at (30,23) → (30,24).
+  for (let i = 1; i < seen.length; i++) assert.ok(edge(g, seen[i - 1], seen[i]), `no jump from ${seen[i - 1]} to ${seen[i]}`);
+  const heights = seen.map(n => surfaceHeight(g.state, n));
+  const changes = seen.slice(1).map((n, i) => [seen[i], n]).filter((_, i) => heights[i] !== heights[i + 1]);
+  assert.deepEqual(changes, [[node(30, 23, 1), node(30, 24, 1)]]);
 });

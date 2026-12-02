@@ -143,7 +143,7 @@ test('zombie: text saves preserve prep exactly and defeat retry restores the exa
   const loaded=zombieGame(8);
   assert.equal(loaded.api.loadZombie(saved).ok,true);
   assert.equal(loaded.api.saveZombie(),saved);
-  assert.ok(loaded.z.corpses instanceof Uint16Array);
+  assert.ok(loaded.z.corpses instanceof Float32Array);
   const before=loaded.api.saveZombie();
   assert.equal(loaded.api.loadZombie('{bad json').ok,false);
   const invalid=JSON.parse(saved);invalid.state.gold=-1;
@@ -159,21 +159,21 @@ test('zombie: text saves preserve prep exactly and defeat retry restores the exa
   assert.equal(loaded.api.saveZombie(),saved,'retry restores gold, RNG, roster, posts, structures and damage');
 });
 
-test('zombie: kills pay live, victory pays once, escalation rotates entries and replacements grow with survival',()=>{
+test('zombie: kills pay no gold, victory pays its reward plus corpse recovery once, escalation rotates entries and replacements grow with survival',()=>{
   const g=zombieGame();
   const wall=place(g,'wall',25,27);wall.hp=70;
   quietSiege(g);
   const enemy=zombie(g,1,1);const gold=g.state.gold;
   damageZombie(g.state,enemy,100);
-  assert.equal(g.state.gold,gold+1);assert.equal(g.z.killed,1);assert.equal(g.z.bountyGold,1);
+  assert.equal(g.state.gold,gold,'no kill bounty');assert.equal(g.z.killed,1);
   g.z.corpses[tile(20,20)]=9;
   g.z.archers[0].hp=0;
   g.api.step(1/60);
-  assert.equal(g.state.phase,'victory');assert.equal(g.state.gold,gold+1);
-  const results=g.api.results();assert.ok(results);assert.equal(results.bountyGold,1);assert.equal(results.payout,300);
+  assert.equal(g.state.phase,'victory');assert.equal(g.state.gold,gold);
+  const results=g.api.results();assert.ok(results);assert.equal(results.recoveryGold,10,'9 laid + 1 killed corpse-equivalents');assert.equal(results.victoryGold,300);assert.equal(results.payout,310);
   const paid=g.state.gold;g.api.step(1);assert.equal(g.state.gold,paid,'payout occurs once');
   assert.equal(g.api.continue().ok,true);
-  assert.equal(g.state.gold,gold+301,'Continue collects the victory payout once');
+  assert.equal(g.state.gold,gold+310,'Continue collects the victory payout once');
   assert.equal(g.api.continue().ok,false);
   assert.equal(g.state.phase,'prep');assert.equal(g.state.siegeIndex,2);
   assert.equal(g.z.totalZombies,279);assert.equal(g.z.entries.length,5);

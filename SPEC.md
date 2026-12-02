@@ -1204,8 +1204,9 @@ block sight lines, gates and walls do.
   wall) to the wall-base tile whose unfinished heap scores best (distance
   minus 2.5 × √fill); a finished ramp overflows to its neighbours. Away from
   walls a body stays put, and a full open-field heap spills onto a neighbour.
-- Counts are stored per tile in a typed array and drawn as aggregated heaps,
-  never one entity per body.
+- Corpse *mass* (corpse-equivalents, fractional since §16.8) is stored per
+  tile in a `Float32Array` and drawn as aggregated heaps, never one entity per
+  body. An intact body is 1.0.
 - **Heap height** at a wall base = its own bodies + 0.5 × each orthogonal
   wall-base neighbour's, so a fought-over stretch of wall piles up together.
 - Heaps of 4 or more bodies slow ground movement (×0.85).
@@ -1256,7 +1257,8 @@ salient full of zombies is a legitimate way to finish.
   groups of 16 over about 45 s.
 - Entries rotate: 3 announced for siege 1, 5 for siege 2, all 8 afterwards.
   Preparation shows the entry markers.
-- Victory pays 300 G. Kills pay 1 G each, live, and are listed in the results.
+- Victory pays 300 G plus corpse recovery (§16.8). Kills pay nothing during the
+  siege (changed 2026-12-02); they are counted and listed in the results.
 - Replacement archers cost 60 G each. The roster cap is the original 12 + 2
   per siege survived.
 - Walls, damage and the archer roster persist between sieges; corpses don't.
@@ -1460,7 +1462,7 @@ and result objects are defensive copies. No API method touches storage or DOM.
   use this overlay in preparation.
   `observations()` returns `{compromisedComponents:number[],
   battlementComponents:Int32Array(4096),deckHeight:Float32Array(4096),
-  ditchDepth:Float32Array(4096),corpses:Uint16Array(4096),
+  ditchDepth:Float32Array(4096),corpses:Float32Array(4096),
   ramps:[{ground,wall}],entries,totalZombies,remaining,archerCap,
   door:{ground,roof,hp,maxHp,secure}}` (door nodes are graph node indices).
   `ground`/`wall` are tile indices. A component map value of -1 means no
@@ -1488,16 +1490,18 @@ and result objects are defensive copies. No API method touches storage or DOM.
   `localStorage` key `canyonKeep.zombie.v1` and Save/Continue presentation.
   `results()` returns `null` before a result or a copy of
   `{result:'victory'|'defeat',reason:null|'keep_destroyed'|'refuge_overrun',
-  siegeIndex,killed,neutralised,bountyGold,payout,archersAlive,keepHp,
-  keepDamage,duration,treasuryAfter}`. Kill bounties have already been paid;
-  `payout` is collected by Continue; `treasuryAfter` includes that payout.
+  siegeIndex,killed,neutralised,recoveryMass,corpseLost,recoveryGold,
+  victoryGold,payout,archersAlive,archersLost,defenceDamage,keepHp,keepDamage,
+  duration,treasuryAfter}` (§16.8). `payout` = victoryGold + recoveryGold, both 0
+  after a defeat; it is collected once by Continue; `treasuryAfter` includes it.
 
 Observable state: outer fields are `stageId:'zombie'`,
 `phase:'prep'|'siege'|'victory'|'defeat'`, `siegeIndex`, `gold`, `time` (siege
 seconds), `tick`, `speed`, `rng`, `nextId`, optional `snapshot` and `results`.
 `state.zombie` contains `keep:{x,y,w,h,hp,maxHp,door:{hp,maxHp,nextEntry?}}`, `structures`, `archers`,
 `zombies`, `corpses`, `entries`, `survived`, `totalZombies`, `spawned`,
-`spawnIndex`, `schedule` (timed entry records), `killed`, `bountyGold`,
+`spawnIndex`, `schedule` (timed entry records), `killed`, `corpseLost`,
+`archerMass`, `blasts` (`[{id,x,y,radius,t}]`, this siege's detonations),
 `keepReached`, `structureRevision`, `rampRevision` and `postingRevision`.
 Pieces contain `{id,type,x,y,hp,maxHp,cost,destroyed,rubble,fuse?,dir?}`. Archers
 contain `{id,x,y,layer,hp,maxHp,post:{x,y,layer},route,cooldown,node?,climb?,
@@ -1705,13 +1709,84 @@ the current corpse count. Shared flow and weighted friendly routes account
 for obstacle delays. Construction and fill revisions cache navigation;
 no per-tick graph rebuild is introduced.
 
-**Persistence and observation.** Save JSON is version 2; old version 1 text
-still loads. Legacy stairs choose the first orthogonal walkable ground side
+**Persistence and observation.** This order saved JSON as version 2 (now 3,
+§16.8); old version 1 text still loads. Legacy stairs choose the first orthogonal walkable ground side
 in n/e/s/w order with a ground route to the keep, else any walkable side.
 With none they revert to a wall and refund 5 G. Other castle pieces, treasury
 and archers persist. The storage key remains `canyonKeep.zombie.v1` so
 existing Continue slots remain discoverable. `observations()` exposes copies
 of per-tile `deckHeight` and effective `ditchDepth`; piece `dir`, unit
 `climb.transition` and countdowns expose semantic state for read-only harness
-inspection. No charge, fractional-corpse or recovery-economy rules are part
-of this order.
+inspection.
+
+### 16.8 Explosive charges and corpse recovery (2026-12-02)
+
+Design and values: DESIGN_DECISIONS 2026-12-02 (frozen design, and the
+implementation notes after it). All numbers are in `CONFIG.zombie.charge`.
+
+**Explosive charge.** One piece type, `charge` (70 G, ✸ tool, single click),
+buried on open buildable ground in preparation: not on another piece, a
+ditch, the keep, its door or an entry tile. It doesn't block, carries no
+deck, never stops arrows, and zombies ignore it. Demolish refunds 70 G in
+preparation. It has a mode, `proximity` (default) or `manual`, and a
+zombie threshold (integer 5–30, default 12), both changeable in preparation
+and in battle while it is armed (panel: Switch mode, − / +). Every tick each
+armed charge counts the living, non-neutralised zombies within
+`detectRadius` 2.5 tiles (planar, any layer) and shows "N / T zombies
+detected". In proximity mode a count at or above the threshold makes it
+**triggering**. If the count holds for `confirmSeconds` 0.3 it fires;
+dropping below resets it to **armed**. **Manual detonation always works in
+battle, in either mode**: Detonate now [X] in the panel, or
+`detonateCharge(id)` / `detonate(id)`. A charge goes off once, then it is
+**detonated** and removed. Another charge inside the blast fires on the next
+tick (also once). Spent charges are gone after Continue; Retry restores
+them. Unspent charges stay armed between sieges.
+
+**Blast.** f = 1 − d/2.5 from the charge's tile centre (planar, every layer;
+nothing at f ≤ 0). In this order:
+1. existing corpse mass on each tile within the radius loses 0.6 × f of
+   itself. The loss is counted in `corpseLost` and is never recovered. A
+   ramp knocked below its threshold stops being a ramp (`rampRevision`);
+2. zombies take 150 × f. A blast kill deposits 0.15 + 0.35 × d/R
+   corpse-equivalents (0.15 at the centre, 0.5 at the rim) through the
+   ordinary corpse placement. Survivors are shoved outward inside their own
+   tile (not while mid-step or climbing);
+3. archers take 150 × f: friendly fire;
+4. pieces take 220 × f × resistance (wall, stairs, gate, connector, half
+   wall 1; high wall and high stairs 0.65; bridge and drawbridge 1.3). The
+   keep, its door and ditches are immune. A piece at 0 goes through the
+   ordinary destruction path: units on its deck land on neighbours, spans
+   anchored on it fall, a span tile at 0 drops its whole span, and navigation
+   is rebuilt at once. Climbs onto a lost deck are cancelled.
+Rendering: a flash, an expanding shock ring, dust puffs and 24 closed-form
+debris chips over 1.6 s, then a scorch mark for the rest of the siege. The
+blast and detection radii are drawn only while a charge is selected,
+hovered, or about to be placed.
+
+**Corpse mass.** `state.zombie.corpses` is a `Float32Array(4096)` of
+corpse-equivalents. Arrow, melee and fall kills leave 1.0, blast kills less.
+Ramps, pile stages and warnings, the ×0.85 heap slowdown, ditch fill and
+morale all read mass. The kill count (`killed`) is separate. A death is
+processed exactly once (the first blow that takes hp to 0).
+
+**Corpse recovery economy.** There is no kill bounty in Zombie Siege. On
+victory: recoveryMass = all corpse mass on the field − fallen archers'
+bodies (`archerMass`, buried, never sold) + 1 per neutralised zombie still
+standing (the garrison finishes them off). recoveryGold =
+floor(recoveryMass) × `recoveryGold` (1 G). payout = 300 + recoveryGold,
+collected once by Continue. A defeat pays nothing, and Retry restores the
+exact pre-siege treasury. No battle action costs or earns gold, so nothing
+in battle depended on kill income. The results card shows zombies eliminated
+(killed · neutralised), recoverable remains (1 decimal), remains destroyed
+by blasts, recovery income, victory reward, total earned, surviving archers
+and losses, defence damage (HP lost by pieces built before the siege) and
+keep damage.
+
+**Saves.** Version 3. Versions 1 (stair migration, §16.7) and 2 still load.
+Charges keep `mode` and `threshold` and load as armed. Preparation saves
+hold no corpses. `bountyGold` from older saves is dropped.
+
+**API.** `price('charge')`, `preview/place('charge',x,y)`,
+`configureCharge(id,{mode?,threshold?})` → `{ok,mode,threshold}`,
+`detonateCharge(id)` → `{ok}`. Charge pieces expose `mode`, `threshold`,
+`state` ('armed'|'triggering'|'detonated'), `detected`, `triggerTime`.

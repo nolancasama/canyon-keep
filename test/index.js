@@ -43,3 +43,8 @@ import './zombie-archers.test.js';
 import './zombie-crowd.test.js';
 import './zombie-orders.test.js';
 import './zombie-drawbridge.test.js';
+import './zombie-elevation.test.js';
+import './zombie-elevation-combat.test.js';
+import './zombie-obstacles.test.js';
+import './zombie-charges.test.js';
+import './zombie-economy.test.js';

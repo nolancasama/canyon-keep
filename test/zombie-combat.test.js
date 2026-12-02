@@ -84,7 +84,7 @@ test('zombie: shared breach-cost flow prefers an open detour and eight idle seco
 test('zombie: corpse pile-up slides off walls, creates typed-array ramps at fourteen and invalidates flow',()=>{
   const g=zombieGame();place(g,'wall',26,25);
   const before=flow(g.state),revision=g.z.rampRevision;
-  assert.ok(g.z.corpses instanceof Uint16Array);
+  assert.ok(g.z.corpses instanceof Float32Array);
   const body={...at(26,25,1),hp:0};
   addCorpse(g.state,body);
   const base=g.z.corpses.findIndex(n=>n===1);

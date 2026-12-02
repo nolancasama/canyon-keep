@@ -187,7 +187,7 @@ const wallBase = (nav, tile) => nav.walk[tile] && neighbourIndices(tile).some(i 
 // through a wall) to the wall-base tile whose unfinished pile is fullest, so
 // one fought-over wall section grows a real ramp. A finished ramp overflows
 // to its neighbours and widens. Bodies far from any wall stay where they fell.
-export function addCorpse(state, unit) {
+export function addCorpse(state, unit, mass = 1) {
   const z = state.zombie, nav = graph(state), r = rules(), index = tileOf(unit);
   const inDitch = !!nav.ditches[index];
   const origins = nav.walk[index] ? [index] : neighbourIndices(index).filter(i => nav.walk[i] && !nav.ditches[i]);
@@ -222,7 +222,7 @@ export function addCorpse(state, unit) {
   const faces = affected.flatMap(t => neighbourIndices(t).filter(i => nav.walls[i]).map(w => ({ tile: t, threshold: rampThreshold(nav, w) })));
   const before = faces.map(f => height(f.tile) >= f.threshold);
   const bucket = nav.ditches[destination] ? ditchFillBucket(z.corpses, destination) : null;
-  z.corpses[destination] = Math.min(65535, corpseMass(z.corpses, destination) + 1);
+  z.corpses[destination] = corpseMass(z.corpses, destination) + mass;
   if (bucket !== null && bucket !== ditchFillBucket(z.corpses, destination) || faces.some((f, i) => !before[i] && height(f.tile) >= f.threshold)) {
     z.rampRevision++; invalidate(state);
   }
@@ -239,22 +239,28 @@ export function pileProgress(state, x, y) {
   return most / rampThreshold(nav, tile);
 }
 
-export function damageZombie(state, zombie, damage) {
+// A death is processed exactly once: the first blow that takes hp to 0
+// deposits `mass` corpse-equivalents (1 for an intact body, less for a
+// blast kill) and counts the kill. No gold is paid here (SPEC §16.8).
+export function damageZombie(state, zombie, damage, mass = 1) {
   if (!alive(zombie)) return false;
   zombie.hp = Math.max(0, zombie.hp - damage);
   if (zombie.hp > 0) return false;
-  addCorpse(state, zombie);
+  addCorpse(state, zombie, mass);
   state.zombie.killed = (state.zombie.killed ?? 0) + 1;
-  state.zombie.bountyGold = (state.zombie.bountyGold ?? 0) + rules().killGold;
-  state.gold += rules().killGold;
   zombie.climb = null;
   return true;
 }
 
+// A fallen archer's body piles like any other, but it is buried, not
+// recovered: `archerMass` is subtracted from the recovery income.
 function damageArcher(state, archer, damage) {
   if (!alive(archer)) return;
   archer.hp = Math.max(0, archer.hp - damage);
-  if (!alive(archer)) { addCorpse(state, archer); archer.route = null; deathShock(state, archer); }
+  if (!alive(archer)) {
+    addCorpse(state, archer); state.zombie.archerMass = (state.zombie.archerMass ?? 0) + 1;
+    archer.route = null; deathShock(state, archer);
+  }
 }
 
 // The keep door is battered like a wall; once down it stays open (rubble in
@@ -472,8 +478,105 @@ function destroyWall(state, wall) {
   const nav = graph(state), tile = wall.y * W + wall.x;
   for (const unit of [...state.zombie.archers, ...state.zombie.zombies]) {
     if (alive(unit) && unit.layer === 1 && (nodeOf(unit) % N === tile || unit._moveTo === N + tile)) landing(state, unit, nav);
+    // A climb onto (or down from) a deck that no longer exists is cancelled.
+    else if (alive(unit) && unit.climb && (unit.climb.to === N + tile || unit.climb.from === N + tile)) { unit.climb = null; unit._moveTo = null; }
   }
   collapseUnsupported(state);
+}
+
+// Explosive charges (SPEC §16.8). Every tick each armed charge counts the
+// living zombies within its detection radius (one pass over the horde with a
+// bounding-box reject, never zombie-to-zombie). In proximity mode a count at
+// or above the threshold for confirmSeconds fires it; manual detonation works
+// in either mode. A charge caught in another's blast fires on the next tick.
+export function chargeCount(state, charge) {
+  const R = rules().charge.detectRadius, cx = charge.x + .5, cy = charge.y + .5;
+  let count = 0;
+  for (const z of state.zombie.zombies) {
+    if (!alive(z) || z.neutralised || Math.abs(z.x - cx) > R || Math.abs(z.y - cy) > R) continue;
+    if ((z.x - cx) ** 2 + (z.y - cy) ** 2 <= R * R) count++;
+  }
+  return count;
+}
+
+function tickCharges(state, dt) {
+  const z = state.zombie, c = rules().charge;
+  for (const charge of z.structures.filter(s => s.type === 'charge' && s.state !== 'detonated')) {
+    if (charge.chain) { detonateCharge(state, charge); continue; }
+    charge.detected = chargeCount(state, charge);
+    if (charge.mode === 'proximity' && charge.detected >= charge.threshold) {
+      if (charge.state !== 'triggering') { charge.state = 'triggering'; charge.triggerTime = 0; }
+      charge.triggerTime += dt;
+      if (charge.triggerTime >= c.confirmSeconds - 1e-9) detonateCharge(state, charge);
+    } else if (charge.state === 'triggering') { charge.state = 'armed'; charge.triggerTime = 0; }
+  }
+}
+
+/** Fire a charge once. Returns false if it has already gone off. */
+export function detonateCharge(state, charge) {
+  if (!charge || charge.type !== 'charge' || charge.state === 'detonated') return false;
+  const z = state.zombie, c = rules().charge, R = c.blastRadius, cx = charge.x + .5, cy = charge.y + .5;
+  const falloff = (x, y) => Math.max(0, 1 - Math.hypot(x - cx, y - cy) / R);
+  charge.state = 'detonated'; charge.triggerTime = 0; delete charge.chain;
+  z.structures = z.structures.filter(s => s !== charge);
+  (z.blasts ??= []).push({ id: charge.id, x: cx, y: cy, radius: R, t: state.time });
+  // 1. Remains already on the ground are scattered first, so this blast's own
+  //    fresh kills are not stripped twice. Lost mass is not recoverable.
+  let stripped = 0;
+  for (let ty = Math.max(0, Math.floor(cy - R)); ty <= Math.min(W - 1, Math.floor(cy + R)); ty++)
+    for (let tx = Math.max(0, Math.floor(cx - R)); tx <= Math.min(W - 1, Math.floor(cx + R)); tx++) {
+      const tile = ty * W + tx, mass = corpseMass(z.corpses, tile), f = falloff(tx + .5, ty + .5);
+      if (!mass || f <= 0) continue;
+      const loss = mass * c.pileStrip * f;
+      z.corpses[tile] = mass - loss; stripped += loss;
+    }
+  if (stripped > 0) { z.corpseLost = (z.corpseLost ?? 0) + stripped; z.rampRevision++; invalidate(state); }
+  // 2. Units on every layer, friend and foe. Blast kills leave little.
+  for (const unit of z.zombies) {
+    const f = alive(unit) ? falloff(unit.x, unit.y) : 0;
+    if (f <= 0) continue;
+    // d/R = 1 − f: 0.15 of a body at the centre, 0.5 at the rim.
+    const killed = damageZombie(state, unit, c.unitDamage * f, c.massCentre + (c.massEdge - c.massCentre) * (1 - f));
+    if (!killed) knockback(unit, cx, cy, c.knockback * f);
+  }
+  for (const unit of z.archers) {
+    const f = alive(unit) ? falloff(unit.x, unit.y) : 0;
+    if (f > 0) damageArcher(state, unit, c.unitDamage * f);
+  }
+  // 3. Structures. The keep, its door and ditches are immune; other charges
+  //    go off next tick. Destruction uses the ordinary paths, so decks drop
+  //    their units, spans fall and navigation is rebuilt.
+  const fallenSpans = new Set();
+  for (const s of [...z.structures]) {
+    if (s.destroyed || s.rubble || s.hp <= 0) continue;
+    const f = falloff(s.x + .5, s.y + .5);
+    if (f <= 0) continue;
+    if (s.type === 'charge') { s.chain = true; continue; }
+    const resistance = c.resistance[s.type];
+    if (!resistance) continue;
+    s.hp = Math.max(0, s.hp - c.structureDamage * f * resistance);
+    if (s.hp > 1e-9) continue;
+    if (isSpan(s)) fallenSpans.add(s);
+    else destroyWall(state, s);
+  }
+  for (const s of fallenSpans) {
+    if (s.destroyed) continue;
+    const span = spanPieces(state, s), fallen = span.filter(p => carriesDeck(p)).map(p => p.y * W + p.x);
+    for (const p of span) { p.hp = 0; p.destroyed = true; delete p.motion; }
+    deckGone(state, fallen);
+  }
+  flow(state);
+  return true;
+}
+
+// A survivor is shoved away from the blast but stays inside its own tile (or
+// the step it is taking), as separation does, so it never passes masonry.
+function knockback(unit, cx, cy, amount) {
+  if (unit.climb || unit._moveTo != null) return;
+  const d = Math.hypot(unit.x - cx, unit.y - cy) || 1, tile = nodeOf(unit) % N;
+  const x0 = tile % W + .05, y0 = Math.floor(tile / W) + .05;
+  unit.x = Math.min(x0 + .9, Math.max(x0, unit.x + (unit.x - cx) / d * amount));
+  unit.y = Math.min(y0 + .9, Math.max(y0, unit.y + (unit.y - cy) / d * amount));
 }
 
 function tickFuses(state, dt) {
@@ -797,6 +900,7 @@ function separate(state, dt) {
 
 export function stepCombat(state, dt) {
   tickFuses(state, dt);
+  tickCharges(state, dt);
   tickDrawbridges(state, dt);
   tickHalfWalls(state, dt);
   tickArchers(state, dt);

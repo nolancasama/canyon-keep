@@ -1628,3 +1628,59 @@ and firing use exact current depth. Saves advance to version 2 but keep the
 existing localStorage key, allowing Continue to discover and migrate v1
 castles. Deck coverage is exposed in parallel arrays and drawn as small
 outlined bars, preserving existing ground counts and classes.
+
+## 2026-12-02 — Order B (charges, corpse mass, economy): decisions and verification
+
+Order A ran on Codex, which stopped at its usage limit with the work
+nearly complete. Claude finished it (two test fixes). Order B was then
+implemented by Claude directly, at the user's instruction ("if codex runs
+out complete by yourself").
+- **Charges can't go in ditches** (an amendment to the frozen design). A
+  tile holds one piece, and stacking a charge on a ditch would have needed
+  a second piece layer everywhere `at(x,y)` is used. Rejected for this
+  update; charges go on open ground beside trenches instead.
+- **Fallen archers are buried, not sold.** Their bodies still pile up
+  physically (unchanged ramp behaviour), but `archerMass` is subtracted from
+  the recovery. Rejected: archers leaving no body, which would quietly
+  change existing ramp balance.
+- **Strip piles before damaging units.** A blast scatters the remains
+  already there first, then deposits its own kills' smaller remains, so
+  fresh fragments aren't stripped twice. Lost mass is accumulated in
+  `corpseLost` and checked by a conservation test (before = after + lost).
+- **A spent charge is removed** from the structures. Its blast is recorded
+  in `zombie.blasts` (pure state) for the renderer's flash, ring, debris
+  and scorch. Debris is a closed-form function of age and id: no particle
+  state and nothing per frame in the sim.
+- **Knockback is visual-scale only.** It is clamped to the unit's own tile
+  and skipped mid-step or mid-climb, so a shove never moves a unit through
+  masonry or across a graph edge.
+- **Recovery rounding:** floor of the total (with a 1e-6 guard against
+  Float32 drift), once per victory. Defeat and Retry pay nothing.
+- **No battle gold flow existed besides the bounty** (audit: build, repair,
+  recruit and refunds are all preparation-only). Removing kill gold broke no
+  battle command.
+- **UI:** the charge's controls live in its info panel (mode, − threshold
+  +, Detonate now). A second Detonate button in the bottom bar wrapped the
+  bar at 1366×768 in the browser check and was removed. The connector's
+  bottom-bar Detonate is unchanged.
+- **Test registration:** `test/index.js` lists the test files that
+  `npm test` (and CI) runs. The five new zombie test files are now in it.
+  Before that, `npm test` silently skipped them.
+
+Verification (2026-12-02): `npm test`: 429 tests, 416 pass. The 13
+failures are exactly the known pre-existing Frontier set (list unchanged
+from before this work). `npm run test:zombie`: all pass, including 900
+zombies in 3600 ticks within budget. New tests were mutation-checked (8
+mutations: confirmation interval, kill gold, pile strip, chain timing, blast
+corpse mass, archer burial, Detonate routing, ditch immunity; all caught).
+Browser: hardware Chromium, ANGLE GTX 1080 D3D11, 1366×768. A layered
+castle (half walls, ditch, standard outer wall with an inward stair, high
+inner curtain with a standard↔high stair and a ground stair, two charges)
+built with no refusals and passed readiness. Siege 1 was won: 180 killed,
+180.0 corpse-equivalents, 480 G (300 + 180). A manual blast near the outer
+wall visibly damaged it and wounded an archer (friendly fire). Siege 5
+(900 zombies) at speed 1: 100 fps with 836 live zombies. That is a desktop
+GPU figure, not a Chromebook one. The only console error is the known
+favicon 404. Not human-playtested. Balance of recovery versus the old
+bounty is roughly neutral for arrow-only play (1 G per intact corpse either
+way, now paid at the end) and lower when charges are used, by design.

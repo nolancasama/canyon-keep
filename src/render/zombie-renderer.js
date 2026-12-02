@@ -88,6 +88,7 @@ export class ZombieRenderer {
     // Layer order: masonry, heaps against it, the ground crowd, bridge decks
     // over that crowd, then everyone standing at battlement height.
     for (const s of z.structures) if (!SPANS.has(s.type)) this.wall(c, s, ui);
+    this.scorches(c, z, state);
     this.keep(c, z.keep);
     this.door(c, z.keep, state.phase);
     if (state.phase === 'prep' && ui.selectedIds?.size) this.roofSlots(c, z);
@@ -102,8 +103,10 @@ export class ZombieRenderer {
     for (const a of z.archers) if (a.hp > 0 && (a.layer === 1||a.climb)) this.archer(c, a, ui.selectedIds?.has(a.id));
     this.fallbacks(c, state, ui);
     this.arrows(c, state);
+    this.blasts(c, z, state);
     this.keepLabels(c, z.keep, z.archers, z.zombies);
     this.preview(c, ui);
+    this.chargeRadii(c, z, ui);
     this.orderMarks(c, ui);
     if (ui.hover) {
       c.strokeStyle = '#f8edbf8a'; c.lineWidth = 1 / cam.zoom;
@@ -314,6 +317,7 @@ export class ZombieRenderer {
   wall(c, s, ui) {
     if (s.type === 'gate') { this.gate(c, s, ui); return; }
     if (s.type === 'ditch') { this.ditch(c,s,ui); return; }
+    if (s.type === 'charge') { this.charge(c, s, ui); return; }
     if (s.type === 'halfwall') { this.halfwall(c,s,ui); return; }
     const x = s.x * TILE, y = s.y * TILE;
     if (s.rubble || s.destroyed || s.hp <= 0) {
@@ -378,6 +382,83 @@ export class ZombieRenderer {
     c.fillStyle='#686045';c.fillRect(x+2,y+2,2,16);c.fillStyle='#2b3022';c.fillRect(x+4,y+4,14,14);
     if(fill){c.fillStyle=`rgba(133,121,81,${.25+fill*.65})`;c.fillRect(x+4,y+4+(1-fill)*12,13,fill*12);}
     if(s.id===ui.selectedStructureId){c.strokeStyle='#ffce70';c.lineWidth=2;c.strokeRect(x+.5,y+.5,19,19);}
+  }
+
+  // A buried powder keg: a squat barrel in a shallow pit with a fuse lamp that
+  // blinks slowly when armed and fast while the proximity trigger confirms.
+  charge(c, s, ui) {
+    const x = s.x * TILE + 10, y = s.y * TILE + 11, selected = s.id === ui.selectedStructureId;
+    c.fillStyle = '#1b2318a0'; c.beginPath(); c.ellipse(x, y + 5, 8, 3.5, 0, 0, TAU); c.fill();
+    c.fillStyle = '#6d4a2a'; c.fillRect(x - 5.5, y - 5, 11, 10);
+    c.fillStyle = '#8a5f37'; c.fillRect(x - 5.5, y - 5, 11, 3);
+    line(c, x - 5.5, y - 1, x + 5.5, y - 1, '#3b2a1a', 1.2); line(c, x - 5.5, y + 3, x + 5.5, y + 3, '#3b2a1a', 1.2);
+    c.strokeStyle = '#2a1d12'; c.lineWidth = 1; c.strokeRect(x - 5, y - 4.5, 10, 9.5);
+    line(c, x, y - 5, x + 3, y - 9, '#c9b98a', 1.2);
+    const rate = s.state === 'triggering' ? 18 : s.mode === 'manual' ? 2 : 4, lit = Math.sin(this.time * rate) > 0;
+    circle(c, x + 3, y - 9, s.state === 'triggering' ? 2.6 : 1.8, lit ? (s.state === 'triggering' ? '#ff5a3a' : s.mode === 'manual' ? '#7fd3ff' : '#ffc24a') : '#5a4a2a');
+    if (selected) { c.strokeStyle = '#ffce70'; c.lineWidth = 2; c.strokeRect(s.x * TILE + .5, s.y * TILE + .5, 19, 19); }
+  }
+
+  // Detection and blast radii, only while a charge is selected, hovered, or
+  // about to be placed: never a permanent clutter on the field.
+  chargeRadii(c, z, ui) {
+    const C = CONFIG.zombie.charge, shown = [];
+    const hovered = ui.hover && this.byTile?.get(ui.hover.y * ZOMBIE_SIZE + ui.hover.x);
+    for (const s of z.structures) if (s.type === 'charge' && (s.id === ui.selectedStructureId || s === hovered)) shown.push({ x: s.x, y: s.y, s });
+    if (ui.tool === 'charge' && ui.hover && this.state.phase === 'prep') shown.push({ x: ui.hover.x, y: ui.hover.y, s: null });
+    for (const { x, y, s } of shown) {
+      const cx = (x + .5) * TILE, cy = (y + .5) * TILE;
+      const grad = c.createRadialGradient(cx, cy, 0, cx, cy, C.blastRadius * TILE);
+      grad.addColorStop(0, '#ff6a3a55'); grad.addColorStop(1, '#ff6a3a08');
+      c.fillStyle = grad; c.beginPath(); c.arc(cx, cy, C.blastRadius * TILE, 0, TAU); c.fill();
+      c.strokeStyle = '#ff9a6ad0'; c.lineWidth = 1.5; c.beginPath(); c.arc(cx, cy, C.blastRadius * TILE, 0, TAU); c.stroke();
+      c.strokeStyle = '#ffe08ac0'; c.lineWidth = 1.2; c.setLineDash([4, 3]); c.beginPath(); c.arc(cx, cy, C.detectRadius * TILE - 2, 0, TAU); c.stroke(); c.setLineDash([]);
+      if (s && s.state !== 'detonated') {
+        const text = `${s.detected ?? 0} / ${s.threshold}${s.mode === 'manual' ? ' · manual' : ''}`;
+        this.label(c, text, cx, cy - C.blastRadius * TILE - 6, s.state === 'triggering' ? '#ffb39a' : '#ffe9b5', 'bold 8px system-ui');
+      }
+    }
+  }
+
+  // Blast marks stay for the siege; they are cheap filled ellipses.
+  scorches(c, z, state) {
+    for (const b of z.blasts ?? []) {
+      const age = state.time - b.t, x = b.x * TILE, y = b.y * TILE;
+      c.fillStyle = `rgba(22,18,12,${Math.max(.28, .6 - age * .05)})`;
+      c.beginPath(); c.ellipse(x, y, b.radius * TILE * .55, b.radius * TILE * .45, (b.id % 7) * .4, 0, TAU); c.fill();
+      c.fillStyle = 'rgba(40,30,20,.35)'; c.beginPath(); c.ellipse(x, y, b.radius * TILE * .85, b.radius * TILE * .7, (b.id % 5) * .6, 0, TAU); c.fill();
+    }
+  }
+
+  // Flash, shock ring, dust and debris. Every particle is a closed-form
+  // function of the blast's age and id: no particle state, no physics, a hard
+  // cap of 24 debris chips and 6 dust puffs per blast for 1.6 s.
+  blasts(c, z, state) {
+    for (const b of z.blasts ?? []) {
+      const age = state.time - b.t;
+      if (age < 0 || age > 1.6) continue;
+      const x = b.x * TILE, y = b.y * TILE, R = b.radius * TILE;
+      if (age < .14) { c.fillStyle = `rgba(255,240,190,${.85 * (1 - age / .14)})`; c.beginPath(); c.arc(x, y, R * (.6 + age * 3), 0, TAU); c.fill(); }
+      if (age < .55) {
+        const p = age / .55;
+        c.strokeStyle = `rgba(255,170,90,${.9 * (1 - p)})`; c.lineWidth = 4 * (1 - p) + 1;
+        c.beginPath(); c.arc(x, y, R * (.25 + p), 0, TAU); c.stroke();
+        c.fillStyle = `rgba(255,120,40,${.45 * (1 - p)})`; c.beginPath(); c.arc(x, y, R * .5 * (1 - p * .5), 0, TAU); c.fill();
+      }
+      for (let i = 0; i < 6; i++) {
+        const a = (i / 6) * TAU + b.id, p = Math.min(1, age / 1.6), d = R * (.2 + .7 * Math.sqrt(p));
+        c.fillStyle = `rgba(120,108,88,${.42 * (1 - p)})`;
+        c.beginPath(); c.arc(x + Math.cos(a) * d, y + Math.sin(a) * d * .8 - age * 6, 6 + 10 * p, 0, TAU); c.fill();
+      }
+      if (age < .9) {
+        c.fillStyle = '#3a3226';
+        for (let i = 0; i < 24; i++) {
+          const h = Math.imul(b.id * 97 + i, 2654435761) >>> 0, a = (h % 628) / 100, v = R * (1.2 + (h >>> 10) % 100 / 60);
+          const px = x + Math.cos(a) * v * age, py = y + Math.sin(a) * v * age * .7 - (70 * age - 90 * age * age);
+          c.fillRect(px - 1.2, py - 1.2, 2.4, 2.4);
+        }
+      }
+    }
   }
 
   deckCoverage(c,data){

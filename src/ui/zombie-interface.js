@@ -8,7 +8,8 @@ const WORLD=ZOMBIE_SIZE*TILE;
 const esc=value=>String(value).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const html=(element,value)=>{if(element&&element._html!==value){element._html=value;element.innerHTML=value;}};
 const gold=value=>`${Math.round(value)} G`;
-const pieces=new Set(['wall','highwall','halfwall','ditch','gate','stairs','bridge','drawbridge','connector']);
+const pieces=new Set(['wall','highwall','halfwall','ditch','gate','stairs','bridge','drawbridge','connector','charge']);
+const singles=new Set(['stairs','charge']);
 const stairTypes=new Set(['stairs','highstairs']);
 const directions=['n','e','s','w'];
 const spans=new Set(['bridge','drawbridge']);
@@ -18,7 +19,8 @@ Object.assign(tools,{
   highwall:['High Wall','▥','Drag a high wall line, or upgrade an intact standard wall. Deck height 3.'],
   halfwall:['Half Wall','▱','Drag low stone obstacles. Both factions must vault them; zombies wear them down.'],
   ditch:['Ditch','▰','Drag trenches on open ground. Corpses gradually fill them.'],
-  stairs:['Stairs','≡','Click an intact wall to add recessed stairs. R rotates the entrance; only that side gives access.']
+  stairs:['Stairs','≡','Click an intact wall to add recessed stairs. R rotates the entrance; only that side gives access.'],
+  charge:['Explosive Charge','✸','Click open ground to bury a charge. It fires when enough zombies gather (Proximity) or on your order (Manual). Hurts walls and archers too.']
 });
 
 export class ZombieInterface {
@@ -121,6 +123,7 @@ export class ZombieInterface {
       this.preview();return;}
     if(!this.drag)return;const start=this.drag.start;this.drag=null;let result;
     if(this.tool==='stairs')result=this.api.place('stairs',this.hover.x,this.hover.y,{dir:this.stairDir});
+    else if(this.tool==='charge'){result=this.api.place('charge',this.hover.x,this.hover.y);if(result?.ok){this.selectedStructureId=result.id;}}
     else if(pieces.has(this.tool))result=this.api.placeLine(this.tool,start.x,start.y,this.hover.x,this.hover.y);
     else if(this.tool==='demolish')result=this.api.demolish(this.hover.x,this.hover.y);
     else if(this.tool==='repair')result=this.api.repair(this.hover.x,this.hover.y);
@@ -139,7 +142,7 @@ export class ZombieInterface {
     const s=this.structureAt(tile);
     // Connectors and gates are battle controls: a plain click selects them even
     // with archers selected (Move [E] or Shift still order archers there).
-    if(!this.movePending&&['connector','gate','drawbridge'].includes(s?.type)&&!shift&&(!prep||!this.selectedIds.size)){this.selectedStructureId=s.id;this.selectedIds.clear();this.refresh();return;}
+    if(!this.movePending&&['connector','gate','drawbridge','charge'].includes(s?.type)&&!shift&&(!prep||!this.selectedIds.size)){this.selectedStructureId=s.id;this.selectedIds.clear();this.refresh();return;}
     if(this.selectedIds.size){
       const ids=[...this.selectedIds],layer=this.layerAt(tile);
       // Preparation: one archer posts exactly there; a group spreads over the
@@ -214,6 +217,7 @@ export class ZombieInterface {
       const r=this.api.previewGroup([...this.selectedIds],start.x,start.y,this.hover.x,this.hover.y,layer);this.groupPlan=r;
       this.previewCells=r.ok?r.assignments.map(p=>({x:Math.floor(p.x),y:Math.floor(p.y),ok:true})):[...(r.cells??[]).map(p=>({x:Math.floor(p.x),y:Math.floor(p.y),ok:false,reason:r.reason})),{...this.hover,ok:false,reason:r.reason}];return;}
     if(this.tool==='stairs'){const r=this.api.preview('stairs',this.hover.x,this.hover.y,{dir:this.stairDir});this.previewCells=[{...this.hover,...r,dir:this.stairDir}];this.lineCost=r.cost??0;}
+    else if(this.tool==='charge'){const r=this.api.preview('charge',this.hover.x,this.hover.y);this.previewCells=[{...this.hover,...r,charge:true}];this.lineCost=r.cost??0;}
     else if(pieces.has(this.tool)){const start=this.drag?.start??this.hover,r=this.api.previewLine(this.tool,start.x,start.y,this.hover.x,this.hover.y);this.previewCells=r.tiles;this.lineCost=r.cost;
       if(spans.has(this.tool)){this.bridgePlan=r;this.previewAnchors=r.anchors??[];if(!r.tiles.length&&r.reason)this.previewCells=[{...this.hover,ok:false,reason:r.reason}];}}
     else if(this.tool==='repair'||this.tool==='demolish'){const s=this.structureAt(this.hover),cost=this.tool==='repair'?this.api.repairPrice(this.hover.x,this.hover.y):null;
@@ -264,7 +268,9 @@ export class ZombieInterface {
       case 'stance':result=api.stance([...this.selectedIds],value||undefined);if(result.ok){this.handleResult(result,result.stance==='distance'?'Keep Distance: they will withdraw from reachable threats':'Hold Ground: they stay at their posts');result=null;}break;
       case 'drawbridge':{const s=this.selectedStructure();if(s?.type==='drawbridge'){result=api.operateDrawbridge(s.id);if(result.ok){this.notify(result.raised?(result.seconds?'Raising drawbridge…':'Drawbridge raised'):(result.seconds?'Lowering drawbridge…':'Drawbridge lowered'));if(this.state.phase==='prep'){this.dataKey='';this.save();}result=null;}}break;}
       case 'rally':result=api.rally([...this.selectedIds]);if(result.ok){this.handleResult(result,`Rallied ${result.rallied.length}${result.refused.length?` · ${result.refused.length} rallied recently`:''}`);result=null;}break;
-      case 'detonate':result=api.detonate(this.selectedConnectorId);break;
+      case 'detonate':{const s=this.selectedStructure();if(s?.type==='charge'){result=api.detonateCharge(s.id);if(result.ok){this.notify('Charge detonated');this.selectedStructureId=null;result=null;}}else result=api.detonate(this.selectedConnectorId);break;}
+      case 'chargeMode':{const s=this.selectedStructure();if(s?.type==='charge'){result=api.configureCharge(s.id,{mode:s.mode==='manual'?'proximity':'manual'});if(result.ok){this.notify(`Charge set to ${result.mode==='manual'?'Manual':'Proximity'}`);if(this.state.phase==='prep'){this.dataKey='';this.save();}result=null;}}break;}
+      case 'chargeThreshold':{const s=this.selectedStructure();if(s?.type==='charge'){const c=CONFIG.zombie.charge,t=Math.max(c.minThreshold,Math.min(c.maxThreshold,s.threshold+Number(value)));result=api.configureCharge(s.id,{threshold:t});if(result.ok){if(this.state.phase==='prep'){this.dataKey='';this.save();}result=null;}}break;}
       case 'gate':{const gate=this.selectedStructure();if(gate?.type==='drawbridge'){this.action('drawbridge');return;}if(gate?.type==='gate'){result=api.setGate(gate.id);if(result.ok)this.notify(result.open?'Gate opened':'Gate closed');}break;}
       case 'pause':api.pause();break;
       case 'speed':api.setSpeed(Number(value));break;
@@ -364,6 +370,14 @@ export class ZombieInterface {
   structureInfo(s){
     const hp=`${Math.ceil(s.hp)} / ${s.maxHp} HP`,broken=s.destroyed||s.rubble||s.hp<=0,pile=broken?'':this.pileText(this.api.pileAt(s.x,s.y)?.progress);
     const pileLine=pile?`<p class="pile-warning">${pile}</p>`:'';
+    if(s.type==='charge'){
+      const c=CONFIG.zombie.charge,live=s.state!=='detonated',battle=this.state.phase==='siege',prox=s.mode==='proximity';
+      const status=s.state==='triggering'?'<b class="charge-trigger">TRIGGERING</b>':live?'Armed':'Detonated';
+      return `<h2>EXPLOSIVE CHARGE</h2><p>${status} · ${prox?'Proximity':'Manual'} · blast ${c.blastRadius} tiles</p>`+
+        `<p class="charge-count"><b>${s.detected??0} / ${s.threshold}</b> zombies detected${prox?'':' · fires only on your order'}</p>`+
+        (live?`<div class="charge-controls"><button data-action="chargeMode">${prox?'Switch to Manual':'Switch to Proximity'}</button><button data-action="chargeThreshold" data-value="-1" ${s.threshold<=c.minThreshold?'disabled':''} aria-label="Lower threshold">−</button><span>Threshold ${s.threshold}</span><button data-action="chargeThreshold" data-value="1" ${s.threshold>=c.maxThreshold?'disabled':''} aria-label="Raise threshold">+</button>${battle?'<button class="danger" data-action="detonate">Detonate now [X]</button>':''}</div>`:'')+
+        `<p class="zombie-hint">Damage falls off from the centre. It also hits archers, walls, gates and bridges, and scatters corpse piles: blast kills leave little to recover. ${battle?'Detonate works in either mode.':'Detonate in battle with X.'}</p>`;
+    }
     if(s.type==='ditch'){const mass=this.observation?.corpses?.[s.y*ZOMBIE_SIZE+s.x]??this.state.zombie.corpses[s.y*ZOMBIE_SIZE+s.x];return `<h2>DITCH</h2><p>Depth ${Math.max(0,1-mass/CONFIG.zombie.ditchFillMass).toFixed(2)} · fill ${Math.min(100,Math.round(mass/CONFIG.zombie.ditchFillMass*100))}%</p><p class="zombie-hint">Bodies fill this trench before building a pile. Demolish in preparation for a full refund.</p>`;}
     if(s.type==='halfwall')return `<h2>HALF WALL</h2><p>${broken?'Destroyed · open ground':hp}</p><p class="zombie-hint">Both factions vault this low wall. Zombies scrambling across wear it down. No battlement or bridge anchor.</p>`;
     if(stairTypes.has(s.type))return `<h2>${s.type==='highstairs'?'HIGH STAIRS':'STAIRS'}</h2><p>${broken?'Destroyed':hp} · entrance ${esc(s.dir?.toUpperCase()??'?')}</p>${pileLine}<p class="zombie-hint">Only the arrow side gives access. ${s.type==='highstairs'?'Can join a standard deck one level below.':'Ground connects to the battlement.'} Rotate [R] or convert back in preparation.</p>`;
@@ -393,6 +407,6 @@ export class ZombieInterface {
   }
   resultsCard(){
     const r=this.api.results();if(!r)return '';const won=r.result==='victory',before=this.state.snapshot?.zombie.archers.filter(a=>a.hp>0).length??r.archersAlive,lost=before-r.archersAlive;
-    return `<div class="result-card"><div class="eyebrow">ZOMBIE SIEGE ${r.siegeIndex}</div><h1>${won?'The keep endures':'The refuge has fallen'}</h1>${won?`<p>The corpses will burn. Your survivors and defenses remain.</p><div class="result-row"><span>Zombies killed</span><b>${r.killed}</b></div><div class="result-row"><span>Kill bounty · already collected</span><b>${gold(r.bountyGold)}</b></div><div class="result-row"><span>Victory payout</span><b>${gold(r.payout)}</b></div><div class="result-row"><span>Neutralised</span><b>${r.neutralised}</b></div><div class="result-row"><span>Archers lost</span><b>${lost}</b></div><div class="result-row"><span>Keep damage</span><b>${Math.round(r.keepDamage)}</b></div><div class="result-row total"><span>Treasury after payout</span><b>${gold(r.treasuryAfter)}</b></div><button class="primary" data-action="continue">Continue · prepare for siege ${r.siegeIndex+1}</button>`:`<p>${r.reason==='refuge_overrun'?'Zombies overran the keep roof.':'The keep was destroyed.'}</p><p>Retry restores your exact preparation before this siege.</p><button class="primary" data-action="retry">Retry Siege ${r.siegeIndex}</button>`}<button class="quiet" data-action="title">Return to title</button></div>`;
+    return `<div class="result-card"><div class="eyebrow">ZOMBIE SIEGE ${r.siegeIndex}</div><h1>${won?'The keep endures':'The refuge has fallen'}</h1>${won?`<p>Your survivors recover the usable remains before the rest is burned.</p><div class="result-row"><span>Zombies eliminated</span><b>${r.killed+r.neutralised}</b></div><div class="result-row sub"><span>killed · neutralised</span><b>${r.killed} · ${r.neutralised}</b></div><div class="result-row"><span>Recoverable remains (corpse-equivalents)</span><b>${r.recoveryMass.toFixed(1)}</b></div><div class="result-row sub"><span>Remains destroyed by blasts</span><b>${r.corpseLost.toFixed(1)}</b></div><div class="result-row"><span>Recovery income</span><b>${gold(r.recoveryGold)}</b></div><div class="result-row"><span>Victory reward</span><b>${gold(r.victoryGold)}</b></div><div class="result-row total"><span>Total earned</span><b>${gold(r.payout)}</b></div><div class="result-row"><span>Surviving archers</span><b>${r.archersAlive}${lost?` (${lost} lost)`:''}</b></div><div class="result-row"><span>Defence damage · keep damage</span><b>${Math.round(r.defenceDamage)} · ${Math.round(r.keepDamage)} HP</b></div><div class="result-row total"><span>Treasury after payout</span><b>${gold(r.treasuryAfter)}</b></div><button class="primary" data-action="continue">Continue · prepare for siege ${r.siegeIndex+1}</button>`:`<p>${r.reason==='refuge_overrun'?'Zombies overran the keep roof.':'The keep was destroyed.'}</p><p>Retry restores your exact preparation before this siege.</p><button class="primary" data-action="retry">Retry Siege ${r.siegeIndex}</button>`}<button class="quiet" data-action="title">Return to title</button></div>`;
   }
 }

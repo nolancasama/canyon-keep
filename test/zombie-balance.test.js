@@ -40,7 +40,7 @@ test('zombie: a salient kills more than an equal-gold plain ring before the keep
     const g=defence(kind),hp=g.z.keep.hp;
     while(g.state.phase==='siege'&&g.z.keep.hp===hp&&g.state.time<90) g.api.step(.25);
     assert.ok(g.z.keep.hp<hp||g.state.phase==='victory',`${kind} reaches a meaningful stopping point`);
-    return {gold:g.state.gold-g.z.bountyGold,killed:g.z.killed,time:g.state.time};
+    return {gold:g.state.gold,killed:g.z.killed,time:g.state.time};
   };
   const ring=run('ring'),salient=run('salient');
   assert.equal(salient.gold,ring.gold,'identical construction spend');

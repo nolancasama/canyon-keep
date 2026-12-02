@@ -1,6 +1,32 @@
 # Current State
 
 ## Status
+**Zombie Siege fortifications, explosives and corpse economy (2026-12-02).**
+The user's 8-phase plan, accepted with amendments (DESIGN_DECISIONS
+2026-12-02: frozen design, order A details, order B decisions and
+verification). Rules: SPEC §16.7 (elevations, stairs, obstacles) and §16.8
+(charges, corpse recovery).
+- Numeric deck heights: standard 2, high 3, keep roof 3.5. Equal heights
+  join; anything else needs a timed stair. Integrated directional stairs
+  convert a wall in place (R rotates), including high↔standard
+  transitions; v1 saves migrate their stairs.
+- High walls (28 G, 270 HP, ramp at 22), half walls (vault 1.75 s, worn by
+  zombies), ditches (filled by corpse mass). Line of sight, coverage and
+  pathing are height-aware.
+- Explosive charge (70 G): proximity (5–30, confirmed over 0.3 s) or manual
+  mode. Manual detonation always works. Falloff damage to zombies, archers
+  and pieces through the normal destruction path. Blasts scatter corpse
+  piles.
+- Corpses are fractional mass (Float32). No kill gold: victory pays 300 G +
+  floor(recoverable mass). The new results card separates kills from
+  remains.
+- Order A was implemented by Codex (stopped at its usage limit) and
+  finished by Claude. Order B was implemented by Claude directly at the
+  user's request.
+- `npm test`: 429 tests, 416 pass. The 13 failures are the same known
+  Frontier set. Browser-verified on hardware Chromium (GTX 1080): see
+  DESIGN_DECISIONS 2026-12-02 order B. Not human-playtested.
+
 **Zombie Siege: horde crowding, standing orders, fallbacks and drawbridges
 (2026-12-01), implemented directly by Claude (user: "no router").**
 Rules: SPEC §16.4–16.6. Decisions and measurements: DESIGN_DECISIONS
@@ -637,6 +663,11 @@ No browser suites, controller acceptance checks or screenshots were run/produced
 UI layout at 1366×768 and final aesthetics remain for controller/Claude review.
 
 ## Known Issues / Next Steps
+- **Zombie Siege (2026-12-02):** playtest the new economy (recovery vs. the
+  old bounty, charge price 70 G) and the high-wall / ditch values. Zombies
+  route around partial lines, so half walls and ditches matter most across
+  the main approaches. Charges can't share a tile with a ditch (decision
+  recorded).
 - **Next: the 13 Frontier failures. Root cause found by bisect (2026-12-01):**
   Frontier test files pass at 427e4b3 and break at fcc336c. That starts the
   2026-10-25 series of 20 small commits ("Expand Frontier world…", "Support

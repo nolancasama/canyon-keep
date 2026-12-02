@@ -14,7 +14,8 @@ export const isSpan = s => s?.type === 'bridge' || s?.type === 'drawbridge';
 // A drawbridge carries its deck while lowered and while it is being raised
 // (units may still get off); raised or being lowered, there is nothing there.
 const drawbridgeDown = s => s.type !== 'drawbridge' || !s.raised && s.motion?.to !== 'lowered';
-const lowObstacle = s => s?.type === 'halfwall' || s?.type === 'ditch';
+// Explosive charges sit on open ground too: no blocking, no deck, no sight line.
+const lowObstacle = s => s?.type === 'halfwall' || s?.type === 'ditch' || s?.type === 'charge';
 export const blocksGround = s => !!s && alive(s) && !isSpan(s) && !lowObstacle(s) && !(s.type === 'gate' && s.open);
 export const carriesDeck = s => !!s && alive(s) && !lowObstacle(s) && drawbridgeDown(s);
 // A drawbridge being raised: its deck can be left but not entered.
