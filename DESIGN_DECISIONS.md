@@ -1735,3 +1735,228 @@ Browser: hardware Chromium (GTX 1080, ANGLE D3D11), 1366×768, 20/20 checks with
 real mouse input, including eight archers posted up a vertical wall at zoom 2, 1
 and 0.7. Screenshots reviewed. Only console error: the favicon 404. No FPS
 measurement. Not human-playtested.
+
+## 2026-12-03 — Zombie Siege campaign: progression, leadership, orders, snipers, flamethrowers (frozen design)
+
+Source: the user's "10-Siege Progression, Leadership, Conditional Orders,
+Snipers and Flamethrowers" plan (Parts 1–17). Claude accepted it with the
+amendments below, and this entry wins where the two disagree. All numbers are
+starting values in `CONFIG.zombie` (tunable after balance runs). Zombie Siege
+only: Canyon, Frontier and Castle Builder behaviour must not change.
+
+**Corrections to the plan's premises.** High walls/stairs, half walls,
+ditches, explosive charges (proximity/manual), scuttle connectors, flying
+bridges, drawbridges, gates, integrated stairs, per-archer fallbacks, stances,
+morale and the corpse-recovery economy already exist (SPEC §16–16.9). They
+are **gated, not rebuilt**. New: the unlock registry, zombie variants,
+leadership, command groups, group fallback plans, conditional orders, zones
+and alarms, snipers, flamethrowers, fire, campaign end and endless mode. The
+horde formula (180 × 1.55^(n−1)) hits the 900 cap at siege 5, so it is
+replaced by an authored encounter table.
+
+### Unlock registry (single source of truth)
+`src/data/zombie/progression.js` (pure data) maps every key to its unlock
+siege. `src/sim/zombie/progression.js` exposes `unlocked(state,key)`,
+`commandSlots(state)`, `unlocksAt(siege)` and `campaignStage(state)`. Every
+UI check *and* every api mutation (place, upgrade, recruit, order/zone/alarm
+edits) uses it. Locked → `{ok:false, reason:'Locked: <Name> unlocks at Siege N',
+locked:true}`. Siege ≥ 11 (endless) unlocks everything.
+
+| Siege | Keys |
+|---|---|
+| 1 | wall, gate, stairs (standard), archer, stances, basic fallback (one per archer or per group), corpse recovery |
+| 2 | halfwall, orders (1 slot) |
+| 3 | ditch, alarms (5 sector alarms + manual raise), zone counts, 2 slots |
+| 4 | highwall, highstairs (and wall→high upgrade), multiFallback (up to 4 per group, A–D) |
+| 5 | sniper, targetPriority |
+| 6 | charge, connector, detonate action, 3 slots |
+| 7 | bridge, drawbridge, drawbridge actions |
+| 8 | flamethrower, fire conditions, 4 slots |
+| 9 | 5 slots, sectorsCompromised, custom alarms (up to 4) |
+| 10 | nothing new |
+
+Capacity per group: 0,1,2,2,2,3,3,4,5,5; endless 5. Manual controls are
+never locked (select, move, Hold/Keep Distance, basic Set Fallback, Fall
+Back, To Keep, Rally, cancel, gates, stair rotation, manual detonation of an
+owned charge, raise/lower of an owned drawbridge).
+
+**Grandfathering.** Pieces in a loaded save stay, whatever their unlock: they
+operate, repair, rebuild (destroyed → rebuilt at price) and demolish as
+before. New placement and upgrades into a locked type are refused. Old
+connectors at siege < 6 still detonate manually.
+
+**Locked tools in the UI** stay visible, dimmed with a lock and "Unlocks at
+Siege N" plus a one-line purpose, visually distinct from unaffordable
+(gold-coloured price in red). Clicking one shows the reason, never selects
+it.
+
+### Encounter table and zombie variants
+Three kinds only: **shambler** (today's zombie), **runner** (HP 22, speed
+×1.6, wall dps ×0.5, mass 0.8), **brute** (HP 160, speed ×0.7, wall/gate
+dps ×3, unit dps ×2, mass 2.0, drawn larger). Runners first appear at siege
+3, brutes at siege 5 (two foreshadowing brutes at siege 4 are allowed only
+if announced). `src/data/zombie/sieges.js` authors siege 1–10: count,
+entries (which of the 8), waves (time, entries, size, spawn density), kind
+mix, and the announcement text (truthful bands: "3 fronts, a late second
+wave, runners", never exact counts per entry). Counts: 180, 250, 330, 420,
+480, 560, 640, 760, 840, 900. Siege 1 is today's siege 1. Featured problems
+follow the plan's Part 12. Endless (11+): 900 cap, a seeded rotation of the
+10 patterns with a shifting mix (runners ≤ 30%, brutes ≤ 8%) and zombie HP
++4% per endless siege, capped at +40%.
+
+### Leadership
+`state.zombie.leadership = {xp, rank, rewarded}`. XP is paid by Continue
+after a victory, only if `siegeIndex > rewarded` (so Retry or reload can't
+repeat it): 100 victory + round(60 × survivors ÷ garrison at siege start) +
+30 if the keep ends ≥ 75% HP + 15 per distinct order whose action completed
+(max 45). No kill XP. Ranks: Recruit 0, Sergeant 150, Lieutenant 400,
+Captain 750, Commander 1200. Rank never gates capacity (the schedule does);
+its only effect is modest: fear ×(1 − 0.04 × rank index), max −16%, and fire
+fear the same. Migration: xp = 150 × survived, rewarded = survived.
+
+### Command groups
+`state.zombie.groups`: up to 8, each `{id, name, members[], fallbacks[],
+orders[], priorityKind?}`. A living unit is in at most one group; joining a
+new group leaves the old. Create from selection, rename, add/remove members,
+disband; dead members drop out automatically. Ungrouped units work exactly as
+today. Groups, fallback plans and orders persist between sieges; per-siege
+trigger state does not.
+
+### Group fallback plans
+A group fallback is a named anchor `{label:'A'..'D', name, x, y, layer}`.
+On activation the group is spread around it with the existing
+`setFallback` spreading from current positions and sent with the existing
+Fall Back path (real routes, no teleport). Fall Back [B] on a group goes to
+the next **eligible** fallback after the active one (lost, unreachable or
+full ones are skipped, reported once each); an order can target any letter
+directly. The individual `archer.fallback` stays as the basic fallback and is
+what old saves keep (no conversion needed; group plans start empty). Editor:
+in the Command panel, "Add fallback" then click the map; letters on the map
+only while the group is selected; route preview from the group's centre;
+red/amber marks for lost/cut off.
+
+### Zones and alarms
+Zones: 5 automatic sectors — North/East/South/West approach (90° wedges
+around the keep centre, beyond Chebyshev 6) and Inner (Chebyshev ≤ 6) — plus
+up to 8 player rectangles (named "killing zones"). A per-tile zone mask is
+built once per castle; zone counts (total and per kind) are rebuilt every
+0.25 s in one pass over the zombies. No per-order scans.
+Alarms: North, East, South, West, Keep (siege 3), plus up to 4 named custom
+alarms (siege 9). Raised by an order, by the player (panel button), never
+automatically. An alarm sounds once, then cannot sound again for 20 s;
+"reset" clears it so it can sound again. Sound cue + banner, mute respected.
+No combat bonus.
+
+### Conditional orders
+Order `{id, cond, action, enabled}`; list position is its priority, new orders
+are inserted by category (emergency > retreat > reposition > target >
+routine) and the player reorders freely. Slots = `commandSlots`; disabled
+orders still use a slot. The plan's condition list is consolidated into 11
+reusable types (each with its unlock):
+
+| Condition | Params | Siege |
+|---|---|---|
+| zoneEntered | zone, count (≥1; >1 from 3), kind filter (from 5) | 2 |
+| wallMounted | anchor tile → its battlement section | 2 |
+| groupThreatened | — (Keep Distance's walkable-threat test, any member) | 2 |
+| alarmSounded | alarm | 3 |
+| positionCompromised | — (zombies on the deck section most members stand on, or ≥3 within 2 tiles of ground members) | 4 |
+| fallbackLost | letter; reason lost/unreachable/compromised (covers "route cut off") | 4 |
+| typeInRange | kind; any member's weapon range | 5 |
+| pieceLost | zone; wall/gate/connector/span destroyed or detonated there | 6 |
+| fireIn | zone or "our position" | 8 |
+| groupFear | ≥ half of members shaken or routing | 8 |
+| sectorsCompromised | count of sectors with zombies on battlements | 9 |
+
+"Large group in a killing zone" = zoneEntered with a count on a custom zone.
+"Fallback fails, try another" is built into fallback eligibility. "Reserve
+needed at a location" = alarm + Move.
+
+Actions: soundAlarm (3), moveTo point (2; this is also "reinforce"),
+fallbackTo letter (2; letter A only before 4), fallbackNext (4), toKeep (2),
+stance hold/distance (2), prioritize kind (5), detonate charge (6),
+raiseDrawbridge / lowerDrawbridge (7). Only actions valid for the group's
+members and current unlocks are offered.
+
+Engine (`src/sim/zombie/orders.js`), evaluated every 0.25 s in the fixed
+step, never by browser timers:
+- Edge-triggered: fires on false→true; re-arms after the condition has been
+  false for 3 s. At most 4 fires per order per siege.
+- One action per group per evaluation: the highest-priority newly true
+  order wins; the others wait for the next evaluation if still true.
+- A movement started by an order may be interrupted only by a higher-priority
+  order. A direct player order to any member suspends that group's movement
+  orders for 8 s (shown).
+- Anti-oscillation: a movement order that would send the group back toward
+  a position it left under another order in the last 15 s is refused and
+  logged ("would undo order 2").
+- Actions go through the existing api paths (move, fallBack, stance,
+  configureCharge/detonate, drawbridge). Refused actions are logged with the
+  reason and don't consume the fire.
+- Log entry: "South Wall Archers: Order 2 — zombies mounted Outer Wall →
+  retreating to Fallback B". Battle feed shows at most 4 lines, merges
+  repeats, fades after 6 s; the group panel keeps the last 10.
+
+**Automated drawbridge safety.** An automated raise waits (up to 10 s) while
+any friendly unit stands on the span or has it on its current route; then it
+fails with "Raise refused: 2 defenders crossing". It never strands anyone.
+Manual raise keeps today's rules.
+
+### Sniper (siege 5)
+120 G, HP 40, range 12 (+2 elevated, same geometry and line of sight as
+archers), 75 damage, one shot per 3 s, 24 rounds per siege (refilled free in
+preparation), cannot fire with a zombie within melee radius. Clean kills
+leave full mass. Target priority per unit or group: brutes (default),
+runners, climbers, gate attackers, nearest the keep, nearest. Prioritize
+also works for archers (siege 5). Units share one model: `kind:
+'archer'|'sniper'|'flamer'`; specialists count toward the roster cap.
+
+### Flamethrower and fire (siege 8)
+150 G, HP 50, cone of 2.5 tiles, 50° wide, needs line of sight per target.
+A 1.5 s burst every 4 s, 10 bursts per siege. Each zombie in the cone takes
+10 and ignites: burning lasts 6 s at 8 HP/s. Friendly units in the cone
+take 10 and fear. It won't fire if more than one friend is in the cone.
+- Burning zombies: on ignition, 35% stagger/run erratically for 1.5 s,
+  then resume the flow field. Every 0.5 s each burning zombie may ignite one
+  neighbour within 0.5 tiles (p 0.25, seeded rng). At most 150 burning at
+  once. Can't be re-ignited for 4 s after going out.
+- Structures: only wood burns: gates, flying bridges, drawbridges. Stone
+  (walls, stairs, connectors, half walls) never burns, and fire never
+  crosses it. A burning zombie on or beside a wooden piece for 1 s ignites
+  it: 8 s at 6 HP/s, 30% chance to spread to an adjacent wooden piece, at
+  most 12 burning pieces.
+- Corpses: a zombie's death mass is × (1 − 0.5 × min(1, burnSeconds/6)),
+  whatever killed it. Piles on tiles with burning zombies lose 1.5%/s, counted
+  in `corpseBurned` (recovery and ramps both read the result; a ramp losing
+  height drops through `rampRevision`). Results show remains burned.
+- **Consciousness events:** 3% per ignition, one at a time, global cooldown
+  6 s. The zombie stops attacking for 2.5 s and stumbles. Subtitle beside it
+  ("I'm burning! Help me!", from a pool of 4), procedural scream through
+  `audio.js` with mute respected. No recorded voice or TTS assets.
+- Morale (extends §16.2): burning zombies within 4 tiles 0.6 fear/s each
+  (cap 6); a scream gives +25 fear × distance falloff over 8 tiles, once per
+  archer per 10 s; a burning friendly piece within 3 tiles gives 4 fear/s; a
+  friend dying to fire gives deathShock × 1.5. Hold Ground damping and
+  Rally apply as today, and leadership trims fear by up to 16%.
+
+### Campaign end and endless
+Siege 10 victory: a "Campaign complete" results card with Continue in
+Endless Mode. Endless keeps the castle, roster, groups, leadership and
+treasury; the HUD says "Endless — Siege N".
+
+### Saves
+Version 4. v1–v3 still load: units default `kind:'archer'`; groups, zones,
+custom alarms and orders start empty; leadership migrates as above;
+`seenUnlocks` = siege − 1 (the current siege's unlock panel shows once).
+Ammo, fuel, fire and trigger state are battle-only (preparation saves hold
+none). Retry restores the pre-siege snapshot, including leadership.
+
+### Rejected or changed from the plan
+- XP raising capacity early: rejected; capacity is the schedule (the plan
+  guarantees it anyway), and rank is a small morale effect.
+- 20+ bespoke conditions: consolidated into the 11 types above.
+- "Reinforce sector" as a separate action: it is Move to a point.
+- A spoken voice line: a procedural scream + subtitle (no audio assets).
+- Endless numbers growing without limit: capped at 900 with mix/HP changes.
+- Multiple fallbacks before siege 4: a group gets one (A); individuals keep
+  their single basic fallback.
