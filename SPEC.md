@@ -1915,3 +1915,115 @@ the encounter seed. Versions 1–3 start with XP of 150 × sieges survived,
 current siege minus one. Rank derives from migrated XP. Existing archers
 get `kind:'archer'`. Existing pieces retain their saved state. Retry restores
 the entire pre-siege snapshot, including leadership and the encounter seed.
+
+### 16.11 Command groups, fallback plans, alarms and conditional orders (2026-12-03)
+
+Design: DESIGN_DECISIONS 2026-12-03 (campaign frozen design, and the order 2
+notes after it). Values in `CONFIG.zombie.command`. Unlocks come from the
+registry (§16.10): every check goes through `unlocked`/`lockedTool`.
+
+**Groups.** Up to 8 named groups of living soldiers (`state.zombie.groups`,
+`{id, name, members, fallbacks, orders, priorityKind?}`). A soldier is in at
+most one group; joining one leaves the other. Casualties leave their group on
+the tick they die. Groups, fallback plans, orders, custom zones and custom
+alarms persist between sieges and in saves (still version 4; older saves load
+with none). Ungrouped soldiers and individual orders work as before. Groups
+can be formed and edited in preparation and battle; at Siege 1 they are
+selection shortcuts and fallback plans only (0 order slots).
+
+**Group fallback plans.** Ordered anchors A–D (`{x, y, layer, name}`); one
+before Siege 4 (`multiFallback`), up to four after. Letters follow list
+position. Activation (Fall Back [B] with exactly the group selected, the
+panel's Fall back button, or an order) spreads the living members around the
+anchor with the ordinary Set Fallback spreading from where they stand, then
+sends them with the ordinary Fall Back: real routes, one soldier per
+position, no teleporting. Fall Back goes to the next *eligible* fallback after
+the active one; `fallbackTo` starts at its letter. A fallback is ineligible
+when lost (nothing to stand on), compromised (zombies on its deck section, or
+any ground zombie within 2 tiles), cut off or full; each skip is logged once
+per siege, and when none is left the order fails ("No eligible fallback")
+without retrying. Activation reassigns members' individual fallbacks for the
+battle (so Keep Distance and routs follow the plan); Continue restores the
+fallbacks they had before the siege.
+
+**Zones.** Five automatic sectors: North/East/South/West Approach (90° wedges
+round the keep centre beyond Chebyshev 6) and Inner (≤ 6). From Siege 3 up to
+8 player rectangles. A per-tile bit mask is built once per zone change; every
+0.25 s one pass over the zombies (living, not neutralised) fills totals and
+per-kind counts, the per-tile zombie lists, mounted battlement components,
+compromised sectors (zombies on a deck in that sector) and the pieces lost this
+siege (pieces destroyed since the battle began, by any path; half walls,
+ditches and spent charges excluded).
+
+**Alarms.** North/East/South/West/Keep from Siege 3; up to 4 named custom
+alarms from Siege 9. Raised by an order or the player (battle only). An alarm
+sounds once and stays sounding until reset; it cannot sound again within 20 s
+of its last sounding. It plays a cue (mute respected) and a feed line, and has
+no combat effect.
+
+**Orders.** `{id, cond, action, enabled}`; list position is priority. Slots per
+group: 0,1,2,2,2,3,3,4,5,5, endless 5; disabled orders use a slot. New orders
+insert by action category (emergency: detonate, raise drawbridge; retreat:
+fallbackTo, fallbackNext, toKeep; reposition: moveTo, lower drawbridge;
+target: prioritize; routine: soundAlarm, stance), then move freely.
+
+| Condition | Params | Unlock |
+|---|---|---|
+| zoneEntered | zone, count (>1 needs zoneCounts, S3), kind (targetPriority, S5) | orders (S2) |
+| wallMounted | anchor tile (+name): zombies on that tile's battlement section | S2 |
+| groupThreatened | any member has a walkable threat (Keep Distance's test) | S2 |
+| alarmSounded | alarm | alarms (S3) |
+| positionCompromised | zombies on the deck section most members hold, or ≥ 3 ground zombies within 2 tiles of a ground member | fallbackConditions (S4) |
+| fallbackLost | letter: lost, compromised or cut off from every member | S4 |
+| typeInRange | kind within a member's range (7, +2 on a deck) | targetPriority (S5) |
+| pieceLost | zone: a wall-family piece, gate or span lost there this siege | emergencyConditions (S6) |
+| fireIn | zone or "our position" (dormant until fire, §16.12) | fire (S8) |
+| groupFear | at least half the members shaken or routing | fire (S8) |
+| sectorsCompromised | count of sectors with zombies on battlements | S9 |
+
+Actions: stance, moveTo (point; "reinforce"), toKeep, fallbackTo A (S2; other
+letters S4), fallbackNext (S4), soundAlarm (S3), prioritize kind (S5; sets
+`priorityKind` on the group and its members, which archers rank just below
+own-walkway and climbing threats), detonate charge/connector (S6),
+raise/lowerDrawbridge (S7). Pieces must exist when the order is saved.
+
+**Evaluation** (`src/sim/zombie/orders.js`, in the fixed step after combat,
+every 0.25 s): each enabled order's condition is evaluated. A true condition
+on an armed order may fire; after firing (or a refusal) it is disarmed until
+the condition has been false for 3 s. At most 4 fires per order per siege. At
+most one order acts per group per evaluation (the highest true, armed one).
+Movement orders wait (stay armed, one feed line) while the group's members
+have had a direct player order in the last 8 s, or while a higher-priority
+order's movement is still under way; a higher-priority movement interrupts a
+lower one. A movement order whose goal is within 2 tiles of where another order
+moved the group from in the last 15 s is refused ("would undo order N").
+Refusals are logged and don't count as fires. Movement orders complete when
+every member they moved has arrived; instant actions on success. An automated
+raise waits up to 10 s while any friendly unit is on the span or has it on its
+route, raises when they are clear, or is refused ("Raise refused: N defenders
+crossing"); it never strands anyone. Manual raising is unchanged.
+Completed distinct orders count toward victory XP (§16.10, at most 3).
+
+**UI.** Command groups roster above the sidebar (select a group, form one from
+the selection). Command panel (O, closed by default): name, rank, commands
+used/available, members, stance, target priority, Members = selection,
+Disband; tabs Orders (IF → THEN list with on/off, ↑/↓, Edit, ✕; an editor with
+condition/action dropdowns, locked choices marked with their siege, and map
+picks for a watched wall or a destination), Fallbacks (A–D with names,
+status, reorder, delete, add by clicking the map), Zones (live counts, add by
+two clicks), Alarms (status, Raise/Reset in battle, custom alarms). The map
+shows the selected group's lettered fallbacks with routes, and zones while
+relevant. Battle feed over the map's top-left: at most 4 lines, repeats merged
+(×n), each fading after 6 s; the panel keeps the group's last 10.
+
+**API.** `groups()`, `createGroup(ids,name)`, `renameGroup`, `addToGroup`,
+`removeFromGroup`, `setGroupMembers`, `disbandGroup`, `setGroupPriority(id,
+kind|null)`, `addGroupFallback(id,x,y,layer,name?)`, `renameGroupFallback`,
+`moveGroupFallback(id,letter,±1)`, `removeGroupFallback`, `groupFallbacks(id)`
+→ `[{letter,x,y,layer,name,status,path}]`, `groupFallBack(id)`,
+`addOrder(id,{cond,action,enabled})`, `updateOrder`, `setOrderEnabled`,
+`moveOrder`, `removeOrder`, `commandSlots()`, `zones()`, `zonesAt(x,y)`,
+`addZone(name,x0,y0,x1,y1)`, `renameZone`, `removeZone`, `alarms()`,
+`addAlarm`, `removeAlarm`, `raiseAlarm`, `resetAlarm`, `commandLog(id)`,
+`commandFeed()`. Battle state lives in `state.zombie.command` and is never
+saved.

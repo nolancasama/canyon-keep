@@ -16,11 +16,13 @@ const descriptions = {
   highwall: ['High Wall', 'Raise a tougher battlement that takes more corpses to reach.'],
   highstairs: ['High Stairs', 'Connect a high battlement to ground or a lower deck.'],
   multiFallback: ['Multiple Fallbacks', 'Plan several retreat positions for a group.'],
+  fallbackConditions: ['Fallback Conditions', 'React when a position or a fallback is compromised or cut off.'],
   sniper: ['Sniper', 'Take long-range shots at dangerous targets.'],
   targetPriority: ['Target Priority', 'Choose which threats the garrison shoots first.'],
   charge: ['Explosive Charge', 'Break up a concentrated horde and clear corpse piles.'],
   connector: ['Scuttle Connector', 'Cut off a battlement after zombies reach it.'],
   detonate: ['Detonate Action', 'Trigger a charge through a conditional order.'],
+  emergencyConditions: ['Emergency Conditions', 'React when a wall, gate or span is lost.'],
   bridge: ['Flying Bridge', 'Join battlements without closing the ground route below.'],
   drawbridge: ['Drawbridge', 'Cross a gap and raise the span when the line is overrun.'],
   raiseDrawbridge: ['Raise Drawbridge Action', 'Cut a span through a conditional order.'],
@@ -38,6 +40,8 @@ export const COMMAND_SLOTS = progression.commandSlots;
 export const CAMPAIGN_UNLOCK_KEYS = new Set([
   'wall', 'gate', 'stairs', 'archer', 'stances', 'basicFallback', 'corpseRecovery',
   'halfwall', 'ditch', 'highwall', 'highstairs', 'charge', 'connector', 'bridge', 'drawbridge',
+  'orders', 'alarms', 'zoneCounts', 'multiFallback', 'fallbackConditions', 'targetPriority', 'detonate', 'emergencyConditions',
+  'raiseDrawbridge', 'lowerDrawbridge', 'sectorsCompromised', 'customAlarms',
 ]);
 
 export const SIEGE_UNLOCKS = {

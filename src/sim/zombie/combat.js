@@ -170,6 +170,8 @@ export function chooseTarget(state, archer) {
     let priority = 3;
     if (archer.layer === 1 && zombie.layer === 1 && component >= 0 && nav.components[nodeOf(zombie)] === component && d <= rules().priorityRadius) priority = 0;
     else if (archer.layer === 1 && zombie.climb && component >= 0 && nav.components[zombie.climb.to] === component) priority = 1;
+    // A group's chosen target type (SPEC §16.11) outranks rescue and the keep.
+    else if (archer.priorityKind && zombie.kind === archer.priorityKind) priority = 1.5;
     else if (state.zombie.archers.some(other => other !== archer && alive(other) &&
       distance(other, zombie) <= rules().rescueRadius)) priority = 2;
     const remaining = field.dist[nodeOf(zombie)];

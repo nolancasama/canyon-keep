@@ -140,6 +140,7 @@ export class ZombieRenderer {
     this.zombies(c, z.zombies, 1);
     for (const a of z.archers) if (a.hp > 0 && (a.layer === 1||a.climb)) this.archer(c, a, ui.selectedIds?.has(a.id));
     this.fallbacks(c, state, ui);
+    this.commandOverlay(c, ui);
     this.arrows(c, state);
     this.blasts(c, z, state);
     this.keepLabels(c, z.keep, z.archers, z.zombies);
@@ -333,6 +334,35 @@ export class ZombieRenderer {
     }
     if (s.hp < s.maxHp) { c.fillStyle = '#242e26'; c.fillRect(x + 2, y + 12, 16, 2); c.fillStyle = '#e5a479'; c.fillRect(x + 2, y + 12, 16 * s.hp / s.maxHp, 2); }
     if (this.selectedSpan != null && s.span === this.selectedSpan) { c.strokeStyle = '#ffce70'; c.lineWidth = 2; h ? c.strokeRect(x, y - 1, TILE, 14) : c.strokeRect(x + 2, y - 2, 16, 24); }
+  }
+
+  // The Command panel's group plan (SPEC §16.11): lettered fallbacks with the
+  // route from the group, custom zones, and the wall or point an order uses.
+  commandOverlay(c, ui) {
+    const o = ui.commandOverlay;
+    if (!o) return;
+    const color = { available: '#f2d27a', blocked: '#ffb35c', lost: '#ff6f6f' };
+    for (const z of o.zones) {
+      const x = z.x0 * TILE, y = z.y0 * TILE, w = (z.x1 - z.x0 + 1) * TILE, h = (z.y1 - z.y0 + 1) * TILE;
+      c.fillStyle = '#e8c56a14'; c.fillRect(x, y, w, h);
+      c.strokeStyle = '#e8c56acc'; c.lineWidth = 1.5; c.setLineDash([6, 4]); c.strokeRect(x + .5, y + .5, w - 1, h - 1); c.setLineDash([]);
+      this.label(c, `${z.name} · ${z.count}`, x + w / 2, y + 10, '#ffe7a8', '600 10px system-ui');
+    }
+    if (o.corner) { c.strokeStyle = '#ffe7a8'; c.lineWidth = 2; c.strokeRect(o.corner.x * TILE + 1, o.corner.y * TILE + 1, TILE - 2, TILE - 2); }
+    for (const f of o.fallbacks) {
+      const col = color[f.status] ?? color.available, fx = (f.x + .5) * TILE, fy = (f.y + .5) * TILE - (f.layer ? 7 : 2);
+      if (f.path?.length > 1) {
+        c.globalAlpha = .8; c.setLineDash([3, 4]); c.strokeStyle = col; c.lineWidth = 1.4; c.beginPath();
+        f.path.forEach((p, i) => { const px = p.x * TILE, py = p.y * TILE - (p.layer ? 7 : 2); i ? c.lineTo(px, py) : c.moveTo(px, py); });
+        c.stroke(); c.setLineDash([]); c.globalAlpha = 1;
+      }
+      c.fillStyle = '#16201c'; c.beginPath(); c.arc(fx, fy, 8, 0, Math.PI * 2); c.fill();
+      c.strokeStyle = col; c.lineWidth = 2; c.stroke();
+      this.label(c, f.letter, fx, fy + 4, col, '700 11px system-ui');
+      if (f.status === 'lost') { line(c, fx - 6, fy - 6, fx + 6, fy + 6, col, 1.6); line(c, fx + 6, fy - 6, fx - 6, fy + 6, col, 1.6); }
+    }
+    if (o.anchor) { c.strokeStyle = '#ffb35c'; c.lineWidth = 2; c.strokeRect(o.anchor.x * TILE - 1, o.anchor.y * TILE - 1, TILE + 2, TILE + 2); }
+    if (o.point) { const px = (o.point.x + .5) * TILE, py = (o.point.y + .5) * TILE - (o.point.layer ? 7 : 2); line(c, px - 6, py, px + 6, py, '#9ff0c9', 2); line(c, px, py - 6, px, py + 6, '#9ff0c9', 2); }
   }
 
   // Assigned fallbacks of the selected archers: a thin line from each archer

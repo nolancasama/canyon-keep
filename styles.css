@@ -91,6 +91,32 @@
 .zombie-legend span{display:inline-block;padding:2px 9px;margin-right:4px;border:1px solid #c3e1cd66;color:#eef9e8}.zombie-legend .coverage-0{background:#37483b}.zombie-legend .coverage-1{background:#246879}.zombie-legend .coverage-2{background:#2b908b}.zombie-legend .coverage-3{background:#acf0d7;color:#19382c}
 .zombie-roster small{display:block;font-size:9px}.zombie-actions .active{border-color:#d8c68b;background:#434d35}.zombie-actions .danger{color:#ffc09c;border-color:#bc795b}
 .zombie-roster{display:grid;grid-template-columns:repeat(4,1fr);gap:4px}.zombie-roster button{margin:0;padding:5px 2px}.zombie-roster button.active,.zombie-order-buttons .active{border-color:#e6d28c;background:#4a5135}
+.zombie-group-roster,.zombie-command{margin-bottom:0;min-width:0}
+.zombie-command-heading,.zombie-command-tools,.zombie-command-row{display:flex;align-items:center;gap:4px}
+.zombie-command-heading{justify-content:space-between;margin-bottom:6px}
+.zombie-command-heading h2,.zombie-group-roster h2{margin:0}
+.zombie-command-tools{flex-wrap:wrap}
+.zombie-command button,.zombie-group-roster button{width:auto;margin:0;padding:4px 6px;font-size:10px}
+.zombie-command button[aria-pressed="true"],.zombie-group-roster button[aria-pressed="true"]{border-color:var(--gold);background:#4a5135}
+.zombie-command h3{margin:10px 0 4px}
+.zombie-command-row{justify-content:space-between;margin:0 0 4px;overflow-wrap:anywhere}
+.zombie-command-list{padding:0;margin:0;list-style:none}
+.zombie-command-list>li{padding:5px 0;border-top:1px solid #435246}
+.zombie-command-list .blocked{color:#ffba72}.zombie-command-list .lost{color:#ff9b91}
+.zombie-command-list .inactive{color:var(--muted)}
+.zombie-command-editor:not(:empty){margin:8px 0;padding:8px;border:1px solid #63785e;background:#202e26}
+.zombie-command-editor label{display:grid;gap:2px;margin:3px 0 6px;color:#d4decf}
+.zombie-command-editor :is(input,select){width:100%;min-width:0;padding:4px;color:var(--text);background:#121e1b;border:1px solid #697663;border-radius:2px;font:inherit}
+.zombie-command-editor :is(input,select):focus-visible,.zombie-command button:focus-visible,.zombie-group-roster button:focus-visible{outline:2px solid var(--gold);outline-offset:2px}
+.zombie-command-notice,.zombie-command #zombie-command-notice{color:#ffd5a0}
+.zombie-group-roster .zombie-command-tools{margin-top:6px}
+.zombie-command-feed{position:absolute;inset:8px auto auto 8px;max-width:min(65%,30rem);display:grid;justify-items:start;gap:4px;pointer-events:none;font:600 11px/1.25 system-ui}
+.zombie-command-feed[hidden]{display:none}
+.zombie-command-feed>p{margin:0;padding:4px 8px;border-left:2px solid #a0b997;background:#182722ee;color:#eff2e4;overflow-wrap:anywhere}
+.zombie-command-feed>p.alarm{border-color:#f3cc75;background:#372b18f2;color:#ffe6a4}
+@keyframes zombie-command-fade{0%,83.33%{opacity:1}100%{opacity:0}}
+.zombie-command-feed>p{animation:zombie-command-fade 6s linear both}
+@media(prefers-reduced-motion:reduce){.zombie-command-feed>p{animation:none}}
 .zombie-app .help{margin-left:170px;gap:8px;flex-wrap:wrap}.zombie-app .result-card{width:460px;border-top:3px solid #bccb80}.zombie-app .result-card h2{font-size:30px}.zombie-app .total{color:#e8d298;border-top:1px solid #ac9b6b;margin-top:8px;padding-top:8px}
 @media(max-width:1200px){.commission-cards:has(.zombie-choice){grid-template-columns:repeat(2,minmax(0,1fr))}.zombie-workspace{grid-template-columns:140px minmax(0,1fr)}.zombie-sidebar{grid-column:1/-1;display:grid;grid-template-columns:1fr 2fr;max-height:none}.zombie-app .resources{gap:12px}.zombie-app .resource strong{font-size:16px}}
 @media(max-width:760px){.commission-cards:has(.zombie-choice){grid-template-columns:1fr}.zombie-workspace{display:flex;flex-direction:column}.zombie-workspace>.theater{width:100%}.zombie-palette{display:flex;order:2;flex-wrap:wrap;width:100%}.zombie-palette .tool{min-width:100px}.zombie-sidebar{display:block;order:3;width:100%}.zombie-wrap{max-width:none}.zombie-app .resources{flex-wrap:wrap;margin:0;gap:8px 16px}.zombie-app .help{margin-left:0}.zombie-app .actions{justify-content:center}.zombie-app .resource strong{font-size:15px}}

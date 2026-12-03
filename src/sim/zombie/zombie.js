@@ -9,6 +9,9 @@ import { resetMorale } from './morale.js';
 import { STANCES, fallbackStatus } from './stance.js';
 import { encounterAt, spawnSchedule } from './encounters.js';
 import { campaignComplete, lockedTool, rankForXp, unlocksAt, victoryXp } from './progression.js';
+import { zoneApi, loadZones, resetZones } from './zones.js';
+import { commandApi, loadCommand } from './command.js';
+import { stepOrders, resetOrders, noteManual, soundAlarm, groupFallBack } from './orders.js';
 
 const rules = () => CONFIG.zombie;
 const fail = reason => ({ok:false, reason});
@@ -51,7 +54,7 @@ export function createZombieState(seed=CONFIG.seed) {
   const state={stageId:'zombie',phase:'prep',siegeIndex:1,gold:rules().startingGold,time:0,tick:0,speed:1,rng:createRng(seed),nextId:1,
     zombie:{keep,structures:[],archers:[],zombies:[],corpses:new Float32Array(N),structureRevision:0,rampRevision:0,postingRevision:0,
       survived:0,spawned:0,spawnIndex:0,killed:0,corpseLost:0,archerMass:0,blasts:[],schedule:[],keepReached:false,
-      encounterSeed:seed>>>0,seenUnlocks:0,leadership:{xp:0,rank:rankForXp(0),rewarded:0}}};
+      encounterSeed:seed>>>0,seenUnlocks:0,leadership:{xp:0,rank:rankForXp(0),rewarded:0},groups:[],zones:[],alarms:[]}};
   prepareEncounter(state);
   const base=keepBaseNodes(state);
   for(let i=0;i<rules().startingArchers;i++) state.zombie.archers.push(newArcher(state,base[i%base.length]));
@@ -142,6 +145,9 @@ export function deserializeZombie(text) {
     a.kind='archer';
     ids.add(a.id);a.route=null;delete a.climb;resetMorale(a);
   }
+  for(const a of z.archers) if(a.priorityKind!==undefined&&!Object.hasOwn(rules().kinds,a.priorityKind)) throw new Error('Invalid saved archer');
+  // Command groups, zones and custom alarms (SPEC §16.11); older saves have none.
+  loadZones(state,z.zones!==undefined,ids);loadCommand(state,ids);
   if([...ids].some(id=>id>=state.nextId)) throw new Error('Invalid saved identifier');
   if(!z.corpses||Object.keys(z.corpses).length!==N||Object.values(z.corpses).some(v=>v!==0)) throw new Error('Preparation corpses must be burned');
   z.corpses=new Float32Array(N);z.zombies=[];z.schedule=[];z.spawnIndex=0;z.spawned=0;
@@ -175,6 +181,7 @@ export function stepZombie(state,dt=rules().dt) {
   const z=state.zombie;
   while(z.spawnIndex<z.schedule.length&&z.schedule[z.spawnIndex].t<=state.time) spawnZombie(state,z.schedule[z.spawnIndex++]);
   stepCombat(state,dt);
+  stepOrders(state,ORDER_ACTIONS);
   const roof=new Set(keepRoofNodes(state));
   const overrun=z.zombies.filter(a=>a.hp>0&&!a.neutralised&&a.layer===1&&roof.has(nodeOf(a))).length>=rules().roofOverrun;
   if(z.keep.hp<=0||overrun) finish(state,'defeat',overrun?'refuge_overrun':'keep_destroyed');
@@ -204,7 +211,7 @@ function finish(state,result,reason) {
   let defenceDamage=0;
   for(const s of z.structures) if(before.has(s.id)) defenceDamage+=Math.max(0,before.get(s.id)-s.hp);
   const archersAlive=z.archers.filter(alive).length,garrison=state.snapshot.zombie.archers.filter(alive).length;
-  const ordersCompleted=0,xpEarned=victoryXp(state,archersAlive,garrison,ordersCompleted);
+  const ordersCompleted=new Set(z.command?.completed??[]).size,xpEarned=victoryXp(state,archersAlive,garrison,ordersCompleted);
   const rank=rankForXp(z.leadership.xp+xpEarned);
   state.results={result,reason,siegeIndex:state.siegeIndex,killed:z.killed,neutralised:z.zombies.filter(a=>a.hp>0&&a.neutralised).length,
     recoveryMass,corpseLost:z.corpseLost??0,recoveryGold,victoryGold,payout,
@@ -315,25 +322,7 @@ export function zombieApi(getState,setState,returnToTitle) {
     // Instant in preparation; in battle the span moves for drawbridgeSeconds,
     // and the route changes when it finishes. A jammed or fallen span cannot
     // move, and one already moving must finish first.
-    operateDrawbridge:run((state,id,raise)=>{
-      if(!['prep','siege'].includes(state.phase)) return fail('Preparation or battle only');
-      const s=state.zombie.structures.find(s=>s.id===id);
-      if(s?.type!=='drawbridge') return fail('Choose a drawbridge');
-      const span=spanOf(state,s);
-      if(span.some(p=>p.destroyed||p.hp<=0)) return fail('The drawbridge has fallen');
-      if(s.motion) return fail(`Already ${s.motion.to==='raised'?'raising':'lowering'}`);
-      raise=raise===undefined?!s.raised:!!raise;
-      if(s.raised===raise) return {ok:true,raised:raise};
-      if(drawbridgeJammed(state,s)) return fail('Winch jammed: repair between sieges');
-      if(prep(state)) {
-        const tiles=new Set(span.map(p=>N+p.y*W+p.x));
-        if(raise&&state.zombie.archers.some(a=>alive(a)&&tiles.has(nodeOf(a)))) return fail('Archers are posted on this drawbridge');
-        for(const p of span) p.raised=raise;
-        changed(state);return {ok:true,raised:raise};
-      }
-      startDrawbridge(state,span,raise);
-      return {ok:true,raised:raise,seconds:rules().drawbridgeSeconds};
-    }),
+    operateDrawbridge:run((state,id,raise)=>operateDrawbridge(state,id,raise)),
     // Gates swing in preparation and battle. A gate cannot close on a unit
     // standing in or stepping into its passage.
     setGate:run((state,id,open)=>{
@@ -398,32 +387,15 @@ export function zombieApi(getState,setState,returnToTitle) {
     // tile, keeping its formation where it can. Archers that cannot get
     // there stay put and are listed in `refused` with the reason.
     previewMove:run((state,ids,x,y,layer=0)=>groupMove(state,ids,x,y,layer,true)),
-    move:run((state,ids,x,y,layer=0)=>groupMove(state,ids,x,y,layer,false)),
+    move:run((state,ids,x,y,layer=0)=>manual(state,ids,groupMove(state,ids,x,y,layer,false))),
     // Fall Back: to the archer's designated fallback (or another free spot on
     // that section) when it has one, otherwise to its post or as near as it
     // can get.
-    fallBack:run((state,ids)=>order(state,ids,(a,planned)=>{
-      const g=graph(state);let section=[];
-      if(a.fallback) {
-        const target=nodeOf(a.fallback),held=heldNodes(state,ids),ends=new Set(planned.map(p=>p.path.at(-1)));
-        if(destination(state,target%W,Math.floor(target%N/W),target>=N?1:0)!==null) section=sectionNodes(g,target,rules().stance.sectionSearch).filter(n=>!held.has(n)&&!ends.has(n));
-      }
-      const target=nodeOf(a.post),exact=route(state,nodeOf(a),[target]);if(exact) return [...section,target];
-      const seen=new Set([nodeOf(a)]),queue=[nodeOf(a)];
-      for(let i=0;i<queue.length;i++) for(const edge of g.adj[queue[i]]) if(!seen.has(edge.node)) {seen.add(edge.node);queue.push(edge.node);}
-      return [...section,...queue.sort((a,b)=>{const p=centerOf(a),q=centerOf(b),t=centerOf(target);return Math.hypot(p.x-t.x,p.y-t.y)-Math.hypot(q.x-t.x,q.y-t.y)||a-b;})];
-    },'No route back to its post')),
+    fallBack:run((state,ids)=>manual(state,ids,fallBackOrder(state,ids))),
     // To Keep: through the keep's own door and stair (or any wall joined to
     // the roof), one archer per roof tile while there is room, then the
     // keep's foot.
-    toKeep:run((state,ids)=>order(state,ids,(a,planned)=>{
-      const held=heldNodes(state,ids),ends=new Set(planned.map(p=>p.path.at(-1)));
-      const roof=keepRoofNodes(state),door=doorNodes().roof;
-      const near=n=>Math.hypot(centerOf(n).x-a.x,centerOf(n).y-a.y);
-      const free=roof.filter(n=>!held.has(n)&&!ends.has(n)).sort((p,q)=>(p===door)-(q===door)||near(p)-near(q)||p-q);
-      const base=keepBaseNodes(state).sort((p,q)=>near(p)-near(q)||p-q),open=base.filter(n=>!held.has(n)&&!ends.has(n));
-      return [...free,...roof.filter(n=>!free.includes(n)),...open,...base.filter(n=>!open.includes(n))];
-    },'No route to the keep')),
+    toKeep:run((state,ids)=>manual(state,ids,toKeepOrder(state,ids))),
     // Standing orders (SPEC §16.5): 'hold' (Hold Ground, the default) or
     // 'distance' (Keep Distance). Omitted, it toggles the whole selection.
     // A change keeps any withdrawal already under way.
@@ -499,13 +471,7 @@ export function zombieApi(getState,setState,returnToTitle) {
       if(!s||s.state==='detonated') return fail('Choose an armed charge');
       detonateCharge(state,s);return {ok:true};
     }),
-    detonate:run((state,id)=>{
-      if(state.phase!=='siege') return fail('Battle only');
-      const s=state.zombie.structures.find(s=>s.id===id);
-      if(s?.type==='charge') return api.detonateCharge(id);
-      if(!s||s.type!=='connector'||s.destroyed||s.rubble||s.hp<=0||s.fuse!==undefined) return fail('Choose an intact unfused connector');
-      s.fuse=rules().fuseSeconds;return {ok:true};
-    }),
+    detonate:run((state,id)=>detonatePiece(state,id)),
     readiness:run(state=>state.phase==='prep'?groundReadiness(state,state.zombie.entries):{...fail('Preparation only'),blockedEntries:[]}),
     seeUnlocks:run(state=>{
       if(!prep(state)) return fail('Preparation only');
@@ -532,6 +498,7 @@ export function zombieApi(getState,setState,returnToTitle) {
       const z=state.zombie;z.killed=0;z.corpseLost=0;z.archerMass=0;z.blasts=[];delete z.bountyGold;z.spawned=0;
       for(const s of z.structures) if(s.type==='charge') {s.state='armed';s.detected=0;s.triggerTime=0;delete s.chain;}z.spawnIndex=0;z.keepReached=false;z.zombies=[];
       for(const a of z.archers) resetMorale(a);
+      resetOrders(state);resetZones(state);
       const encounter=encounterAt(state.siegeIndex,z.encounterSeed);
       z.totalZombies=encounter.count;
       z.schedule=spawnSchedule(encounter,state.rng.seed);
@@ -559,7 +526,12 @@ export function zombieApi(getState,setState,returnToTitle) {
       settleDrawbridges(state);
       // The keep's carpenters rehang the door between sieges.
       z.keep.door.hp=z.keep.door.maxHp;delete z.keep.door.nextEntry;delete z.doorBreachedAt;
-      for(const a of z.archers) {a.route=null;a.cooldown=0;delete a.climb;resetMorale(a);}
+      // Group fallbacks reassign members' fallbacks during a battle; each
+      // survivor returns to the fallback it had before the siege.
+      const before=new Map(state.snapshot.zombie.archers.map(a=>[a.id,a.fallback]));
+      for(const a of z.archers) {a.route=null;a.cooldown=0;delete a.climb;resetMorale(a);
+        if(before.has(a.id)) {if(before.get(a.id)) a.fallback=before.get(a.id);else delete a.fallback;}}
+      delete z.command;resetZones(state);
       z.schedule=[];z.spawnIndex=0;z.spawned=0;prepareEncounter(state);
       delete state.snapshot;delete state.results;changed(state);return {ok:true};
     }),
@@ -571,6 +543,12 @@ export function zombieApi(getState,setState,returnToTitle) {
     saveZombie:()=>current()?serializeZombie(current()):null,
     loadZombie:text=>{try {const state=deserializeZombie(text);setState(state);return {ok:true};}catch(error){return fail(error.message);}},
     results:()=>current()?.results?structuredClone(current().results):null,
+    ...zoneApi(run),
+    ...commandApi(run,{
+      route:(state,from,to)=>route(state,from,[to]),
+      soundAlarm:(state,id,by)=>soundAlarm(state,id,by),
+      groupFallBack:(state,group)=>groupFallBack(state,group,ORDER_ACTIONS),
+    }),
   };
   function line(state,type,x0,y0,x1,y1,preview) {
     const locked=prep(state)&&lockedTool(state,type);
@@ -644,6 +622,73 @@ function pileHeights(state,g) {
   for(let t=0;t<N;t++) if(corpses[t]) out[t]=pileHeight(corpses,g.walk,g.walls,t,g.ditches);
   return out;
 }
+// A successful direct order suspends the movement orders of the members'
+// groups for a few seconds (SPEC §16.11).
+function manual(state,ids,result) {if(result?.ok&&Array.isArray(ids)) noteManual(state,ids);return result;}
+// Fall Back: to the archer's designated fallback (or another free spot on
+// that section) when it has one, otherwise to its post or as near as it can
+// get. Shared by the player's order and conditional orders.
+function fallBackOrder(state,ids) {
+  return order(state,ids,(a,planned)=>{
+    const g=graph(state);let section=[];
+    if(a.fallback) {
+      const target=nodeOf(a.fallback),held=heldNodes(state,ids),ends=new Set(planned.map(p=>p.path.at(-1)));
+      if(destination(state,target%W,Math.floor(target%N/W),target>=N?1:0)!==null) section=sectionNodes(g,target,rules().stance.sectionSearch).filter(n=>!held.has(n)&&!ends.has(n));
+    }
+    const target=nodeOf(a.post),exact=route(state,nodeOf(a),[target]);if(exact) return [...section,target];
+    const seen=new Set([nodeOf(a)]),queue=[nodeOf(a)];
+    for(let i=0;i<queue.length;i++) for(const edge of g.adj[queue[i]]) if(!seen.has(edge.node)) {seen.add(edge.node);queue.push(edge.node);}
+    return [...section,...queue.sort((a,b)=>{const p=centerOf(a),q=centerOf(b),t=centerOf(target);return Math.hypot(p.x-t.x,p.y-t.y)-Math.hypot(q.x-t.x,q.y-t.y)||a-b;})];
+  },'No route back to its post');
+}
+function toKeepOrder(state,ids) {
+  return order(state,ids,(a,planned)=>{
+    const held=heldNodes(state,ids),ends=new Set(planned.map(p=>p.path.at(-1)));
+    const roof=keepRoofNodes(state),door=doorNodes().roof;
+    const near=n=>Math.hypot(centerOf(n).x-a.x,centerOf(n).y-a.y);
+    const free=roof.filter(n=>!held.has(n)&&!ends.has(n)).sort((p,q)=>(p===door)-(q===door)||near(p)-near(q)||p-q);
+    const base=keepBaseNodes(state).sort((p,q)=>near(p)-near(q)||p-q),open=base.filter(n=>!held.has(n)&&!ends.has(n));
+    return [...free,...roof.filter(n=>!free.includes(n)),...open,...base.filter(n=>!open.includes(n))];
+  },'No route to the keep');
+}
+function operateDrawbridge(state,id,raise) {
+  if(!['prep','siege'].includes(state.phase)) return fail('Preparation or battle only');
+  const s=state.zombie.structures.find(s=>s.id===id);
+  if(s?.type!=='drawbridge') return fail('Choose a drawbridge');
+  const span=spanOf(state,s);
+  if(span.some(p=>p.destroyed||p.hp<=0)) return fail('The drawbridge has fallen');
+  if(s.motion) return fail(`Already ${s.motion.to==='raised'?'raising':'lowering'}`);
+  raise=raise===undefined?!s.raised:!!raise;
+  if(s.raised===raise) return {ok:true,raised:raise};
+  if(drawbridgeJammed(state,s)) return fail('Winch jammed: repair between sieges');
+  if(state.phase==='prep') {
+    const tiles=new Set(span.map(p=>N+p.y*W+p.x));
+    if(raise&&state.zombie.archers.some(a=>alive(a)&&tiles.has(nodeOf(a)))) return fail('Archers are posted on this drawbridge');
+    for(const p of span) p.raised=raise;
+    changed(state);return {ok:true,raised:raise};
+  }
+  startDrawbridge(state,span,raise);
+  return {ok:true,raised:raise,seconds:rules().drawbridgeSeconds};
+}
+function detonatePiece(state,id) {
+  if(state.phase!=='siege') return fail('Battle only');
+  const s=state.zombie.structures.find(s=>s.id===id);
+  if(s?.type==='charge') {
+    if(s.state==='detonated') return fail('Choose an armed charge');
+    detonateCharge(state,s);return {ok:true};
+  }
+  if(!s||s.type!=='connector'||s.destroyed||s.rubble||s.hp<=0||s.fuse!==undefined) return fail('Choose an intact unfused connector');
+  s.fuse=rules().fuseSeconds;return {ok:true};
+}
+// The paths conditional orders act through: the same as the player's.
+const ORDER_ACTIONS={
+  move:(state,ids,x,y,layer)=>groupMove(state,ids,x,y,layer,false),
+  setFallback:(state,ids,x,y,layer)=>fallbackPlan(state,ids,x,y,x,y,layer,false),
+  fallBack:(state,ids)=>fallBackOrder(state,ids),
+  toKeep:(state,ids)=>toKeepOrder(state,ids),
+  detonate:(state,id)=>detonatePiece(state,id),
+  drawbridge:(state,id,raise)=>operateDrawbridge(state,id,raise),
+};
 function destination(state,x,y,layer) {
   if(!validTile(x,y)||![0,1].includes(layer)) return null;
   const n=layer*N+y*W+x,g=graph(state);

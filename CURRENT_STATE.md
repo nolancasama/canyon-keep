@@ -7,6 +7,14 @@ shows locked tools and preparation briefings. Victory Continue pays leadership
 XP, and Siege 10 leads into seeded Endless Mode. Save v4 migrates existing
 campaigns and preserves their fortifications. Rules: SPEC §16.10.
 
+**Zombie Siege command groups and conditional orders (2026-12-03).** Named
+groups, A–D fallback plans, zones, sector/custom alarms and IF → THEN orders
+with a deterministic evaluator (`src/sim/zombie/command.js`, `orders.js`,
+`zones.js`), the Command panel (O, `src/ui/zombie-command-panel.js`) and a
+battle feed. Rules: SPEC §16.11. Order 2 was implemented by Claude after Codex
+hit its usage limit. Next: order 3 (snipers, flamethrowers, fire), then
+balance and a Chromebook-class FPS check.
+
 **Zombie Siege access fixes (2026-12-03).** Half walls join visually and are one
 vault per connected line. Stairs face the keep by default and report connected /
 isolated / blocked. Archer deployment previews the route from the keep or names

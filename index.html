@@ -15,8 +15,19 @@
   </div><div class="app zombie-app" id="zombie-app" hidden>
     <header class="topbar"><div class="brand"><span class="crest" aria-hidden="true">☠</span><div><h1>ZOMBIE SIEGE</h1><p>Shape the horde. Hold the refuge.</p></div></div><div id="zombie-resources" class="resources"></div><button class="quiet" data-action="mute" title="Toggle audio">SOUND</button></header>
     <main class="zombie-workspace"><aside id="zombie-palette" class="palette zombie-palette" aria-label="Zombie Siege tools"></aside>
-      <section class="theater" aria-label="Zombie Siege battlefield"><div class="map-heading"><span id="zombie-phase"></span><span id="zombie-clock"></span></div><section id="zombie-unlocks" class="zombie-unlocks" aria-label="Siege unlocks" aria-live="polite" hidden></section><div class="canvas-wrap zombie-wrap"><canvas id="zombie-canvas" width="1280" height="800" tabindex="0" aria-label="Zombie Siege map. Drag construction lines; click archers to post or order them. Right-drag pans, wheel zooms."></canvas><div id="zombie-modal" class="results" hidden></div></div><div id="zombie-status" class="status" role="status" aria-live="polite"></div><div id="zombie-actions" class="actions zombie-actions"></div></section>
-      <aside class="zombie-sidebar"><div id="zombie-info" class="zombie-section"></div><div id="zombie-side"></div></aside>
+      <section class="theater" aria-label="Zombie Siege battlefield"><div class="map-heading"><span id="zombie-phase"></span><span id="zombie-clock"></span></div><section id="zombie-unlocks" class="zombie-unlocks" aria-label="Siege unlocks" aria-live="polite" hidden></section><div class="canvas-wrap zombie-wrap"><canvas id="zombie-canvas" width="1280" height="800" tabindex="0" aria-label="Zombie Siege map. Drag construction lines; click archers to post or order them. Middle-drag pans, wheel zooms."></canvas><div id="zombie-command-feed" class="zombie-command-feed" aria-label="Battle feed" aria-live="polite" hidden></div><div id="zombie-modal" class="results" hidden></div></div><div id="zombie-status" class="status" role="status" aria-live="polite"></div><div id="zombie-actions" class="actions zombie-actions"></div></section>
+      <aside class="zombie-sidebar">
+        <div id="zombie-groups" class="zombie-section zombie-group-roster"></div>
+        <section id="zombie-command" class="zombie-section zombie-command" aria-labelledby="zombie-command-title" hidden>
+          <div class="zombie-command-heading"><h2 id="zombie-command-title">Command</h2><button type="button" class="quiet" data-action="cmdToggle" aria-label="Close Command panel">Close</button></div>
+          <nav id="zombie-command-tabs" class="zombie-command-tools" aria-label="Command settings"></nav>
+          <div id="zombie-command-body"></div>
+          <div id="zombie-command-editor" class="zombie-command-editor"></div>
+          <p id="zombie-command-notice" role="status"></p>
+          <div id="zombie-command-status"></div>
+        </section>
+        <div id="zombie-info" class="zombie-section"></div><div id="zombie-side"></div>
+      </aside>
     </main>
     <div class="help"><span><kbd>WASD / ARROWS</kbd> PAN <kbd>WHEEL / PINCH</kbd> ZOOM <kbd>SPACE + DRAG</kbd> PAN <kbd>V</kbd> OVERVIEW <kbd>C</kbd> COVERAGE</span><span><kbd>SHIFT + CLICK</kbd> ADD ARCHER <kbd>E</kbd> MOVE <kbd>B</kbd> FALL BACK <kbd>K</kbd> TO KEEP <kbd>X</kbd> DETONATE <kbd>P</kbd> PAUSE</span></div>
   </div><script type="module" src="src/main.js"></script>

@@ -5,6 +5,7 @@ import { VIEW, TILE, unitPosition } from '../render/zombie-renderer.js';
 import { carriesDeck } from '../sim/zombie/graph.js';
 import { campaignStage, lockedTool, siegeTitle, unlocked, unlocksAt } from '../sim/zombie/progression.js';
 import { zombieSave } from './zombie-save.js';
+import { CommandPanel } from './zombie-command-panel.js';
 
 const WORLD=ZOMBIE_SIZE*TILE;
 const esc=value=>String(value).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
@@ -41,7 +42,7 @@ export class ZombieInterface {
     this.pointers=new Map();this.drag=null;this.pan=null;this.pinch=null;this.spaceHeld=false;
     this.lastState=null;this.lastPhase='';this.dataKey='';this.observationClock=0;this.refreshClock=0;
     this.toast=null;this.message='';this.messageUntil=0;this.movePending=false;this.saved=false;
-    this.unlockPanelOpen=false;
+    this.unlockPanelOpen=false;this.command=new CommandPanel(this);
     this.root.addEventListener('click',e=>{const button=e.target.closest('[data-action]');if(button&&!button.disabled){this.audio?.unlock();this.action(button.dataset.action,button.dataset.value,e.shiftKey);}});
     this.el.palette.addEventListener('click',e=>{const button=e.target.closest('[data-tool]');if(button&&!button.disabled)this.select(button.dataset.tool);});
     canvas.addEventListener('pointerdown',e=>this.pointerDown(e));
@@ -115,6 +116,8 @@ export class ZombieInterface {
     if(e.button===1||this.spaceHeld){e.preventDefault?.();this.pan={x:p.x,y:p.y,moved:0};return;}
     if(e.button!==0)return;
     this.hover=this.tileAt(p);
+    // A Command panel pick (fallback, zone corner, watched wall, destination) takes the click.
+    if(this.command.picking){this.pointers.delete(e.pointerId);this.command.pickAt(this.hover,this.layerAt(this.hover));return;}
     const prep=this.state.phase==='prep';
     if(prep&&(pieces.has(this.tool)||this.tool==='repair'||this.tool==='demolish')){this.drag={start:{...this.hover}};this.preview();}
     // With archers chosen, a press on open ground or on one of the chosen
@@ -206,6 +209,7 @@ export class ZombieInterface {
    * Never builds, refunds, moves, swings gates or lights fuses.
    */
   cancel(){
+    if(this.command.cancelPick()){this.notify('Cancelled');return;}
     this.groupPlan=null;this.accessPlan=null;
     if(this.drag||this.deploy||this.box){this.drag=null;this.deploy=null;this.box=null;this.previewCells=[];this.previewAnchors=[];this.bridgePlan=null;this.lineCost=0;this.notify('Cancelled');}
     else if(this.movePending||this.fallbackPending){this.movePending=false;this.fallbackPending=false;this.movePlan=null;this.previewCells=[];this.notify('Order cancelled');}
@@ -315,7 +319,10 @@ export class ZombieInterface {
       case 'setFallback':if(!this.selectedIds.size)break;this.fallbackPending=!this.fallbackPending;this.movePending=false;if(this.fallbackPending)this.notify('Click or drag along a wall to mark fallback positions · right-click cancels');this.preview();break;
       case 'clearFallback':result=api.clearFallback([...this.selectedIds]);if(result.ok){this.handleResult(result,`${result.cleared} fallback${result.cleared===1?'':'s'} cleared`);result=null;}break;
       case 'fallBack':case 'toKeep':{
-        result=api[action]([...this.selectedIds]);
+        // A whole command group falls back along its plan (SPEC §16.11).
+        const group=action==='fallBack'&&this.command.group();
+        const whole=group&&group.fallbacks.length&&group.members.length===this.selectedIds.size&&group.members.every(id=>this.selectedIds.has(id));
+        result=whole?api.groupFallBack(group.id):api[action]([...this.selectedIds]);
         if(result.ok){this.movePending=false;this.handleResult(result,this.orderText(result,action==='toKeep'?'heading for the keep':'falling back'));this.afterOrder(result,shift);result=null;}
         break;}
       // Standing orders change the selection's stance and keep it selected,
@@ -356,6 +363,7 @@ export class ZombieInterface {
     if(k==='v'){this.overview();return;}if(k==='='||k==='+'){this.zoomAt(VIEW.width/2,VIEW.height/2,1.2);return;}if(k==='-'){this.zoomAt(VIEW.width/2,VIEW.height/2,1/1.2);return;}
     if(k==='escape'){this.cancel();return;}
     if(k==='c'){this.action('coverage');return;}
+    if(k==='o'){this.command.toggle();return;}
     if(k==='h'&&this.selectedIds.size){this.action('stance');return;}
     if(k==='f'&&this.selectedIds.size){this.action('setFallback');return;}
     if(this.state.phase==='siege'){if(k==='p')this.action('pause');else if(['1','2','4'].includes(k))this.action('speed',k);else if(k==='e'||k==='m')this.action('move');else if(k==='b')this.action('fallBack',undefined,e.shiftKey);else if(k==='k')this.action('toKeep',undefined,e.shiftKey);else if(k==='r')this.action('rally');else if(k==='x')this.action('detonate');else if(k==='g')this.action('gate');}
@@ -405,7 +413,7 @@ export class ZombieInterface {
     this.selectedFallbacks=selected.length?this.api.fallbacks(selected.map(a=>a.id))??[]:[];
     html(this.el.info,piece?this.structureInfo(piece):selected.length?this.archerInfo(selected,prep):`<h2>${prep?'SHAPE THE APPROACH':'HOLD THE LINE'}</h2><p>${prep?'Build corridors and salients. Keep an open ground route from every announced entry. The keep’s own door and stair always reach its roof.':'Drag a box or Shift-click to select archers, then order them. Right-click cancels.'}</p>${battle?this.pileWarning()+this.doorLine():''}`);
     const entries=this.observation?.entries??z.entries;
-    html(this.el.side,`${prep?`<div class="zombie-section"><h2>ANNOUNCED ENTRIES</h2><p>${esc(z.announcement)}</p><ul class="zombie-entry-list">${entries.map(entry=>`<li class="${this.blockedEntries.includes(entry.id)?'blocked':''}">${esc(entry.name)}${this.blockedEntries.includes(entry.id)?' · BLOCKED':''}</li>`).join('')}</ul><p class="zombie-readiness ${this.readiness?.ok?'':'blocked'}">${this.readiness?.ok?'✓ All entries have an open ground route':esc(this.readiness?.reason??'Checking approach routes…')}</p></div>`:''}<div class="zombie-section"><h2>GARRISON · ${alive} / ${cap}</h2><div class="zombie-roster">${z.archers.filter(a=>a.hp>0).map(a=>`<button data-action="archer" data-value="${a.id}" class="${this.selectedIds.has(a.id)?'active':''} morale-${a.moraleState??'steady'}" title="Select archer ${a.id}: ${Math.ceil(a.hp)} HP · ${this.moraleLabel(a)}">${a.id}${a.stance==='distance'?'⇠':''}${a.fallback?'⚑':''}<small>${Math.ceil(a.hp)} HP${a.moraleState&&a.moraleState!=='steady'?` · ${a.moraleState==='routing'?'FLEEING':'SHAKEN'}`:''}</small></button>`).join('')}</div></div>${this.coverageVisible&&prep?`<div class="zombie-section"><h2>FIRING COVERAGE${this.coverageFocus!=null?` · ARCHER ${this.coverageFocus}`:''}</h2><p class="zombie-hint">${this.coverageFocus!=null?'This archer only. Select none for the whole garrison.':'Teal: archers that can hit a tile. Hatched red: dead ground under a wall or the keep nobody can hit. Green hatch: dead ground a supporting wall covers. Grey: in range but blocked by masonry.'}</p></div>`:''}<p class="zombie-hint">Wheel / pinch: zoom · Middle / Space-drag: pan · WASD / arrows: pan · Left-drag: select box · Right-click / Esc: cancel · H: stance · F: set fallback · B: fall back · G: gate / drawbridge · Shift: keep selection · V: overview · C: coverage</p>`);
+    html(this.el.side,`${prep?`<div class="zombie-section"><h2>ANNOUNCED ENTRIES</h2><p>${esc(z.announcement)}</p><ul class="zombie-entry-list">${entries.map(entry=>`<li class="${this.blockedEntries.includes(entry.id)?'blocked':''}">${esc(entry.name)}${this.blockedEntries.includes(entry.id)?' · BLOCKED':''}</li>`).join('')}</ul><p class="zombie-readiness ${this.readiness?.ok?'':'blocked'}">${this.readiness?.ok?'✓ All entries have an open ground route':esc(this.readiness?.reason??'Checking approach routes…')}</p></div>`:''}<div class="zombie-section"><h2>GARRISON · ${alive} / ${cap}</h2><div class="zombie-roster">${z.archers.filter(a=>a.hp>0).map(a=>`<button data-action="archer" data-value="${a.id}" class="${this.selectedIds.has(a.id)?'active':''} morale-${a.moraleState??'steady'}" title="Select archer ${a.id}: ${Math.ceil(a.hp)} HP · ${this.moraleLabel(a)}">${a.id}${a.stance==='distance'?'⇠':''}${a.fallback?'⚑':''}<small>${Math.ceil(a.hp)} HP${a.moraleState&&a.moraleState!=='steady'?` · ${a.moraleState==='routing'?'FLEEING':'SHAKEN'}`:''}</small></button>`).join('')}</div></div>${this.coverageVisible&&prep?`<div class="zombie-section"><h2>FIRING COVERAGE${this.coverageFocus!=null?` · ARCHER ${this.coverageFocus}`:''}</h2><p class="zombie-hint">${this.coverageFocus!=null?'This archer only. Select none for the whole garrison.':'Teal: archers that can hit a tile. Hatched red: dead ground under a wall or the keep nobody can hit. Green hatch: dead ground a supporting wall covers. Grey: in range but blocked by masonry.'}</p></div>`:''}<p class="zombie-hint">Wheel / pinch: zoom · Middle / Space-drag: pan · WASD / arrows: pan · Left-drag: select box · Right-click / Esc: cancel · H: stance · F: set fallback · B: fall back · G: gate / drawbridge · Shift: keep selection · V: overview · C: coverage · O: command panel</p>`);
     // Standing orders and fallbacks, in preparation and battle alike.
     const orders=selected.length?`<button data-action="stance" data-value="hold" class="${selected.every(a=>a.stance!=='distance')?'active':''}" title="Stay at their posts; steadier under fear. H toggles.">Hold Ground</button><button data-action="stance" data-value="distance" class="${selected.every(a=>a.stance==='distance')?'active':''}" title="Withdraw from zombies that can reach them, to their fallback first. H toggles.">Keep Distance</button><button data-action="setFallback" class="${this.fallbackPending?'active':''}">Set Fallback [F]</button>${selected.some(a=>a.fallback)?'<button data-action="clearFallback">Clear fallback</button>':''}`:'';
     const bridgeBusy=drawbridge&&(drawbridge.destroyed||drawbridge.hp<=0||drawbridge.motion);
@@ -417,6 +425,7 @@ export class ZombieInterface {
       controls.innerHTML='<button data-action="rotateStair">Rotate entrance [R]</button><button data-action="unstair">Convert back to wall</button>';
       this.el.actions.append(controls);
     }
+    this.command.render();
     html(this.el.modal,over?this.resultsCard():'');this.el.modal.hidden=!over;
     this.el.status.textContent=performance.now()<this.messageUntil?this.message:this.statusText();
     this.el.status.classList.toggle('invalid',this.previewCells.some(cell=>!cell.ok));

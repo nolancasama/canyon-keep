@@ -1979,3 +1979,37 @@ none). Retry restores the pre-siege snapshot, including leadership.
   and the immediate shock from a nearby archer death.
 - Version 4 preserves the existing save slot and fortification behavior.
   The results rank previews the promotion that Continue will apply.
+
+### Order 2 implementation notes (groups, fallback plans, zones, alarms, orders)
+
+Codex stopped at its usage limit with only the zones module, a test file and
+UI hooks written; Claude implemented the rest directly with the user's
+approval (2026-12-03). Deviations from the frozen design:
+- **Two registry keys added** so locks name the right thing: `fallbackConditions`
+  (Siege 4: positionCompromised, fallbackLost) and `emergencyConditions` (Siege
+  6: pieceLost). The schedule is unchanged.
+- **groupFear works now** (morale already exists); only `fireIn` waits for fire.
+- **Piece losses are found by comparing piece states each evaluation**, not by
+  hooking the five destruction paths in combat.js. Rejected: per-path hooks
+  (easy to miss one).
+- **Group fallback activation reassigns members' individual fallbacks for the
+  battle**, so Keep Distance and routs don't run back to a fallback already
+  given up; Continue restores the pre-siege fallbacks. Rejected: leaving them
+  stale.
+- **Refused orders disarm until their condition resets**; waits (manual
+  suspension, a higher order still moving) stay armed. Both log once.
+- **Fallback letters are positions**, so reordering the plan changes which
+  anchor "B" means; orders show the current name.
+- Save stays version 4 (groups, zones and alarms default to empty).
+
+Verification: `npm run test:zombie` 186/186. New `test/zombie-command.test.js`
+(Codex's, one fixture corrected: it set `neutralised` by hand, which combat
+recomputes each tick) and `test/zombie-command-engine.test.js` (12 tests).
+Mutations — no re-arm, no manual suspension, no drawbridge safety — fail 7, 1
+and 1 tests. Browser (hardware Chromium, Apple A18 Pro / ANGLE Metal,
+1366×768, real mouse and keyboard): 14/14 checks — locked tools at Siege 1,
+the Siege 6 unlock panel, forming and renaming a group, two fallbacks by map
+click, two orders by dropdown and map pick, both firing in battle with feed
+lines, the group walking down its stair to Fallback A, alarm status, O toggling
+the panel, no console errors. The editor did not redraw after a dropdown change
+(the typing guard also blocked committed changes); fixed and re-verified.
