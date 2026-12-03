@@ -125,3 +125,15 @@
 .result-row.sub{font-size:10px;color:var(--muted);border-bottom-style:dotted;padding-left:12px}.charge-count{font-variant-numeric:tabular-nums}.charge-count b{color:var(--gold);font-size:15px}.charge-trigger{color:var(--red);letter-spacing:1px}.charge-controls{display:flex;flex-wrap:wrap;align-items:center;gap:5px;margin:6px 0}.charge-controls span{font-size:11px;min-width:76px;text-align:center}.charge-controls button{padding:5px 9px}
 .zombie-section .charge-controls button{width:auto;margin-top:0;padding:5px 10px}.zombie-section .charge-controls [data-action="chargeMode"],.zombie-section .charge-controls [data-action="detonate"]{flex:1 1 100%}.zombie-section .charge-controls [data-action="chargeThreshold"]{min-width:34px;font-size:14px;line-height:1}.charge-controls span{flex:1}
 .zombie-section .charge-controls .danger{border-color:#b4604a;color:#ffc0a6;background:#3a2622}
+
+/* Zombie pointer intent owns the canvas cursor. */
+#zombie-canvas{cursor:default}
+.zombie-palette{max-height:calc(100dvh - 145px);overflow:auto}
+.zombie-section .gate-modes{display:flex;margin:8px 0;gap:0}
+.zombie-section .gate-modes button{flex:1;min-width:0;width:auto;margin:0;padding:6px 3px;border-radius:0;font-size:10px}
+.zombie-section .gate-modes button:first-child{border-radius:3px 0 0 3px}
+.zombie-section .gate-modes button:last-child{border-radius:0 3px 3px 0}
+.zombie-section .gate-modes button[aria-pressed="true"]{border-color:var(--gold);background:#4a5135;color:#fff1c4}
+.zombie-command-feed button{pointer-events:auto;display:block;padding:0;margin:0;border:0;background:transparent;color:inherit;font:inherit;text-align:left;line-height:inherit}
+.zombie-command-feed button:focus-visible{outline:2px solid var(--gold);outline-offset:3px}
+@media(max-width:760px){.zombie-palette{max-height:none;overflow:visible}}

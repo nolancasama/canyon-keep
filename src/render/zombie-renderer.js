@@ -4,6 +4,7 @@ import { graph, surfaceHeight, isTall, corpseMass, rampThreshold } from '../sim/
 
 export const TILE = 20;
 export const VIEW = { width: 1280, height: 800 };
+export const SOLDIER_SCALE = 1.3;
 const ZS = 1.4; // zombie sprite scale: readable at 1x on a scaled-down canvas
 const zombiePalettes = ['#b9c08f', '#a7b583', '#c7bf98', '#d8a47c', '#667348'];
 const zombiePalette = a => a.kind === 'runner' ? 3 : a.kind === 'brute' ? 4 : a.id % 3;
@@ -65,6 +66,13 @@ const ACCESS = { connected: '#8ff0c0', isolated: '#ffb35c', blocked: '#ff8a78' }
 // Shared with selection hit tests, so figures remain selectable at every height.
 export function unitPosition(stateOrGraph, unit, base = 0) {
   return {x:unitX(unit),y:unitY(stateOrGraph,unit,base)};
+}
+// Feet are the transform origin at every deck height and through a climb.
+// Picking, hover and box selection use this same visible-body geometry.
+export function soldierGeometry(stateOrGraph, unit) {
+  const position=unitPosition(stateOrGraph,unit,2),x=position.x,y=position.y+5,s=SOLDIER_SCALE;
+  const left=x-(unit.kind==='flamer'?7:5)*s,right=x+(unit.kind==='sniper'?10:unit.kind==='flamer'?8:8.5)*s;
+  return {x,y,centerX:x,centerY:y-7.5*s,left,right,top:y-15*s,bottom:y,radius:Math.max(right-x,x-left,7.5*s)};
 }
 const climbProgress=unit=>1-Math.max(0,unit.climb.remaining)/(unit.climb.total??CONFIG.zombie.climbSeconds);
 const unitX=unit=>unit.climb?nodeX(unit.climb.from)+(nodeX(unit.climb.to)-nodeX(unit.climb.from))*climbProgress(unit):unit.x*TILE;
@@ -134,11 +142,11 @@ export class ZombieRenderer {
     if (state.phase === 'prep') this.entries(c, ui.observation?.entries ?? z.entries, ui.blockedEntries);
     this.selectedRanges(c, state, ui);
     this.zombies(c, z.zombies, 0);
-    for (const a of z.archers) if (a.hp > 0 && a.layer !== 1&&!a.climb) this.archer(c, a, ui.selectedIds?.has(a.id));
+    for (const a of z.archers) if (a.hp > 0 && a.layer !== 1&&!a.climb) this.archer(c, a, ui.selectedIds?.has(a.id), ui.hoverUnitId === a.id);
     for (const s of z.structures) if(SPANS.has(s.type)){c.save();c.translate(0,-Math.max(0,(this.nav.deckHeight[s.y*ZOMBIE_SIZE+s.x]||s.height||2)-2)*HEIGHT_PX);if(s.type==='bridge')this.bridge(c,s,ui);else this.drawbridge(c,s,ui);c.restore();}
     if(state.phase==='prep'&&ui.coverageVisible&&ui.coverageData?.deckCounts)this.deckCoverage(c,ui.coverageData);
     this.zombies(c, z.zombies, 1);
-    for (const a of z.archers) if (a.hp > 0 && (a.layer === 1||a.climb)) this.archer(c, a, ui.selectedIds?.has(a.id));
+    for (const a of z.archers) if (a.hp > 0 && (a.layer === 1||a.climb)) this.archer(c, a, ui.selectedIds?.has(a.id), ui.hoverUnitId === a.id);
     this.fallbacks(c, state, ui);
     this.commandOverlay(c, ui);
     this.fire(c, state);
@@ -153,6 +161,7 @@ export class ZombieRenderer {
       c.strokeRect(ui.hover.x * TILE + .5, ui.hover.y * TILE + .5, TILE - 1, TILE - 1);
     }
     c.setTransform(1, 0, 0, 1, 0, 0);
+    this.entryArrows(c, state, ui);
     if (ui.box) {
       // Selection box in screen space.
       const b = ui.box, x = Math.min(b.x0, b.x1), y = Math.min(b.y0, b.y1), w = Math.abs(b.x1 - b.x0), h = Math.abs(b.y1 - b.y0);
@@ -170,6 +179,7 @@ export class ZombieRenderer {
       this.label(c, 'PAUSED', view.width / 2, 42, '#f5e5b7', '600 20px system-ui');
     }
     if (state.phase === 'prep' && ui.coverageVisible) this.legend(c);
+    this.soldierTooltip(c, state, ui);
     if (ui.toast && ui.toast.until > performance.now()) {
       const x = Math.max(150, Math.min(view.width - 150, ((ui.toast.x + .5) * TILE - cam.x) * cam.zoom));
       const y = Math.max(45, Math.min(view.height - 30, ((ui.toast.y + .5) * TILE - cam.y) * cam.zoom - 30));
@@ -219,7 +229,7 @@ export class ZombieRenderer {
   }
 
   gate(c, s, ui) {
-    const x = s.x * TILE, y = s.y * TILE, h = this.gateAxis(s) === 'h';
+    const x = s.x * TILE, y = s.y * TILE, h = this.gateAxis(s) === 'h', high = s.type === 'highgate', lift = high ? HEIGHT_PX : 0;
     if (s.destroyed || s.hp <= 0) {
       // Splintered doors and fallen stone: visibly broken, visibly passable.
       c.fillStyle = '#3c3b31aa'; c.fillRect(x + 2, y + 6, 16, 10);
@@ -234,34 +244,61 @@ export class ZombieRenderer {
     const compromised = component >= 0 && ui.observation?.compromisedComponents.includes(component);
     c.fillStyle = '#18231c80'; c.fillRect(x + 3, y + 5, TILE, TILE);
     // Stone piers either side of the passage.
-    c.fillStyle = '#5c665c';
-    if (h) { c.fillRect(x, y + 4, 5, 16); c.fillRect(x + 15, y + 4, 5, 16); } else { c.fillRect(x, y + 4, 20, 4); c.fillRect(x, y + 16, 20, 4); }
+    c.fillStyle = high ? '#475463' : '#5c665c';
+    if (h) { c.fillRect(x, y + 4 - lift, 5, 16 + lift); c.fillRect(x + 15, y + 4 - lift, 5, 16 + lift); } else { c.fillRect(x, y + 4 - lift, 20, 4 + lift); c.fillRect(x, y + 16, 20, 4); }
+    if (high) {
+      c.fillStyle = '#8294a3';
+      for (const px of [x, x + 16]) { c.fillRect(px, y - 4, 4, 24); line(c, px, y + 10, px + 4, y + 10, '#2e4051', 1.5); }
+    }
     // Passage or door leaves.
-    const px = h ? x + 5 : x, py = h ? y + 4 : y + 8, pw = h ? 10 : 20, ph = h ? 16 : 8;
-    if (s.open) {
-      c.fillStyle = '#211d18'; c.fillRect(px, py, pw, ph);
-      c.fillStyle = '#6a4a2b';
-      if (h) { c.fillRect(px, py + 1, 2, ph - 2); c.fillRect(px + pw - 2, py + 1, 2, ph - 2); } else { c.fillRect(px + 1, py, pw - 2, 2); c.fillRect(px + 1, py + ph - 2, pw - 2, 2); }
-    } else {
-      c.fillStyle = '#7a5532'; c.fillRect(px, py, pw, ph);
-      c.strokeStyle = '#4b321d'; c.lineWidth = 1; c.beginPath();
-      for (let i = 1; i < 4; i++) if (h) { c.moveTo(px + i * pw / 4, py); c.lineTo(px + i * pw / 4, py + ph); } else { c.moveTo(px, py + i * ph / 4); c.lineTo(px + pw, py + i * ph / 4); }
-      c.stroke();
-      c.fillStyle = '#2b2622';
-      if (h) { c.fillRect(px, py + 4, pw, 1.6); c.fillRect(px, py + 11, pw, 1.6); } else { c.fillRect(px + 5, py, 1.6, ph); c.fillRect(px + 13, py, 1.6, ph); }
+    const px = h ? x + 5 : x, py = h ? y + 4 - lift : y + 8 - lift, pw = h ? 10 : 20, ph = h ? 16 + lift : 8 + lift;
+    const progress = s.motion ? 1 - Math.max(0, s.motion.remaining) / s.motion.total : 0;
+    const opened = s.motion ? s.motion.to === 'open' ? progress : 1 - progress : s.open ? 1 : 0;
+    c.fillStyle = '#211d18'; c.fillRect(px, py, pw, ph);
+    // Hinged leaves narrow across the opening and swing into the passage.
+    for (const side of [-1, 1]) {
+      const hingeX = h ? px + (side < 0 ? 0 : pw) : px, hingeY = h ? py : py + (side < 0 ? 0 : ph);
+      const reach = (h ? pw : ph) / 2 * (1 - opened * .86), swing = opened * (high ? 6 : 4), dir = -side;
+      const points = h ? [[hingeX, py], [hingeX + dir * reach, py + swing], [hingeX + dir * reach, py + ph], [hingeX, py + ph - swing]]
+        : [[px, hingeY], [px + swing, hingeY + dir * reach], [px + pw, hingeY + dir * reach], [px + pw - swing, hingeY]];
+      c.fillStyle = high ? '#5a3c2b' : '#7a5532'; c.strokeStyle = '#30271f'; c.lineWidth = high ? 1.7 : 1;
+      c.beginPath(); points.forEach(([a,b],i)=>i?c.lineTo(a,b):c.moveTo(a,b)); c.closePath(); c.fill(); c.stroke();
+      for (const t of [.3,.72]) {
+        const a = points[0], b = points[1], d = points[3], e = points[2];
+        line(c,a[0]+(d[0]-a[0])*t,a[1]+(d[1]-a[1])*t,b[0]+(e[0]-b[0])*t,b[1]+(e[1]-b[1])*t,high?'#9b9fa1':'#302b27',high?2:1.5);
+      }
     }
     // The walkway over the passage stays continuous with the battlements.
-    c.fillStyle = compromised ? '#a35950' : '#c4b48a';
-    if (h) c.fillRect(x, y + 1, TILE, 5); else c.fillRect(x + 7, y, 6, TILE);
-    c.strokeStyle = '#4b564b'; c.lineWidth = 1;
-    if (h) c.strokeRect(x + .5, y + 1.5, 19, 4); else c.strokeRect(x + 7.5, y + .5, 5, 19);
-    c.fillStyle = compromised ? '#f1937b' : '#e0d5ad';
-    for (let i = 0; i < 4; i++) h ? c.fillRect(x + i * 5, y, 3.5, 2.5) : c.fillRect(x + 6, y + i * 5, 2.5, 3.5);
+    c.fillStyle = compromised ? '#a35950' : high ? '#b4c2ce' : '#c4b48a';
+    if (h) c.fillRect(x, y + 1 - lift, TILE, high ? 7 : 5); else c.fillRect(x + 7, y - lift, high ? 7 : 6, TILE);
+    c.strokeStyle = high ? '#2e4052' : '#4b564b'; c.lineWidth = 1;
+    if (h) c.strokeRect(x + .5, y + 1.5 - lift, 19, high ? 6 : 4); else c.strokeRect(x + 7.5, y + .5 - lift, high ? 6 : 5, 19);
+    c.fillStyle = compromised ? '#f1937b' : high ? '#e1edf0' : '#e0d5ad';
+    for (let i = 0; i < 4; i++) h ? c.fillRect(x + i * 5, y - lift, 3.5, high ? 4 : 2.5) : c.fillRect(x + 6, y + i * 5 - lift, high ? 4 : 2.5, 3.5);
+    if (high) {
+      // Twin turrets rise over the battlement: the gatehouse silhouette that
+      // tells a High Gate from the low, plain standard gate at any zoom.
+      for (const [tx, ty] of h ? [[x - 1, y - 12], [x + 15, y - 12]] : [[x + 5, y - 12], [x + 5, y + 5]]) {
+        const tw = h ? 6 : 10;
+        c.fillStyle = '#2e4052'; c.fillRect(tx - .5, ty - .5, tw + 1, 13);
+        c.fillStyle = '#8294a3'; c.fillRect(tx + .5, ty + 2, tw - 1, 10);
+        c.fillStyle = compromised ? '#f1937b' : '#e1edf0'; c.fillRect(tx - .5, ty, tw + 1, 2.5);
+        c.fillRect(tx - .5, ty - 2, 2, 2); c.fillRect(tx + tw - 1.5, ty - 2, 2, 2);
+        c.fillStyle = '#1c2a36'; c.fillRect(tx + tw / 2 - .7, ty + 5, 1.4, 4);
+      }
+    }
+    const mode = s.mode ?? (s.open ? 'open' : 'auto');
+    if (mode !== 'auto') {
+      const mx = x + 10, my = y + 14;
+      c.fillStyle = '#182522ed'; c.fillRect(mx - 4, my - 4, 8, 8);
+      if (mode === 'open') { line(c,mx-2.5,my+1,mx,my-2,'#b4f0d6',1.4); line(c,mx,my-2,mx+2.5,my+1,'#b4f0d6',1.4); }
+      else { c.strokeStyle='#ffe0a0';c.lineWidth=1;c.beginPath();c.arc(mx,my-1.5,1.8,Math.PI,TAU);c.stroke();c.fillStyle='#ffe0a0';c.fillRect(mx-2.5,my-1,5,4); }
+    }
     if (s.hp < s.maxHp) {
       for (let i = 0; i < Math.ceil((1 - s.hp / s.maxHp) * 4); i++) line(c, px + 2 + i * 2, py + 2 + i * 3, px + 5 + i * 2, py + 6 + i * 3, '#1c140d', 1.2);
       c.fillStyle = '#242e26'; c.fillRect(x + 2, y + 20, 16, 2); c.fillStyle = '#e5a479'; c.fillRect(x + 2, y + 20, 16 * s.hp / s.maxHp, 2);
     }
-    if (s.id === ui.selectedStructureId) { c.strokeStyle = '#ffce70'; c.lineWidth = 2; c.strokeRect(x - 2, y - 2, 24, 24); }
+    if (s.id === ui.selectedStructureId) { c.strokeStyle = '#ffce70'; c.lineWidth = 2; c.strokeRect(x - 2, y - 2 - lift, 24, 24 + lift); }
   }
 
   // A thin timber deck with rails, raised to battlement height. It is drawn
@@ -344,7 +381,7 @@ export class ZombieRenderer {
     const z = state.zombie, t = this.time, cfg = CONFIG.zombie;
     for (const a of z.archers) {
       if (a.hp <= 0) continue;
-      const { x, y } = unitPosition(this.nav, a, 2);
+      const feet = soldierGeometry(this.nav, a), x = feet.x + (a.kind === 'flamer' ? 7 : 9) * SOLDIER_SCALE, y = feet.y - (a.kind === 'flamer' ? 7 : 10) * SOLDIER_SCALE;
       if (a.burst > 0) {
         const half = cfg.flamer.coneDegrees / 2 * Math.PI / 180, r = cfg.flamer.range * TILE;
         const grad = c.createRadialGradient(x, y, 2, x, y, r);
@@ -354,7 +391,7 @@ export class ZombieRenderer {
       }
       if (a.lastShot && state.time - a.lastShot.t < .18) {
         const tx = a.lastShot.x * TILE, ty = a.lastShot.y * TILE - (a.lastShot.layer ? 7 : 2);
-        line(c, x + 6, y - 4, tx, ty, '#fff3c8e0', 1.2);
+        line(c, x, y, tx, ty, '#fff3c8e0', 1.2);
       }
     }
     const flame = (x, y, size, seed) => {
@@ -364,7 +401,7 @@ export class ZombieRenderer {
     };
     c.fillStyle = '#ff8a1ee6'; c.beginPath();
     for (const u of z.zombies) if (u.hp > 0 && u.burning > 0) { const p = unitPosition(this.nav, u, 0); flame(p.x, p.y - 2, 2.6, u.id); }
-    for (const s of z.structures) if (s.burning > 0 && !s.destroyed && s.hp > 0) for (let i = 0; i < 3; i++) flame(s.x * TILE + 5 + i * 5, s.y * TILE + 14 - (s.type === 'gate' ? 4 : 8), 3, s.id * 3 + i);
+    for (const s of z.structures) if (s.burning > 0 && !s.destroyed && s.hp > 0) for (let i = 0; i < 3; i++) flame(s.x * TILE + 5 + i * 5, s.y * TILE + 14 - (s.type === 'gate' ? 4 : s.type === 'highgate' ? 8 : s.type === 'highwall' || s.type === 'highstairs' ? 12 : 8), 3, s.id * 3 + i);
     c.fill();
     c.fillStyle = '#ffe58ad0'; c.beginPath();
     for (const u of z.zombies) if (u.hp > 0 && u.burning > 0) { const p = unitPosition(this.nav, u, 0); flame(p.x, p.y - 2, 1.2, u.id + 2); }
@@ -425,7 +462,7 @@ export class ZombieRenderer {
   }
 
   wall(c, s, ui) {
-    if (s.type === 'gate') { this.gate(c, s, ui); return; }
+    if (s.type === 'gate' || s.type === 'highgate') { this.gate(c, s, ui); return; }
     if (s.type === 'ditch') { this.ditch(c,s,ui); return; }
     if (s.type === 'charge') { this.charge(c, s, ui); return; }
     if (s.type === 'halfwall') { this.halfwall(c,s,ui); return; }
@@ -687,7 +724,7 @@ export class ZombieRenderer {
     const x = n % ZOMBIE_SIZE, y = Math.floor(n / ZOMBIE_SIZE);
     for (const [dx, dy] of [[0, 1], [0, -1], [1, 0], [-1, 0]]) {
       const o = this.byTile?.get((y + dy) * ZOMBIE_SIZE + x + dx);
-      if (isTall(o) && !(o.type === 'gate' && o.open)) return [dx, dy];
+      if (isTall(o) && !((o.type === 'gate' || o.type === 'highgate') && o.open)) return [dx, dy];
     }
     return null;
   }
@@ -774,6 +811,73 @@ export class ZombieRenderer {
     }
   }
 
+  // Screen-space signposts only: no DOM hit target and no pointer capture.
+  entryArrows(c, state, ui) {
+    const z = state.zombie, cam = ui.camera, entries = ui.observation?.entries ?? z.entries ?? [];
+    if (!['prep', 'siege'].includes(state.phase)) return;
+    const threatened = new Set();
+    if (state.phase === 'siege') {
+      // The schedule and the horde retain spawn order throughout battle.
+      for (let i = 0; i < (z.schedule?.length ?? 0); i++) {
+        const unit = z.zombies[i];
+        if (i >= z.spawnIndex || unit?.hp > 0 && !unit.neutralised) threatened.add(z.schedule[i].id);
+      }
+    }
+    const k = Math.min(1.8, VIEW.width / (this.canvas.getBoundingClientRect?.().width || VIEW.width));
+    const cx = VIEW.width / 2, cy = VIEW.height / 2, left = 22 * k, right = VIEW.width - left;
+    const top = 16 * k, bottom = VIEW.height - 16 * k, marks = [];
+    const feed = ui.command?.el?.feed, showing = feed && !feed.hidden && feed.offsetWidth;
+    const feedRight = showing ? (feed.offsetWidth + 40) * k : 0, feedBottom = showing ? (feed.offsetHeight + 30) * k : 0;
+    const compass = { 'north-west': 'NW', 'north-east': 'NE', 'east-north': 'ENE', 'east-south': 'ESE', 'south-east': 'SE', 'south-west': 'SW', 'west-south': 'WSW', 'west-north': 'WNW' };
+    for (const e of entries) {
+      if (state.phase === 'siege' && !threatened.has(e.id)) continue;
+      const x = ((e.x + .5) * TILE - cam.x) * cam.zoom, y = ((e.y + .5) * TILE - cam.y) * cam.zoom;
+      if (x >= 0 && x <= VIEW.width && y >= 0 && y <= VIEW.height) continue;
+      const dx = x - cx, dy = y - cy, tx = dx ? (dx < 0 ? left - cx : right - cx) / dx : Infinity;
+      const ty = dy ? (dy < 0 ? top - cy : bottom - cy) / dy : Infinity, t = Math.min(tx, ty);
+      const mx = cx + dx * t, edge = tx < ty ? dx < 0 ? 'w' : 'e' : dy < 0 ? 'n' : 's';
+      // While it shows messages, the battle feed owns the top-left corner.
+      const my = mx < feedRight ? Math.max(cy + dy * t, feedBottom) : cy + dy * t;
+      const label = compass[e.id] ?? e.edge?.slice(0, 1).toUpperCase() ?? '?';
+      const merged = marks.find(m => Math.hypot(m.x - mx, m.y - my) < 110 * k);
+      if (merged) { merged.labels.push(label); merged.x = (merged.x + mx) / 2; merged.y = (merged.y + my) / 2; }
+      else marks.push({x:mx,y:my,dx,dy,edge,labels:[label]});
+    }
+    for (const m of marks) {
+      const text = m.labels.join('/'), angle = Math.atan2(m.dy, m.dx);
+      c.font = `600 ${11 * k}px system-ui`; const width = c.measureText(text).width + 14 * k;
+      const ly = m.y + (m.edge === 's' ? -18 : 22) * k;
+      const lx = Math.max(width / 2 + 5, Math.min(VIEW.width - width / 2 - 5, m.x));
+      c.fillStyle = '#172920e8'; c.fillRect(lx - width / 2, ly - 12 * k, width, 17 * k);
+      this.label(c, text, lx, ly, '#eed8a0', `600 ${11 * k}px system-ui`);
+      c.save(); c.translate(m.x, m.y); c.rotate(angle);
+      c.fillStyle = '#e5c780'; c.strokeStyle = '#24372b'; c.lineWidth = 1.3 * k;
+      c.beginPath(); c.moveTo(9 * k, 0); c.lineTo(-5 * k, -5 * k); c.lineTo(-2 * k, 0); c.lineTo(-5 * k, 5 * k); c.closePath(); c.fill(); c.stroke(); c.restore();
+    }
+  }
+
+  soldierTooltip(c, state, ui) {
+    if (ui.hoverUnitId == null || (ui.hoverElapsed ?? 0) < .35 || ui.drag || ui.box || ui.deploy || ui.pan || ui.pinch || ui.movePending || ui.fallbackPending || ui.command?.picking || ui.command?.pick) return;
+    const a = state.zombie.archers.find(unit => unit.id === ui.hoverUnitId && unit.hp > 0);
+    if (!a) return;
+    const kind = {archer:'Archer',sniper:'Sniper',flamer:'Flamethrower'}[a.kind] ?? 'Archer';
+    const group = state.zombie.groups?.find(g => g.members.includes(a.id));
+    const post = a.post ?? a, order = a.moraleState === 'routing' ? a.lastStand ? 'Last stand' : 'Retreating' : a.route?.length ? 'Moving to order' : `Post ${Math.floor(post.x)}, ${Math.floor(post.y)}`;
+    const lines = [`${kind} ${a.id} · ${Math.ceil(a.hp)} / ${a.maxHp} HP`, `Morale ${Math.round(a.morale ?? 100)} · ${a.moraleState ?? 'steady'}`, `${group ? `${group.name} · ` : ''}${order}`];
+    const k = Math.min(1.8, VIEW.width / (this.canvas.getBoundingClientRect?.().width || VIEW.width));
+    c.font = `600 ${12 * k}px system-ui`;
+    const width = Math.min(VIEW.width - 32, Math.max(...lines.map(text => c.measureText(text).width)) + 24 * k), height = 65 * k;
+    const p = soldierGeometry(this.nav, a), sx = (p.x - ui.camera.x) * ui.camera.zoom;
+    // Beside the soldier but two tiles clear of it, so neighbouring posts stay
+    // visible and clickable; above the feet line unless there is no room.
+    const zoom = ui.camera.zoom, gap = TILE * 2.2 * zoom, sy = (p.centerY - ui.camera.y) * zoom;
+    const x = sx + gap + width < VIEW.width - 8 ? sx + gap : sx - gap - width;
+    const y = Math.max(8, Math.min(VIEW.height - height - 8, sy - gap / 2 - height > 8 ? sy - gap / 2 - height : sy + gap));
+    c.fillStyle = '#15271ff5'; c.fillRect(x, y, width, height); c.strokeStyle = '#b4c8ac'; c.lineWidth = 1; c.strokeRect(x + .5, y + .5, width - 1, height - 1);
+    c.fillStyle = '#f1eed6';
+    lines.forEach((text,i)=>c.fillText(text,x+12*k,y+(18+i*18)*k));
+  }
+
   selectedRanges(c, state, ui) {
     if (!ui.selectedIds?.size) return;
     for (const a of state.zombie.archers) if (a.hp > 0 && ui.selectedIds.has(a.id)) {
@@ -822,8 +926,10 @@ export class ZombieRenderer {
     c.stroke();
   }
 
-  archer(c, a, selected) {
-    let {x,y}=unitPosition(this.nav,a,2);
+  archer(c, a, selected, hovered = false) {
+    const feet=soldierGeometry(this.nav,a);
+    let {x,y}=feet;
+    c.save();
     // On the keep's internal stair: a faded figure moving between the
     // doorway and the stair head, with the direction of travel.
     const stair = a.climb?.stair ? 1 - Math.max(0, a.climb.remaining) / (a.climb.total ?? CONFIG.zombie.stairSeconds) : null;
@@ -833,10 +939,17 @@ export class ZombieRenderer {
     if (a.moraleState === 'shaken') x += Math.sin(this.time * 38 + a.id) * .7;
     if (a.route?.length) {
       c.strokeStyle = selected ? '#e7d58ee0' : '#a1d5c25e'; c.lineWidth = selected ? 1.8 : 1; c.setLineDash([4, 3]); c.beginPath(); c.moveTo(x, y);
-      for (const n of a.route) c.lineTo(nodeX(n), nodeY(n)-surfaceHeight(this.nav,n)*HEIGHT_PX-2); c.stroke(); c.setLineDash([]);
+      for (const n of a.route) c.lineTo(nodeX(n), nodeY(n)-surfaceHeight(this.nav,n)*HEIGHT_PX+3); c.stroke(); c.setLineDash([]);
     }
-    circle(c, x, y + 3, 5, '#142b2780');
-    if (selected) { c.strokeStyle = '#ffe4a0'; c.lineWidth = 2; c.beginPath(); c.ellipse(x, y + 2, 7, 5, 0, 0, TAU); c.stroke(); }
+    circle(c, x, y + 3, 6, '#142b2780');
+    if (hovered) { c.strokeStyle = '#e9f9e7aa'; c.lineWidth = 2; c.beginPath(); c.ellipse(x, y + 5, 13, 4, 0, 0, TAU); c.stroke(); }
+    if (selected) { c.strokeStyle = '#ffe4a0'; c.lineWidth = 2.2; c.beginPath(); c.ellipse(x, y + 4, 9.5, 2.8, 0, 0, TAU); c.stroke(); }
+    c.translate(x,y); c.scale(SOLDIER_SCALE,SOLDIER_SCALE); x=0; y=-5;
+    // A single dark silhouette separates the larger soldiers from masonry;
+    // pale hover edging is independent of the gold selection ring.
+    c.strokeStyle = hovered ? '#efffe5' : '#10252b'; c.lineWidth = hovered ? 2.8 : 1.8;
+    c.beginPath(); c.moveTo(x-3,y-10); c.lineTo(x+3,y-10); c.lineTo(x+4.5,y-3); c.lineTo(x+3,y+5); c.lineTo(x-3,y+5); c.lineTo(x-4.5,y-3); c.closePath(); c.stroke();
+    c.beginPath();c.arc(x,y-7,3,0,TAU);c.stroke();
     c.fillStyle = '#1a3540'; c.fillRect(x - 4.5, y - 4.5, 9, 8);
     c.fillStyle = selected ? '#74d9db' : '#4caeb7'; c.beginPath(); c.moveTo(x - 3.5, y - 5); c.lineTo(x + 3.5, y - 5); c.lineTo(x + 4, y + 2); c.lineTo(x - 4, y + 2); c.closePath(); c.fill();
     circle(c, x, y - 7, 2.8, '#ecd8aa'); c.fillStyle = '#294b4c'; c.fillRect(x - 3, y - 10, 6, 3);
@@ -865,12 +978,13 @@ export class ZombieRenderer {
       if (a.lastStand) { c.strokeStyle = '#ff6b5a'; c.lineWidth = 1.4; c.beginPath(); c.arc(x, y - 2, 9, 0, TAU); c.stroke(); }
       else if (a.route?.length) {
         // Speed lines trailing away from the direction of flight.
-        const n = a.route[0], dx = nodeX(n) - x, dy = nodeY(n) - y, d = Math.hypot(dx, dy) || 1;
+        const n = a.route[0], dx = nodeX(n) - feet.x, dy = nodeY(n)-surfaceHeight(this.nav,n)*HEIGHT_PX+3-feet.y, d = Math.hypot(dx, dy) || 1;
         for (let i = -1; i <= 1; i++) line(c, x - dx / d * 6 + i * dy / d * 3, y - dy / d * 6 - i * dx / d * 3, x - dx / d * 11 + i * dy / d * 3, y - dy / d * 11 - i * dx / d * 3, '#ffb3a080', 1);
       }
       this.label(c, a.lastStand ? '!!' : '!!', x + 8, y - 13, '#ff7a64', 'bold 9px system-ui');
     }
     if (stair !== null) { c.globalAlpha = 1; this.label(c, a.climb.to >= N ? '▲' : '▼', x, y - 19, '#cfe3d6', 'bold 8px system-ui'); }
+    c.restore();
   }
 
   arrows(c, state) {
@@ -883,7 +997,7 @@ export class ZombieRenderer {
       if (state.phase !== 'siege' || a.hp <= 0 || before == null || a.cooldown <= before + .1) continue;
       // The simulation records whom each archer actually shot.
       const target = z.zombies.find(e => e.id === a.lastTargetId) ?? null;
-      if (target) {const from=unitPosition(this.nav,a,6),to=unitPosition(this.nav,target,3);this.shots.push({x:from.x,y:from.y,tx:to.x,ty:to.y,at:this.time});}
+      if (target) {const from=soldierGeometry(this.nav,a),to=unitPosition(this.nav,target,3);this.shots.push({x:from.x+7*SOLDIER_SCALE,y:from.y-8*SOLDIER_SCALE,tx:to.x,ty:to.y,at:this.time});}
     }
     for (let i = this.shots.length - 1; i >= 0; i--) {
       const s = this.shots[i], t = (this.time - s.at) / .18;
@@ -904,6 +1018,11 @@ export class ZombieRenderer {
     if (ui.accessPlan) this.accessPath(c, ui);
     for (const p of ui.previewCells) {
       const x = p.x * TILE, y = p.y * TILE;
+      if (p.ok && (ui.tool === 'gate' || ui.tool === 'highgate')) {
+        c.save(); c.globalAlpha = .7;
+        this.gate(c, {id:-1,type:ui.tool,x:p.x,y:p.y,hp:1,maxHp:1,open:false,mode:'auto'}, ui);
+        c.restore();
+      }
       if (p.access && p.ok) {
         // A proposed staircase: its treads, its entrance tile and its status.
         this.stairs(c, { x: p.x, y: p.y, dir: p.dir, type: p.type });

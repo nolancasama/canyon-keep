@@ -183,9 +183,9 @@ test('zombie UI: elevated posts, shift selection, refused battle orders, detonat
 test('zombie UI: a free wall top beside a posted archer takes the next one, with its route previewed',t=>{
   const {game,ui,event}=interfaceFixture(t),api=game.api.zombie,archers=game.state.zombie.archers;
   api.placeLine('wall',24,26,24,33);api.place('stairs',24,30,{dir:'e'});ui.syncData(true);
-  const click=(x,y,extra)=>{ui.pointerMove(event(x,y));ui.pointerDown(event(x,y,extra));ui.pointerUp(event(x,y,extra));};
+  const click=(x,y,extra)=>{const e=event(x,y,extra);ui.pointerMove(e);ui.pointerDown(e);ui.pointerUp(e);};
   // A figure is drawn half a tile north of its tile: going north, each press
-  // lands within reach of the previous archer's figure.
+  // at the centre of a free wall top lands on the previous, larger archer.
   for(const zoom of [2,1,.7]){
     ui.camera.zoom=zoom;ui.centerOn({x:28,y:30});
     archers.forEach((a,i)=>{assert.equal(api.post(a.id,40+i,45).ok,true);});
@@ -350,4 +350,97 @@ test('zombie UI: orders clear the selection unless Shift is held; Set Fallback b
   ui.select('select');ui.pointerDown(event(25,26));ui.pointerUp(event(25,26));
   assert.equal(z().structures.find(s=>s.id===ui.selectedStructureId)?.type,'drawbridge');
   key('g');assert.ok(z().structures.filter(s=>s.type==='drawbridge').every(s=>s.raised));
+});
+
+// These probes inspect drawing commands and read-only geometry, not native
+// canvas output, aesthetics or browser performance.
+import { soldierGeometry, unitPosition, SOLDIER_SCALE } from '../src/render/zombie-renderer.js';
+
+function zombieRenderProbe(){
+  const calls=[];
+  const context=new Proxy({}, {
+    get(target,key){
+      if(key in target)return target[key];
+      return (...args)=>{calls.push({method:key,args,fillStyle:target.fillStyle,strokeStyle:target.strokeStyle});if(key==='measureText')return {width:String(args[0]).length*7};};
+    },
+    set(target,key,value){target[key]=value;return true;},
+  });
+  const renderer=Object.create(ZombieRenderer.prototype);
+  renderer.time=0;renderer.canvas={getBoundingClientRect:()=>({width:1280})};
+  return {renderer,context,calls};
+}
+
+test('zombie renderer: soldier geometry preserves feet through ground, high gates and climbs',()=>{
+  const {game}=zombieGameAt(4,42),state=game.state,api=game.api.zombie;
+  assert.equal(api.place('highwall',20,20).ok,true);
+  assert.equal(api.place('highwall',22,20).ok,true);
+  const placed=api.place('highgate',21,20);assert.equal(placed.ok,true);
+  const nav=graph(state),tile=20*64+21;
+  assert.equal(nav.deckHeight[tile],3,'fixture has an actual high gate deck');
+  const unit={id:1,kind:'archer',hp:40,x:21.5,y:20.5,layer:0};
+  const ground=soldierGeometry(nav,unit),original=unitPosition(nav,unit,2);
+  assert.equal(SOLDIER_SCALE,1.3);assert.equal(ground.x,original.x);assert.equal(ground.y,original.y+5);
+  assert.equal(ground.centerY,ground.y-7.5*SOLDIER_SCALE);
+  assert.equal(ground.bottom,ground.y);assert.equal(ground.top,ground.y-15*SOLDIER_SCALE);
+  unit.layer=1;
+  const deck=soldierGeometry(nav,unit);assert.equal(ground.y-deck.y,3*4);
+  const from=tile,to=4096+tile;
+  unit.climb={from,to,remaining:.5,total:1};
+  const before=structuredClone(unit),climbing=soldierGeometry(nav,unit);
+  assert.equal(climbing.y,(ground.y+deck.y)/2);assert.equal(climbing.centerY,climbing.y-7.5*SOLDIER_SCALE);
+  assert.deepEqual(unit,before,'geometry does not alter a climb');
+  assert.ok(soldierGeometry(nav,{...unit,kind:'sniper'}).right>climbing.right,'the rifle silhouette has its own extent');
+});
+
+test('zombie renderer: gate leaf geometry follows motion and mode marks differ',()=>{
+  const {renderer,context,calls}=zombieRenderProbe();
+  const s={id:8,type:'gate',x:20,y:20,hp:120,maxHp:120,open:false,mode:'auto'},ui={selectedStructureId:null};
+  renderer.byTile=new Map([[20*64+19,{type:'wall'}]]);
+  const draw=patch=>{calls.length=0;renderer.gate(context,{...s,...patch},ui);return structuredClone(calls);};
+  const path=items=>items.filter(c=>['moveTo','lineTo'].includes(c.method)).map(c=>[c.method,...c.args]);
+  const closed=draw({}),opening=draw({motion:{to:'open',remaining:.5,total:1}});
+  const closing=draw({open:true,motion:{to:'closed',remaining:.5,total:1}});
+  assert.notDeepEqual(path(opening),path(closed),'half-open doors are visibly between their endpoints');
+  assert.deepEqual(path(opening),path(closing),'the same openness draws the same hinged geometry in either direction');
+  const held=draw({mode:'open',open:true}),locked=draw({mode:'locked'});
+  assert.equal(closed.some(c=>c.strokeStyle==='#b4f0d6'),false);
+  assert.ok(held.some(c=>c.method==='stroke'&&c.strokeStyle==='#b4f0d6'),'Hold Open has an open chevron');
+  assert.ok(locked.some(c=>c.method==='fillRect'&&c.fillStyle==='#ffe0a0'&&c.args[2]===5&&c.args[3]===4),'Locked has a lock body');
+  const high=draw({type:'highgate',maxHp:200,hp:200});
+  assert.ok(high.some(c=>c.method==='fillRect'&&c.fillStyle==='#8294a3'&&c.args[1]===396),'high gate piers rise with high battlements');
+  assert.ok(high.some(c=>c.method==='stroke'&&c.strokeStyle==='#9b9fa1'),'high gate leaves carry heavier iron bands');
+});
+
+test('zombie renderer: entry arrows merge, omit visible entries, and clear finished threats',()=>{
+  const {renderer,context,calls}=zombieRenderProbe();
+  const entries=[{id:'north-west',x:30,y:0},{id:'north-east',x:31,y:0},{id:'south-east',x:31,y:31}];
+  const state={phase:'prep',zombie:{entries,zombies:[],schedule:[],spawnIndex:0}};
+  const ui={camera:{x:200,y:300,zoom:1.5}};
+  const labels=()=>calls.filter(c=>c.method==='fillText').map(c=>c.args[0]);
+  renderer.entryArrows(context,state,ui);
+  assert.deepEqual(labels(),['NW/NE'],'two nearby off-screen entries merge; the visible entry has no arrow');
+  state.phase='siege';state.zombie.schedule=[{id:'north-west'},{id:'north-east'}];state.zombie.spawnIndex=1;
+  state.zombie.zombies=[{hp:0,neutralised:false}];calls.length=0;
+  renderer.entryArrows(context,state,ui);assert.deepEqual(labels(),['NE'],'future spawns remain a threat');
+  state.zombie.spawnIndex=2;state.zombie.zombies.push({hp:10,neutralised:false});calls.length=0;
+  renderer.entryArrows(context,state,ui);assert.deepEqual(labels(),['NE'],'a spawned living threat keeps its entry arrow');
+  state.zombie.zombies[1].neutralised=true;calls.length=0;
+  renderer.entryArrows(context,state,ui);assert.deepEqual(labels(),[],'a finished entry stops advertising a threat');
+});
+
+test('zombie renderer: delayed hover tooltip reports the soldier without mutating or issuing an order',()=>{
+  const {renderer,context,calls}=zombieRenderProbe(),game=createGame({stage:'zombie',seed:42}),state=game.state;
+  renderer.nav=graph(state);
+  const a=state.zombie.archers[0];state.zombie.groups=[{id:1,name:'North Watch',members:[a.id]}];
+  const before=structuredClone(state.zombie),ui={hoverUnitId:a.id,hoverElapsed:.34,camera:{x:200,y:300,zoom:1.5}};
+  const texts=()=>calls.filter(c=>c.method==='fillText').map(c=>c.args[0]);
+  renderer.soldierTooltip(context,state,ui);assert.deepEqual(texts(),[]);
+  ui.hoverElapsed=.35;renderer.soldierTooltip(context,state,ui);
+  assert.match(texts()[0],/Archer.*HP/);assert.match(texts()[1],/Morale/);assert.match(texts()[2],/North Watch.*Post/);
+  for(const pending of ['drag','box','deploy','pan','pinch','movePending','fallbackPending']){
+    calls.length=0;renderer.soldierTooltip(context,state,{...ui,[pending]:true});assert.deepEqual(texts(),[],pending);
+  }
+  calls.length=0;renderer.soldierTooltip(context,state,{...ui,command:{picking:true}});assert.deepEqual(texts(),[]);
+  calls.length=0;renderer.soldierTooltip(context,state,{...ui,hoverUnitId:null});assert.deepEqual(texts(),[]);
+  assert.deepEqual(state.zombie,before,'hover rendering does not change selection, routes, morale or simulation state');
 });

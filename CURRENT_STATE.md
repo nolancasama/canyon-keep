@@ -1,6 +1,19 @@
 # Current State
 
 ## Status
+**Zombie Siege automatic gates, selection and camera (2026-12-04).** Gates
+and Siege 4 High Gates use Automatic, Hold Open and Locked modes with friendly
+route requests, physical opening/closing and obstruction reporting; saves
+preserve modes and gate upgrades. The UI adds live gate controls and High
+Gate placement/drawing, larger outlined soldiers, shared pointer intent with
+forgiving selection and hover feedback, context cursors, a working preparation
+camera, off-screen entry arrows, selection/roster focus and clickable alarm
+locations. Rules: SPEC §16.13–16.14. Browser-verified with real mouse input on
+hardware Chromium (GTX 1080) at 1366×768, 1920×1080 and 1024×640; 100 fps with
+700 live zombies, the same as before. Not human-playtested. Watch in play:
+whether a horde diverting to a briefly open gate feels fair, and whether High
+Gates are worth 70 G.
+
 **Zombie Siege campaign progression (2026-12-03).** Ten authored encounters
 introduce runners, brutes and fortification unlocks. The Zombie Siege UI
 shows locked tools and preparation briefings. Victory Continue pays leadership

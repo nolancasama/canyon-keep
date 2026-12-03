@@ -27,9 +27,28 @@ export class CommandPanel {
     this.el = Object.fromEntries(['groups', 'command', 'command-tabs', 'command-body', 'command-editor', 'command-notice', 'command-status', 'command-feed']
       .map(id => [id.replace('command-', ''), document.getElementById(`zombie-${id}`)]));
     for (const root of [this.el.groups, this.el.command]) {
-      root?.addEventListener('click', e => { const b = e.target.closest('[data-cmd]'); if (b && !b.disabled) { e.stopPropagation(); this.act(b.dataset.cmd, b.dataset.value); } });
+      root?.addEventListener('click', e => {
+        const b = e.target.closest('[data-cmd]'); if (!b || b.disabled) return;
+        e.stopPropagation();
+        // Track the logical entry: the roster may replace its buttons between
+        // clicks while the live sidebar refreshes.
+        const groupClick = b.dataset.cmd === 'selectGroup' && e.detail !== 0;
+        const now = performance.now(), previous = this.groupClick;
+        this.groupClick = groupClick ? { id: b.dataset.value, time: now } : null;
+        this.act(b.dataset.cmd, b.dataset.value);
+        if (groupClick && previous?.id === b.dataset.value && now - previous.time <= 400) {
+          this.groupClick = null;
+          const group = this.api.groups().find(g => g.id === Number(b.dataset.value));
+          if (group) this.ui.focusUnits(group.members);
+        }
+      });
       root?.addEventListener('change', e => { const f = e.target.closest('[data-field]'); if (f) this.field(f.dataset.field, f.type === 'checkbox' ? f.checked : f.value); });
     }
+    this.el.feed?.addEventListener('click', e => {
+      const b = e.target.closest('[data-alarm-focus]'); if (!b) return;
+      const [x, y] = b.dataset.alarmFocus.split(',').map(Number);
+      if (Number.isFinite(x) && Number.isFinite(y)) this.ui.centerOn({ x, y });
+    });
   }
   get api() { return this.ui.api; }
   get state() { return this.ui.state; }
@@ -194,11 +213,13 @@ export class CommandPanel {
   render(force = false) {
     const ui = this.ui, s = this.state, z = s.zombie;
     if (!z) return;
+    if (this.pick || ui.intent.kind === 'command') ui.preview();
+    ui.refreshPointer();
     const groups = this.api.groups();
     if (this.groupId != null && !groups.some(g => g.id === this.groupId)) { this.groupId = null; this.draft = null; }
     const g = this.group(), sel = ui.selectedIds.size, battle = s.phase === 'siege';
     const live = id => z.archers.filter(a => a.hp > 0 && (id == null || a.id === id));
-    const chips = groups.map(x => `<button data-cmd="selectGroup" data-value="${x.id}" aria-pressed="${x.id === this.groupId}" title="Select ${esc(x.name)}">${esc(x.name)} · ${x.members.length}</button>`).join('');
+    const chips = groups.map(x => `<button data-cmd="selectGroup" data-value="${x.id}" aria-pressed="${x.id === this.groupId}" title="Select ${esc(x.name)} · double-click to focus [Z]">${esc(x.name)} · ${x.members.length}</button>`).join('');
     html(this.el.groups, `<h2>COMMAND GROUPS</h2><div class="zombie-command-tools">${chips || '<span class="zombie-hint">Select soldiers, then form a group.</span>'}</div><div class="zombie-command-tools"><button data-cmd="newGroup" ${!sel ? 'disabled' : ''} title="Form a named group from the selected soldiers">New group from selection</button><button data-cmd="toggle" aria-pressed="${this.open}" aria-controls="zombie-command">Command [O]</button></div>`);
     this.el.command.hidden = !this.open;
     this.renderFeed();
@@ -308,7 +329,11 @@ export class CommandPanel {
     // Screams join the feed so they read without sound (SPEC §16.12).
     const screams = battle ? (s.zombie.fire?.events ?? []).filter(e => s.time - e.time < feedSeconds).map(e => ({ kind: 'alarm', time: e.time, text: `A burning zombie cries out: “${e.line}”`, count: 1 })) : [];
     const feed = battle ? [...this.api.commandFeed(), ...screams].sort((a, b) => a.time - b.time).slice(-CONFIG.zombie.command.feedLines) : [];
-    html(this.el.feed, feed.map(e => `<p class="${e.kind}" data-time="${e.time}">${esc(e.text)}${e.count > 1 ? ` ×${e.count}` : ''}</p>`).join(''));
+    html(this.el.feed, feed.map(e => {
+      const text = `${esc(e.text)}${e.count > 1 ? ` ×${e.count}` : ''}`;
+      const at = e.kind === 'alarm' && Number.isFinite(e.at?.x) && Number.isFinite(e.at?.y) ? e.at : null;
+      return `<p class="${e.kind}" data-time="${e.time}">${at ? `<button data-alarm-focus="${at.x},${at.y}" title="Focus alarm location" aria-label="Focus alarm: ${esc(e.text)}">${text}</button>` : text}</p>`;
+    }).join(''));
     this.el.feed.hidden = !feed.length;
     // Alarm and scream cues, played once each; mute is respected by the audio module.
     for (const [key, list] of [['command', s.zombie.command?.events], ['fire', s.zombie.fire?.events]]) {

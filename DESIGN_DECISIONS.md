@@ -2117,3 +2117,15 @@ camera never jumps by itself in battle.
   and bashing the keep door are unchanged.
 - Group spreads and fallback sections stay on the chosen side of an automatic
   gate. Reaching the far side is a route, not a place to overflow into.
+
+### Order B review notes (interface)
+
+- The 1.3× figures cover the centre of the next wall top on north–south walls.
+  While soldiers are selected in preparation, the tile under the pointer
+  decides (free top: post; taken top: select its soldier). Rejected: letting the
+  figure win, which forced players to click the bare edge of the stone.
+- The pointer is re-read every frame, so destination validity is cached per
+  tile, selection and castle. Planning a whole garrison each frame caused
+  110 ms spikes.
+- High Gates carry twin turrets above the battlement. Colour and 4 px of lift
+  alone did not separate them from a standard gate at normal zoom.

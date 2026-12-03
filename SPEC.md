@@ -1141,10 +1141,11 @@ block sight lines, gates and walls do.
   3. zombies within 2 tiles of another archer;
   4. otherwise the zombie nearest the keep (smallest flow distance).
 - An archer in melee (a zombie within 0.8 tiles) fires at half rate.
-- *Selection:* click an archer; Shift-click adds or removes; a left-drag on
-  open ground draws a selection box that takes every living archer whose
-  figure (drawn at its own height) lies inside it. The count of selected
-  archers is shown on the map and in the panel.
+- *Selection:* click a soldier's visible figure or its forgiving 14 CSS-pixel
+  picking radius; Shift-click adds or removes. A left-drag on open ground
+  draws a selection box that takes every living soldier whose visible body
+  centre lies inside it. The count is shown on the map and in the panel.
+  Pointer priority, hover and camera controls are specified in §16.14.
 - *Preparation:* click one archer, then a destination, to post it exactly
   there. With several selected, a click spreads them over the nearest free
   positions on that level; with the **Archer post** tool, a drag along a
@@ -1350,9 +1351,10 @@ span: arrows pass beneath it. So a wall can't shoot the zombies at its own
 foot, but a perpendicular salient can, along the base of the main wall.
 
 **HUD.** Gold, siege number, zombies remaining and killed, archers alive, keep
-HP, pause and 1×/2×/4× speed. A selection panel for archers and connectors
+HP, pause and 1×/2×/4× speed. A selection panel for soldiers and structures
 holds Move, Fall Back, To Keep, Rally, Hold Ground / Keep Distance, Set and Clear
-Fallback, Detonate and Raise/Lower drawbridge. It shows the
+Fallback, Detonate and Raise/Lower drawbridge. Gates show Automatic, Hold
+Open and Locked controls (§16.14). It shows the
 selection's morale, stance and fallback status, and the keep door's state.
 The roster marks shaken and fleeing archers, Keep Distance (⇠) and a set
 fallback (⚑). On the map,
@@ -1829,9 +1831,9 @@ roof, an occupied or ruined tile. Group refusals move nobody. Battle Move
 shows the route from the first archer's position. Shift-click in the roster
 adds or removes an archer.
 
-**Clicking wall tops.** Wall archers are drawn half a tile north of their own
-tile. With archers selected, a press on a free wall top means that position
-unless it lands within 5 map pixels of a figure's centre.
+**Clicking wall tops.** Soldiers are drawn at their visible deck height. In
+preparation's posting flow, a free wall top takes the post even where a
+neighbour's figure overlaps it; a taken one selects its soldier (§16.14).
 
 **Half-wall masonry** joins by neighbours (half walls, tall walls, gates,
 keep): line, corner, T, cross, end or lone piece. The sixteen shapes are built
@@ -2190,3 +2192,77 @@ saved. Existing campaign progress and treasury are preserved.
 the triggering zombie, zone or wall location when known, otherwise the
 sector's threatened centre. This observation is deterministic and does not
 change alarm timing or combat effects.
+
+### 16.14 Selection, pointer and camera (2026-12-04)
+
+The final 2026-12-04 frozen design in DESIGN_DECISIONS governs this UI.
+Simulation, firing geometry, movement and balance remain unchanged.
+
+**Soldiers and picking.** Archers, snipers and flamethrowers draw at 1.3×
+their previous figure size through one render scale; zombies keep their
+size. Feet stay at the same world point on ground, decks and climbs. Bow,
+rifle and tank/nozzle silhouettes remain distinct, with dark edging against
+stone and crowds. Health, morale, status marks and weapon origins follow
+the scaled figure; selection rings sit clear of it. High Gate soldiers
+stand at deck height 3.
+
+One pointer-intent function returns `pan`, `build`, `destination`, `command`,
+`unit`, `structure` or `none`, with its unit/structure and validity where
+applicable. Hover, cursor and click read that result. Unit picking measures
+from the visible figure's body centre, within 14 CSS pixels after canvas
+display scaling, and never less than the figure's own extent. Nearest wins;
+equal distances break by id. The forgiving area outside the figure yields
+to a gate, drawbridge, connector or charge under the pointer and, when
+soldiers are selected in preparation's posting flow, to a free wall top.
+While soldiers are selected in preparation the tile decides on wall tops: a
+free top is a position even under the neighbour's figure, and a taken top
+selects the soldier posted on it.
+A soldier on a gate battlement remains selectable by its figure.
+Construction, repair, demolition, Move [E], Set Fallback and Command map
+picks never target soldiers. Box selection uses visible body centres;
+Shift-click, deployment drags, right-click and Escape retain their existing
+selection and cancellation rules. A pan drag never selects or builds.
+
+**Hover and cursors.** Pointer movement stores the hover unit and intent;
+camera or unit movement refreshes them, and leaving the canvas clears them.
+Hover adds a soft pale ring and outline, distinct from the strong selection
+ring; both may appear together. After about 350 ms a small tooltip shows
+kind, HP, morale and group/post or current order, clear of the figure and
+its neighbouring tiles. It hides during drags and destination choices.
+Hover never selects or issues an order. A selectable soldier or structure
+uses `pointer`; empty selection ground uses `default`. Construction and
+destination choices use `crosshair`, or `not-allowed` for an invalid preview.
+Space uses `grab`, and middle/Space dragging uses `grabbing`. Tool and key
+changes update the cursor without another pointer movement.
+
+**Camera.** Each preparation opens on the keep, nearby garrison and works,
+at a working zoom from 1.35 to 1.8; distant pieces and entries never pull it
+out farther. Camera positions are clamped to the map. Wheel, WASD, arrows,
++/−, middle/Space dragging and pinch remain available. [V] toggles the
+overview; its second press restores the working zoom. Lightweight compass
+arrows at the view edges point to announced off-screen entries in preparation
+and still-threatened entries in battle. Overlapping arrows merge; they keep
+clear of HUD/feed and never intercept clicks.
+
+[Z] centres the selected living soldier, or frames all selected living
+soldiers, with zoom clamped from 1.2 to 2. A group too spread out to fit is
+centred at 1.2. With no living selection a short hint appears and the camera
+stays put. Double-clicking a soldier or group roster entry focuses it while
+preserving single-click selection, even across sidebar refreshes. Battle
+feed alarms with `at:{x,y}` expose keyboard-accessible focus buttons. Only
+these explicit camera controls move the battle camera; alarms never move
+it automatically.
+
+**Gate controls and drawing.** A selected Gate or High Gate shows its name,
+HP, Open/Closed/Opening/Closing physical state, and a compact Automatic /
+Hold Open / Locked segmented control with `aria-pressed` on the current
+mode. The live `gateStatus` message and obstruction explain passage and
+closure. Controls work in preparation (autosaved) and battle. [G] toggles
+Hold Open/Automatic; [Shift+G] locks. There is no separate Open/Close control.
+An intact standard gate in preparation offers “Upgrade to High Gate · N G”
+through the regular preview/place API, or displays the siege lock/refusal.
+High Gate sits next to Gate in the palette, with Siege 4 lock information,
+drag-line placement and preview. Its lifted stonework, heavy iron-bound
+doors, high crenellations and flanking piers distinguish it at normal zoom.
+Both gate types swing their doors with motion progress and display a small
+mode mark: Automatic unmarked, Hold Open an open chevron, Locked a lock.
