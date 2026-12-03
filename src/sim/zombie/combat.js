@@ -1,6 +1,7 @@
 import { CONFIG } from '../../config.js';
 import { random } from '../rng.js';
-import { W, N, nodeOf, centerOf, graph, flow, route, invalidate, breachCostOf, carriesDeck, pileHeight, corpseMass, pileMass, ditchDepth, ditchFillBucket, rampThreshold, surfaceHeight, doorNodes, doorSecure, isDoorEdge, isSpan } from './graph.js';
+import { W, N, nodeOf, centerOf, graph, friendlyAdj, flow, route, invalidate, breachCostOf, carriesDeck, pileHeight, corpseMass, pileMass, ditchDepth, ditchFillBucket, rampThreshold, surfaceHeight, doorNodes, doorSecure, isDoorEdge, isSpan, isGate } from './graph.js';
+import { requestGateOpening, tickGates } from './gates.js';
 import { updateMorale, deathShock, fireFactor, danger } from './morale.js';
 import { updateStance, withdrawing } from './stance.js';
 import { zombieHpMultiplier } from './encounters.js';
@@ -299,7 +300,7 @@ function preferred(state, zombie, mode, nav) {
     case 'climbers': return !!zombie.climb || zombie.layer === 1;
     case 'gate': {
       const tx = Math.floor(zombie.x), ty = Math.floor(zombie.y);
-      return zombie.layer === 0 && [[1, 0], [-1, 0], [0, 1], [0, -1]].some(([dx, dy]) => { const s = nav.walls[(ty + dy) * W + tx + dx]; return s?.type === 'gate' && !s.open && activeWall(s); });
+      return zombie.layer === 0 && [[1, 0], [-1, 0], [0, 1], [0, -1]].some(([dx, dy]) => { const s = nav.walls[(ty + dy) * W + tx + dx]; return isGate(s) && !s.open && activeWall(s); });
     }
     default: return false;
   }
@@ -562,6 +563,7 @@ function tickHalfWalls(state, dt) {
 
 function destroyWall(state, wall) {
   wall.hp = 0; wall.destroyed = true;
+  if (isGate(wall)) { delete wall.motion; delete wall._gateIdle; }
   state.zombie.structureRevision++; invalidate(state);
   const nav = graph(state), tile = wall.y * W + wall.x;
   for (const unit of [...state.zombie.archers, ...state.zombie.zombies]) {
@@ -715,8 +717,17 @@ function arrive(unit, node) {
   unit.x = Math.max(tx + .05, Math.min(tx + .95, x)); unit.y = Math.max(ty + .05, Math.min(ty + .95, y));
 }
 
-function travel(state, unit, next, amount, dt, canClimb) {
+function travel(state, unit, next, amount, dt, canClimb, friendly = false) {
   const current = nodeOf(unit), nav = graph(state);
+  // Friendly planning can include a closed automatic passage, but movement
+  // still uses physical edges. Wait on the source node without losing the
+  // route or entering the closed tile. Specialists share this same travel.
+  const gate = next < N ? nav.walls[next] : null;
+  if (friendly && isGate(gate) && gate.mode === 'auto' && !gate.open &&
+      friendlyAdj(nav)[current]?.some(edge => edge.node === next)) {
+    requestGateOpening(state, gate);
+    return false;
+  }
   if (!edgeExists(nav, current, next)) { unit._moveTo = null; unit.climb = null; return false; }
   if (unit._moveTo != null && unit._moveTo !== next) {
     const source = spotOf(unit, current), dx = source.x - unit.x, dy = source.y - unit.y, d = Math.hypot(dx, dy);
@@ -769,11 +780,15 @@ function tickArchers(state, dt) {
       // re-routes to the same destination (or stops if it is unreachable).
       if (archer.routeRevision !== revision(state) && !archer.withdrawing) {
         archer.route = route(state, nodeOf(archer), [destination]);
-        archer.routeRevision = revision(state); archer.climb = null;
+        archer.routeRevision = revision(state);
+        const next = archer.route?.find(node => node !== nodeOf(archer));
+        // A gate elsewhere may have changed the revision during this climb.
+        // Keep its elapsed time when the replanned route uses the same edge.
+        if (archer.climb && (next !== archer.climb.to || !edgeExists(nav, archer.climb.from, archer.climb.to))) archer.climb = null;
       }
       while (archer.route?.[0] === nodeOf(archer)) archer.route.shift();
       const slow = archer.layer === 0 && pileMass(state.zombie.corpses, nodeOf(archer) % N, nav.ditches) >= rules().corpseSlowAt ? rules().corpseSlow : 1;
-      if (archer.route?.length && travel(state, archer, archer.route[0], rules().archerSpeed * slow * dt, dt, true)) archer.route.shift();
+      if (archer.route?.length && travel(state, archer, archer.route[0], rules().archerSpeed * slow * dt, dt, true, true)) archer.route.shift();
       if (archer.route && !archer.route.length) archer.route = null;
     }
     if (!archer.route && !archer.climb) archer.ordered = false;
@@ -829,7 +844,8 @@ function chasePath(state, zombie, target) {
   const key = `${revision(state)}:${nodeOf(zombie)}:${nodeOf(target)}`;
   let cache = state.zombieChaseCache;
   if (!cache || cache.revision !== revision(state)) cache = hidden(state, 'zombieChaseCache', { revision: revision(state), paths: new Map() });
-  if (!cache.paths.has(key)) cache.paths.set(key, route(state, nodeOf(zombie), [nodeOf(target)]));
+  // The keep stair stays in the plan: a hunter that reaches the secure door bashes it.
+  if (!cache.paths.has(key)) cache.paths.set(key, route(state, nodeOf(zombie), [nodeOf(target)], { physical: true }));
   return cache.paths.get(key);
 }
 
@@ -1007,6 +1023,7 @@ export function stepCombat(state, dt) {
   tickCharges(state, dt);
   tickDrawbridges(state, dt);
   tickHalfWalls(state, dt);
+  tickGates(state, dt);
   tickArchers(state, dt);
   for (const zombie of state.zombie.zombies) tickZombie(state, zombie, dt);
   tickFire(state, dt, damageZombie, destroyPiece);

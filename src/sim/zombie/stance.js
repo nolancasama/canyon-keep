@@ -1,5 +1,5 @@
 import { CONFIG } from '../../config.js';
-import { N, nodeOf, graph, route, keepRoofNodes, doorSecure, sectionNodes, heapPush, heapPop, edgeCost } from './graph.js';
+import { N, nodeOf, graph, friendlyGraph, canStand, route, keepRoofNodes, doorSecure, sectionNodes, heapPush, heapPop, edgeCost } from './graph.js';
 import { danger, isSafe, roofOccupancy } from './morale.js';
 
 // Standing orders and fallback positions (SPEC §16.5). Hold Ground archers
@@ -11,7 +11,7 @@ export const STANCES = ['hold', 'distance'];
 const S = () => CONFIG.zombie.stance;
 const alive = unit => unit.hp > 0;
 const revision = state => `${state.zombie.structureRevision}:${state.zombie.rampRevision}`;
-const standing = (nav, n) => n >= 0 && n < 2 * N && (n < N ? !!nav.walk[n] : !!(nav.decks[n - N] || nav.roof[n - N]));
+const standing = canStand;
 
 /**
  * Zombies that could walk to `node` within threatSteps: plain steps cost 1,
@@ -60,14 +60,14 @@ function taken(state, archer) {
  */
 function escape(state, start, accept) {
   if (start < 0) return null;
-  const nav = graph(state), counts = danger(state).counts;
-  const penalty = n => { let p = counts[n] * 25; for (const e of nav.adj[n]) p += counts[e.node] * 6; return p; };
+  const physical = graph(state), nav = friendlyGraph(physical), counts = danger(state).counts;
+  const penalty = n => { let p = counts[n] * 25; for (const e of physical.adj[n]) p += counts[e.node] * 6; return p; };
   const best = new Float64Array(2 * N).fill(Infinity), previous = new Int32Array(2 * N).fill(-1), heap = [[0, start]];
   best[start] = 0; previous[start] = start;
   while (heap.length) {
     const [cost, n] = heapPop(heap);
     if (cost !== best[n]) continue;
-    if (n !== start && accept(n)) {
+    if (n !== start && canStand(nav, n) && accept(n)) {
       const path = [n];
       while (path.at(-1) !== start) path.push(previous[path.at(-1)]);
       return path.reverse();
@@ -104,7 +104,7 @@ function sectionSeeds(nav, target) {
  * Returns {path, kind} or null when cornered.
  */
 export function withdrawalPath(state, archer) {
-  const nav = graph(state), here = nodeOf(archer), held = taken(state, archer), roof = new Set(keepRoofNodes(state));
+  const nav = friendlyGraph(graph(state)), here = nodeOf(archer), held = taken(state, archer), roof = new Set(keepRoofNodes(state));
   const roomOnRoof = roofOccupancy(state, archer) < CONFIG.zombie.roofCapacity;
   const usable = n => n !== here && standing(nav, n) && !held.has(n) && (!roof.has(n) || roomOnRoof) && !threatAt(state, n);
   const target = fallbackNode(archer);

@@ -1093,12 +1093,14 @@ unlimited. There are no other resources. Every number is configurable.
   until it is detonated.
 - **Gate:** 40 G, 120 HP. Placed between two wall-family pieces on one axis
   (or a gate of the same drag stroke), or cut into an intact plain wall for
-  40 G minus that wall's HP-scaled refund. Built closed. Open/close in
-  preparation and battle (select it, G); it cannot close on a unit standing in
-  or stepping into its passage. Closed: blocks ground for everyone, is bashed
+  40 G minus that wall's HP-scaled refund. Built closed in Automatic mode;
+  Automatic, Hold Open and Locked govern its physical passage (§16.13).
+  Closed: physically blocks ground for everyone, is bashed
   like a wall but with a breach cost of 8 instead of 25, so the horde assaults
   it rather than the walls. Open: ground passes. Destroyed: a passable breach
-  with no walkway. Its walkway joins adjacent battlements whatever its state.
+  with no walkway. Its walkway joins adjacent equal-height battlements whatever its state.
+- **High Gate:** Siege 4, 70 G, 200 HP, height 3; joins high battlements and
+  uses the same three gate modes (§16.13).
 - **Flying bridge:** 20 G per span tile, 100 HP each. A straight span of 1–6
   open ground tiles whose two ends rest on wall-family pieces (not the keep,
   not another bridge). The ground below stays walkable; the deck is at
@@ -1119,8 +1121,9 @@ legitimate attackable entrances; solid walls don't. Zombies can still bash throu
 block the ground (wall, stairs, connector, closed gate), carry a deck (every
 intact piece, including open gates and bridges), or both. Same-level rule:
 any living unit, friendly or zombie, crosses directly adjacent equal-height decks or
-adjacent open ground, whatever the construction types; there are no
-faction-specific restrictions. Units change layer only at stairs, corpse ramps against a solid face,
+adjacent physically open ground, whatever the construction types. Friendly
+planning can request an automatic gate, then waits for physical opening (§16.13).
+Units change layer only at stairs, corpse ramps against a solid face,
 down from solid walls touching the keep (§16.7), and the keep's own
 internal stair (§16.1), the one route zombies must earn by breaking a door.
 Nothing teleports.
@@ -1329,7 +1332,7 @@ immune to fresh fear.
 
 ### 16.3 Firing geometry (2026-12-01)
 
-Heights in wall units: ground 0, standard walls/gates 2, high walls 3,
+Heights in wall units: ground 0, standard walls/gates 2, high walls/gates 3,
 spans at their anchors' height, keep roof 3.5. Half walls top out at 0.55
 without a deck; ditch feet are at minus effective depth. A
 shooter's eye is 1.1 above its feet; it aims at 0.6 above the target's feet
@@ -1393,7 +1396,7 @@ and result objects are defensive copies. No API method touches storage or DOM.
 
 - `price(type)` returns gold cost or `null`; types are `'wall'`, `'stairs'`,
   `'highwall'`, `'highstairs'`, `'halfwall'`, `'ditch'`, `'connector'`,
-  `'gate'`, `'bridge'`, `'drawbridge'`.
+    `'gate'`, `'highgate'`, `'bridge'`, `'drawbridge'`.
   `preview(type,x,y,options?)` returns `{ok,cost,reason?}`, with `cost`
   a number or `null`. `place(type,x,y,options?)` returns `{ok:true,id,cost}` on success.
   Stair options are `{dir:'n'|'e'|'s'|'w'}` (default north), and the Stairs
@@ -1651,7 +1654,7 @@ tool; G raises or lowers the selected drawbridge.
 The frozen 2026-12-02 fortification design governs these additions. Node
 identity stays `layer*4096+tile`: ground is layer 0, every deck is layer 1.
 `graph().deckHeight[tile]` is 2 for standard walls, gates, connectors and
-standard stairs; 3 for high walls and high stairs; 3.5 for the keep roof.
+standard stairs; 3 for high walls, high gates and high stairs; 3.5 for the keep roof.
 Spans inherit their two equal-height anchors. Unequal anchors are refused.
 Adjacent decks link directly only at equal height; battlement components
 likewise connect only equal heights. A wall touching the keep joins the roof
@@ -1755,7 +1758,7 @@ nothing at f ≤ 0). In this order:
    tile (not while mid-step or climbing);
 3. archers take 150 × f: friendly fire;
 4. pieces take 220 × f × resistance (wall, stairs, gate, connector, half
-   wall 1; high wall and high stairs 0.65; bridge and drawbridge 1.3). The
+   wall 1; high wall and high stairs 0.65; high gate 0.8; bridge and drawbridge 1.3). The
    keep, its door and ditches are immune. A piece at 0 goes through the
    ordinary destruction path: units on its deck land on neighbours, spans
    anchored on it fall, a span tile at 0 drops its whole span, and navigation
@@ -1798,7 +1801,8 @@ hold no corpses. `bountyGold` from older saves is dropped.
 ### 16.9 Access: stairs, deployment and route previews (2026-12-03)
 
 **From the keep.** "Reachable" means a friendly walk from the keep's door
-tile over the navigation graph. Closed gates and raised drawbridges cut it.
+tile over the friendly navigation graph. Locked gates and raised drawbridges
+cut it; closed Automatic gates are usable passages (§16.13).
 `keepReach(state)` runs one search per castle and is cached with the graph;
 previews, posting and stair status all read it (`src/sim/zombie/access.js`).
 
@@ -1819,7 +1823,7 @@ route from the keep. `post` refuses an occupied tile. Pointing at a position
 with archers selected (Inspect or Archer post) previews it (`previewPost`,
 `previewGroup`): destination tiles, the walk from the keep over ground, stairs
 and walkways, the stairs used, and the surface's height. A refusal names the
-cause and marks the piece to change: a stair facing away, a closed gate, a
+cause and marks the piece to change: a stair facing away, a locked gate, a
 raised drawbridge, a missing standard/high transition, no staircase, a full
 roof, an occupied or ruined tile. Group refusals move nobody. Battle Move
 shows the route from the first archer's position. Shift-click in the roster
@@ -2064,7 +2068,7 @@ inside their own tile without attacking, then rejoin the flow field. Every
 0.5 s each burning zombie may (p 0.25, seeded rng) ignite one zombie on its
 layer within 0.5 tiles. At most 150 zombies burn at once.
 
-**Wood and stone.** Only gates, flying bridges and drawbridges burn. A burning
+**Wood and stone.** Only gates (standard and high), flying bridges and drawbridges burn. A burning
 zombie on or beside one for 1 s sets it alight for 8 s at 6 HP/s; after 4 s it
 may (p 0.3, once) light each touching wooden piece; at most 12 pieces burn.
 Stone never burns, so fire never crosses it. A piece burned to 0 HP goes
@@ -2099,3 +2103,90 @@ bursts left and, for snipers, a target-priority dropdown. Snipers wear purple
 with a long rifle and leave a brief tracer; flamethrowers wear red with a fuel
 tank, and their cone is drawn while they fire. Burning zombies and pieces
 carry small batched flames.
+
+### 16.13 Gate modes, friendly passage and High Gates (2026-12-04)
+
+The final 2026-12-04 frozen design in DESIGN_DECISIONS governs gates. These
+simulation rules supersede earlier gate opening and friendly-access text.
+Both `gate` and `highgate` have a mode (`'auto'`, `'open'` or `'locked'`),
+a physical boolean `open`, and battle-only motion
+`{to:'open'|'closed', remaining, total}`. New gates are Automatic and closed.
+
+**Three modes.** Automatic lets a living soldier request passage when the
+gate is its next route step. Opening takes 0.6 s; until it finishes the
+gate remains physically closed and the soldier waits at its current node,
+retaining its route. Hold Open opens the passage immediately and keeps it
+open for everyone, including zombies. Locked refuses new friendly passage
+and closes as soon as the passage is clear. Changing mode is accepted even
+when closure is obstructed.
+
+An Automatic gate stays open while any living soldier has its ground
+passage within the next four route steps, occupies it or is stepping into
+or out of it. After 0.6 s without a friendly user it starts closing; closing
+takes 0.8 s. The physical flag remains open until closing finishes. A living
+soldier or zombie occupying or stepping into the passage stops and reverses
+closing immediately. Zombies never request an opening. Dead or demolished
+gates discard motion. Structure revisions and navigation invalidate only
+when a mode or physical open flag changes; unused gates do no per-tick
+graph work. Preparation operations are instant. Entering preparation and
+starting a siege settle motion and set `open = (mode === 'open')`.
+
+**One physical graph, a friendly view.** `graph.adj`, `walk` and `walls`
+describe physical reality. Hostile routes, flow, aggro, threat/danger reach,
+corpse ramps, sight lines, zombie separation and same-layer components read
+that view. Friendly planning derives and caches adjacency containing the
+same edges plus ground edges through closed, intact Automatic gates; each
+entry costs an additional 0.6 s of walking time. Existing ditch and half-wall
+edge rules apply. If no gate needs these extra edges, it reuses `graph.adj`.
+Physically open and mid-closing gates use physical edges.
+
+Every soldier route uses the friendly view: preparation deployment and
+previews, keep reachability, stair/access reports, Move, To Keep, Fall Back,
+conditional commands, withdrawals, rout and refuge searches. Two ground
+areas connected through an Automatic gate form one reachable friendly
+area. Its ground passage is a route, never a post, spread destination,
+stance refuge, morale refuge or fallback. Archers, snipers and flamethrowers
+all wait for physical opening during actual travel; nothing teleports.
+Unrelated gate revisions preserve an in-progress climb/vault or committed
+walking step when its target and edge remain valid.
+
+**High Gate.** Unlocked at Siege 4: 70 G, 200 HP, deck height 3, breach cost
+14 (standard gate 8), charge resistance 0.8. It burns like a standard gate.
+It needs carried non-span decks at height 3 on opposite sides of one axis;
+other high gates planned in the same multi-tile stroke qualify. Preview,
+single placement and line placement share this validation and explain a
+refusal. It replaces open ground or an intact high wall (70 G minus that
+wall's HP-scaled refund), and upgrades an intact standard gate for the
+70−40 G price difference. Gate upgrades retain id, mode, physical open flag
+and HP fraction. An anchored span prevents the height conversion, with the
+same reason as a high-wall conversion. Repair, refund, demolition, scuttle,
+charges, fire, zombie bashing and destruction follow standard gate rules.
+Its deck and corpse-ramp threshold use height 3; it cannot join a standard
+battlement directly. Only existing High Stairs change level; no new height
+transition is introduced.
+
+**API.** `isGate(piece)` in `graph.js` identifies either type.
+`setGateMode(id, 'auto'|'open'|'locked')` works in preparation and siege and
+returns `{ok:true, mode, open}`; bad ids or modes return `{ok:false, reason}`.
+`setGate(id, true)` selects Hold Open, `false` selects Automatic, and an
+omitted value toggles Hold Open/Automatic. `gateStatus(id)` is null for a
+non-gate, otherwise returns `{id,type,name,mode,open,motion,progress,
+obstructed,users,message}`. `name` is `'Gate'` or `'High Gate'`; `motion` is
+null, `'opening'` or `'closing'`; progress is 0–1. `obstructed` is null or
+`'soldier'`, `'zombie'`, `'both'`, reported only when closure is wanted but
+blocked. `users` counts the living soldiers holding the gate open. Messages
+are short player-facing explanations, including automatic waiting and
+locked/obstructed passage. Access refusals identify a Locked gate and its
+fix tile, never blame a closed Automatic gate.
+
+**Saves.** Save version remains 4 and all previously accepted versions
+remain accepted. A legacy gate without mode becomes Hold Open if its saved
+open flag is true, otherwise Automatic. Validate gate/highgate types, modes
+and boolean open flags; corrupt saves remain refused. Gate motion is never
+saved. Existing campaign progress and treasury are preserved.
+
+**Alarm locations.** Alarm entries from `commandFeed()` may add
+`at:{x,y}` in tile coordinates. Sector, custom and conditional alarms use
+the triggering zombie, zone or wall location when known, otherwise the
+sector's threatened centre. This observation is deterministic and does not
+change alarm timing or combat effects.

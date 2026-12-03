@@ -20,7 +20,7 @@ test('progression: registry and command slots follow all ten campaign sieges and
     ['wall', 'gate', 'stairs', 'archer', 'stances', 'basicFallback', 'corpseRecovery'],
     ['halfwall', 'orders'],
     ['ditch', 'alarms', 'zoneCounts'],
-    ['highwall', 'highstairs', 'multiFallback', 'fallbackConditions'],
+    ['highwall', 'highstairs', 'highgate', 'multiFallback', 'fallbackConditions'],
     ['sniper', 'targetPriority'],
     ['charge', 'connector', 'detonate', 'emergencyConditions'],
     ['bridge', 'drawbridge', 'raiseDrawbridge', 'lowerDrawbridge'],

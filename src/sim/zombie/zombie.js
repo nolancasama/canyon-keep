@@ -2,7 +2,8 @@ import { CONFIG } from '../../config.js';
 import { ZOMBIE_MAP } from '../../data/zombie/map.js';
 import { CAMPAIGN_UNLOCK_KEYS } from '../../data/zombie/progression.js';
 import { createRng } from '../rng.js';
-import { W, N, nodeOf, centerOf, graph, route, flow, groundReadiness, keepBaseNodes, keepRoofNodes, carriesDeck, blocksGround, pileHeight, doorNodes, doorSecure, levelNeighbours, sectionNodes, isSpan, pieceHeight, ditchDepth, stairEntry, fromKeep } from './graph.js';
+import { W, N, nodeOf, centerOf, graph, friendlyGraph, canStand, route, flow, groundReadiness, keepBaseNodes, keepRoofNodes, carriesDeck, blocksGround, pileHeight, doorNodes, doorSecure, levelNeighbours, sectionNeighbours, sectionNodes, isSpan, isGate, pieceHeight, ditchDepth, stairEntry, fromKeep } from './graph.js';
+import { GATE_MODES, setGateMode, gateStatus, settleGates, tickGates } from './gates.js';
 import { accessReport, stairStatus, missingSurface } from './access.js';
 import { resetFire } from './fire.js';
 import { shotCheck, spawnZombie, stepCombat, pileProgress, startDrawbridge, settleDrawbridges, drawbridgeJammed, detonateCharge, kindOf, sniperModes } from './combat.js';
@@ -80,12 +81,16 @@ function newArcher(state,node,kind='archer') {
 const isDoorTile=(x,y)=>{const d=rules().keepDoor;return x===d.x&&y===d.y;};
 function changed(state) {
   state.zombie.structureRevision++;state.zombie.postingRevision++;
+  supportPreparationPosts(state);
+  if(state.phase==='prep') tickGates(state,0);
+}
+function supportPreparationPosts(state) {
   // Preparation construction is instantaneous; leave displaced defenders on
   // the closest valid ground tile rather than embedded in a new wall/ruin.
   const g=graph(state);
   for(const a of state.zombie.archers) if(alive(a)&&!supported(g,nodeOf(a))) {
     let target=-1,best=Infinity;
-    for(let n=0;n<N;n++) if(g.walk[n]) {
+    for(let n=0;n<N;n++) if(g.walk[n]&&canStand(g,n)) {
       const p=centerOf(n),d=Math.hypot(a.x-p.x,a.y-p.y);
       if(d<best) {best=d;target=n;}
     }
@@ -96,7 +101,9 @@ function supported(g,n) {return n>=0&&n<2*N&&(n<N?!!g.walk[n]:!!(g.decks[n-N]||g
 
 export function serializeZombie(state) {
   if(state.stageId!=='zombie'||state.phase!=='prep') return null;
-  return JSON.stringify({version:4,state});
+  return JSON.stringify({version:4,state},function(key,value) {
+    return isGate(this)&&(key==='motion'||key.startsWith('_gate'))?undefined:value;
+  });
 }
 
 // JSON's typed-array object representation is accepted only with exactly N cells.
@@ -138,11 +145,16 @@ export function deserializeZombie(text) {
       (s.x>=k.x&&s.x<k.x+k.w&&s.y>=k.y&&s.y<k.y+k.h)||occupied.has(s.y*W+s.x)||
       !Number.isSafeInteger(s.id)||ids.has(s.id)||!Number.isFinite(s.hp)||s.hp<0||s.hp>hpOf(s.type)||
       s.maxHp!==hpOf(s.type)||!Number.isFinite(s.cost)||s.cost<0||
-      s.type==='gate'&&typeof s.open!=='boolean'||
+      isGate(s)&&(typeof s.open!=='boolean'||s.mode!==undefined&&!GATE_MODES.includes(s.mode))||
       (s.type==='stairs'||s.type==='highstairs')&&!(saved.version===1&&s.dir===undefined)&&!Object.hasOwn(DIRS,s.dir)||
       isSpan(s)&&(!Number.isSafeInteger(s.span)||!Array.isArray(s.anchors)||s.anchors.length!==2||!s.anchors.every(p=>validTile(p?.x,p?.y)))||
       s.type==='drawbridge'&&(typeof s.raised!=='boolean'||s.motion!=null)||
       s.type==='charge'&&!validCharge(s)) throw new Error('Invalid saved structure');
+    if(isGate(s)) {
+      s.mode??=s.open?'open':'auto';
+      delete s.motion;
+      for(const key of Object.keys(s)) if(key.startsWith('_gate')) delete s[key];
+    }
     occupied.add(s.y*W+s.x);ids.add(s.id);
   }
   if(z.archers.length>rules().startingArchers+rules().capGrowth*z.survived) throw new Error('Invalid archer roster');
@@ -174,7 +186,7 @@ export function deserializeZombie(text) {
   if(saved.version===1) {
     // Preserve the castle and treasury; choose the first reachable ground
     // entrance in n/e/s/w order, then any walkable side, or refund the stairs.
-    const g=graph(state),seen=new Set([doorNodes().ground]),queue=[...seen];
+    const g=friendlyGraph(graph(state)),seen=new Set([doorNodes().ground]),queue=[...seen];
     for(let i=0;i<queue.length;i++) for(const edge of g.adj[queue[i]]) if(edge.node<N&&!seen.has(edge.node)) {seen.add(edge.node);queue.push(edge.node);}
     for(const s of z.structures) if(s.type==='stairs'&&s.dir===undefined) {
       const sides=Object.entries(DIRS).filter(([, [dx,dy]])=>validTile(s.x+dx,s.y+dy)&&g.walk[(s.y+dy)*W+s.x+dx]);
@@ -269,19 +281,23 @@ export function zombieApi(getState,setState,returnToTitle) {
       } else if(type==='highwall'&&existing?.type==='wall'&&!existing.destroyed&&!existing.rubble&&existing.hp>0) {
         if(state.zombie.structures.some(s=>isSpan(s)&&s.anchors?.some(p=>p.x===x&&p.y===y))) return {...fail('Demolish the anchored span before changing its height'),cost};
         cost-=api.price('wall');
-      } else if(type==='gate') {
+      } else if(isGate({type})) {
         // A gate is cut into a wall line: it needs a wall-family piece (or a
         // gate of this stroke) on both sides along one axis.
-        const side=(px,py)=>sideOf(state,px,py)||!!planned?.has(py*W+px);
-        if(!(side(x-1,y)&&side(x+1,y)||side(x,y-1)&&side(x,y+1))) return {...fail('Gates go between two wall sections'),cost};
+        const high=type==='highgate';
+        if(high&&existing?.type==='gate'&&carriesDeck(existing)&&state.zombie.structures.some(s=>isSpan(s)&&s.anchors?.some(p=>p.x===x&&p.y===y))) return {...fail('Demolish the anchored span before changing its height'),cost};
+        const side=(px,py)=>sideOf(state,px,py)&&(!high||pieceHeight(at(state,px,py))===rules().highWallHeight)||!!planned?.has(py*W+px);
+        if(!(side(x-1,y)&&side(x+1,y)||side(x,y-1)&&side(x,y+1))) return {...fail(high?'High Gates go between two high wall sections at height 3':'Gates go between two wall sections'),cost};
         if(existing) {
-          if(existing.type!=='wall'||existing.rubble||existing.destroyed) return {...fail('Gates replace intact plain walls only'),cost};
-          cost=Math.max(0,cost-existing.cost*existing.hp/existing.maxHp);
+          if(existing.rubble||existing.destroyed||existing.hp<=0||!(high?['highwall','gate']:['wall']).includes(existing.type)) return {...fail(high?'High Gates replace intact high walls or standard gates only':'Gates replace intact plain walls only'),cost};
+          if(high&&existing.type==='gate') {
+            cost-=api.price('gate');
+          } else cost=Math.max(0,cost-existing.cost*existing.hp/existing.maxHp);
         }
       } else if(existing) return {...fail('Tile occupied; repair or demolish first'),cost};
       if((type==='ditch'||type==='charge')&&ZOMBIE_MAP.spawns.some(e=>e.x===x&&e.y===y)) return {...fail('Keep entry tiles clear'),cost};
       if(state.gold<cost) return {...fail('Not enough gold'),cost};
-      return {ok:true,cost,...(existing?{replaces:existing.id,...(type==='highwall'?{conversion:true}:{})}:{})};
+      return {ok:true,cost,...(existing?{replaces:existing.id,...(type==='highwall'||type==='highgate'&&existing.type==='gate'?{conversion:true}:{})}:{})};
     }),
     place:run((state,type,x,y,options=null)=>{
       const check=api.preview(type,x,y,options);if(!check.ok) return check;
@@ -289,12 +305,13 @@ export function zombieApi(getState,setState,returnToTitle) {
       if(check.conversion) {
         const s=z.structures.find(s=>s.id===check.replaces),fraction=s.hp/s.maxHp;
         s.type=check.type??type;s.maxHp=hpOf(s.type);s.hp=s.maxHp*fraction;s.cost=api.price(s.type);
+        if(isGate(s)) s.mode??=s.open?'open':'auto';
         if(check.dir) s.dir=check.dir;
         state.gold-=check.cost;changed(state);return {ok:true,id:s.id,cost:check.cost};
       }
       if(check.replaces) z.structures.splice(z.structures.findIndex(s=>s.id===check.replaces),1);
       const s={id:state.nextId++,type,x,y,hp:hpOf(type),maxHp:hpOf(type),cost:check.replaces?api.price(type):check.cost,destroyed:false,rubble:false};
-      if(type==='gate') s.open=false;
+      if(isGate(s)) {s.mode='auto';s.open=false;}
       if(type==='charge') Object.assign(s,{mode:'proximity',threshold:rules().charge.defaultThreshold,state:'armed',detected:0,triggerTime:0});
       state.gold-=check.cost;z.structures.push(s);changed(state);return {ok:true,id:s.id,cost:check.cost};
     }),
@@ -338,20 +355,11 @@ export function zombieApi(getState,setState,returnToTitle) {
     // and the route changes when it finishes. A jammed or fallen span cannot
     // move, and one already moving must finish first.
     operateDrawbridge:run((state,id,raise)=>operateDrawbridge(state,id,raise)),
-    // Gates swing in preparation and battle. A gate cannot close on a unit
-    // standing in or stepping into its passage.
+    setGateMode:run((state,id,mode)=>setGateMode(state,id,mode)),
+    gateStatus:run((state,id)=>gateStatus(state,id)),
     setGate:run((state,id,open)=>{
-      if(!['prep','siege'].includes(state.phase)) return fail('Preparation or battle only');
       const s=state.zombie.structures.find(s=>s.id===id);
-      if(!s||s.type!=='gate'||!carriesDeck(s)) return fail('Choose an intact gate');
-      open=open===undefined?!s.open:!!open;
-      if(s.open===open) return {ok:true,open};
-      const tile=s.y*W+s.x;
-      if(!open&&[...state.zombie.archers,...state.zombie.zombies].some(u=>alive(u)&&u.layer===0&&
-        (Math.floor(u.y)*W+Math.floor(u.x)===tile||nodeOf(u)===tile||u._moveTo===tile))) return fail('Gateway obstructed');
-      s.open=open;
-      if(prep(state)) changed(state); else {state.zombie.structureRevision++;}
-      return {ok:true,open};
+      return setGateMode(state,id,open===undefined?(s?.mode==='open'?'auto':'open'):open?'open':'auto');
     }),
     pileAt:run((state,x,y)=>{
       if(!validTile(x,y)) return null;
@@ -390,7 +398,7 @@ export function zombieApi(getState,setState,returnToTitle) {
       const check=postCheck(state,id,x,y,layer);if(!check.ok) return check;
       const a=state.zombie.archers.find(a=>a.id===id),target=check.node;
       Object.assign(a,centerOf(target));a.node=target;a.post={x:a.x,y:a.y,layer};a.route=null;delete a._moveTo;delete a.climb;
-      state.zombie.postingRevision++;return {ok:true};
+      state.zombie.postingRevision++;tickGates(state,0);return {ok:true};
     }),
     // Group deployment in preparation: a click spreads the selection over the
     // nearest free positions on that level; a drag lays it evenly along the
@@ -463,7 +471,7 @@ export function zombieApi(getState,setState,returnToTitle) {
       const z=state.zombie,cap=rules().startingArchers+rules().capGrowth*z.survived;
       if(z.archers.filter(alive).length+count>cap) return fail('Archer cap reached');
       const cost=count*recruitCostOf(kind);if(state.gold<cost) return fail('Not enough gold');
-      const base=keepBaseNodes(state).filter(n=>fromKeep(state,n));if(!base.length) return fail('Keep access is blocked');
+      const base=keepBaseNodes(state).filter(n=>canStand(graph(state),n)&&fromKeep(state,n));if(!base.length) return fail('Keep access is blocked');
       state.gold-=cost;const ids=[];
       for(let i=0;i<count;i++) {const a=newArcher(state,base[0],kind);z.archers.push(a);ids.push(a.id);}
       z.postingRevision++;return {ok:true,ids,cost};
@@ -520,6 +528,10 @@ export function zombieApi(getState,setState,returnToTitle) {
     }),
     startSiege:run(state=>{
       const check=api.readiness();if(!check.ok) return check;
+      settleGates(state);
+      // Preparation posts move instantly when their surface disappears. The
+      // same rule clears a passage that must close at the siege boundary.
+      supportPreparationPosts(state);
       state.snapshot=structuredClone(state);state.phase='siege';state.time=0;state.tick=0;state.speed=1;
       const z=state.zombie;z.killed=0;z.corpseLost=0;z.archerMass=0;z.blasts=[];delete z.bountyGold;z.spawned=0;
       for(const s of z.structures) if(s.type==='charge') {s.state='armed';s.detected=0;s.triggerTime=0;delete s.chain;}z.spawnIndex=0;z.keepReached=false;z.zombies=[];
@@ -551,6 +563,7 @@ export function zombieApi(getState,setState,returnToTitle) {
       z.zombies=[];z.corpses.fill(0);z.corpseLost=0;z.archerMass=0;z.blasts=[];z.rampRevision++;z.archers=z.archers.filter(alive);
       for(const s of z.structures) delete s.fuse;
       settleDrawbridges(state);
+      settleGates(state);
       // The keep's carpenters rehang the door between sieges.
       z.keep.door.hp=z.keep.door.maxHp;delete z.keep.door.nextEntry;delete z.doorBreachedAt;
       // Group fallbacks reassign members' fallbacks during a battle; each
@@ -586,7 +599,7 @@ export function zombieApi(getState,setState,returnToTitle) {
     while(x!==x1) {x+=Math.sign(x1-x);coords.push({x,y});}
     while(y!==y1) {y+=Math.sign(y1-y);coords.push({x,y});}
     let budget=state.gold;
-    const planned=type==='gate'?new Set(coords.map(({x,y})=>y*W+x)):null;
+    const planned=isGate({type})?new Set(coords.map(({x,y})=>y*W+x)):null;
     const tiles=coords.map(({x,y})=>{let check=api.preview(type,x,y,planned);
       if(check.ok&&budget<check.cost) check={...check,...fail('Not enough gold')};
       if(check.ok) {budget-=check.cost;if(!preview) check=api.place(type,x,y,planned);}
@@ -658,15 +671,15 @@ function manual(state,ids,result) {if(result?.ok&&Array.isArray(ids)) noteManual
 // get. Shared by the player's order and conditional orders.
 function fallBackOrder(state,ids) {
   return order(state,ids,(a,planned)=>{
-    const g=graph(state);let section=[];
+    const g=friendlyGraph(graph(state));let section=[];
     if(a.fallback) {
       const target=nodeOf(a.fallback),held=heldNodes(state,ids),ends=new Set(planned.map(p=>p.path.at(-1)));
-      if(destination(state,target%W,Math.floor(target%N/W),target>=N?1:0)!==null) section=sectionNodes(g,target,rules().stance.sectionSearch).filter(n=>!held.has(n)&&!ends.has(n));
+      if(destination(state,target%W,Math.floor(target%N/W),target>=N?1:0)!==null) section=sectionNodes(g,target,rules().stance.sectionSearch).filter(n=>canStand(g,n)&&!held.has(n)&&!ends.has(n));
     }
     const target=nodeOf(a.post),exact=route(state,nodeOf(a),[target]);if(exact) return [...section,target];
     const seen=new Set([nodeOf(a)]),queue=[nodeOf(a)];
     for(let i=0;i<queue.length;i++) for(const edge of g.adj[queue[i]]) if(!seen.has(edge.node)) {seen.add(edge.node);queue.push(edge.node);}
-    return [...section,...queue.sort((a,b)=>{const p=centerOf(a),q=centerOf(b),t=centerOf(target);return Math.hypot(p.x-t.x,p.y-t.y)-Math.hypot(q.x-t.x,q.y-t.y)||a-b;})];
+    return [...section,...queue.filter(n=>canStand(g,n)).sort((a,b)=>{const p=centerOf(a),q=centerOf(b),t=centerOf(target);return Math.hypot(p.x-t.x,p.y-t.y)-Math.hypot(q.x-t.x,q.y-t.y)||a-b;})];
   },'No route back to its post');
 }
 function toKeepOrder(state,ids) {
@@ -720,7 +733,7 @@ const ORDER_ACTIONS={
 function destination(state,x,y,layer) {
   if(!validTile(x,y)||![0,1].includes(layer)) return null;
   const n=layer*N+y*W+x,g=graph(state);
-  return (layer===0?g.walk[n]:g.components[n]>=0)?n:null;
+  return canStand(g,n)&&(layer===0?g.walk[n]:g.components[n]>=0)?n:null;
 }
 function roofRoom(state,ids,target,planned=[]) {
   if(!isRoof(state,target)) return true;
@@ -744,6 +757,7 @@ function order(state,ids,goalsFor,unreachable='Cannot reach destination') {
     const a=state.zombie.archers.find(a=>a.id===id&&alive(a));if(!a) return fail('Choose living archers');
     let path=null,full=false;
     for(const goal of goalsFor(a,planned)) {
+      if(!canStand(graph(state),goal)) continue;
       if(!roofRoom(state,ids,goal,planned.map(p=>p.path.at(-1)))) {full=true;continue;}
       path=route(state,nodeOf(a),[goal]);if(path) break;
     }
@@ -760,8 +774,12 @@ function commit(state,planned) {
   for(const {a,path} of planned) {a.route=path;a.routeRevision=rev;a.ordered=true;a.lastStand=false;delete a.climb;}
 }
 // Why an archer has no route: name the physical cause where it is clear.
-function unreachableReason(state,a,fallback) {
-  const g=graph(state),here=nodeOf(a);
+function unreachableReason(state,a,fallback,target=null) {
+  const g=friendlyGraph(graph(state)),here=nodeOf(a);
+  for(const n of target===null?[here]:[here,target]) {
+    const access=accessReport(state,n);
+    if(!access.ok&&/locked gate/i.test(access.reason)) return access.reason;
+  }
   if(here>=N&&!g.adj[here].some(edge=>edge.node<N)) {
     const seen=new Set([here]),queue=[here];
     for(let i=0;i<queue.length;i++) for(const edge of g.adj[queue[i]]) {
@@ -795,25 +813,25 @@ function levelPath(g,start,end) {
  * there, or, given `reserved` nodes (fallback planning), those reserved.
  */
 function spread(state,start,count,ids,line=null,reserved=null) {
-  const g=graph(state),held=reserved??heldNodes(state,ids),roof=new Set(keepRoofNodes(state));
+  const g=friendlyGraph(graph(state)),held=reserved??heldNodes(state,ids),roof=new Set(keepRoofNodes(state));
   let roofLeft=rules().roofCapacity-(reserved?[...reserved].filter(n=>roof.has(n)).length:
     state.zombie.archers.filter(a=>alive(a)&&!ids.includes(a.id)&&(roof.has(nodeOf(a))||roof.has(a.route?.at(-1)))).length);
   const out=[],used=new Set();
   const take=n=>{
-    if(out.length>=count||used.has(n)||held.has(n)) return;
+    if(out.length>=count||used.has(n)||held.has(n)||!canStand(g,n)) return;
     if(roof.has(n)) {if(roofLeft<=0) return;roofLeft--;}
     used.add(n);out.push(n);
   };
   const seeds=line??[start];
   if(line) {
-    const free=line.filter(n=>!held.has(n));
+    const free=line.filter(n=>!held.has(n)&&canStand(g,n));
     if(free.length>=count) for(let i=0;i<count;i++) take(free[count===1?Math.floor((free.length-1)/2):Math.round(i*(free.length-1)/(count-1))]);
     else free.forEach(take);
   }
   const seen=new Set(seeds),queue=[...seeds];
   for(let i=0;i<queue.length&&out.length<count;i++) {
     take(queue[i]);
-    for(const m of level(g,queue[i])) if(!seen.has(m)) {seen.add(m);queue.push(m);}
+    for(const m of sectionNeighbours(g,queue[i])) if(!seen.has(m)) {seen.add(m);queue.push(m);}
   }
   return out;
 }
@@ -855,7 +873,7 @@ function group(state,ids,x0,y0,x1,y1,layer,preview) {
   if(start===null||end===null) return {...fail(start===null?missingSurface(state,x0,y0,layer):missingSurface(state,x1,y1,layer)),cells:[]};
   // Every position lies on one level section, so one route serves them all.
   const access=accessReport(state,start);if(!access.ok) return {...fail(access.reason),access,cells:[]};
-  const g=graph(state),line=start===end?null:levelPath(g,start,end);
+  const g=friendlyGraph(graph(state)),line=start===end?null:levelPath(g,start,end);
   if(start!==end&&!line) return {...fail(layer===1&&g.deckHeight[start-N]!==g.deckHeight[end-N]?'These walls have different heights: deploy to each separately':'Drag along one connected walkway or open ground'),cells:[]};
   const nodes=spread(state,start,archers.length,ids,line);
   const cells=nodes.map(n=>({...centerOf(n),node:n}));
@@ -869,6 +887,7 @@ function group(state,ids,x0,y0,x1,y1,layer,preview) {
     Object.assign(a,centerOf(node));a.node=node;a.post={x:a.x,y:a.y,layer:a.layer};a.route=null;delete a._moveTo;delete a.climb;
   }
   state.zombie.postingRevision++;
+  tickGates(state,0);
   return {ok:true,assignments,cells,access};
 }
 function fallbackPlan(state,ids,x0,y0,x1,y1,layer,preview) {
@@ -876,7 +895,7 @@ function fallbackPlan(state,ids,x0,y0,x1,y1,layer,preview) {
   const archers=living(state,ids);if(!archers) return fail('Choose living archers');
   const start=destination(state,x0,y0,layer),end=destination(state,x1,y1,layer);
   if(start===null||end===null) return {...fail('Choose a wall top, bridge, keep roof or open ground'),cells:[]};
-  const g=graph(state),line=start===end?null:levelPath(g,start,end);
+  const g=friendlyGraph(graph(state)),line=start===end?null:levelPath(g,start,end);
   if(start!==end&&!line) return {...fail('Drag along one connected walkway or open ground'),cells:[]};
   // Leave free the positions other archers are posted to or fall back to.
   const reserved=new Set();
@@ -890,7 +909,7 @@ function fallbackPlan(state,ids,x0,y0,x1,y1,layer,preview) {
   for(const {a,node} of plan) {
     const from=state.phase==='siege'?nodeOf(a):nodeOf(a.post);
     if(from===node||route(state,from,[node])) assignments.push({id:a.id,...centerOf(node),node});
-    else refused.push({id:a.id,reason:state.phase==='siege'?'No route from where it stands':'No route from its post'});
+    else refused.push({id:a.id,reason:unreachableReason(state,a,state.phase==='siege'?'No route from where it stands':'No route from its post',node)});
   }
   if(!assignments.length) return {...fail(refused[0].reason),refused,cells};
   if(!preview) {
@@ -912,7 +931,7 @@ function groupMove(state,ids,x,y,layer,preview) {
     let path=null;
     for(const goal of [node,...nodes].filter(n=>n!==null&&!taken.has(n))) {path=route(state,nodeOf(a),[goal]);if(path) break;}
     if(path) {taken.add(path.at(-1));planned.push({a,path});}
-    else refused.push({id:a.id,reason:roof.has(target)&&node===null?'Keep roof is full':unreachableReason(state,a,'No route from its position')});
+    else refused.push({id:a.id,reason:roof.has(target)&&node===null?'Keep roof is full':unreachableReason(state,a,'No route from its position',target)});
   }
   const assignments=planned.map(({a,path})=>({id:a.id,...centerOf(path.at(-1)),node:path.at(-1)}));
   if(!planned.length) return {...fail(refused[0]?.reason??'Cannot reach destination'),refused,cells};

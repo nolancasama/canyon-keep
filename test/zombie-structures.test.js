@@ -43,14 +43,15 @@ test('zombie gates: placed between walls, cut into wall lines, closed by default
   // A two-tile gate is one stroke between its walls.
   place(g, 'wall', 40, 10); place(g, 'wall', 43, 10);
   assert.equal(g.api.placeLine('gate', 41, 10, 42, 10).tiles.every(t => t.ok), true);
-  // Closed gates block friendly ground routes; open gates admit them.
+  // The physical graph stays closed; friendly plans can request automatic passage.
   assert.equal(graph(g.state).walk[tile(20, 20)], 0);
   assert.equal(g.api.setGate(gate.id, true).ok, true);
   assert.equal(graph(g.state).walk[tile(20, 20)], 1);
   assert.ok(route(g.state, node(20, 19), [node(20, 21)]));
   // A unit standing in the passage prevents the gate from closing.
   const archer = g.z.archers[0]; assert.equal(g.api.post(archer.id, 20, 20, 0).ok, true);
-  assert.match(g.api.setGate(gate.id, false).reason, /obstructed/);
+  assert.equal(g.api.setGate(gate.id, false).ok, true);
+  assert.equal(gate.mode, 'auto'); assert.equal(gate.open, true, 'accepted mode waits for the occupied passage');
   assert.equal(g.api.post(archer.id, 29, 29, 0).ok, true);
   assert.equal(g.api.setGate(gate.id, false).ok, true);
   quietSiege(g);
@@ -85,7 +86,8 @@ test('zombie gates: battlements run over gates, open or closed, and opening a ga
   const gate = place(g, 'gate', 20, 20);
   const across = () => route(g.state, node(18, 20, 1), [node(22, 20, 1)]);
   assert.ok(across()?.includes(node(20, 20, 1)), 'closed gate: wall top crosses overhead');
-  assert.equal(route(g.state, node(20, 19), [node(20, 21)])?.includes(node(20, 20)), false, 'closed gate: ground is shut');
+  assert.equal(route(g.state, node(20, 19), [node(20, 21)])?.includes(node(20, 20)), true, 'closed automatic gate: friendly ground route can request passage');
+  assert.equal(route(g.state, node(20, 19), [node(20, 21)], { hostile: true })?.includes(node(20, 20)), false, 'physical ground remains shut to zombies');
   const archer = g.z.archers[0]; assert.equal(g.api.post(archer.id, 20, 20, 1).ok, true);
   assert.equal(g.api.setGate(gate.id, true).ok, true, 'units on top do not obstruct the passage');
   assert.equal(archer.layer, 1); assert.equal(archer.x, 20.5);

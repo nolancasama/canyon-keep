@@ -1,5 +1,5 @@
 import { CONFIG } from '../../config.js';
-import { W, N, nodeOf, graph, keepRoofNodes, doorNodes, doorSecure, surfaceHeight, pileHeight, rampThreshold, edgeCost } from './graph.js';
+import { W, N, nodeOf, graph, friendlyAdj, canStand, keepRoofNodes, doorNodes, doorSecure, surfaceHeight, pileHeight, rampThreshold, edgeCost } from './graph.js';
 import { resetStance, fallbackFlight } from './stance.js';
 import { fearMultiplier } from './progression.js';
 import { fireFear } from './fire.js';
@@ -104,12 +104,12 @@ export function findRefuge(state, archer) {
     const [cost, node] = heap[i]; heap[i] = heap[heap.length - 1]; heap.pop();
     if (cost !== best[node]) continue;
     popped++;
-    if (node !== start && !(roof.has(node) && roofFull) && isSafe(state, node)) {
+    if (node !== start && canStand(nav, node) && !(roof.has(node) && roofFull) && isSafe(state, node)) {
       const path = [node];
       while (path[path.length - 1] !== start) path.push(previous[path[path.length - 1]]);
       return path.reverse();
     }
-    for (const edge of nav.adj[node]) {
+    for (const edge of friendlyAdj(nav)[node]) {
       // Never flee through a zombie: a cornered archer stands instead.
       if (counts[edge.node]) continue;
       const next = cost + edgeCost(edge, CONFIG.zombie.archerSpeed) + penalty(edge.node);

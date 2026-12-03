@@ -1,4 +1,4 @@
-import { W, N, centerOf, graph, isSpan, keepReach, keepPath, fromKeep, stairEntry, pieceHeight, surfaceHeight } from './graph.js';
+import { W, N, centerOf, graph, friendlyGraph, isGate, isSpan, keepReach, keepPath, fromKeep, stairEntry, pieceHeight, surfaceHeight } from './graph.js';
 
 // Who can get where from the keep, and why not (SPEC §16.9). Read-only: every
 // answer comes from the same graph that units walk in battle.
@@ -45,7 +45,7 @@ const stairTile = (g, a, b) => (a < N ? b : b < N ? a : g.deckHeight[a - N] > g.
 export function accessReport(state, target) {
   const height = surfaceHeight(state, target), path = keepPath(state, target);
   if (!path) return { ...whyCut(state, target), height };
-  const g = graph(state), stairs = [];
+  const g = friendlyGraph(graph(state)), stairs = [];
   for (let i = 1; i < path.length; i++) {
     const edge = g.adj[path[i - 1]].find(e => e.node === path[i]);
     if (edge?.transition === 'stair') stairs.push(g.decks[stairTile(g, path[i - 1], path[i])].id);
@@ -63,7 +63,7 @@ function connected(g, start, withoutStair = -1) {
 // Take everything connected to the target, then look along its border for the
 // one thing that would join it to ground or walls the garrison can reach.
 function whyCut(state, target) {
-  const g = graph(state), seen = connected(g, target), queue = [...seen], reached = node => fromKeep(state, node);
+  const g = friendlyGraph(graph(state)), seen = connected(g, target), queue = [...seen], reached = node => fromKeep(state, node);
   const structures = state.zombie.structures.filter(intact);
   for (const s of structures) if (s.type === 'drawbridge' && s.raised) {
     const ends = s.anchors.map(p => N + tileOf(p));
@@ -77,9 +77,9 @@ function whyCut(state, target) {
     const better = STEPS.map(d => stairStatus(state, s, d[0])).filter(a => a.connected).sort((a, b) => a.distance - b.distance)[0];
     if (better) return fail(`Stair entrance faces ${DIR_NAME[s.dir]}, away from the reachable area: rotate it to face ${DIR_NAME[better.dir]}`, { fix: { x: s.x, y: s.y, dir: better.dir } });
   }
-  for (const s of structures) if (s.type === 'gate' && !s.open) {
+  for (const s of structures) if (isGate(s) && s.mode === 'locked' && !s.open) {
     const around = sides(tileOf(s));
-    if (around.some(p => seen.has(p.tile)) && around.some(p => g.walk[p.tile] && reached(p.tile))) return fail('A closed gate cuts this off from the keep: open it first', { fix: { x: s.x, y: s.y } });
+    if (around.some(p => seen.has(p.tile)) && around.some(p => g.walk[p.tile] && reached(p.tile))) return fail('A locked gate cuts this off from the keep: change it to Automatic or Hold Open', { fix: { x: s.x, y: s.y } });
   }
   if (target < N) return fail('Walls cut this ground off from the keep');
   // A neighbouring walkway the garrison can reach, at another height.

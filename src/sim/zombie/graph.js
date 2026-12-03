@@ -11,20 +11,21 @@ const branch = state => state.zombie ?? state;
 // Node identity keeps two layers; numeric deck heights describe elevation.
 // Low obstacles remain walkable ground and never acquire a deck or anchor.
 export const isSpan = s => s?.type === 'bridge' || s?.type === 'drawbridge';
+export const isGate = s => s?.type === 'gate' || s?.type === 'highgate';
 // A drawbridge carries its deck while lowered and while it is being raised
 // (units may still get off); raised or being lowered, there is nothing there.
 const drawbridgeDown = s => s.type !== 'drawbridge' || !s.raised && s.motion?.to !== 'lowered';
 // Explosive charges sit on open ground too: no blocking, no deck, no sight line.
 const lowObstacle = s => s?.type === 'halfwall' || s?.type === 'ditch' || s?.type === 'charge';
-export const blocksGround = s => !!s && alive(s) && !isSpan(s) && !lowObstacle(s) && !(s.type === 'gate' && s.open);
+export const blocksGround = s => !!s && alive(s) && !isSpan(s) && !lowObstacle(s) && !(isGate(s) && s.open);
 export const carriesDeck = s => !!s && alive(s) && !lowObstacle(s) && drawbridgeDown(s);
 // A drawbridge being raised: its deck can be left but not entered.
 export const unstableDeck = s => !!s && s.type === 'drawbridge' && alive(s) && s.motion?.to === 'raised';
 // Tall pieces stop sight lines and gather corpse piles; a span is a thin
 // deck with open air beneath it.
 export const isTall = s => !!s && alive(s) && !isSpan(s) && !lowObstacle(s);
-export const breachCostOf = s => s?.type === 'gate' ? CONFIG.zombie.gateBreachCost : CONFIG.zombie.breachCost;
-export const pieceHeight = s => !s || lowObstacle(s) ? 0 : s.type === 'highwall' || s.type === 'highstairs' ? CONFIG.zombie.highWallHeight : isSpan(s) && Number.isFinite(s.height) ? s.height : CONFIG.zombie.wallHeight;
+export const breachCostOf = s => isGate(s) ? s.type === 'highgate' ? CONFIG.zombie.highGateBreachCost : CONFIG.zombie.gateBreachCost : CONFIG.zombie.breachCost;
+export const pieceHeight = s => !s || lowObstacle(s) ? 0 : s.type === 'highwall' || s.type === 'highstairs' || s.type === 'highgate' ? CONFIG.zombie.highWallHeight : isSpan(s) && Number.isFinite(s.height) ? s.height : CONFIG.zombie.wallHeight;
 export const corpseMass = (corpses, tile) => corpses?.[tile] ?? 0;
 export const ditchFillBucket = (corpses, tile) => Math.min(CONFIG.zombie.ditchFillBuckets, Math.floor(corpseMass(corpses, tile) / CONFIG.zombie.ditchFillMass * CONFIG.zombie.ditchFillBuckets));
 export const pileMass = (corpses, tile, ditches) => Math.max(0, corpseMass(corpses, tile) - (ditches?.[tile] ? CONFIG.zombie.ditchFillMass : 0));
@@ -107,7 +108,53 @@ export const isDoorEdge = (from, to) => {
   const d = doorNodes();
   return from === d.ground && to === d.roof || from === d.roof && to === d.ground;
 };
-export const edgeCost = (edge, speed = CONFIG.zombie.zombieSpeed) => edge.seconds != null ? edge.seconds * speed : edge.cost;
+export const edgeCost = (edge, speed = CONFIG.zombie.zombieSpeed) => (edge.seconds != null ? edge.seconds * speed : edge.cost) + (edge.gateWaitSeconds ?? 0) * speed;
+
+// Shared physical/friendly ground rules: adding a gate passage must not
+// bypass the vault or ditch at its entrance or exit.
+function groundEdge(g, tile, other) {
+  const fraction = g.ditches[tile] ? 1 - ditchFillBucket(g.corpses, tile) / CONFIG.zombie.ditchFillBuckets : 0;
+  const timed = (seconds, transition) => ({ cost: seconds * CONFIG.zombie.zombieSpeed, seconds, climb: true, transition });
+  if (g.ditches[tile] && g.ditches[other]) return { cost: 1 / CONFIG.zombie.ditchSpeed };
+  if (g.halfwalls[tile] && g.halfwalls[other]) return { cost: 1 / CONFIG.zombie.halfWallSpeed };
+  if (g.halfwalls[other]) return timed(CONFIG.zombie.vaultSeconds + CONFIG.zombie.ditchOutSeconds * fraction, 'vault');
+  if (g.ditches[other]) return timed(CONFIG.zombie.ditchInSeconds, 'ditch-in');
+  if (fraction > 0) return timed(CONFIG.zombie.ditchOutSeconds * fraction, 'ditch-out');
+  return { cost: 1 };
+}
+
+/** A passage can be traversed, but an automatic gateway is never a post. */
+export const canStand = (g, n) => n >= 0 && n < 2 * N && (n < N
+  ? !!g.walk[n] && !(isGate(g.decks[n]) && g.decks[n].mode === 'auto')
+  : !!(g.decks[n - N] || g.roof[n - N]));
+
+/** Lazily add only the friendly edges through closed automatic passages. */
+export function friendlyAdj(g) {
+  if (g.friendlyAdj) return g.friendlyAdj;
+  const gates = [];
+  for (let tile = 0; tile < N; tile++) if (isGate(g.walls[tile]) && g.walls[tile].mode === 'auto') gates.push(tile);
+  if (!gates.length) return g.friendlyAdj = g.adj;
+  const passages = new Set(gates), adj = g.adj.slice(), copied = new Set();
+  const walkable = tile => g.walk[tile] || passages.has(tile);
+  const add = (a, b) => {
+    if (!copied.has(a)) { adj[a] = adj[a].slice(); copied.add(a); }
+    if (!adj[a].some(e => e.node === b)) adj[a].push({ node: b, ...groundEdge(g, a, b), ...(passages.has(b) ? { gateWaitSeconds: CONFIG.zombie.gateOpenSeconds } : {}) });
+  };
+  for (const tile of gates) for (const other of neighbours(tile)) if (walkable(other)) { add(tile, other); add(other, tile); }
+  return g.friendlyAdj = adj;
+}
+
+/** Planning-only view; the source graph's walk, walls and edges stay physical. */
+export function friendlyGraph(g) {
+  if (g.friendlyView) return g.friendlyView;
+  const adj = friendlyAdj(g);
+  if (adj === g.adj) return g;
+  const walk = g.walk.slice();
+  for (let tile = 0; tile < N; tile++) if (isGate(g.walls[tile]) && g.walls[tile].mode === 'auto') walk[tile] = 1;
+  const view = Object.create(g);
+  view.adj = adj; view.walk = walk;
+  return g.friendlyView = view;
+}
 
 const STEP = { n: [0, -1], e: [1, 0], s: [0, 1], w: [-1, 0] };
 /**
@@ -161,21 +208,13 @@ export function graph(state) {
     if (both) link(a, b, seconds * CONFIG.zombie.zombieSpeed, details);
     else edge(a, b, seconds * CONFIG.zombie.zombieSpeed, details);
   };
-  const ramps = [], unstable = new Uint8Array(N);
+  const ramps = [], unstable = new Uint8Array(N), ground = { halfwalls, ditches, corpses: zombie.corpses };
   for (let tile = 0; tile < N; tile++) unstable[tile] = unstableDeck(decks[tile]) ? 1 : 0;
-  const ditchFraction = tile => ditches[tile] ? 1 - ditchFillBucket(zombie.corpses, tile) / CONFIG.zombie.ditchFillBuckets : 0;
   for (let tile = 0; tile < N; tile++) {
     for (const other of neighbours(tile)) {
       if (walk[tile] && walk[other]) {
-        if (ditches[tile] && ditches[other]) edge(tile, other, 1 / CONFIG.zombie.ditchSpeed);
-        // A line of half walls is one obstacle: vaulted once to get onto it,
-        // then followed along and round corners at a walk. The footing is a
-        // little slower than open ground, so routes cross it straight over.
-        else if (halfwalls[tile] && halfwalls[other]) edge(tile, other, 1 / CONFIG.zombie.halfWallSpeed);
-        else if (halfwalls[other]) timed(tile, other, CONFIG.zombie.vaultSeconds + CONFIG.zombie.ditchOutSeconds * ditchFraction(tile), 'vault', false);
-        else if (ditches[other]) timed(tile, other, CONFIG.zombie.ditchInSeconds, 'ditch-in', false);
-        else if (ditchFraction(tile) > 0) timed(tile, other, CONFIG.zombie.ditchOutSeconds * ditchFraction(tile), 'ditch-out', false);
-        else edge(tile, other);
+        const details = groundEdge(ground, tile, other);
+        edge(tile, other, details.cost, details);
       }
       // Same-level rule: any two adjacent decks join, whatever their type,
       // except that a rising drawbridge only lets units off onto steady decks.
@@ -235,12 +274,16 @@ export function graph(state) {
 // Neighbours on the same level: no stairs, ramps or keep stair.
 export const levelNeighbours = (g, n) => g.adj[n].filter(edge => (edge.node >= N) === (n >= N) && !edge.stair && !edge.climb).map(edge => edge.node);
 
+// The same, staying on one side of every automatic gate: a group told to stand
+// just inside one must not spill out through it.
+export const sectionNeighbours = (g, n) => levelNeighbours(g, n).filter(m => m >= N || canStand(g, m));
+
 // Standing nodes of one section (walkway, roof or patch of ground): `node`
 // and up to `limit` more reached along its own level, nearest first.
 export function sectionNodes(g, node, limit) {
   const seen = new Set([node]), queue = [node];
-  for (let i = 0; i < queue.length && queue.length <= limit; i++) for (const m of levelNeighbours(g, queue[i])) if (!seen.has(m)) { seen.add(m); queue.push(m); }
-  return queue.slice(0, limit + 1);
+  for (let i = 0; i < queue.length && queue.length <= limit; i++) for (const m of sectionNeighbours(g, queue[i])) if (!seen.has(m)) { seen.add(m); queue.push(m); }
+  return queue.filter(n => canStand(g, n)).slice(0, limit + 1);
 }
 
 export function keepBaseNodes(state) {
@@ -258,8 +301,8 @@ export function keepRoofNodes(state) {
 /**
  * Every node a friendly unit can walk to from the keep's door, with the
  * quickest way there: one search per castle, kept with its graph and shared by
- * deployment, previews and stair status. Closed gates and raised drawbridges
- * cut it, exactly as they cut a walk in battle.
+ * deployment, previews and stair status. Automatic passages remain reachable;
+ * locked gates and raised drawbridges cut the walk.
  */
 export function keepReach(state) {
   const g = graph(state);
@@ -269,7 +312,7 @@ export function keepReach(state) {
   while (heap.length) {
     const [cost, node] = heapPop(heap);
     if (cost !== dist[node]) continue;
-    for (const edge of g.adj[node]) {
+    for (const edge of friendlyAdj(g)[node]) {
       const candidate = cost + edgeCost(edge, CONFIG.zombie.archerSpeed);
       if (candidate < dist[edge.node]) { dist[edge.node] = candidate; previous[edge.node] = node; heapPush(heap, [candidate, edge.node]); }
     }
@@ -285,9 +328,10 @@ export function keepPath(state, node) {
   return path.reverse();
 }
 
-// `hostile` routes may not use the keep stair while its door holds.
-export function route(state, startNode, goalNodes, { hostile = false } = {}) {
-  const g = graph(state), goals = new Set(typeof goalNodes === 'number' ? [goalNodes] : goalNodes);
+// `hostile` routes may not use the keep stair while its door holds. Anything
+// but a soldier plans on the `physical` graph: closed gates are walls to it.
+export function route(state, startNode, goalNodes, { hostile = false, physical = hostile } = {}) {
+  const base = graph(state), g = physical ? base : friendlyGraph(base), goals = new Set(typeof goalNodes === 'number' ? [goalNodes] : goalNodes);
   if (startNode < 0 || startNode >= N * 2 || (startNode < N ? !g.walk[startNode] : !g.decks[startNode - N] && !g.roof[startNode - N])) return null;
   const previous = new Int32Array(N * 2).fill(-1), best = new Float64Array(N * 2).fill(Infinity), heap = [[0, startNode]];
   previous[startNode] = startNode; best[startNode] = 0;
@@ -374,7 +418,7 @@ export function groundReadiness(state, entries) {
   // A closed gate is a legitimate, attackable entrance: the horde will
   // assault it. Solid walls are not, so the keep can still never be sealed.
   const g = graph(state), visited = new Uint8Array(N), queue = keepBaseNodes(state);
-  const passable = tile => g.walk[tile] || g.walls[tile]?.type === 'gate';
+  const passable = tile => g.walk[tile] || isGate(g.walls[tile]);
   for (const node of queue) visited[node] = 1;
   for (let head = 0; head < queue.length; head++) for (const other of neighbours(queue[head])) {
     if (visited[other] || !passable(other)) continue;

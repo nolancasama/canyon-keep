@@ -1,5 +1,5 @@
 import { CONFIG } from '../../config.js';
-import { N, W, graph, nodeOf, route } from './graph.js';
+import { N, W, graph, isGate, nodeOf, route } from './graph.js';
 import { threatAt } from './stance.js';
 import { ACTIONS, LETTERS, actionTarget, alarmName, fallbackState, groupOf, zombiesNear } from './command.js';
 import { updateZones, zoneCount } from './zones.js';
@@ -24,25 +24,64 @@ export function resetOrders(state) {
   state.zombie.command = { nextEval: 0, alarms: {}, log: [], feed: [], events: [], completed: [], pending: [], groups: {}, orders: {}, raises: [] };
 }
 
-function note(state, group, text, kind = 'order') {
-  const c = state.zombie.command, entry = { time: state.time, group: group?.id ?? null, text, kind };
+function note(state, group, text, kind = 'order', at = null) {
+  const c = state.zombie.command, entry = { time: state.time, group: group?.id ?? null, text, kind, ...(at ? { at: { ...at } } : {}) };
   c.log.push(entry);
   if (c.log.length > 200) c.log.splice(0, c.log.length - 200);
   // The feed merges an identical line still on screen rather than repeating it.
   const last = c.feed.findLast(e => e.text === text && state.time - e.time < rules.feedSeconds);
-  if (last) { last.time = state.time; last.count = (last.count ?? 1) + 1; }
+  if (last) { last.time = state.time; last.count = (last.count ?? 1) + 1; if (at) last.at = { ...at }; }
   else c.feed.push({ ...entry, count: 1 });
   if (c.feed.length > 20) c.feed.splice(0, c.feed.length - 20);
 }
 
-export function soundAlarm(state, id, by) {
+const tileAt = p => ({ x: Math.floor(p.x), y: Math.floor(p.y) });
+const keepCentre = state => tileAt({ x: state.zombie.keep.x + state.zombie.keep.w / 2, y: state.zombie.keep.y + state.zombie.keep.h / 2 });
+
+// Alarm locations are tile coordinates, chosen in stable simulation order.
+// Prefer a concrete threat; an empty zone still has a useful centre.
+function zoneLocation(state, zone, snap, kind) {
+  const index = snap.indices.get(zone), bit = index === undefined ? 0 : 1 << index;
+  if (!bit) return null;
+  for (const z of state.zombie.zombies) if (alive(z) && !z.neutralised && (!kind || z.kind === kind) && snap.mask[nodeOf(z) % N] & bit) return tileAt(z);
+  const custom = state.zombie.zones?.find(z => z.id === zone);
+  if (custom) return { x: Math.floor((custom.x0 + custom.x1) / 2), y: Math.floor((custom.y0 + custom.y1) / 2) };
+  let x = 0, y = 0, count = 0;
+  for (let t = 0; t < N; t++) if (snap.mask[t] & bit) { x += t % W; y += Math.floor(t / W); count++; }
+  return count ? { x: Math.floor(x / count), y: Math.floor(y / count) } : null;
+}
+
+function conditionLocation(state, group, cond, snap, team) {
+  if (cond.type === 'wallMounted') return { x: cond.x, y: cond.y };
+  if (cond.type === 'alarmSounded') return state.zombie.command.alarms[cond.alarm]?.at ?? null;
+  if (cond.type === 'pieceLost') {
+    const index = snap.indices.get(cond.zone);
+    for (const tile of snap.losses) if (index !== undefined && snap.mask[tile] & (1 << index)) return { x: tile % W, y: Math.floor(tile / W) };
+  }
+  if (cond.zone !== undefined && cond.zone !== 'position') return zoneLocation(state, cond.zone, snap, cond.kind);
+  if (cond.type === 'fallbackLost') {
+    // A fallback is itself the threatened position, even after its deck falls.
+    const fb = group.fallbacks[LETTERS.indexOf(cond.letter)];
+    if (fb) return { x: fb.x, y: fb.y };
+  }
+  const nav = graph(state);
+  for (const z of state.zombie.zombies) if (alive(z) && !z.neutralised) {
+    if (cond.type === 'sectorsCompromised' && z.layer === 1 && nav.components[nodeOf(z)] >= 0) return tileAt(z);
+    if (cond.type === 'typeInRange' && z.kind !== cond.kind) continue;
+    if (team.some(a => Math.hypot(a.x - z.x, a.y - z.y) <= (cond.type === 'typeInRange' ? rangeOf(a) : CONFIG.zombie.stance.threatSteps))) return tileAt(z);
+  }
+  return team.length ? tileAt(centroid(team)) : null;
+}
+
+export function soundAlarm(state, id, by, at = null) {
   const c = state.zombie.command, live = c.alarms[id] ??= { active: false, soundedAt: null };
   if (live.active) return { ok: false, reason: `${alarmName(state, id)} is already sounding` };
   if (live.soundedAt != null && state.time - live.soundedAt < rules.alarmSeconds)
     return { ok: false, reason: `${alarmName(state, id)} sounded ${Math.floor(state.time - live.soundedAt)} s ago` };
-  Object.assign(live, { active: true, soundedAt: state.time, by });
+  at ??= zoneLocation(state, id === 'keep' ? 'inner' : id, updateZones(state)) ?? keepCentre(state);
+  Object.assign(live, { active: true, soundedAt: state.time, by, at: { ...at } });
   c.events.push({ type: 'zombieAlarm', alarm: id });
-  note(state, null, `${alarmName(state, id)} sounded by ${by}`, 'alarm');
+  note(state, null, `${alarmName(state, id)} sounded by ${by}`, 'alarm', at);
   return { ok: true };
 }
 
@@ -137,7 +176,7 @@ function evaluate(state, group, cond, snap, team) {
       const hit = (x, y) => cond.zone === 'position'
         ? team.some(a => Math.hypot(a.x - x, a.y - y) <= rules.compromisedRadius + 1)
         : index !== undefined && validTile(Math.floor(x), Math.floor(y)) && snap.mask[Math.floor(y) * W + Math.floor(x)] & (1 << index);
-      for (const s of z.structures) if (pieceBurning(s) && hit(s.x + .5, s.y + .5)) return `our ${s.type === 'gate' ? 'gate' : 'bridge'} is burning`;
+      for (const s of z.structures) if (pieceBurning(s) && hit(s.x + .5, s.y + .5)) return `our ${isGate(s) ? 'gate' : 'bridge'} is burning`;
       let n = 0;
       for (const u of z.zombies) if (alive(u) && burning(u) && hit(u.x, u.y)) n++;
       return n ? `${n} burning in ${cond.zone === 'position' ? 'our position' : name(state, cond.zone)}` : null;
@@ -211,7 +250,7 @@ function execute(state, group, order, index, snap, actions) {
   }
   let result;
   switch (a.type) {
-    case 'soundAlarm': result = soundAlarm(state, a.alarm, group.name); break;
+    case 'soundAlarm': result = soundAlarm(state, a.alarm, group.name, conditionLocation(state, group, order.cond, snap, team)); break;
     case 'stance': for (const u of team) u.stance = a.stance; result = { ok: true }; break;
     case 'prioritize':
       group.priorityKind = a.kind;

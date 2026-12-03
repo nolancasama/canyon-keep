@@ -2043,3 +2043,77 @@ burning a crowd, a scream in the feed, no console errors; 60 fps (the vsync
 cap) at 180, 600 and 900 live zombies with fire active. A Mac figure, not a
 Chromebook one. Not human-playtested; specialist and fire balance are untested
 in real play.
+
+## 2026-12-04 — Zombie Siege: automatic gates, high gates, unit selection and camera (frozen design)
+
+The user's 18-section plan, accepted with the amendments marked **(changed)**.
+
+**Gate model.** Every gate has `mode` (`'auto'` default, `'open'` Hold Open,
+`'locked'`), a physical `open` flag and, in battle, `motion`
+(`{to:'open'|'closed',remaining,total}`). Physical state alone decides what
+zombies, sight lines and battlements see. A gate counts as open only when its
+opening finishes, and still counts as open until its closing finishes.
+- Opening 0.6 s, closing 0.8 s, after 0.6 s with no friendly user. Instant in
+  preparation, where an Automatic gate simply stays closed.
+- A soldier whose next route step is the closed passage requests it and waits
+  beside it. A soldier within four route steps of it, in it or stepping
+  through keeps it open, so a group uses one opening.
+- A unit of either faction in, or stepping into, the passage stops and reverses
+  closing. Nothing is crushed, trapped or teleported.
+- Zombies never cause an opening. An open automatic gate is open to them.
+- Automatic gateways are passages, not posts: no spread, stance, morale or
+  fallback search may leave a soldier standing in one.
+
+**Two views of one graph.** `graph.adj` stays physical (zombies, flow field,
+sight, aggro, danger). Friendly planning uses the same nodes plus the ground
+edges through closed, intact automatic gates, with the opening time as cost.
+The friendly view is derived from and cached with the physical graph.
+Rejected: a gate that is open for friends only (an invisible passage).
+- Gates now change the structure revision often in battle. Re-planning after a
+  revision must not restart a stair climb or vault whose edge still exists.
+
+**(changed) No separate Open/Close button.** The three modes are the manual
+controls: Hold Open opens now, Locked shuts as soon as the passage is clear.
+A fourth "override" state would contradict the mode being displayed.
+[G] toggles Hold Open ↔ Automatic; [Shift+G] locks.
+
+**(changed) Old saves.** A saved closed gate becomes Automatic. A saved open
+gate becomes Hold Open, because "default to Automatic" and "preserve physical
+state" conflict: an Automatic gate left open would shut itself.
+
+**High Gate (Siege 4).** 70 G, 200 HP (1.67× a gate), deck height 3, breach
+cost 14 (gate 8, wall 25), burns like a gate. Needs high battlements (deck
+height 3) on both sides along one axis, or other high gates of the same stroke.
+It replaces open ground, an intact high wall or an intact standard gate. A gate
+upgrade keeps its id, mode and HP fraction and charges the price difference; a
+span anchored to the gate blocks it. Standard gates do not change.
+
+**No new height transitions.** The equal-height rule already keeps a high gate
+off standard battlements; only High Stairs change level.
+
+**Units.** Soldier figures are 1.3× (render only; zombies unchanged).
+**One pointer intent.** A single function decides what the pointer would do;
+cursor, highlight and click all read it. Click radius 14 *screen* (CSS) pixels,
+nearest visible figure wins with a stable tie-break. The forgiving ring beyond
+the figure yields to an interactive structure under the pointer, and to a free
+wall top when soldiers are already selected. Construction, Move, Set Fallback
+and Command picks never target soldiers.
+
+**Camera.** Preparation opens on the keep and its nearby garrison and works at
+a working zoom, never zoomed out to the entries. Edge arrows point to announced
+entries off screen. [Z] frames the selection, double-click on a roster entry
+focuses it, and clicking an alarm in the battle feed goes to its location. The
+camera never jumps by itself in battle.
+
+### Order A implementation notes (simulation)
+
+- Save version stays 4; gate modes migrate without changing campaign progress,
+  and motion/hold timers are omitted from preparation saves.
+- Siege-start gate settlement uses the existing instantaneous preparation
+  displacement rule if a soldier was posted in a Hold Open passage and its
+  mode was then changed while obstructed. It moves to the nearest valid ground
+  post before battle, so settling never leaves a soldier inside a closed gate.
+- Zombie hunters plan on the physical graph with their old costs, so chasing
+  and bashing the keep door are unchanged.
+- Group spreads and fallback sections stay on the chosen side of an automatic
+  gate. Reaching the far side is a route, not a place to overflow into.

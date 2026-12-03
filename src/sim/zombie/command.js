@@ -1,5 +1,5 @@
 import { CONFIG } from '../../config.js';
-import { N, W, graph, nodeOf, centerOf } from './graph.js';
+import { N, W, graph, canStand, nodeOf, centerOf } from './graph.js';
 import { STANCES } from './stance.js';
 import { commandSlots, lockedTool, unlocked } from './progression.js';
 import { hasZone, validCommandName, validCommandTile, zombieKinds } from './zones.js';
@@ -63,7 +63,7 @@ function livingIds(state, ids) {
 export function standingNode(state, x, y, layer) {
   if (!validCommandTile(x, y) || !validLayer(layer)) return null;
   const g = graph(state), n = layer * N + y * W + x;
-  return (layer === 0 ? g.walk[n] : g.components[n] >= 0) ? n : null;
+  return canStand(g, n) ? n : null;
 }
 // A unit's target preference follows its group (SPEC §16.11, prioritize).
 function syncPriority(state, group) {
@@ -343,10 +343,10 @@ export function commandApi(run, hooks) {
       if (!live?.active) return fail('That alarm is not sounding');
       live.active = false; return { ok: true };
     }),
-    commandLog: run((state, id) => (state.zombie.command?.log ?? []).filter(e => e.group === id).slice(-rules.groupLogLines).map(e => ({ ...e }))),
+    commandLog: run((state, id) => (state.zombie.command?.log ?? []).filter(e => e.group === id).slice(-rules.groupLogLines).map(e => ({ ...e, ...(e.at ? { at: { ...e.at } } : {}) }))),
     commandFeed: run(state => {
       const feed = state.zombie.command?.feed ?? [];
-      return feed.filter(e => state.time - e.time < rules.feedSeconds).slice(-rules.feedLines).map(e => ({ ...e }));
+      return feed.filter(e => state.time - e.time < rules.feedSeconds).slice(-rules.feedLines).map(e => ({ ...e, ...(e.at ? { at: { ...e.at } } : {}) }));
     }),
   };
 }

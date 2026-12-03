@@ -119,7 +119,7 @@ function ring() {
 }
 
 test('stair status: walkable is not connected; rotation, gates and destruction update it', () => {
-  const g = ring(); place(g, 'gate', 31, 38);
+  const g = ring(); place(g, 'gate', 31, 38); g.api.setGateMode(piece(g, 31, 38).id, 'locked');
   const id = place(g, 'stairs', 28, 38, { dir: 's' }).id, status = () => g.api.stairAccess(id);
   assert.equal(graph(g.state).walk[node(28, 39)], 1); assert.equal(status().status, 'isolated');
   assert.equal(status().message, 'Stair entrance: South — isolated from keep');
@@ -129,7 +129,8 @@ test('stair status: walkable is not connected; rotation, gates and destruction u
   assert.equal(g.api.preview('stairs', 33, 38, { dir: 'e' }).ok, false, 'an entrance into a wall is not');
   g.api.setStairDir(id, 'n'); assert.equal(status().message, 'Stair entrance: North — connected to keep');
   g.api.setStairDir(id, 's'); g.api.setGate(piece(g, 31, 38).id, true); assert.equal(status().status, 'connected', 'through the open gate');
-  g.api.setGate(piece(g, 31, 38).id, false); assert.equal(status().status, 'isolated');
+  g.api.setGate(piece(g, 31, 38).id, false); assert.equal(status().status, 'connected', 'closed automatic gates connect friendly areas');
+  g.api.setGateMode(piece(g, 31, 38).id, 'locked'); assert.equal(status().status, 'isolated');
   break_(g, 34, 38); assert.equal(status().status, 'connected', 'through a breach');
   place(g, 'wall', 28, 39); assert.equal(status().status, 'blocked');
 });
@@ -182,7 +183,7 @@ test('deployment D: an isolated wall says why, and works once a route is opened'
   assert.match(why(30, 38), /faces south, away from the reachable area: rotate it to face north/);
   line(g, 'wall', 20, 45, 24, 45); place(g, 'stairs', 22, 45, { dir: 'n' });
   assert.match(why(20, 45), /cut off from the keep/);
-  place(g, 'gate', 31, 38); assert.match(why(20, 45), /closed gate/);
+  place(g, 'gate', 31, 38); g.api.setGateMode(piece(g, 31, 38).id, 'locked'); assert.match(why(20, 45), /[Ll]ocked gate/);
   assert.equal(a.layer, 0, 'refusals move nobody');
   g.api.setGate(piece(g, 31, 38).id, true); assert.equal(g.api.post(a.id, 20, 45, 1).ok, true);
   g.api.setStairDir(piece(g, 28, 38).id, 'n'); assert.equal(g.api.post(a.id, 30, 38, 1).ok, true);
