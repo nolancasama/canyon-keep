@@ -3,6 +3,7 @@ import { N, W, graph, nodeOf, route } from './graph.js';
 import { threatAt } from './stance.js';
 import { ACTIONS, LETTERS, actionTarget, alarmName, fallbackState, groupOf, zombiesNear } from './command.js';
 import { updateZones, zoneCount } from './zones.js';
+import { burning, pieceBurning } from './fire.js';
 
 // The conditional-order evaluator (SPEC §16.11). Deterministic and driven by
 // the fixed step: every evalSeconds it refreshes the zone counts once, then
@@ -129,9 +130,18 @@ function evaluate(state, group, cond, snap, team) {
       const index = snap.indices.get(cond.zone);
       return index !== undefined && snap.lossMask & (1 << index) ? `defences lost in ${name(state, cond.zone)}` : null;
     }
-    case 'fireIn':
-      // Fire arrives with the flamethrower (SPEC §16.12); until then no zone burns.
-      return snap.fire?.(state, group, cond) ?? null;
+    case 'fireIn': {
+      // Burning zombies or wooden pieces in the zone, or within the
+      // compromise radius of any member for "our position".
+      const z = state.zombie, index = snap.indices.get(cond.zone);
+      const hit = (x, y) => cond.zone === 'position'
+        ? team.some(a => Math.hypot(a.x - x, a.y - y) <= rules.compromisedRadius + 1)
+        : index !== undefined && validTile(Math.floor(x), Math.floor(y)) && snap.mask[Math.floor(y) * W + Math.floor(x)] & (1 << index);
+      for (const s of z.structures) if (pieceBurning(s) && hit(s.x + .5, s.y + .5)) return `our ${s.type === 'gate' ? 'gate' : 'bridge'} is burning`;
+      let n = 0;
+      for (const u of z.zombies) if (alive(u) && burning(u) && hit(u.x, u.y)) n++;
+      return n ? `${n} burning in ${cond.zone === 'position' ? 'our position' : name(state, cond.zone)}` : null;
+    }
     case 'groupFear': {
       const shaken = team.filter(a => a.moraleState === 'shaken' || a.moraleState === 'routing').length;
       return team.length && shaken * 2 >= team.length ? `${shaken} of ${team.length} shaken` : null;

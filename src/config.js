@@ -362,6 +362,24 @@ CONFIG.zombie = {
       { name: 'Captain', xp: 750 }, { name: 'Commander', xp: 1200 },
     ],
   },
+  // Specialists (SPEC §16.12). They share the archer's model and orders;
+  // only the weapon differs. Ammunition and fuel refill every preparation.
+  sniper: { cost: 120, hp: 40, range: 12, damage: 75, seconds: 3, ammo: 24 },
+  flamer: { cost: 150, hp: 50, range: 2.5, coneDegrees: 50, burstSeconds: 1.5, burstEvery: 4, bursts: 10, damage: 10, friendlyDamage: 10, friendlyFear: 12, maxFriends: 1 },
+  // Fire (SPEC §16.12). Zombies burn for `seconds` at `dps`; contact spread is
+  // checked every spreadEvery s and capped at maxBurning. Only `combustible`
+  // pieces burn. A zombie's corpse mass loses massLoss × min(1, burn/seconds).
+  fire: {
+    seconds: 6, dps: 8, immuneSeconds: 4, staggerChance: .35, staggerSeconds: 1.5, staggerSpeed: .6,
+    spreadEvery: .5, spreadChance: .25, spreadRadius: .5, maxBurning: 150,
+    combustible: ['gate', 'bridge', 'drawbridge'], pieceIgnite: 1, pieceSeconds: 8, pieceDps: 6,
+    pieceSpreadAfter: 4, pieceSpreadChance: .3, maxBurningPieces: 12,
+    massLoss: .5, pileBurn: .015,
+    screamChance: .03, screamCooldown: 6, screamSeconds: 2.5,
+    screamLines: ["I'm burning! Help me!", 'Please — put it out!', 'What is happening to me?', 'Help! Somebody help!'],
+    fearEach: .6, fearRadius: 4, fearCap: 6, screamFear: 25, screamRadius: 8, screamRepeat: 10,
+    pieceFear: 4, pieceFearRadius: 3, fireDeathShock: 1.5,
+  },
   command: {
     maxGroups: 8, maxFallbacks: 4, maxZones: 8, maxAlarms: 4,
     innerRadius: 6, evalSeconds: 0.25, rearmSeconds: 3, maxFires: 4,

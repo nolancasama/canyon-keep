@@ -2013,3 +2013,33 @@ click, two orders by dropdown and map pick, both firing in battle with feed
 lines, the group walking down its stair to Fallback A, alarm status, O toggling
 the panel, no console errors. The editor did not redraw after a dropdown change
 (the typing guard also blocked committed changes); fixed and re-verified.
+
+### Order 3 implementation notes (snipers, flamethrowers, fire)
+
+Implemented by Claude directly (Codex at its usage limit; user approved).
+Deviations and choices:
+- **Specialists are kinds of archer**, not a parallel unit list: one model,
+  separate weapon code (`sniperTarget`, `fireFlamer` in combat.js, `fire.js`).
+- **The flamethrower gets no elevation bonus** (frozen design said range 2.5);
+  it fights at the foot of its own position, so a flamer on a wall mostly
+  meets its own dead ground. Rejected: +2 like bows (a 4.5-tile flame).
+- **Sniper target modes are per unit** and a group's Prioritize overrides
+  them; archers use only the group's kind priority.
+- **Burning piles drop a ramp only when the pile really falls below the
+  threshold**, so fire doesn't rebuild navigation every half second.
+- **No spoken line**: a procedural scream plus subtitle and feed line, as frozen.
+- Fire state (`state.zombie.fire`) is battle-only; preparation saves drop it.
+
+Verification: `npm run test:zombie` 202/202 (new `zombie-specialists` 15 tests,
+`zombie-campaign` 1: Siege 1→10→Endless on one castle with a group, payouts
+checked exactly once, save/load each siege). Mutations: no burning cap on
+ignition, no burn mass loss, flame through masonry each fail a test (the first
+round caught only one of three; two direct tests were added). Performance:
+900 zombies with four flamethrowers at the 150-zombie burning cap stays
+within 1.5× the no-fire tick. Browser (hardware Chromium, Apple A18 Pro /
+ANGLE Metal, 1366×768): 10/10 — locked specialist buttons at Siege 1,
+recruiting by button at Siege 8, sniper rounds and mode dropdown, flamethrowers
+burning a crowd, a scream in the feed, no console errors; 60 fps (the vsync
+cap) at 180, 600 and 900 live zombies with fire active. A Mac figure, not a
+Chromebook one. Not human-playtested; specialist and fire balance are untested
+in real play.

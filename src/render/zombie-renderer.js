@@ -141,6 +141,7 @@ export class ZombieRenderer {
     for (const a of z.archers) if (a.hp > 0 && (a.layer === 1||a.climb)) this.archer(c, a, ui.selectedIds?.has(a.id));
     this.fallbacks(c, state, ui);
     this.commandOverlay(c, ui);
+    this.fire(c, state);
     this.arrows(c, state);
     this.blasts(c, z, state);
     this.keepLabels(c, z.keep, z.archers, z.zombies);
@@ -334,6 +335,47 @@ export class ZombieRenderer {
     }
     if (s.hp < s.maxHp) { c.fillStyle = '#242e26'; c.fillRect(x + 2, y + 12, 16, 2); c.fillStyle = '#e5a479'; c.fillRect(x + 2, y + 12, 16 * s.hp / s.maxHp, 2); }
     if (this.selectedSpan != null && s.span === this.selectedSpan) { c.strokeStyle = '#ffce70'; c.lineWidth = 2; h ? c.strokeRect(x, y - 1, TILE, 14) : c.strokeRect(x + 2, y - 2, 16, 24); }
+  }
+
+  // Fire (SPEC §16.12), drawn in light batched strokes: flame cones while a
+  // flamethrower fires, sniper tracers, flickering flames on burning zombies
+  // and wooden pieces, and a burning zombie's scream as a subtitle.
+  fire(c, state) {
+    const z = state.zombie, t = this.time, cfg = CONFIG.zombie;
+    for (const a of z.archers) {
+      if (a.hp <= 0) continue;
+      const { x, y } = unitPosition(this.nav, a, 2);
+      if (a.burst > 0) {
+        const half = cfg.flamer.coneDegrees / 2 * Math.PI / 180, r = cfg.flamer.range * TILE;
+        const grad = c.createRadialGradient(x, y, 2, x, y, r);
+        grad.addColorStop(0, '#fff1a8d0'); grad.addColorStop(.45, '#ff9a2fa0'); grad.addColorStop(1, '#c2341000');
+        c.fillStyle = grad; c.beginPath(); c.moveTo(x, y);
+        c.arc(x, y, r * (.92 + .08 * Math.sin(t * 40)), a.aim - half, a.aim + half); c.closePath(); c.fill();
+      }
+      if (a.lastShot && state.time - a.lastShot.t < .18) {
+        const tx = a.lastShot.x * TILE, ty = a.lastShot.y * TILE - (a.lastShot.layer ? 7 : 2);
+        line(c, x + 6, y - 4, tx, ty, '#fff3c8e0', 1.2);
+      }
+    }
+    const flame = (x, y, size, seed) => {
+      const f = Math.sin(t * 17 + seed) * .25 + 1;
+      c.moveTo(x - size, y); c.quadraticCurveTo(x - size * .6, y - size * 2.2 * f, x, y - size * 3 * f);
+      c.quadraticCurveTo(x + size * .6, y - size * 2.2 * f, x + size, y); c.closePath();
+    };
+    c.fillStyle = '#ff8a1ee6'; c.beginPath();
+    for (const u of z.zombies) if (u.hp > 0 && u.burning > 0) { const p = unitPosition(this.nav, u, 0); flame(p.x, p.y - 2, 2.6, u.id); }
+    for (const s of z.structures) if (s.burning > 0 && !s.destroyed && s.hp > 0) for (let i = 0; i < 3; i++) flame(s.x * TILE + 5 + i * 5, s.y * TILE + 14 - (s.type === 'gate' ? 4 : 8), 3, s.id * 3 + i);
+    c.fill();
+    c.fillStyle = '#ffe58ad0'; c.beginPath();
+    for (const u of z.zombies) if (u.hp > 0 && u.burning > 0) { const p = unitPosition(this.nav, u, 0); flame(p.x, p.y - 2, 1.2, u.id + 2); }
+    c.fill();
+    const screamer = z.fire?.screaming != null && z.zombies.find(u => u.id === z.fire.screaming);
+    if (screamer?.scream) {
+      const p = unitPosition(this.nav, screamer, 0), text = `“${screamer.scream.line}”`;
+      c.font = 'italic 600 12px Georgia, serif'; const w = c.measureText(text).width + 14;
+      c.fillStyle = '#1a0f0cdd'; c.fillRect(p.x - w / 2, p.y - 34, w, 18);
+      this.label(c, text, p.x, p.y - 21, '#ffd2b0', 'italic 600 12px Georgia, serif');
+    }
   }
 
   // The Command panel's group plan (SPEC §16.11): lettered fallbacks with the
@@ -798,7 +840,18 @@ export class ZombieRenderer {
     c.fillStyle = '#1a3540'; c.fillRect(x - 4.5, y - 4.5, 9, 8);
     c.fillStyle = selected ? '#74d9db' : '#4caeb7'; c.beginPath(); c.moveTo(x - 3.5, y - 5); c.lineTo(x + 3.5, y - 5); c.lineTo(x + 4, y + 2); c.lineTo(x - 4, y + 2); c.closePath(); c.fill();
     circle(c, x, y - 7, 2.8, '#ecd8aa'); c.fillStyle = '#294b4c'; c.fillRect(x - 3, y - 10, 6, 3);
-    c.strokeStyle = '#eed9a4'; c.lineWidth = 1.3; c.beginPath(); c.arc(x + 4, y - 3, 4, -1.2, 1.2); c.stroke();
+    if (a.kind === 'sniper') {
+      // Dark coat and a long rifle instead of a bow.
+      c.fillStyle = selected ? '#a99ad8' : '#7f72b4'; c.fillRect(x - 3.5, y - 5, 7, 7);
+      line(c, x - 2, y - 2, x + 9, y - 5, '#2a2a2a', 2); line(c, x - 2, y - 2, x + 9, y - 5, '#c9b98d', .8);
+    } else if (a.kind === 'flamer') {
+      // Heavy red tunic, fuel tank on the back, nozzle forward.
+      c.fillStyle = selected ? '#f08a5a' : '#c4552e'; c.fillRect(x - 4, y - 5, 8, 7);
+      c.fillStyle = '#5b5a52'; c.fillRect(x - 6.5, y - 6, 3, 7);
+      line(c, x + 2, y - 1, x + 7, y - 2, '#3b3732', 2.2);
+    } else {
+      c.strokeStyle = '#eed9a4'; c.lineWidth = 1.3; c.beginPath(); c.arc(x + 4, y - 3, 4, -1.2, 1.2); c.stroke();
+    }
     line(c, x - 2, y + 2, x - 2, y + 5, '#d1c39d', 1.6); line(c, x + 2, y + 2, x + 2, y + 5, '#d1c39d', 1.6);
     const pips = 4, hp = a.hp / a.maxHp * pips;
     for (let i = 0; i < pips; i++) { c.fillStyle = '#162923'; c.fillRect(x - 7 + i * 3.5, y - 15, 3, 3); c.fillStyle = hp > i ? (hp > 1.5 ? '#b5e7c4' : '#ff9a78') : '#45534b'; c.fillRect(x - 7 + i * 3.5, y - 15, Math.min(1, Math.max(0, hp - i)) * 3, 3); }

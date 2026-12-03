@@ -4,6 +4,7 @@ import { W, N, nodeOf, centerOf, graph, flow, route, invalidate, breachCostOf, c
 import { updateMorale, deathShock, fireFactor, danger } from './morale.js';
 import { updateStance, withdrawing } from './stance.js';
 import { zombieHpMultiplier } from './encounters.js';
+import { burnFactor, ignite, stagger, tickFire } from './fire.js';
 
 const directions = [[1, 0], [0, 1], [-1, 0], [0, -1]];
 const rules = () => CONFIG.zombie;
@@ -62,9 +63,17 @@ function cellsAlong(a, b) {
  * clear that parapet lip, and the top + parapet of every taller surface it
  * crosses. The target's own tile never blocks: a zombie on a parapet is exposed.
  */
+// Weapon range by kind (SPEC §16.12): bows and rifles gain elevatedRange on a
+// deck; the flamethrower's reach is its own.
+export function rangeOf(unit) {
+  const r = rules();
+  if (unit.kind === 'flamer') return r.flamer.range;
+  return (unit.kind === 'sniper' ? r.sniper.range : r.archerRange) + (unit.layer === 1 ? r.elevatedRange : 0);
+}
+
 export function shotCheck(state, archer, target) {
   const r = rules(), D = distance(archer, target);
-  if (D > r.archerRange + (archer.layer === 1 ? r.elevatedRange : 0)) return 'range';
+  if (D > rangeOf(archer) + 1e-9) return 'range';
   // Units inside the keep's stair are behind solid walls.
   if (archer.climb?.stair || target.climb?.stair) return 'obstructed';
   const nav = graph(state), standing = heightOf(state, archer), eye = standing + r.archerEye;
@@ -250,7 +259,8 @@ export function damageZombie(state, zombie, damage, mass = kindOf(zombie).corpse
   if (!alive(zombie)) return false;
   zombie.hp = Math.max(0, zombie.hp - damage);
   if (zombie.hp > 0) return false;
-  addCorpse(state, zombie, mass);
+  // Burned bodies leave less, whatever finishes them (SPEC §16.12).
+  addCorpse(state, zombie, mass * burnFactor(zombie));
   state.zombie.killed = (state.zombie.killed ?? 0) + 1;
   zombie.climb = null;
   return true;
@@ -258,13 +268,85 @@ export function damageZombie(state, zombie, damage, mass = kindOf(zombie).corpse
 
 // A fallen archer's body piles like any other, but it is buried, not
 // recovered: `archerMass` is subtracted from the recovery income.
-function damageArcher(state, archer, damage) {
+function damageArcher(state, archer, damage, shock = 1) {
   if (!alive(archer)) return;
   archer.hp = Math.max(0, archer.hp - damage);
   if (!alive(archer)) {
     addCorpse(state, archer); state.zombie.archerMass = (state.zombie.archerMass ?? 0) + 1;
-    archer.route = null; deathShock(state, archer);
+    archer.route = null; deathShock(state, archer, shock);
   }
+}
+
+// The same destruction as a blast (SPEC §16.8): a span drops whole, anything
+// else goes through destroyWall. Used by fire.
+export function destroyPiece(state, s) {
+  if (s.destroyed) return;
+  if (isSpan(s)) {
+    const span = spanPieces(state, s), fallen = span.filter(p => carriesDeck(p)).map(p => p.y * W + p.x);
+    for (const p of span) { p.hp = 0; p.destroyed = true; delete p.motion; p.burning = 0; }
+    deckGone(state, fallen);
+  } else destroyWall(state, s);
+  flow(state);
+}
+
+// Sniper targets (SPEC §16.12): the chosen kind or class first, then the
+// zombie nearest the keep. A group's prioritize order overrides the unit's mode.
+const SNIPER_MODES = ['brute', 'runner', 'shambler', 'climbers', 'gate', 'keep', 'nearest'];
+export const sniperModes = () => [...SNIPER_MODES];
+function preferred(state, zombie, mode, nav) {
+  switch (mode) {
+    case 'brute': case 'runner': case 'shambler': return zombie.kind === mode;
+    case 'climbers': return !!zombie.climb || zombie.layer === 1;
+    case 'gate': {
+      const tx = Math.floor(zombie.x), ty = Math.floor(zombie.y);
+      return zombie.layer === 0 && [[1, 0], [-1, 0], [0, 1], [0, -1]].some(([dx, dy]) => { const s = nav.walls[(ty + dy) * W + tx + dx]; return s?.type === 'gate' && !s.open && activeWall(s); });
+    }
+    default: return false;
+  }
+}
+function sniperTarget(state, archer) {
+  const nav = graph(state), field = flow(state), mode = archer.priorityKind ?? archer.targetMode ?? 'brute';
+  let best = null, bestKey = Infinity;
+  for (const zombie of state.zombie.zombies) {
+    if (!alive(zombie) || zombie.neutralised || !canShoot(state, archer, zombie)) continue;
+    const d = distance(archer, zombie), remaining = field.dist[nodeOf(zombie)];
+    const key = (preferred(state, zombie, mode, nav) ? 0 : 1e7) + (mode === 'nearest' ? d * 1e3 : (Number.isFinite(remaining) ? remaining : 1e6) * 1e3 + d);
+    if (key < bestKey || key === bestKey && zombie.id < best.id) { best = zombie; bestKey = key; }
+  }
+  return best;
+}
+
+// Flamethrower cone (SPEC §16.12): within range, within half the cone angle of
+// the aim, and with the same line of sight as a bow.
+export function inCone(state, flamer, unit, aim) {
+  const r = rules().flamer, d = distance(flamer, unit);
+  if (d > r.range + 1e-9 || d < 1e-9) return d < 1e-9 && unit !== flamer;
+  let diff = Math.abs(Math.atan2(unit.y - flamer.y, unit.x - flamer.x) - aim);
+  if (diff > Math.PI) diff = 2 * Math.PI - diff;
+  return diff <= r.coneDegrees / 2 * Math.PI / 180 + 1e-9 && shotCheck(state, flamer, unit) === 'ok';
+}
+function fireFlamer(state, archer, dt) {
+  const r = rules().flamer, z = state.zombie;
+  if (archer.burst > 0) {
+    archer.burst -= dt;
+    const hits = archer.burstHits ??= new Set();
+    for (const zombie of z.zombies) if (alive(zombie) && !zombie.neutralised && !hits.has(zombie.id) && inCone(state, archer, zombie, archer.aim)) {
+      hits.add(zombie.id); damageZombie(state, zombie, r.damage); ignite(state, zombie);
+    }
+    for (const friend of z.archers) if (friend !== archer && alive(friend) && !hits.has(-friend.id) && inCone(state, archer, friend, archer.aim)) {
+      hits.add(-friend.id); friend.morale = Math.max(0, (friend.morale ?? 100) - r.friendlyFear); damageArcher(state, friend, r.friendlyDamage, rules().fire.fireDeathShock);
+    }
+    if (archer.burst <= 1e-9) { archer.burst = 0; archer.burstHits = null; }
+    return;
+  }
+  if (archer.cooldown > 1e-9 || !(archer.fuel > 0)) return;
+  const target = chooseTarget(state, archer);
+  if (!target) return;
+  const aim = Math.atan2(target.y - archer.y, target.x - archer.x);
+  const friends = z.archers.filter(f => f !== archer && alive(f) && inCone(state, archer, f, aim)).length;
+  if (friends > r.maxFriends) { archer.blocked = 'friends'; return; }
+  archer.blocked = null; archer.aim = aim; archer.burst = r.burstSeconds; archer.burstHits = new Set();
+  archer.fuel--; archer.cooldown = r.burstEvery; archer.shots = (archer.shots ?? 0) + 1; archer.lastTargetId = target.id;
 }
 
 // The keep door is battered like a wall; once down it stays open (rubble in
@@ -702,6 +784,19 @@ function tickArchers(state, dt) {
     if (!bow) { archer.cooldown = Math.max(archer.cooldown ?? 0, 0); continue; }
     const melee = state.zombie.zombies.some(zombie => alive(zombie) && !zombie.neutralised &&
       sameLayerComponent(graph(state), archer, zombie) && distance(archer, zombie) <= rules().meleeRadius);
+    if (archer.kind === 'flamer') { archer.cooldown = Math.max(0, (archer.cooldown ?? 0) - dt * bow); fireFlamer(state, archer, dt); continue; }
+    if (archer.kind === 'sniper') {
+      // A rifle needs room: no shot with a zombie at arm's length, none without rounds.
+      archer.cooldown = Math.max(0, (archer.cooldown ?? 0) - dt * bow);
+      if (melee || archer.cooldown > 1e-9 || !(archer.ammo > 0)) continue;
+      const target = sniperTarget(state, archer);
+      if (target) {
+        archer.lastTargetId = target.id; archer.shots = (archer.shots ?? 0) + 1; archer.ammo--;
+        archer.lastShot = { x: target.x, y: target.y, layer: target.layer, t: state.time };
+        damageZombie(state, target, rules().sniper.damage); archer.cooldown += rules().sniper.seconds;
+      }
+      continue;
+    }
     archer.cooldown = Math.max(0, (archer.cooldown ?? 0) - dt * bow * (melee ? rules().meleeFireFactor : 1));
     if (archer.cooldown > 1e-9) continue;
     const target = chooseTarget(state, archer);
@@ -763,6 +858,8 @@ function tickZombie(state, zombie, dt) {
   zombie.noRouteSeconds = finite ? 0 : (zombie.noRouteSeconds ?? 0) + dt;
   zombie.neutralised = zombie.noRouteSeconds >= rules().neutralSeconds - 1e-9;
   if (zombie.neutralised) return;
+  // Burning zombies may stagger, and a screaming one stops attacking (SPEC §16.12).
+  if (stagger(state, zombie, dt)) return;
   const stats = kindOf(zombie), wallDamage = rules().wallDps * stats.wallDpsMultiplier * dt;
   const target = aggroTarget(state, zombie);
   if (target && !zombie.climb && distance(zombie, target) <= rules().meleeRadius && sameLayerComponent(nav, zombie, target)) {
@@ -912,5 +1009,6 @@ export function stepCombat(state, dt) {
   tickHalfWalls(state, dt);
   tickArchers(state, dt);
   for (const zombie of state.zombie.zombies) tickZombie(state, zombie, dt);
+  tickFire(state, dt, damageZombie, destroyPiece);
   separate(state, dt);
 }

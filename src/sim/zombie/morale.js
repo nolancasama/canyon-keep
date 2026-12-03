@@ -2,6 +2,7 @@ import { CONFIG } from '../../config.js';
 import { W, N, nodeOf, graph, keepRoofNodes, doorNodes, doorSecure, surfaceHeight, pileHeight, rampThreshold, edgeCost } from './graph.js';
 import { resetStance, fallbackFlight } from './stance.js';
 import { fearMultiplier } from './progression.js';
+import { fireFear } from './fire.js';
 
 // Archer morale (SPEC §16.2). Fear comes only from nearby, concrete danger:
 // zombies on the archer's own walkway, climbers, heaps nearly reaching it,
@@ -153,7 +154,8 @@ function fearOf(state, archer) {
     }
   }
   if (archer.trapped) fear += m.trapped;
-  return fear;
+  // Fire near the archer (SPEC §16.12).
+  return fear + fireFear(state, archer);
 }
 
 function supportOf(state, archer) {
@@ -230,8 +232,8 @@ export function updateMorale(state, archer, dt) {
 }
 
 /** Friends who see an archer fall nearby lose heart at once. */
-export function deathShock(state, fallen) {
-  const m = M(), shock = m.deathShock * fearMultiplier(state);
+export function deathShock(state, fallen, scale = 1) {
+  const m = M(), shock = m.deathShock * scale * fearMultiplier(state);
   for (const other of state.zombie.archers) {
     if (other === fallen || !alive(other) || dist(other, fallen) > m.deathRadius) continue;
     if (other.morale === undefined) resetMorale(other);

@@ -49,10 +49,10 @@ export const SIEGE_UNLOCKS = {
   2: { title: 'Siege 2 — The Growing Pile', why: 'Half walls slow concentrated attacks. Use the delay to shoot into the approach before corpses pile against your main line.' },
   3: { title: 'Siege 3 — Divided Forces', why: 'Ditches buy time against fast attackers. Cover each announced route and leave room to shift defenders between them.' },
   4: { title: 'Siege 4 — The Second Line', why: 'High walls take more bodies to climb, and high stairs give archers a way onto them. Reserve the stronger line for where the heavy wave will hit.' },
-  5: { title: 'Siege 5 — Priority Targets', why: 'Brutes hit harder and leave more mass behind. Give archers overlapping lines of fire so they can wear them down on the approach.' },
+  5: { title: 'Siege 5 — Priority Targets', why: 'Brutes hit harder and batter gates. Snipers on high walls or the keep roof pick them off from 12 tiles, but carry few rounds and are helpless at close quarters. Groups can now be ordered to target a zombie type first.' },
   6: { title: 'Siege 6 — Desperate Measures', why: 'Charges can thin a crowded rush and clear heaps. Scuttle connectors let you cut off a captured walkway after your archers withdraw.' },
   7: { title: 'Siege 7 — Elevated Defenses', why: 'Flying bridges join fighting positions across open ground. Drawbridges give defenders a retreat across the gap, then let them cut the route behind them.' },
-  8: { title: 'Siege 8 — Trial by Fire', why: 'Dense waves put several positions under pressure in quick succession. Cover the approaches and keep an inner line ready.' },
+  8: { title: 'Siege 8 — Trial by Fire', why: 'Huge, dense waves. Flamethrowers set a packed approach alight, but fire spreads, burns wooden gates and bridges, ruins the remains you sell, and burning zombies can shake your defenders. Keep them out of stone corridors you need intact, and friends out of the flame.' },
   9: { title: 'Siege 9 — The Great Encirclement', why: 'Attacks start on every front together. Spread the garrison and prepare routes to reinforce weak sections.' },
   10: { title: 'Siege 10 — The Last Stand', why: 'Fast runners, brutes and heavy follow-up waves test the whole castle. Combine your defences and keep an escape route to the refuge.' },
 };

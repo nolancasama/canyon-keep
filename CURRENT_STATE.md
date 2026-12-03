@@ -12,8 +12,15 @@ groups, A–D fallback plans, zones, sector/custom alarms and IF → THEN orders
 with a deterministic evaluator (`src/sim/zombie/command.js`, `orders.js`,
 `zones.js`), the Command panel (O, `src/ui/zombie-command-panel.js`) and a
 battle feed. Rules: SPEC §16.11. Order 2 was implemented by Claude after Codex
-hit its usage limit. Next: order 3 (snipers, flamethrowers, fire), then
-balance and a Chromebook-class FPS check.
+hit its usage limit.
+
+**Zombie Siege snipers, flamethrowers and fire (2026-12-03).** Specialists
+share the archer model (`kind`); snipers (Siege 5) and flamethrowers (Siege 8)
+with rounds/fuel per siege, burning zombies with contact spread (capped),
+wooden pieces that burn, burned remains, rare screams with subtitles, and fire
+fear. Rules: SPEC §16.12. `src/sim/zombie/fire.js`. Whole-campaign test
+Siege 1→10→Endless. Browser: 60 fps at 900 zombies with fire on this Mac.
+Not human-playtested.
 
 **Zombie Siege access fixes (2026-12-03).** Half walls join visually and are one
 vault per connected line. Stairs face the keep by default and report connected /
@@ -686,6 +693,18 @@ No browser suites, controller acceptance checks or screenshots were run/produced
 UI layout at 1366×768 and final aesthetics remain for controller/Claude review.
 
 ## Known Issues / Next Steps
+- **Zombie Siege campaign (2026-12-03) needs a human playtest.** Open
+  questions: are the 10 authored encounters fair for a castle built only with
+  the tools unlocked so far (no headless balance sweep was run across sieges
+  1–10; the campaign test forces each victory)? Are snipers (24 rounds, 75
+  damage) and flamethrowers (10 bursts, narrow 50° cone) worth their price
+  without dominating archers? Is the 3% scream rate unsettling rather than
+  routine? Do players find the Command panel (O) and understand order priority?
+- Zombie Siege UI limits: the sniper target dropdown sits in the selection
+  panel, which redraws as rounds change in battle, so it can lose keyboard
+  focus mid-choice; fallback letters are positions, so reordering changes
+  which anchor an order's "B" means; no Chromebook FPS figure yet (60 fps at
+  900 zombies with fire on the Apple A18 Pro Mac).
 - **Zombie Siege (2026-12-02):** playtest the new economy (recovery vs. the
   old bounty, charge price 70 G) and the high-wall / ditch values. Zombies
   route around partial lines, so half walls and ditches matter most across

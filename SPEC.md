@@ -2027,3 +2027,75 @@ kind|null)`, `addGroupFallback(id,x,y,layer,name?)`, `renameGroupFallback`,
 `addAlarm`, `removeAlarm`, `raiseAlarm`, `resetAlarm`, `commandLog(id)`,
 `commandFeed()`. Battle state lives in `state.zombie.command` and is never
 saved.
+
+### 16.12 Specialists and fire (2026-12-03)
+
+Design: DESIGN_DECISIONS 2026-12-03 (campaign frozen design, and the order 3
+notes). Values in `CONFIG.zombie.sniper`, `.flamer` and `.fire`.
+
+**One soldier model.** Archers, snipers and flamethrowers are all entries in
+`state.zombie.archers` with `kind: 'archer'|'sniper'|'flamer'`. Selection,
+groups, stances, fallbacks, morale, routes, roof capacity, death and saves are
+shared; only HP, price and weapon differ. `recruit(count, kind)` charges 60 /
+120 / 150 G against the one roster cap; snipers unlock at Siege 5
+(`sniper`), flamethrowers at Siege 8 (`flamethrower`), and the API refuses
+them earlier. Rounds and fuel refill at the start of every siege and are never
+saved.
+
+**Sniper.** HP 40. Range 12 (+2 on a deck) through the bow's own geometry
+(§16.3): no shot through masonry, parapets or high walls; dead ground applies.
+75 damage, one shot per 3 s, 24 rounds per siege. It never fires with a zombie
+within melee radius on its level. Target mode per sniper (`setTargetMode(ids,
+mode)`, Siege 5): `brute` (default), `runner`, `shambler`, `climbers`, `gate`
+(beside a closed gate), `keep` (nearest the keep), `nearest`. A matching
+zombie comes first, then the one nearest the keep (or nearest, in that mode).
+A group's Prioritize order overrides the mode. Clean kills leave whole bodies.
+
+**Flamethrower.** HP 50. A 50° cone, 2.5 tiles, no elevation bonus; every
+target needs the same line of fire as an arrow. It aims at its usual target,
+then fires a 1.5 s burst every 4 s, 10 bursts per siege. Each zombie the cone
+reaches during a burst takes 10 and ignites (once per burst). A friendly unit
+in the cone takes 10 and 12 morale; with more than one friend in the cone it
+holds fire ("holding fire: friends in the flame").
+
+**Burning zombies.** Burning lasts 6 s at 8 HP/s; once out, a zombie cannot
+ignite again for 4 s. On ignition, 35% stagger for 1.5 s: they lurch about
+inside their own tile without attacking, then rejoin the flow field. Every
+0.5 s each burning zombie may (p 0.25, seeded rng) ignite one zombie on its
+layer within 0.5 tiles. At most 150 zombies burn at once.
+
+**Wood and stone.** Only gates, flying bridges and drawbridges burn. A burning
+zombie on or beside one for 1 s sets it alight for 8 s at 6 HP/s; after 4 s it
+may (p 0.3, once) light each touching wooden piece; at most 12 pieces burn.
+Stone never burns, so fire never crosses it. A piece burned to 0 HP goes
+through the ordinary destruction path (spans drop whole, navigation rebuilds).
+
+**Remains.** A dead zombie's corpse mass is multiplied by 1 − 0.5 × min(1,
+seconds burned / 6), whatever killed it, so a zombie set alight and then shot
+leaves at most half a body more than a blast would. Piles on tiles where
+burning zombies stand lose 1.5% a second; the loss is counted
+(`state.zombie.fire.burned`, results `corpseBurned`, "Remains burned") and
+never recovered. A ramp burned below its threshold stops being a ramp.
+
+**Screams.** On ignition, with 3% chance, one zombie at a time (6 s apart at
+least) briefly seems to come back to itself: for 2.5 s it stops attacking and
+stumbles, a subtitle shows its cry over it, and a line in the battle feed
+quotes it ("A burning zombie cries out: …"). A procedural scream plays (mute
+respected). Each defender within 8 tiles loses up to 25 morale (falling off
+with distance, Hold Ground damping and leadership applied), at most once per
+10 s.
+
+**Fire and morale.** Fear per second, added to §16.2's sum: 0.6 for each
+burning zombie within 4 tiles (at most 6), 4 for a burning wooden piece within
+3 tiles. A defender killed by friendly fire shocks friends ×1.5. Hold Ground,
+Rally and leadership work as before.
+
+**Orders.** `fireIn` (§16.11) is true when a burning zombie or wooden piece is
+in its zone, or within 3 tiles of a member for "our position".
+
+**UI.** Recruit buttons per kind, locked ones showing their siege. Roster
+glyphs ◎ (sniper) and 🔥 (flamethrower). Selected specialists show rounds or
+bursts left and, for snipers, a target-priority dropdown. Snipers wear purple
+with a long rifle and leave a brief tracer; flamethrowers wear red with a fuel
+tank, and their cone is drawn while they fire. Burning zombies and pieces
+carry small batched flames.

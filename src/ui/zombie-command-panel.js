@@ -23,7 +23,7 @@ const ACTION_DEFAULTS = {
 
 export class CommandPanel {
   constructor(ui) {
-    this.ui = ui; this.open = false; this.groupId = null; this.tab = 'orders'; this.draft = null; this.pick = null; this.seenEvents = 0; this.eventsOf = null;
+    this.ui = ui; this.open = false; this.groupId = null; this.tab = 'orders'; this.draft = null; this.pick = null; this.seen = {}; this.eventsOf = {};
     this.el = Object.fromEntries(['groups', 'command', 'command-tabs', 'command-body', 'command-editor', 'command-notice', 'command-status', 'command-feed']
       .map(id => [id.replace('command-', ''), document.getElementById(`zombie-${id}`)]));
     for (const root of [this.el.groups, this.el.command]) {
@@ -304,12 +304,16 @@ export class CommandPanel {
     return log.length ? `<h3>Recent</h3><ul class="zombie-command-list">${log.slice(-6).reverse().map(e => `<li class="${e.kind === 'blocked' ? 'blocked' : ''}">${Math.floor(e.time / 60)}:${String(Math.floor(e.time % 60)).padStart(2, '0')} ${esc(e.text)}</li>`).join('')}</ul>` : '';
   }
   renderFeed() {
-    const s = this.state, battle = s.phase === 'siege', feed = battle ? this.api.commandFeed() : [];
+    const s = this.state, battle = s.phase === 'siege', feedSeconds = CONFIG.zombie.command.feedSeconds;
+    // Screams join the feed so they read without sound (SPEC §16.12).
+    const screams = battle ? (s.zombie.fire?.events ?? []).filter(e => s.time - e.time < feedSeconds).map(e => ({ kind: 'alarm', time: e.time, text: `A burning zombie cries out: “${e.line}”`, count: 1 })) : [];
+    const feed = battle ? [...this.api.commandFeed(), ...screams].sort((a, b) => a.time - b.time).slice(-CONFIG.zombie.command.feedLines) : [];
     html(this.el.feed, feed.map(e => `<p class="${e.kind}" data-time="${e.time}">${esc(e.text)}${e.count > 1 ? ` ×${e.count}` : ''}</p>`).join(''));
     this.el.feed.hidden = !feed.length;
-    // Alarm cues, played once each; mute is respected by the audio module.
-    const c = s.zombie.command;
-    if (c !== this.eventsOf) { this.eventsOf = c; this.seenEvents = 0; }
-    for (; c && this.seenEvents < c.events.length; this.seenEvents++) this.ui.audio?.event(c.events[this.seenEvents]);
+    // Alarm and scream cues, played once each; mute is respected by the audio module.
+    for (const [key, list] of [['command', s.zombie.command?.events], ['fire', s.zombie.fire?.events]]) {
+      if (list !== this.eventsOf?.[key]) { (this.eventsOf ??= {})[key] = list; (this.seen ??= {})[key] = 0; }
+      for (; list && this.seen[key] < list.length; this.seen[key]++) this.ui.audio?.event(list[this.seen[key]]);
+    }
   }
 }

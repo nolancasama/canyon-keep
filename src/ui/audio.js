@@ -4,6 +4,8 @@ export class Audio {
   tone(freq,duration=.15,type='sine',volume=.06,endFreq=freq){if(!this.context||this.muted||this.context.state!=='running')return;try{const a=this.context,t=a.currentTime,o=a.createOscillator(),g=a.createGain();o.type=type;o.frequency.setValueAtTime(Math.max(1,freq),t);o.frequency.exponentialRampToValueAtTime(Math.max(1,endFreq),t+duration);g.gain.setValueAtTime(volume,t);g.gain.exponentialRampToValueAtTime(.0001,t+duration);o.connect(g);g.connect(a.destination);o.start(t);o.stop(t+duration);}catch{}}
   noise(duration=.3,volume=.1,cutoff=600){if(!this.context||this.muted||this.context.state!=='running')return;try{const a=this.context,t=a.currentTime,b=a.createBuffer(1,Math.ceil(a.sampleRate*duration),a.sampleRate),d=b.getChannelData(0);for(let i=0;i<d.length;i++)d[i]=(Math.random()*2-1)*(1-i/d.length);const s=a.createBufferSource(),g=a.createGain(),f=a.createBiquadFilter();s.buffer=b;f.type='lowpass';f.frequency.value=cutoff;g.gain.setValueAtTime(volume,t);g.gain.exponentialRampToValueAtTime(.001,t+duration);s.connect(f);f.connect(g);g.connect(a.destination);s.start();}catch{}}
   event(e){if(!this.context||this.muted)return;
+    // A burning zombie's cry: a falling, wavering voice-like tone over hiss.
+    if(e.type==='zombieScream'){this.noise(.9,.05,1400);this.tone(720,.85,'sawtooth',.03,260);setTimeout(()=>this.tone(560,.5,'triangle',.025,300),220);return;}
     if(e.type==='zombieAlarm'){this.tone(392,.42,'triangle',.075,294);setTimeout(()=>this.tone(523,.46,'triangle',.052,392),180);return;}
     const now=this.context.currentTime;if(now-(this.last[e.type]??-10)<.065)return;this.last[e.type]=now;
     if(e.type==='sensorFire'){this.tone(520,.09,'triangle',.025,960);return;}

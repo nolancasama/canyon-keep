@@ -4,7 +4,8 @@ import { CAMPAIGN_UNLOCK_KEYS } from '../../data/zombie/progression.js';
 import { createRng } from '../rng.js';
 import { W, N, nodeOf, centerOf, graph, route, flow, groundReadiness, keepBaseNodes, keepRoofNodes, carriesDeck, blocksGround, pileHeight, doorNodes, doorSecure, levelNeighbours, sectionNodes, isSpan, pieceHeight, ditchDepth, stairEntry, fromKeep } from './graph.js';
 import { accessReport, stairStatus, missingSurface } from './access.js';
-import { shotCheck, spawnZombie, stepCombat, pileProgress, startDrawbridge, settleDrawbridges, drawbridgeJammed, detonateCharge, kindOf } from './combat.js';
+import { resetFire } from './fire.js';
+import { shotCheck, spawnZombie, stepCombat, pileProgress, startDrawbridge, settleDrawbridges, drawbridgeJammed, detonateCharge, kindOf, sniperModes } from './combat.js';
 import { resetMorale } from './morale.js';
 import { STANCES, fallbackStatus } from './stance.js';
 import { encounterAt, spawnSchedule } from './encounters.js';
@@ -60,10 +61,21 @@ export function createZombieState(seed=CONFIG.seed) {
   for(let i=0;i<rules().startingArchers;i++) state.zombie.archers.push(newArcher(state,base[i%base.length]));
   return state;
 }
-function newArcher(state,node) {
-  const p=centerOf(node);
-  const a={id:state.nextId++, kind:'archer', ...p,hp:rules().archerHp,maxHp:rules().archerHp,post:{...p},route:null,cooldown:0};
-  resetMorale(a);return a;
+// Soldier kinds share one model (SPEC §16.12); only HP, price and weapon differ.
+export const SOLDIER_KINDS=['archer','sniper','flamer'];
+const UNIT_KEY={archer:'archer',sniper:'sniper',flamer:'flamethrower'};
+const maxHpOf=kind=>kind==='sniper'?rules().sniper.hp:kind==='flamer'?rules().flamer.hp:rules().archerHp;
+export const recruitCostOf=kind=>kind==='sniper'?rules().sniper.cost:kind==='flamer'?rules().flamer.cost:rules().recruitCost;
+// Rounds and fuel refill in every preparation; neither exists in a save.
+function supply(a) {
+  if(a.kind==='sniper') a.ammo=rules().sniper.ammo; else delete a.ammo;
+  if(a.kind==='flamer') a.fuel=rules().flamer.bursts; else delete a.fuel;
+  delete a.burst;delete a.burstHits;delete a.aim;delete a.blocked;delete a.lastShot;delete a.screamCalm;
+}
+function newArcher(state,node,kind='archer') {
+  const p=centerOf(node),hp=maxHpOf(kind);
+  const a={id:state.nextId++, kind, ...p,hp,maxHp:hp,post:{...p},route:null,cooldown:0};
+  supply(a);resetMorale(a);return a;
 }
 const isDoorTile=(x,y)=>{const d=rules().keepDoor;return x===d.x&&y===d.y;};
 function changed(state) {
@@ -136,13 +148,14 @@ export function deserializeZombie(text) {
   if(z.archers.length>rules().startingArchers+rules().capGrowth*z.survived) throw new Error('Invalid archer roster');
   for(const a of z.archers) {
     if(!Number.isSafeInteger(a.id)||ids.has(a.id)||!validTile(Math.floor(a.x),Math.floor(a.y))||![0,1].includes(a.layer)||
-      !Number.isFinite(a.hp)||a.hp<=0||a.hp>rules().archerHp||!a.post||!validTile(Math.floor(a.post.x),Math.floor(a.post.y))||![0,1].includes(a.post.layer)||
+      a.kind!==undefined&&!SOLDIER_KINDS.includes(a.kind)||a.targetMode!==undefined&&!sniperModes().includes(a.targetMode)||
+      !Number.isFinite(a.hp)||a.hp<=0||a.hp>maxHpOf(a.kind??'archer')||!a.post||!validTile(Math.floor(a.post.x),Math.floor(a.post.y))||![0,1].includes(a.post.layer)||
       a.hold!==undefined&&typeof a.hold!=='boolean'||a.stance!==undefined&&!STANCES.includes(a.stance)||
       a.fallback!=null&&(!Number.isFinite(a.fallback.x)||!Number.isFinite(a.fallback.y)||!validTile(Math.floor(a.fallback.x),Math.floor(a.fallback.y))||![0,1].includes(a.fallback.layer))) throw new Error('Invalid saved archer');
     // Saves from before standing orders: every archer holds its ground (the
     // old opt-in Hold flag folds into the default); fallbacks persist.
     if(a.fallback===null) delete a.fallback;
-    a.kind='archer';
+    a.kind??='archer';a.maxHp=maxHpOf(a.kind);supply(a);
     ids.add(a.id);a.route=null;delete a.climb;resetMorale(a);
   }
   for(const a of z.archers) if(a.priorityKind!==undefined&&!Object.hasOwn(rules().kinds,a.priorityKind)) throw new Error('Invalid saved archer');
@@ -153,6 +166,8 @@ export function deserializeZombie(text) {
   z.corpses=new Float32Array(N);z.zombies=[];z.schedule=[];z.spawnIndex=0;z.spawned=0;
   z.corpseLost=0;z.archerMass=0;z.blasts=[];delete z.bountyGold;
   for(const s of z.structures) if(s.type==='charge') {s.detected=0;s.triggerTime=0;delete s.chain;}
+  for(const s of z.structures) {delete s.burning;delete s.exposure;delete s.burnedFor;delete s.spread;}
+  delete z.fire;
   prepareEncounter(state);
   for(const key of ['structureRevision','rampRevision','postingRevision'])
     if(!Number.isSafeInteger(z[key])||z[key]<0) throw new Error('Invalid saved revision');
@@ -214,7 +229,7 @@ function finish(state,result,reason) {
   const ordersCompleted=new Set(z.command?.completed??[]).size,xpEarned=victoryXp(state,archersAlive,garrison,ordersCompleted);
   const rank=rankForXp(z.leadership.xp+xpEarned);
   state.results={result,reason,siegeIndex:state.siegeIndex,killed:z.killed,neutralised:z.zombies.filter(a=>a.hp>0&&a.neutralised).length,
-    recoveryMass,corpseLost:z.corpseLost??0,recoveryGold,victoryGold,payout,
+    recoveryMass,corpseLost:z.corpseLost??0,corpseBurned:z.fire?.burned??0,recoveryGold,victoryGold,payout,
     archersAlive,archersLost:garrison-archersAlive,ordersCompleted,xpEarned,rank,promoted:rank!==z.leadership.rank,
     campaignComplete:campaignComplete(state),
     defenceDamage,keepHp:z.keep.hp,keepDamage:state.snapshot.zombie.keep.hp-z.keep.hp,duration:state.time,
@@ -440,17 +455,28 @@ export function zombieApi(getState,setState,returnToTitle) {
       if(!rallied.length) return {...fail(refused[0].reason),refused};
       return {ok:true,rallied,refused};
     }),
-    recruit:run((state,count=1)=>{
+    recruit:run((state,count=1,kind='archer')=>{
       if(!prep(state)) return fail('Preparation only');
-      const locked=lockedTool(state,'archer');if(locked) return locked;
+      if(!SOLDIER_KINDS.includes(kind)) return fail('Unknown soldier');
+      const locked=lockedTool(state,UNIT_KEY[kind]);if(locked) return locked;
       if(!Number.isSafeInteger(count)||count<1) return fail('Invalid recruit count');
       const z=state.zombie,cap=rules().startingArchers+rules().capGrowth*z.survived;
       if(z.archers.filter(alive).length+count>cap) return fail('Archer cap reached');
-      const cost=count*rules().recruitCost;if(state.gold<cost) return fail('Not enough gold');
+      const cost=count*recruitCostOf(kind);if(state.gold<cost) return fail('Not enough gold');
       const base=keepBaseNodes(state).filter(n=>fromKeep(state,n));if(!base.length) return fail('Keep access is blocked');
       state.gold-=cost;const ids=[];
-      for(let i=0;i<count;i++) {const a=newArcher(state,base[0]);z.archers.push(a);ids.push(a.id);}
+      for(let i=0;i<count;i++) {const a=newArcher(state,base[0],kind);z.archers.push(a);ids.push(a.id);}
       z.postingRevision++;return {ok:true,ids,cost};
+    }),
+    // A sniper's own target preference (SPEC §16.12); a group's prioritize order overrides it.
+    setTargetMode:run((state,ids,mode)=>{
+      if(!['prep','siege'].includes(state.phase)) return fail('Preparation or battle only');
+      const locked=lockedTool(state,'targetPriority');if(locked) return locked;
+      const archers=living(state,ids);if(!archers) return fail('Choose soldiers');
+      if(!sniperModes().includes(mode)) return fail('Unknown target priority');
+      const snipers=archers.filter(a=>a.kind==='sniper');if(!snipers.length) return fail('Choose a sniper');
+      for(const a of snipers) a.targetMode=mode;
+      return {ok:true,count:snipers.length};
     }),
     // Explosive charges (SPEC §16.8): mode and threshold in preparation and
     // while armed in battle; manual detonation in battle in either mode.
@@ -498,7 +524,8 @@ export function zombieApi(getState,setState,returnToTitle) {
       const z=state.zombie;z.killed=0;z.corpseLost=0;z.archerMass=0;z.blasts=[];delete z.bountyGold;z.spawned=0;
       for(const s of z.structures) if(s.type==='charge') {s.state='armed';s.detected=0;s.triggerTime=0;delete s.chain;}z.spawnIndex=0;z.keepReached=false;z.zombies=[];
       for(const a of z.archers) resetMorale(a);
-      resetOrders(state);resetZones(state);
+      resetOrders(state);resetZones(state);resetFire(state);
+      for(const a of z.archers) supply(a);
       const encounter=encounterAt(state.siegeIndex,z.encounterSeed);
       z.totalZombies=encounter.count;
       z.schedule=spawnSchedule(encounter,state.rng.seed);
@@ -531,7 +558,8 @@ export function zombieApi(getState,setState,returnToTitle) {
       const before=new Map(state.snapshot.zombie.archers.map(a=>[a.id,a.fallback]));
       for(const a of z.archers) {a.route=null;a.cooldown=0;delete a.climb;resetMorale(a);
         if(before.has(a.id)) {if(before.get(a.id)) a.fallback=before.get(a.id);else delete a.fallback;}}
-      delete z.command;resetZones(state);
+      delete z.command;resetZones(state);resetFire(state);delete z.fire;
+      for(const a of z.archers) supply(a);
       z.schedule=[];z.spawnIndex=0;z.spawned=0;prepareEncounter(state);
       delete state.snapshot;delete state.results;changed(state);return {ok:true};
     }),
