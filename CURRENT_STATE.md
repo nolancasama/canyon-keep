@@ -1,6 +1,12 @@
 # Current State
 
 ## Status
+**Zombie Siege campaign progression (2026-12-03).** Ten authored encounters
+introduce runners, brutes and fortification unlocks. The Zombie Siege UI
+shows locked tools and preparation briefings. Victory Continue pays leadership
+XP, and Siege 10 leads into seeded Endless Mode. Save v4 migrates existing
+campaigns and preserves their fortifications. Rules: SPEC §16.10.
+
 **Zombie Siege access fixes (2026-12-03).** Half walls join visually and are one
 vault per connected line. Stairs face the keep by default and report connected /
 isolated / blocked. Archer deployment previews the route from the keep or names

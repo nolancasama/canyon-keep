@@ -1,6 +1,7 @@
 import { CONFIG } from '../../config.js';
 import { W, N, nodeOf, graph, keepRoofNodes, doorNodes, doorSecure, surfaceHeight, pileHeight, rampThreshold, edgeCost } from './graph.js';
 import { resetStance, fallbackFlight } from './stance.js';
+import { fearMultiplier } from './progression.js';
 
 // Archer morale (SPEC §16.2). Fear comes only from nearby, concrete danger:
 // zombies on the archer's own walkway, climbers, heaps nearly reaching it,
@@ -193,7 +194,7 @@ export function updateMorale(state, archer, dt) {
   if (archer.layer === 1 && roofSet(state).has(here)) factor *= m.keepFactor;
   if ((archer.ordered || archer.withdrawing) && archer.route?.length) factor *= m.withdrawFactor;
   if (state.time < archer.calmUntil) factor *= .5;
-  archer.fear = raw * factor;
+  archer.fear = raw * factor * fearMultiplier(state);
   // Nerve recovers at a steady rate (faster out of danger); only fear beyond
   // that rate wears it down, so mild pressure alone never breaks an archer.
   const safe = isSafe(state, here);
@@ -230,11 +231,11 @@ export function updateMorale(state, archer, dt) {
 
 /** Friends who see an archer fall nearby lose heart at once. */
 export function deathShock(state, fallen) {
-  const m = M();
+  const m = M(), shock = m.deathShock * fearMultiplier(state);
   for (const other of state.zombie.archers) {
     if (other === fallen || !alive(other) || dist(other, fallen) > m.deathRadius) continue;
     if (other.morale === undefined) resetMorale(other);
-    other.morale = Math.max(0, other.morale - m.deathShock / courageOf(other.id));
+    other.morale = Math.max(0, other.morale - shock / courageOf(other.id));
   }
 }
 

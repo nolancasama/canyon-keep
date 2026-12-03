@@ -9,7 +9,7 @@ import { graph, route, flow, doorNodes, keepRoofNodes, nodeOf } from '../src/sim
 import { shotCheck, canShoot, stepCombat } from '../src/sim/zombie/combat.js';
 import { courageOf, findRefuge } from '../src/sim/zombie/morale.js';
 import { COVER } from '../src/sim/zombie/zombie.js';
-import { zombieGame, place, line, quietSiege, zombie, tile, node, at, position, until, postRoof } from './zombie-helpers.js';
+import { zombieGame, zombieGameAt, place, line, quietSiege, zombie, tile, node, at, position, until, postRoof } from './zombie-helpers.js';
 
 const R = CONFIG.zombie;
 const onRoof = (g, a) => a.layer === 1 && keepRoofNodes(g.state).includes(nodeOf(a));
@@ -289,7 +289,7 @@ test('stance and rally: Hold Ground resists panic better than Keep Distance; Ral
 });
 
 test('group orders: six archers cross a flying bridge to another wall, spread out and walk real routes', () => {
-  const g = zombieGame();
+  const g = zombieGameAt(7);
   place(g, 'stairs', 19, 20); line(g, 'wall', 20, 20, 25, 20);
   line(g, 'wall', 20, 26, 25, 26); place(g, 'wall', 25, 21); place(g, 'wall', 25, 25);
   assert.equal(g.api.placeBridge(25, 21, 25, 25).ok, true);

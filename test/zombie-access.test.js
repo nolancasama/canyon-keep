@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { CONFIG } from '../src/config.js';
 import { graph, route, flow, keepReach, nodeOf } from '../src/sim/zombie/graph.js';
 import { halfWallShape, halfWallMask, TILE } from '../src/render/zombie-renderer.js';
-import { zombieGame, place, line, quietSiege, zombie, node, position, until } from './zombie-helpers.js';
+import { zombieGame, zombieGameAt, place, line, quietSiege, zombie, node, position, until } from './zombie-helpers.js';
 
 const R = CONFIG.zombie, DIRS = { n: [0, -1], e: [1, 0], s: [0, 1], w: [-1, 0] }, OPPOSITE = { n: 's', s: 'n', e: 'w', w: 'e' };
 const edge = (g, a, b) => graph(g.state).adj[a].find(e => e.node === b);
@@ -32,7 +32,7 @@ function joined(g, x0, y0, x1, y1) {
 }
 
 test('half wall masonry: lines, corners, T, cross and isolated pieces take their own joined shape', () => {
-  const g = zombieGame();
+  const g = zombieGameAt(2);
   line(g, 'halfwall', 7, 10, 7, 16); line(g, 'halfwall', 14, 10, 20, 10); line(g, 'halfwall', 17, 11, 17, 14); line(g, 'halfwall', 15, 12, 19, 12); place(g, 'halfwall', 24, 24);
   for (let y = 10; y < 16; y++) assert.ok(joined(g, 7, y, 7, y + 1), `vertical join at ${y}`);
   for (let x = 14; x < 20; x++) assert.ok(joined(g, x, 10, x + 1, 10), `horizontal join at ${x}`);
@@ -46,7 +46,7 @@ test('half wall masonry: lines, corners, T, cross and isolated pieces take their
 });
 
 test('half wall masonry: destruction opens a gap, rebuilding closes it, and walls are met flush', () => {
-  const g = zombieGame();
+  const g = zombieGameAt(2);
   line(g, 'halfwall', 7, 10, 7, 15);
   break_(g, 7, 12);
   assert.equal(maskAt(g, 7, 11) & 4, 0); assert.equal(maskAt(g, 7, 13) & 1, 0); assert.equal(joined(g, 7, 11, 7, 12), false);
@@ -57,7 +57,7 @@ test('half wall masonry: destruction opens a gap, rebuilding closes it, and wall
 
 // --- Half-wall movement ----------------------------------------------------
 test('half wall lines: one vault onto the barrier, none along it or round its corners', () => {
-  const g = zombieGame();
+  const g = zombieGameAt(2);
   line(g, 'halfwall', 40, 20, 46, 20); line(g, 'halfwall', 46, 21, 46, 25);
   assert.equal(edge(g, node(43, 19), node(43, 20)).seconds, R.vaultSeconds, 'crossed from the north');
   assert.equal(edge(g, node(43, 21), node(43, 20)).seconds, R.vaultSeconds, 'and from the south');
@@ -69,7 +69,7 @@ test('half wall lines: one vault onto the barrier, none along it or round its co
 });
 
 for (const faction of ['archer', 'zombie']) test(`half wall lines: a ${faction} vaults once, however far it follows the wall`, () => {
-  const g = zombieGame();
+  const g = zombieGameAt(2);
   // Crossing at the far end, walking the whole line lengthwise.
   line(g, 'halfwall', 31, 24, 31, 28); line(g, 'wall', 30, 23, 30, 28); line(g, 'wall', 32, 23, 32, 28);
   let unit;
@@ -87,8 +87,8 @@ for (const faction of ['archer', 'zombie']) test(`half wall lines: a ${faction} 
 test('half wall lines: zombies go round a short barrier, vault a long one, and use a broken segment', () => {
   const walk = (g, x, y) => { const f = flow(g.state), path = [node(x, y)]; while (f.dist[path.at(-1)] > 0 && path.length < 300) path.push(f.next[path.at(-1)]); return path; };
   const onWall = (g, path) => path.filter(n => graph(g.state).halfwalls[n]).length;
-  const short = zombieGame(); line(short, 'halfwall', 31, 20, 32, 20); assert.equal(onWall(short, walk(short, 31, 15)), 0);
-  const long = zombieGame(); line(long, 'halfwall', 16, 20, 48, 20);
+  const short = zombieGameAt(2); line(short, 'halfwall', 31, 20, 32, 20); assert.equal(onWall(short, walk(short, 31, 15)), 0);
+  const long = zombieGameAt(2); line(long, 'halfwall', 16, 20, 48, 20);
   const over = walk(long, 31, 15); assert.equal(onWall(long, over), 1, 'straight over, not along'); assert.equal(new Set(over).size, over.length);
   break_(long, 32, 20);
   const through = walk(long, 31, 15); assert.equal(onWall(long, through), 0); assert.ok(through.includes(node(32, 20)), 'through the gap');
@@ -161,7 +161,7 @@ test('deployment B: a north-south wall with an east stair takes singles and a dr
 });
 
 test('deployment C: a high inner wall is reached through its stairs only, and the missing one is named', () => {
-  const g = zombieGame(); g.state.gold = 5000;
+  const g = zombieGameAt(4); g.state.gold = 5000;
   line(g, 'wall', 22, 37, 29, 37); line(g, 'highwall', 24, 36, 27, 36); place(g, 'stairs', 22, 37, { dir: 's' });
   const [a, b] = g.z.archers;
   assert.equal(g.api.post(a.id, 28, 37, 1).ok, true);
@@ -189,7 +189,7 @@ test('deployment D: an isolated wall says why, and works once a route is opened'
 });
 
 test('deployment: gatehouse, connector, spans and roof accept archers; raised, ruined and half walls do not', () => {
-  const g = zombieGame(); g.state.gold = 5000;
+  const g = zombieGameAt(7); g.state.gold = 5000;
   line(g, 'wall', 20, 20, 23, 20); place(g, 'stairs', 20, 20, { dir: 's' }); place(g, 'gate', 22, 20); g.api.demolish(21, 20); place(g, 'connector', 21, 20);
   line(g, 'wall', 27, 20, 28, 20); line(g, 'drawbridge', 23, 20, 27, 20); line(g, 'wall', 32, 20, 33, 20); line(g, 'bridge', 28, 20, 32, 20);
   const [a, b] = g.z.archers, can = (x, y) => g.api.post(a.id, x, y, 1);

@@ -1,11 +1,12 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { CONFIG } from '../src/config.js';
+import { SIEGES } from '../src/data/zombie/sieges.js';
 import { createGame } from '../src/sim/campaign.js';
 import { graph, route, flow, nodeOf } from '../src/sim/zombie/graph.js';
 import { addCorpse, aggroTarget } from '../src/sim/zombie/combat.js';
-import { measure } from './zombie-defences.js';
-import { zombieGame, place, line, quietSiege, zombie, tile, node, position, until } from './zombie-helpers.js';
+import { measure, releaseHorde } from './zombie-defences.js';
+import { zombieGame, zombieGameAt, place, line, quietSiege, zombie, tile, node, position, until } from './zombie-helpers.js';
 
 const R = CONFIG.zombie;
 // A square ring of walls; `gaps` holds "x,y" keys left open.
@@ -19,9 +20,9 @@ function ring(g, x0, y0, x1, y1, gaps = new Set()) {
 test('zombie balance: revised horde, toughness and a 1500 G new-campaign treasury', () => {
   const g = zombieGame();
   assert.equal(g.state.gold, 1500);
-  assert.equal(R.zombieHp, 36); assert.equal(R.archerDamage, 12, 'three arrows per ordinary zombie');
-  assert.equal(Math.ceil(R.zombieHp / R.archerDamage), 3);
-  assert.equal(R.zombieSpeed, 1.35); assert.equal(R.baseHorde, 180);
+  assert.equal(R.kinds.shambler.hp, 36); assert.equal(R.archerDamage, 12, 'three arrows per ordinary zombie');
+  assert.equal(Math.ceil(R.kinds.shambler.hp / R.archerDamage), 3);
+  assert.equal(R.zombieSpeed, 1.35); assert.equal(SIEGES[0].count, 180);
   assert.equal(R.spawnSeconds, 45); assert.equal(R.spawnGroupSize, 16);
   assert.ok(R.maxHorde >= 600 && R.maxHorde <= 900, 'configurable, performance-bounded cap');
   quietSiege(g); const z = zombie(g, 1, 1);
@@ -93,7 +94,7 @@ test('zombie gates: battlements run over gates, open or closed, and opening a ga
 });
 
 test('zombie bridges: straight, anchored, open-ground spans with prices, reasons and refunds', () => {
-  const g = zombieGame();
+  const g = zombieGameAt(7);
   line(g, 'wall', 20, 10, 20, 14); line(g, 'wall', 25, 10, 25, 14);
   assert.match(g.api.previewBridge(20, 10, 25, 12).reason, /straight/);
   assert.match(g.api.previewBridge(21, 20, 23, 20).reason, /rest on a wall/);
@@ -119,7 +120,7 @@ test('zombie bridges: straight, anchored, open-ground spans with prices, reasons
 });
 
 test('zombie layers: wall, gate, connector, bridge and stairs join one battlement; ground never teleports up', () => {
-  const g = zombieGame();
+  const g = zombieGameAt(7);
   place(g, 'stairs', 18, 15); place(g, 'wall', 19, 15); place(g, 'connector', 20, 15);
   place(g, 'wall', 22, 15); place(g, 'gate', 21, 15); place(g, 'wall', 22, 16); place(g, 'wall', 22, 17);
   place(g, 'wall', 26, 17);
@@ -137,7 +138,7 @@ test('zombie layers: wall, gate, connector, bridge and stairs join one battlemen
 });
 
 test('zombie bridges: archers cross above while zombies pass beneath, without collision or aggro between layers', () => {
-  const g = zombieGame();
+  const g = zombieGameAt(7);
   line(g, 'wall', 20, 10, 20, 14); line(g, 'wall', 25, 10, 25, 14); place(g, 'stairs', 20, 15);
   assert.equal(g.api.placeBridge(20, 12, 25, 12).ok, true);
   const archer = g.z.archers[0]; g.z.archers = [archer];
@@ -159,7 +160,7 @@ test('zombie bridges: archers cross above while zombies pass beneath, without co
 });
 
 test('zombie bridges: zombies on the battlements cross the same bridges toward the keep', () => {
-  const g = zombieGame();
+  const g = zombieGameAt(7);
   // An isolated outer wall reaches the keep only via a bridge to a wall that
   // touches the keep: the deck route is the zombie's only way down.
   line(g, 'wall', 22, 31, 25, 31); line(g, 'wall', 28, 31, 29, 31);
@@ -201,8 +202,7 @@ test('zombie corpses: a defended wall grows a visible pile into a climbable ramp
   line(g, 'wall', 24, 18, 37, 18); place(g, 'stairs', 23, 18);
   const archers = g.z.archers.slice(0, 6);
   archers.forEach((a, i) => assert.equal(g.api.post(a.id, 28 + i, 18, 1).ok, true));
-  g.z.entries = [{ id: 'north', x: 31, y: 0, name: 'North', edge: 'north' }];
-  assert.equal(g.api.startSiege().ok, true);
+  releaseHorde(g, 180, [{ id: 'north', x: 31, y: 0, name: 'North', edge: 'north' }]);
   const stages = new Set(), climbers = new Set(); let ramp = null, climbed = null;
   for (let t = 0; t < 1800 && g.state.phase === 'siege' && !climbed; t++) {
     g.api.step(.1);
@@ -224,7 +224,7 @@ test('zombie corpses: a defended wall grows a visible pile into a climbable ramp
 });
 
 test('zombie §8: archers withdraw across a flying bridge, zombies pursue, and a scuttle severs only the deck', () => {
-  const g = zombieGame();
+  const g = zombieGameAt(7);
   // Outer salient (x 18..23, y 14) → connector (24) → wall (25) → bridge
   // (26..28) → inner wall (29..31, y 14) with stairs; a gated ground passage
   // beneath at (27,15) is governed independently.
@@ -255,7 +255,7 @@ test('zombie §8: archers withdraw across a flying bridge, zombies pursue, and a
 });
 
 test('zombie bridges: losing an anchor collapses the whole span, drops its occupants and leaves the ground open', () => {
-  const g = zombieGame();
+  const g = zombieGameAt(7);
   place(g, 'connector', 20, 12); place(g, 'wall', 25, 12);
   assert.equal(g.api.placeBridge(20, 12, 25, 12).ok, true);
   const archer = g.z.archers[0]; g.z.archers = [archer];
@@ -279,7 +279,7 @@ test('zombie bridges: losing an anchor collapses the whole span, drops its occup
 });
 
 test('zombie saves: gates and bridges round-trip, and an old-format save keeps its treasury', () => {
-  const g = zombieGame();
+  const g = zombieGameAt(7);
   line(g, 'wall', 20, 20, 22, 20); place(g, 'gate', 21, 20);
   place(g, 'wall', 26, 20); assert.equal(g.api.placeBridge(22, 20, 26, 20).ok, true);
   g.api.setGate(g.z.structures.find(s => s.type === 'gate').id, true);

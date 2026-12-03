@@ -5,21 +5,20 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { performance } from 'node:perf_hooks';
 import { CONFIG } from '../src/config.js';
+import { ZOMBIE_ENTRIES } from '../src/data/zombie/map.js';
 import { graph, nodeOf } from '../src/sim/zombie/graph.js';
-import { announcedEntries } from '../src/sim/zombie/zombie.js';
 import { crowdStats } from './zombie-crowd.js';
 import { releaseHorde } from './zombie-defences.js';
-import { zombieGame, line, place, quietSiege, zombie } from './zombie-helpers.js';
+import { zombieGame, zombieGameAt, line, place, quietSiege, zombie } from './zombie-helpers.js';
 
 const R = CONFIG.zombie;
 function horde(count, entries = 1) {
   const g = zombieGame(777);
   g.z.archers = []; g.z.keep.hp = g.z.keep.maxHp = 1e9;
-  releaseHorde(g, count);
-  if (entries > 1) {
-    g.z.entries = announcedEntries({ 3: 1, 5: 2, 8: 3 }[entries]);
-    g.z.schedule = g.z.schedule.map((s, i) => ({ ...s, ...g.z.entries[Math.floor(i / R.spawnGroupSize) % g.z.entries.length] }));
-  }
+  const first = { 3: 0, 5: 1, 8: 2 }[entries];
+  const approaches = first === undefined ? undefined :
+    Array.from({ length: entries }, (_, i) => ZOMBIE_ENTRIES[(first + i) % ZOMBIE_ENTRIES.length]);
+  releaseHorde(g, count, approaches);
   return g;
 }
 // Every live zombie stands inside its graph tile (or, mid-step, the tile it
@@ -86,7 +85,7 @@ test('crowd: a horde at a narrow gate presses into a dense crowd, never through 
 });
 
 test('crowd: zombies walk beneath a flying bridge and the archers above are untouched', () => {
-  const g = zombieGame(4);
+  const g = zombieGameAt(7, 4);
   line(g, 'wall', 20, 10, 20, 14); line(g, 'wall', 26, 10, 26, 14);
   assert.equal(g.api.placeBridge(20, 12, 26, 12).ok, true);
   const a = g.z.archers[0]; g.z.archers = [a]; quietSiege(g); g.z.keep.hp = g.z.keep.maxHp = 1e9;

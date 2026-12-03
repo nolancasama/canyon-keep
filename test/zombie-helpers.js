@@ -1,10 +1,21 @@
 import assert from 'node:assert/strict';
 import { createGame } from '../src/sim/campaign.js';
 import { spawnZombie } from '../src/sim/zombie/combat.js';
+import { encounterAt } from '../src/sim/zombie/encounters.js';
 
 export function zombieGame(seed=123) {
   const game=createGame({stage:'zombie',seed});
   return {game,api:game.api.zombie,get state(){return game.state;},get z(){return game.state.zombie;}};
+}
+
+// Isolate a late tool's mechanics at the siege where it is legal to build.
+// Keep the starting garrison so the fixture's battle conditions stay fixed.
+export function zombieGameAt(siegeIndex, seed=123) {
+  const g = zombieGame(seed);
+  const { entries, count, announcement } = encounterAt(siegeIndex, seed);
+  g.state.siegeIndex = siegeIndex;
+  Object.assign(g.z, { survived: siegeIndex - 1, entries, totalZombies: count, announcement });
+  return g;
 }
 
 export function place(g,type,x,y,options) {

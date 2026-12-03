@@ -1,0 +1,54 @@
+import { CONFIG } from '../../config.js';
+
+const descriptions = {
+  wall: ['Wall', 'Channel the horde and give archers a battlement.'],
+  gate: ['Gate', 'Close a ground passage while keeping the walkway above it.'],
+  stairs: ['Stairs', 'Give the garrison access to a standard battlement.'],
+  archer: ['Archer', 'Shoot into the approaches and cover other defenders.'],
+  stances: ['Stances', 'Hold a post or withdraw from approaching threats.'],
+  basicFallback: ['Basic Fallback', 'Give each archer a position to retreat to.'],
+  corpseRecovery: ['Corpse Recovery', 'Recover usable remains for gold after a victory.'],
+  halfwall: ['Half Wall', 'Delay the horde with low stone obstacles it must vault.'],
+  orders: ['Conditional Orders', 'Let groups respond automatically when a condition is met.'],
+  ditch: ['Ditch', 'Slow an approach until corpses fill the trench.'],
+  alarms: ['Sector Alarms', 'Call attention to a threatened sector.'],
+  zoneCounts: ['Zone Counts', 'Detect when enough zombies enter a zone.'],
+  highwall: ['High Wall', 'Raise a tougher battlement that takes more corpses to reach.'],
+  highstairs: ['High Stairs', 'Connect a high battlement to ground or a lower deck.'],
+  multiFallback: ['Multiple Fallbacks', 'Plan several retreat positions for a group.'],
+  sniper: ['Sniper', 'Take long-range shots at dangerous targets.'],
+  targetPriority: ['Target Priority', 'Choose which threats the garrison shoots first.'],
+  charge: ['Explosive Charge', 'Break up a concentrated horde and clear corpse piles.'],
+  connector: ['Scuttle Connector', 'Cut off a battlement after zombies reach it.'],
+  detonate: ['Detonate Action', 'Trigger a charge through a conditional order.'],
+  bridge: ['Flying Bridge', 'Join battlements without closing the ground route below.'],
+  drawbridge: ['Drawbridge', 'Cross a gap and raise the span when the line is overrun.'],
+  raiseDrawbridge: ['Raise Drawbridge Action', 'Cut a span through a conditional order.'],
+  lowerDrawbridge: ['Lower Drawbridge Action', 'Restore a span through a conditional order.'],
+  flamethrower: ['Flamethrower', 'Set tightly packed zombies alight at short range.'],
+  fire: ['Fire Conditions', 'Let orders respond to nearby fires.'],
+  sectorsCompromised: ['Compromised Sectors', 'Detect breaches on several battlements.'],
+  customAlarms: ['Custom Alarms', 'Name alarms for positions important to your defence.'],
+};
+
+const progression = CONFIG.zombie.progression;
+export const UNLOCKS = Object.fromEntries(Object.entries(descriptions).map(([key, [name, purpose]]) =>
+  [key, { siege: progression.unlockSieges[key], name, purpose }]));
+export const COMMAND_SLOTS = progression.commandSlots;
+export const CAMPAIGN_UNLOCK_KEYS = new Set([
+  'wall', 'gate', 'stairs', 'archer', 'stances', 'basicFallback', 'corpseRecovery',
+  'halfwall', 'ditch', 'highwall', 'highstairs', 'charge', 'connector', 'bridge', 'drawbridge',
+]);
+
+export const SIEGE_UNLOCKS = {
+  1: { title: 'Siege 1 — First Contact', why: 'Walls and gates shape the approach. Stairs give archers a way onto the battlements and fallbacks give them somewhere to go if a post is overrun.' },
+  2: { title: 'Siege 2 — The Growing Pile', why: 'Half walls slow concentrated attacks. Use the delay to shoot into the approach before corpses pile against your main line.' },
+  3: { title: 'Siege 3 — Divided Forces', why: 'Ditches buy time against fast attackers. Cover each announced route and leave room to shift defenders between them.' },
+  4: { title: 'Siege 4 — The Second Line', why: 'High walls take more bodies to climb, and high stairs give archers a way onto them. Reserve the stronger line for where the heavy wave will hit.' },
+  5: { title: 'Siege 5 — Priority Targets', why: 'Brutes hit harder and leave more mass behind. Give archers overlapping lines of fire so they can wear them down on the approach.' },
+  6: { title: 'Siege 6 — Desperate Measures', why: 'Charges can thin a crowded rush and clear heaps. Scuttle connectors let you cut off a captured walkway after your archers withdraw.' },
+  7: { title: 'Siege 7 — Elevated Defenses', why: 'Flying bridges join fighting positions across open ground. Drawbridges give defenders a retreat across the gap, then let them cut the route behind them.' },
+  8: { title: 'Siege 8 — Trial by Fire', why: 'Dense waves put several positions under pressure in quick succession. Cover the approaches and keep an inner line ready.' },
+  9: { title: 'Siege 9 — The Great Encirclement', why: 'Attacks start on every front together. Spread the garrison and prepare routes to reinforce weak sections.' },
+  10: { title: 'Siege 10 — The Last Stand', why: 'Fast runners, brutes and heavy follow-up waves test the whole castle. Combine your defences and keep an escape route to the refuge.' },
+};

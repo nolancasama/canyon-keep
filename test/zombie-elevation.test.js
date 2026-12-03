@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { CONFIG } from '../src/config.js';
 import { graph, route, invalidate, surfaceHeight } from '../src/sim/zombie/graph.js';
-import { zombieGame, place, line, quietSiege, zombie, tile, node, until } from './zombie-helpers.js';
+import { zombieGame, zombieGameAt, place, line, quietSiege, zombie, tile, node, until } from './zombie-helpers.js';
 
 const R = CONFIG.zombie;
 const edge = (g, from, to) => graph(g.state).adj[from].find(e => e.node === to);
@@ -77,7 +77,7 @@ test('zombie elevation: invalid stair entrances refuse conversion and rotation w
 });
 
 test('zombie elevation: high walls build by line and upgrade in place at the difference while preserving HP fraction', () => {
-  const g = zombieGame();
+  const g = zombieGameAt(4);
   const wall = place(g, 'wall', 20, 20); wall.hp = wall.maxHp / 2;
   const gold = g.state.gold, id = wall.id;
   const upgraded = g.api.place('highwall', 20, 20);
@@ -96,7 +96,7 @@ test('zombie elevation: high walls build by line and upgrade in place at the dif
 });
 
 test('zombie elevation: unequal adjacent decks stay separate until a high stair joins the standard deck', () => {
-  const g = zombieGame();
+  const g = zombieGameAt(4);
   place(g, 'highwall', 20, 20); place(g, 'wall', 21, 20);
   const high = node(20, 20, 1), low = node(21, 20, 1);
   assert.equal(edge(g, high, low), undefined); assert.equal(edge(g, low, high), undefined);
@@ -114,7 +114,7 @@ test('zombie elevation: unequal adjacent decks stay separate until a high stair 
 });
 
 test('zombie elevation: spans refuse unequal anchors, and equal high anchors carry high decks', () => {
-  const g = zombieGame();
+  const g = zombieGameAt(7);
   place(g, 'wall', 20, 20); place(g, 'highwall', 24, 20);
   const gold = g.state.gold;
   for (const type of ['bridge', 'drawbridge']) {
@@ -133,7 +133,7 @@ test('zombie elevation: spans refuse unequal anchors, and equal high anchors car
 });
 
 test('zombie elevation: high walls need the high corpse-ramp threshold', () => {
-  const g = zombieGame();
+  const g = zombieGameAt(4);
   place(g, 'wall', 20, 20); place(g, 'highwall', 24, 20);
   g.z.corpses[tile(20, 19)] = R.rampAt;
   g.z.corpses[tile(24, 19)] = R.rampAt;
@@ -171,7 +171,7 @@ test('zombie elevation migration: v1 stairs prefer a side with a ground route to
   assert.deepEqual(roster(copy), expectedRoster);
   assert.deepEqual(copy.z.structures.map(s => ({ id: s.id, type: s.type, x: s.x, y: s.y, hp: s.hp })), expectedPieces);
   assert.equal(copy.z.structures.find(s => s.type === 'stairs').dir, 'e');
-  assert.equal(JSON.parse(copy.api.saveZombie()).version, 3);
+  assert.equal(JSON.parse(copy.api.saveZombie()).version, 4);
 });
 
 test('zombie elevation migration: v1 stairs use an isolated walkable side, or revert and refund 5 G when fully enclosed', () => {
@@ -193,7 +193,7 @@ test('zombie elevation migration: v1 stairs use an isolated walkable side, or re
 });
 
 test('zombie elevation: a Keep Distance archer retreats from a captured outer wall to its high-wall fallback by the stair, never stepping straight up', () => {
-  const g = zombieGame();
+  const g = zombieGameAt(4);
   line(g, 'wall', 24, 22, 30, 22); place(g, 'wall', 30, 23);
   line(g, 'highwall', 24, 24, 30, 24);
   place(g, 'highstairs', 30, 24, { dir: 'n' });   // high deck ↔ standard deck at (30,23)

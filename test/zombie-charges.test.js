@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { CONFIG } from '../src/config.js';
 import { graph, flow } from '../src/sim/zombie/graph.js';
-import { zombieGame, place, line, quietSiege, zombie, tile, position } from './zombie-helpers.js';
+import { zombieGameAt, place, line, quietSiege, zombie, tile, position } from './zombie-helpers.js';
 
 const C = CONFIG.zombie.charge;
 const near = (a, b, eps = 1e-3) => Math.abs(a - b) <= eps;
@@ -20,7 +20,7 @@ function armed(g, x, y, config = {}) {
 }
 
 test('charges: placement is preparation-only on open ground, costs 70 G and blocks nothing', () => {
-  const g = zombieGame(), gold = g.state.gold;
+  const g = zombieGameAt(6), gold = g.state.gold;
   const charge = armed(g, 50, 50);
   assert.equal(g.state.gold, gold - 70);
   assert.deepEqual([charge.mode, charge.threshold, charge.state], ['proximity', C.defaultThreshold, 'armed']);
@@ -38,7 +38,7 @@ test('charges: placement is preparation-only on open ground, costs 70 G and bloc
 });
 
 test('charges: proximity fires only after the threshold holds for the confirmation interval', () => {
-  const g = zombieGame(), charge = armed(g, 50, 50, { threshold: 5 });
+  const g = zombieGameAt(6), charge = armed(g, 50, 50, { threshold: 5 });
   quietSiege(g); keepAlive(g);
   const crowd = Array.from({ length: 5 }, (_, i) => dummy(g, 49 + i % 3, 49 + Math.floor(i / 3)));
   g.api.step(1 / 60);
@@ -57,7 +57,7 @@ test('charges: proximity fires only after the threshold holds for the confirmati
 });
 
 test('charges: manual mode never fires itself; manual detonation also overrides proximity mode', () => {
-  const g = zombieGame();
+  const g = zombieGameAt(6);
   const manual = armed(g, 50, 50, { mode: 'manual', threshold: 5 }), proximity = armed(g, 20, 50, { threshold: 30 });
   quietSiege(g); keepAlive(g);
   for (let i = 0; i < 10; i++) dummy(g, 49 + i % 3, 49 + Math.floor(i / 3) % 3);
@@ -73,7 +73,7 @@ test('charges: manual mode never fires itself; manual detonation also overrides 
 });
 
 test('charges: configuration is validated, allowed while armed in battle, and resets a pending trigger', () => {
-  const g = zombieGame(), charge = armed(g, 50, 50);
+  const g = zombieGameAt(6), charge = armed(g, 50, 50);
   assert.equal(g.api.configureCharge(charge.id, { threshold: 4 }).ok, false);
   assert.equal(g.api.configureCharge(charge.id, { threshold: 31 }).ok, false);
   assert.equal(g.api.configureCharge(charge.id, { threshold: 7.5 }).ok, false);
@@ -91,7 +91,7 @@ test('charges: configuration is validated, allowed while armed in battle, and re
 });
 
 test('charges: damage falls off linearly with distance, hits every layer, and shoves survivors', () => {
-  const g = zombieGame(), charge = armed(g, 50, 50, { mode: 'manual' });
+  const g = zombieGameAt(6), charge = armed(g, 50, 50, { mode: 'manual' });
   quietSiege(g); keepAlive(g);
   const at0 = dummy(g, 50, 50), at1 = dummy(g, 51, 50), at2 = dummy(g, 50, 52), at3 = dummy(g, 53, 50);
   const before = { x: at1.x, y: at1.y };
@@ -104,7 +104,7 @@ test('charges: damage falls off linearly with distance, hits every layer, and sh
 });
 
 test('charges: friendly fire kills nearby archers and wounds those further out', () => {
-  const g = zombieGame(), charge = armed(g, 50, 50, { mode: 'manual' });
+  const g = zombieGameAt(6), charge = armed(g, 50, 50, { mode: 'manual' });
   const [a, b] = g.z.archers;
   assert.equal(g.api.post(a.id, 51, 50).ok, true); assert.equal(g.api.post(b.id, 52, 50).ok, true);
   quietSiege(g); keepAlive(g);
@@ -115,7 +115,7 @@ test('charges: friendly fire kills nearby archers and wounds those further out',
 });
 
 test('charges: structures take resisted damage; the keep and its door are immune', () => {
-  const g = zombieGame();
+  const g = zombieGameAt(6);
   const wall = place(g, 'wall', 50, 49), high = place(g, 'highwall', 52, 49), half = place(g, 'halfwall', 50, 51), ditch = place(g, 'ditch', 49, 50);
   const charge = armed(g, 50, 50, { mode: 'manual' });
   const door = CONFIG.zombie.keepDoor, nearKeep = armed(g, door.x + 1, door.y + 1, { mode: 'manual' });
@@ -133,7 +133,7 @@ test('charges: structures take resisted damage; the keep and its door are immune
 });
 
 test('charges: a blast that destroys a weakened wall opens the ground, drops its defenders and brings down an anchored bridge', () => {
-  const g = zombieGame();
+  const g = zombieGameAt(7);
   line(g, 'wall', 44, 40, 44, 42); line(g, 'wall', 48, 40, 48, 42);
   assert.equal(g.api.placeBridge(44, 41, 48, 41).ok, true);
   const anchor = g.z.structures.find(s => s.x === 44 && s.y === 41);
@@ -153,7 +153,7 @@ test('charges: a blast that destroys a weakened wall opens the ground, drops its
 });
 
 test('charges: a charge caught in another blast goes off once, on the next tick', () => {
-  const g = zombieGame(), first = armed(g, 50, 50, { mode: 'manual' }), second = armed(g, 52, 50, { mode: 'manual' });
+  const g = zombieGameAt(6), first = armed(g, 50, 50, { mode: 'manual' }), second = armed(g, 52, 50, { mode: 'manual' });
   quietSiege(g); keepAlive(g);
   const victims = Array.from({ length: 4 }, (_, i) => zombie(g, 51, 49 + i % 3, { speed: 0 }));
   g.api.detonateCharge(first.id);
@@ -166,7 +166,7 @@ test('charges: a charge caught in another blast goes off once, on the next tick'
 });
 
 test('corpse mass: blast kills leave fractional remains, centre least, rim most', () => {
-  const g = zombieGame(), charge = armed(g, 50, 50, { mode: 'manual' });
+  const g = zombieGameAt(6), charge = armed(g, 50, 50, { mode: 'manual' });
   quietSiege(g); keepAlive(g);
   zombie(g, 50, 50, { speed: 0 }); zombie(g, 50, 52, { speed: 0, hp: 10 });
   g.api.detonateCharge(charge.id);
@@ -177,7 +177,7 @@ test('corpse mass: blast kills leave fractional remains, centre least, rim most'
 });
 
 test('corpse mass: a blast scatters existing piles with falloff and accounts every bit of mass', () => {
-  const g = zombieGame();
+  const g = zombieGameAt(6);
   place(g, 'wall', 45, 45);
   const charge = armed(g, 46, 46, { mode: 'manual' });
   quietSiege(g); keepAlive(g);

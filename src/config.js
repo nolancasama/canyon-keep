@@ -322,7 +322,12 @@ CONFIG.zombie = {
   archerRate: 1, archerSpeed: 2, meleeRadius: 0.8, priorityRadius: 3,
   eyeHeight: 1, meleeFireFactor: 0.5,
   rescueRadius: 2, roofCapacity: 6,
-  zombieHp: 36, zombieSpeed: 1.35, speedVariation: 0.1,
+  zombieSpeed: 1.35, speedVariation: 0.1,
+  kinds: {
+    shambler: { hp: 36, speedMultiplier: 1, wallDpsMultiplier: 1, unitDpsMultiplier: 1, corpseMass: 1 },
+    runner: { hp: 22, speedMultiplier: 1.6, wallDpsMultiplier: 0.5, unitDpsMultiplier: 1, corpseMass: 0.8 },
+    brute: { hp: 160, speedMultiplier: 0.7, wallDpsMultiplier: 3, unitDpsMultiplier: 2, corpseMass: 2 },
+  },
   unitDps: 6, wallDps: 8, aggroRange: 4, antiIdleSeconds: 8, breachCost: 25,
   corpseSlowAt: 4, corpseSlow: 0.85, rampAt: 14, rampAtHigh: 22, climbSeconds: 1.5,
   // Deaths within corpseGatherSteps ground steps of a wall base roll to the
@@ -333,8 +338,77 @@ CONFIG.zombie = {
   // assaults then overran corridor archers and a corridor lost to a plain wall.
   rampAggroBonus: 3, rampSense: 1,
   fuseSeconds: 1, blastDamage: 30, neutralSeconds: 15,
-  baseHorde: 180, escalation: 1.55, maxHorde: 900, spawnSeconds: 45,
+  maxHorde: 900, spawnSeconds: 45,
   spawnGroupSize: 16, spawnGroupWindow: 0.4,
+  progression: {
+    unlockSieges: {
+      wall: 1, gate: 1, stairs: 1, archer: 1, stances: 1, basicFallback: 1, corpseRecovery: 1,
+      halfwall: 2, orders: 2,
+      ditch: 3, alarms: 3, zoneCounts: 3,
+      highwall: 4, highstairs: 4, multiFallback: 4,
+      sniper: 5, targetPriority: 5,
+      charge: 6, connector: 6, detonate: 6,
+      bridge: 7, drawbridge: 7, raiseDrawbridge: 7, lowerDrawbridge: 7,
+      flamethrower: 8, fire: 8,
+      sectorsCompromised: 9, customAlarms: 9,
+    },
+    commandSlots: [0, 1, 2, 2, 2, 3, 3, 4, 5, 5],
+  },
+  leadership: {
+    victoryXp: 100, survivorXp: 60, keepXp: 30, keepFraction: 0.75,
+    orderXp: 15, maxOrderXp: 45, legacyXpPerSiege: 150, fearPerRank: 0.04,
+    ranks: [
+      { name: 'Recruit', xp: 0 }, { name: 'Sergeant', xp: 150 }, { name: 'Lieutenant', xp: 400 },
+      { name: 'Captain', xp: 750 }, { name: 'Commander', xp: 1200 },
+    ],
+  },
+  endless: { hpPerSiege: 0.04, maxHpBonus: 0.40, maxRunnerShare: 0.30, maxBruteShare: 0.08 },
+  // Entry indices follow the clockwise order in ZOMBIE_ENTRIES.
+  encounters: [
+    { waves: [
+      { start: 0, entries: [0, 1, 2], size: 180 },
+    ] },
+    { waves: [
+      { start: 0, seconds: 44, entries: [0, 1], size: 250, groupSize: 20 },
+    ] },
+    { mix: { runner: 0.15 }, waves: [
+      { start: 0, seconds: 50, entries: [7, 3, 5], size: 330, groupSize: 18 },
+    ] },
+    { mix: { runner: 0.16 }, waves: [
+      { start: 0, seconds: 24, entries: [1, 5, 6], size: 135 },
+      { start: 34, seconds: 27, entries: [6, 7], size: 285, groupSize: 22 },
+    ] },
+    { mix: { runner: 0.18, brute: 0.04 }, waves: [
+      { start: 0, seconds: 32, entries: [0, 3, 4], size: 240, groupSize: 20 },
+      { start: 29, seconds: 30, entries: [0, 4], size: 240, groupSize: 20 },
+    ] },
+    { mix: { runner: 0.22, brute: 0.04 }, waves: [
+      { start: 0, seconds: 16, entries: [2, 3], size: 200, groupSize: 25, groupWindow: 0.25 },
+      { start: 20, seconds: 14, entries: [4, 5], size: 180, groupSize: 24, groupWindow: 0.25 },
+      { start: 38, seconds: 14, entries: [2, 5], size: 180, groupSize: 24, groupWindow: 0.25 },
+    ] },
+    { mix: { runner: 0.20, brute: 0.05 }, waves: [
+      { start: 0, seconds: 24, entries: [6, 7], size: 240, groupSize: 24 },
+      { start: 19, seconds: 25, entries: [6, 7], size: 280, groupSize: 28 },
+      { start: 39, seconds: 18, entries: [1, 2], size: 120 },
+    ] },
+    { mix: { runner: 0.24, brute: 0.06 }, waves: [
+      { start: 0, seconds: 22, entries: [0, 1, 3], size: 380, groupSize: 32, groupWindow: 0.25 },
+      { start: 24, seconds: 22, entries: [4, 5, 7], size: 380, groupSize: 32, groupWindow: 0.25 },
+    ] },
+    { mix: { runner: 0.26, brute: 0.07 }, waves: [
+      { start: 0, seconds: 38, entries: [0, 1], size: 210, groupSize: 24 },
+      { start: 0, seconds: 38, entries: [2, 3], size: 210, groupSize: 24 },
+      { start: 0, seconds: 38, entries: [4, 5], size: 210, groupSize: 24 },
+      { start: 0, seconds: 38, entries: [6, 7], size: 210, groupSize: 24 },
+    ] },
+    { mix: { runner: 0.30, brute: 0.08 }, waves: [
+      { start: 0, seconds: 28, entries: [0, 2, 4, 6], size: 320, groupSize: 20 },
+      { start: 12, seconds: 12, entries: [1, 3, 5, 7], size: 200, groupSize: 25, groupWindow: 0.25 },
+      { start: 33, seconds: 18, entries: [2, 3], size: 280, groupSize: 32, groupWindow: 0.25 },
+      { start: 39, seconds: 18, entries: [0, 5], size: 100 },
+    ] },
+  ],
   // No kill bounty: after a victory the garrison recovers the remains, one
   // gold per whole corpse-equivalent (recoveryGold), on top of victoryGold.
   victoryGold: 300, recoveryGold: 1, recruitCost: 60, capGrowth: 2,
@@ -350,7 +424,7 @@ CONFIG.zombie = {
   // made a two-tile gap out-kill a salient (DESIGN_DECISIONS 2026-12-01).
   separationRadius: 0.55, separationStrength: 7, separationStep: 0.05, separationSamples: 12,
   laneGround: 0.33, laneDeck: 0.18, crowdFull: 8, crowdWeight: 1, steerBias: 0.9,
-  entriesBySiege: [3, 5, 8], dt: SIM_DT,
+  dt: SIM_DT,
   // The keep's own doorway and internal stair (SPEC §16.1). The door tile is
   // the ground tile outside the doorway; the stair lands on the roof tile
   // inside it. Zombies must batter the door down before using the stair.

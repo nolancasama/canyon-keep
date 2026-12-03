@@ -5,7 +5,7 @@ import { CONFIG } from '../src/config.js';
 import { createGame } from '../src/sim/campaign.js';
 import { graph, nodeOf, keepRoofNodes } from '../src/sim/zombie/graph.js';
 import { threatAt } from '../src/sim/zombie/stance.js';
-import { zombieGame, place, line, quietSiege, zombie, node, at, position, until } from './zombie-helpers.js';
+import { zombieGame, zombieGameAt, place, line, quietSiege, zombie, node, at, position, until } from './zombie-helpers.js';
 
 const R = CONFIG.zombie;
 const ids = archers => archers.map(a => a.id);
@@ -68,7 +68,7 @@ test('keep distance: zombies below an intact wall are no threat; a corpse ramp u
 });
 
 test('keep distance: threatened on an outer salient, archers withdraw across a flying bridge to their fallbacks and resume shooting', () => {
-  const g = zombieGame(); layered(g);
+  const g = zombieGameAt(7); layered(g);
   const three = g.z.archers.slice(0, 3);
   assert.equal(g.api.postGroup(ids(three), 19, 14, 21, 14, 1).ok, true);
   const fb = g.api.setFallback(ids(three), 29, 14, 31, 14, 1);
@@ -91,7 +91,7 @@ test('keep distance: threatened on an outer salient, archers withdraw across a f
 });
 
 test('hold ground: the same threat does not move a Hold Ground archer; an explicit Fall Back goes to its fallback', () => {
-  const g = zombieGame(); layered(g);
+  const g = zombieGameAt(7); layered(g);
   const a = g.z.archers[0]; assert.equal(g.api.post(a.id, 20, 14, 1).ok, true);
   assert.equal(g.api.setFallback([a.id], 30, 14, 30, 14, 1).ok, true);
   g.z.archers = [a]; quietSiege(g); keepAlive(g); a.hp = 1e6;
@@ -104,7 +104,7 @@ test('hold ground: the same threat does not move a Hold Ground archer; an explic
 });
 
 test('fallback priority: an occupied fallback gives way to another spot on its section; a severed one to the nearest safe place', () => {
-  const g = zombieGame(); layered(g);
+  const g = zombieGameAt(7); layered(g);
   const [a, b] = g.z.archers;
   assert.equal(g.api.post(a.id, 20, 14, 1).ok, true); assert.equal(g.api.post(b.id, 30, 14, 1).ok, true);
   // b stands where a would fall back to (set in battle, ignoring b's post).
@@ -117,7 +117,7 @@ test('fallback priority: an occupied fallback gives way to another spot on its s
   assert.ok(a.x > 28 && a.layer === 1, 'on the inner wall');
   // A second archer cut off from its fallback by a blown connector: here the
   // inner wall has no stairs, so the bridge is its only way in.
-  const h = zombieGame();
+  const h = zombieGameAt(7);
   place(h, 'stairs', 17, 14); line(h, 'wall', 18, 14, 23, 14); place(h, 'connector', 24, 14); place(h, 'wall', 25, 14);
   line(h, 'wall', 29, 14, 31, 14); assert.equal(h.api.placeBridge(25, 14, 29, 14).ok, true);
   const c = h.z.archers[0]; assert.equal(h.api.post(c.id, 20, 14, 1).ok, true);
@@ -147,7 +147,7 @@ test('fallback to the keep: a ground archer withdraws through the door and up th
 });
 
 test('rout: a breaking archer with a safe fallback runs there first', () => {
-  const g = zombieGame(); layered(g);
+  const g = zombieGameAt(7); layered(g);
   const a = g.z.archers[0]; assert.equal(g.api.post(a.id, 21, 14, 1).ok, true);
   assert.equal(g.api.setFallback([a.id], 31, 14, 31, 14, 1).ok, true);
   g.z.archers = [a]; quietSiege(g); keepAlive(g); a.hp = 1e6; a.cooldown = 1e9;

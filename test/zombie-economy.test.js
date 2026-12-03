@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { CONFIG } from '../src/config.js';
 import { damageZombie } from '../src/sim/zombie/combat.js';
 import { recoverableMass } from '../src/sim/zombie/zombie.js';
-import { zombieGame, place, quietSiege, zombie, tile } from './zombie-helpers.js';
+import { zombieGame, zombieGameAt, place, quietSiege, zombie, tile } from './zombie-helpers.js';
 
 const R = CONFIG.zombie;
 const win = g => { g.api.step(1 / 60); assert.equal(g.state.phase, 'victory'); return g.api.results(); };
@@ -44,7 +44,7 @@ test('economy: recovery is fractional mass plus neutralised zombies, minus burie
 });
 
 test('economy: a defeat pays no recovery, and Retry restores the exact pre-siege treasury', () => {
-  const g = zombieGame();
+  const g = zombieGameAt(6);
   place(g, 'charge', 50, 50);
   const gold = g.state.gold;
   assert.equal(g.api.startSiege().ok, true);
@@ -70,11 +70,11 @@ test('economy: results report blast losses, defence damage and archer losses', (
 });
 
 test('saves: charges keep their settings; corpses are Float32; old versions still load', () => {
-  const g = zombieGame();
+  const g = zombieGameAt(6);
   const charge = place(g, 'charge', 50, 50);
   assert.equal(g.api.configureCharge(charge.id, { mode: 'manual', threshold: 20 }).ok, true);
   const text = g.api.saveZombie();
-  assert.equal(JSON.parse(text).version, 3);
+  assert.equal(JSON.parse(text).version, 4);
   const copy = zombieGame(9);
   assert.equal(copy.api.loadZombie(text).ok, true);
   assert.equal(copy.api.saveZombie(), text, 'round trip is exact');

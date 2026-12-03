@@ -159,7 +159,7 @@ test('zombie: text saves preserve prep exactly and defeat retry restores the exa
   assert.equal(loaded.api.saveZombie(),saved,'retry restores gold, RNG, roster, posts, structures and damage');
 });
 
-test('zombie: kills pay no gold, victory pays its reward plus corpse recovery once, escalation rotates entries and replacements grow with survival',()=>{
+test('zombie: kills pay no gold, victory pays its reward plus corpse recovery once, authored encounters change entries and replacements grow with survival',()=>{
   const g=zombieGame();
   const wall=place(g,'wall',25,27);wall.hp=70;
   quietSiege(g);
@@ -176,7 +176,7 @@ test('zombie: kills pay no gold, victory pays its reward plus corpse recovery on
   assert.equal(g.state.gold,gold+310,'Continue collects the victory payout once');
   assert.equal(g.api.continue().ok,false);
   assert.equal(g.state.phase,'prep');assert.equal(g.state.siegeIndex,2);
-  assert.equal(g.z.totalZombies,279);assert.equal(g.z.entries.length,5);
+  assert.equal(g.z.totalZombies,250);assert.equal(g.z.entries.length,2);
   assert.equal(g.z.structures.find(s=>s.id===wall.id).hp,70);
   assert.equal(g.z.corpses.reduce((sum,n)=>sum+n,0),0,'corpses are burned');
   assert.equal(g.api.observations().archerCap,14);
@@ -185,9 +185,9 @@ test('zombie: kills pay no gold, victory pays its reward plus corpse recovery on
   assert.ok(g.z.archers.filter(a=>a.hp>0).length<=14);
   while(g.z.archers.filter(a=>a.hp>0).length<14&&g.state.gold>=60) assert.equal(g.api.recruit().ok,true);
   assert.equal(g.api.recruit().ok,false,'cap or funds rejects replacement');
-  assert.equal(hordeSize(1),180);assert.equal(hordeSize(3),432);assert.equal(hordeSize(20),900);
-  assert.equal(announcedEntries(3).length,8);
-  assert.notDeepEqual(announcedEntries(1).map(e=>e.id),announcedEntries(2).slice(0,3).map(e=>e.id),'announced approaches rotate');
+  assert.equal(hordeSize(1),180);assert.equal(hordeSize(3),330);assert.equal(hordeSize(20),900);
+  assert.equal(announcedEntries(3).length,3);
+  assert.notDeepEqual(announcedEntries(1).map(e=>e.id),announcedEntries(3).map(e=>e.id),'authored approaches change');
 });
 
 test('zombie: pause and speed validate inputs, step remains a deterministic fixed-duration API',()=>{

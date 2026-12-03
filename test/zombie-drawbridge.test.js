@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import { CONFIG } from '../src/config.js';
 import { createGame } from '../src/sim/campaign.js';
 import { graph, route, flow, nodeOf } from '../src/sim/zombie/graph.js';
-import { zombieGame, place, line, quietSiege, zombie, node, position, until } from './zombie-helpers.js';
+import { zombieGameAt, place, line, quietSiege, zombie, node, position, until } from './zombie-helpers.js';
 
 const R = CONFIG.zombie;
 const keepAlive = g => zombie(g, 1, 1, { speed: 0, hp: 1e9, maxHp: 1e9 });
@@ -21,7 +21,7 @@ function castle(g, type = 'drawbridge') {
 }
 
 test('drawbridge: built like a flying bridge but dearer and shorter, lowered when built, saved with its state', () => {
-  const g = zombieGame(), gold = g.state.gold, span = castle(g);
+  const g = zombieGameAt(7), gold = g.state.gold, span = castle(g);
   assert.equal(span.length, 3); assert.equal(span.reduce((sum, s) => sum + s.cost, 0), 3 * R.prices.drawbridge); assert.ok(gold > g.state.gold);
   assert.ok(R.prices.drawbridge > R.prices.bridge);
   assert.ok(span.every(s => s.raised === false && s.hp === R.pieceHp.drawbridge));
@@ -41,7 +41,7 @@ test('drawbridge: built like a flying bridge but dearer and shorter, lowered whe
 });
 
 test('drawbridge: lowered it joins the walls for both sides; raised it parts them; the ground beneath stays open either way', () => {
-  const g = zombieGame(), [s] = castle(g);
+  const g = zombieGameAt(7), [s] = castle(g);
   const across = () => route(g.state, node(20, 14, 1), [node(27, 14, 1)]);
   const deckOnly = () => { const nav = graph(g.state); return nav.components[node(20, 14, 1)] === nav.components[node(27, 14, 1)]; };
   const under = () => route(g.state, node(24, 12), [node(24, 16)]);
@@ -58,7 +58,7 @@ test('drawbridge: lowered it joins the walls for both sides; raised it parts the
 });
 
 test('drawbridge: in battle it takes seconds; a rising span can be left but not entered; whoever stays on it falls', () => {
-  const g = zombieGame(), [s] = castle(g), a = g.z.archers[0], b = g.z.archers[1];
+  const g = zombieGameAt(7), [s] = castle(g), a = g.z.archers[0], b = g.z.archers[1];
   g.z.archers = [a, b]; quietSiege(g); keepAlive(g);
   position(a, 24, 14, 1); position(b, 20, 14, 1); a.cooldown = b.cooldown = 1e9; // hold fire
   const stuck = zombie(g, 23, 14, { layer: 1, speed: 0, hp: 30, maxHp: 30 });
@@ -81,7 +81,7 @@ test('drawbridge: in battle it takes seconds; a rising span can be left but not 
 });
 
 test('drawbridge: the horde field follows it — zombies cross while lowered and are turned back when raised', () => {
-  const g = zombieGame(), [s] = castle(g);
+  const g = zombieGameAt(7), [s] = castle(g);
   // Only the east stairs lead down, so a zombie on the west wall must cross.
   g.z.structures = g.z.structures.filter(p => !(p.x === 13 && p.y === 14)); g.z.structureRevision++;
   quietSiege(g); keepAlive(g); g.z.archers = [];
@@ -96,7 +96,7 @@ test('drawbridge: the horde field follows it — zombies cross while lowered and
 });
 
 test('drawbridge: a Keep Distance withdrawal planned over it replans by the ground when it is raised', () => {
-  const g = zombieGame(), [s] = castle(g), a = g.z.archers[0];
+  const g = zombieGameAt(7), [s] = castle(g), a = g.z.archers[0];
   // A second way down from the west wall, behind the archer's line of retreat.
   place(g, 'stairs', 20, 15);
   assert.equal(g.api.post(a.id, 15, 14, 1).ok, true);
@@ -112,7 +112,7 @@ test('drawbridge: a Keep Distance withdrawal planned over it replans by the grou
 });
 
 test('drawbridge: zombies on its deck wear it, the winch jams, the span falls; repairs restore it', () => {
-  const g = zombieGame(), [s] = castle(g), span = g.z.structures.filter(p => p.type === 'drawbridge');
+  const g = zombieGameAt(7), [s] = castle(g), span = g.z.structures.filter(p => p.type === 'drawbridge');
   quietSiege(g); keepAlive(g); g.z.archers = [];
   const crowd = SPAN.map(x => zombie(g, x, 14, { layer: 1, speed: 0, hp: 1e6, maxHp: 1e6 }));
   const total = () => span.reduce((sum, p) => sum + p.hp, 0), full = total();
@@ -124,7 +124,7 @@ test('drawbridge: zombies on its deck wear it, the winch jams, the span falls; r
   assert.ok(crowd.every(z => z.layer === 0), 'everyone on it fell');
   assert.match(g.api.operateDrawbridge(s.id, true).reason, /fallen/);
   // Preparation repair restores a jammed winch.
-  const h = zombieGame(), [t] = castle(h);
+  const h = zombieGameAt(7), [t] = castle(h);
   h.z.structures.filter(p => p.type === 'drawbridge').forEach(p => { p.hp = p.maxHp * .2; });
   assert.equal(h.api.operateDrawbridge(t.id, true).ok, false);
   assert.equal(h.api.repair(24, 14).ok, true);
@@ -132,7 +132,7 @@ test('drawbridge: zombies on its deck wear it, the winch jams, the span falls; r
 });
 
 test('drawbridge: losing an anchor drops it like a flying bridge', () => {
-  const g = zombieGame();
+  const g = zombieGameAt(7);
   place(g, 'stairs', 13, 14); line(g, 'wall', 14, 14, 21, 14); place(g, 'connector', 22, 14);
   line(g, 'wall', 26, 14, 28, 14); place(g, 'stairs', 29, 14);
   assert.equal(g.api.placeBridge(22, 14, 26, 14, 'drawbridge').ok, true);

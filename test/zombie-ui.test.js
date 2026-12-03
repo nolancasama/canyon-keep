@@ -5,6 +5,7 @@ import { zombieSave } from '../src/ui/zombie-save.js';
 import { ZombieInterface } from '../src/ui/zombie-interface.js';
 import { ZombieRenderer, VIEW, TILE } from '../src/render/zombie-renderer.js';
 import { graph } from '../src/sim/zombie/graph.js';
+import { zombieGameAt } from './zombie-helpers.js';
 
 function storageFixture(t){
   const original=Object.getOwnPropertyDescriptor(globalThis,'localStorage');
@@ -49,7 +50,7 @@ test('zombie UI: storage access failures are recoverable',t=>{
 
 // Input/controller checks only: this minimal DOM does not claim browser layout,
 // visual quality, native Canvas rendering or GPU performance verification.
-function interfaceFixture(t){
+function interfaceFixture(t,siegeIndex=1){
   storageFixture(t);
   const originals=['document','window'].map(key=>[key,Object.getOwnPropertyDescriptor(globalThis,key)]);
   const elements=new Map();
@@ -58,7 +59,7 @@ function interfaceFixture(t){
   Object.defineProperty(globalThis,'document',{configurable:true,value:{getElementById(id){if(!elements.has(id))elements.set(id,element());return elements.get(id);},createElement:element,addEventListener(){}}});
   Object.defineProperty(globalThis,'window',{configurable:true,value:{addEventListener(){}}});
   t.after(()=>{for(const [key,descriptor] of originals){if(descriptor)Object.defineProperty(globalThis,key,descriptor);else delete globalThis[key];}});
-  const game=createGame({stage:'zombie',seed:42}),canvas=element(),ui=new ZombieInterface(game,canvas,{unlock(){},toggle(){return false;}});
+  const {game}=zombieGameAt(siegeIndex,42),canvas=element(),ui=new ZombieInterface(game,canvas,{unlock(){},toggle(){return false;}});
   ui.update(0);
   const point=(x,y)=>({x:(x*TILE-ui.camera.x)*ui.camera.zoom,y:(y*TILE-ui.camera.y)*ui.camera.zoom});
   const event=(x,y,extra={})=>{const p=point(x+.5,y+.5);return {clientX:24+p.x/2,clientY:36+p.y/2,pointerId:1,button:0,preventDefault(){},...extra};};
@@ -82,6 +83,56 @@ test('zombie UI: camera hit-testing inverts rendering after zoom, pan and overvi
   assert.deepEqual(ui.tileAt(point(50.5,20.5)),{x:50,y:20});
 });
 
+test('zombie UI: locked tools explain their purpose and unlock siege, and briefings reopen after reload',t=>{
+  const {game,ui,event}=interfaceFixture(t),api=game.api.zombie;
+  const halfWallButton=()=>ui.el.palette.innerHTML.match(/<button [^>]*data-tool="halfwall"[^>]*>.*?<\/button>/)?.[0]??'';
+  assert.match(halfWallButton(),/class="tool locked"/);
+  assert.match(halfWallButton(),/Unlocks at Siege 2.*low stone obstacles/);
+  assert.match(ui.el.unlocks.innerHTML,/Siege 1 — First Contact/);
+  assert.equal(ui.el.unlocks.hidden,false);
+
+  ui.select('wall');
+  ui.select('halfwall');
+  assert.equal(ui.tool,'wall');
+  assert.equal(ui.el.status.textContent,'Locked: Half Wall unlocks at Siege 2');
+  ui.pointerDown(event(20,22));ui.pointerUp(event(20,22));
+  assert.equal(game.state.zombie.structures[0].type,'wall');
+
+  assert.equal(api.loadZombie(zombieSave.load()).ok,true);
+  ui.update(0);
+  assert.equal(ui.el.unlocks.hidden,true,'the preparation save records that the briefing was shown');
+  ui.action('unlocks');
+  assert.equal(ui.el.unlocks.hidden,false);
+  ui.action('dismissUnlocks');
+  assert.equal(ui.el.unlocks.hidden,true);
+
+  ui.action('start');
+  const z=game.state.zombie;
+  z.schedule=[];z.spawned=z.totalZombies;
+  api.step(.1);ui.update(0);
+  assert.match(ui.el.modal.innerHTML,/\+190 XP/);
+  assert.match(ui.el.modal.innerHTML,/Promoted to<\/span><b>Sergeant/);
+  ui.action('continue');ui.update(0);
+  assert.equal(ui.el.unlocks.hidden,false);
+  assert.match(ui.el.unlocks.innerHTML,/Siege 2.*Half Wall/s);
+  assert.doesNotMatch(halfWallButton(),/locked/);
+  ui.select('halfwall');
+  assert.equal(ui.tool,'halfwall');
+});
+
+test('zombie UI: campaign completion opens Endless Mode and labels the saved run',t=>{
+  const {game,ui}=interfaceFixture(t,10),api=game.api.zombie;
+  ui.action('start');
+  const z=game.state.zombie;
+  z.schedule=[];z.spawned=z.totalZombies;
+  api.step(.1);ui.update(0);
+  assert.match(ui.el.modal.innerHTML,/Campaign complete/);
+  assert.match(ui.el.modal.innerHTML,/Continue in Endless Mode/);
+  ui.action('continue');ui.update(0);
+  assert.match(ui.el.phase.textContent,/Endless — Siege 11/);
+  assert.equal(zombieSave.continueLabel(),'Continue · Endless — Siege 11');
+});
+
 test('zombie UI: drag previews, partial invalid tiles, refunds and autosave use public commands',t=>{
   const {game,ui,event}=interfaceFixture(t),api=game.api.zombie;
   ui.select('wall');ui.pointerDown(event(20,22));ui.pointerMove(event(23,24));
@@ -102,7 +153,7 @@ test('zombie UI: drag previews, partial invalid tiles, refunds and autosave use 
 });
 
 test('zombie UI: elevated posts, shift selection, refused battle orders, detonation and speed',t=>{
-  const {game,ui,point}=interfaceFixture(t),api=game.api.zombie;
+  const {game,ui,point}=interfaceFixture(t,6),api=game.api.zombie;
   for(const [type,x,y] of [['stairs',29,31],['wall',28,31],['connector',27,31],['wall',20,20]]){if(type==='stairs')assert.equal(api.place('wall',x,y).ok,true);assert.equal(api.place(type,x,y).ok,true);}
   ui.syncData(true);
   const archer=game.state.zombie.archers[0];
@@ -211,7 +262,7 @@ test('zombie UI: box selection spans heights; a drag deploys a group; a battle c
 });
 
 test('zombie UI: right-click and Escape cancel only the unfinished action; panning is middle or Space drag',t=>{
-  const {game,ui,event}=interfaceFixture(t),api=game.api.zombie;
+  const {game,ui,event}=interfaceFixture(t,7),api=game.api.zombie;
   const snapshot=()=>JSON.stringify({gold:game.state.gold,structures:game.state.zombie.structures,archers:game.state.zombie.archers.map(a=>[a.x,a.y,a.layer,a.route])});
   // Cancel a wall drag: nothing is built or charged, the preview disappears.
   ui.select('wall');ui.pointerDown(event(20,22));ui.pointerMove(event(24,22));
@@ -264,7 +315,7 @@ test('zombie renderer: 600 figures are batched into five paths and leave observa
 });
 
 test('zombie UI: orders clear the selection unless Shift is held; Set Fallback by click or drag; G works a drawbridge; lost fallbacks are reported',t=>{
-  const {game,ui,event}=interfaceFixture(t),api=game.api.zombie,z=()=>game.state.zombie;
+  const {game,ui,event}=interfaceFixture(t,7),api=game.api.zombie,z=()=>game.state.zombie;
   api.place('wall',19,20);api.place('stairs',19,20);for(let x=20;x<=26;x++)api.place('wall',x,20);
   api.place('wall',19,26);api.place('stairs',19,26);for(let x=20;x<=23;x++)api.place('wall',x,26);for(let x=27;x<=29;x++)api.place('wall',x,26);
   assert.equal(api.placeBridge(23,26,27,26,'drawbridge').ok,true);

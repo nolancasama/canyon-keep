@@ -70,6 +70,14 @@
 .zombie-workspace{display:grid;grid-template-columns:155px minmax(0,1fr) 235px;gap:15px;align-items:start}
 .zombie-wrap{width:100%;max-width:calc((100dvh - 235px)*1.6)}.zombie-wrap canvas{aspect-ratio:1280/800}
 .zombie-palette .tool{min-height:44px;padding:7px 4px}.zombie-palette .tool-name{line-height:1.3}.zombie-palette .tool small{line-height:1.3}
+.zombie-palette .tool.locked{opacity:.72}.zombie-palette .tool.locked .tool-icon{font-size:14px;filter:grayscale(1)}
+.zombie-palette .tool.locked small,.zombie-palette .tool .tool-variant{color:var(--muted)}
+.zombie-palette .tool.unaffordable .tool-price{color:var(--red)}
+.zombie-unlocks{border:1px solid #67744f;border-left:3px solid var(--gold);border-radius:3px;background:#253125;padding:8px 12px;margin-bottom:8px}
+.zombie-unlocks p{margin:3px 0;color:#c3cdb8;font-size:11px}.zombie-unlocks p.zombie-unlock-items{color:var(--gold)}
+.zombie-unlock-heading{display:flex;align-items:center;justify-content:space-between;gap:8px}
+.zombie-unlock-heading h2{margin:0;font:600 16px Georgia,serif;color:var(--text)}
+.zombie-unlock-heading button{padding:3px 8px}
 .zombie-sidebar{display:flex;flex-direction:column;gap:10px;max-height:calc(100dvh - 145px);overflow:auto;font-size:11px}
 .zombie-section{border:1px solid #465246;background:#192625;padding:12px;margin-bottom:10px;border-radius:3px}
 .zombie-section:empty{display:none}.zombie-section h2,.zombie-section h3{margin:0 0 9px;color:#d8c68b;font:600 11px system-ui;letter-spacing:1.2px;text-transform:uppercase}

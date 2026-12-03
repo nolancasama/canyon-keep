@@ -1960,3 +1960,22 @@ none). Retry restores the pre-siege snapshot, including leadership.
 - Endless numbers growing without limit: capped at 900 with mix/HP changes.
 - Multiple fallbacks before siege 4: a group gets one (A); individuals keep
   their single basic fallback.
+
+### Order 1 implementation notes
+
+- The live unlock briefing lists tools available in this order. Registry
+  entries for later orders already carry their frozen unlock sieges and
+  descriptions. Stairs remain one palette tool with a separate lock label
+  for high-wall conversion. Building or converting checks the resulting type.
+- Siege 4 uses shamblers and runners. Brutes first appear in Siege 5.
+  Later wave sizes, timing and mix shares are authored starting values in
+  `CONFIG.zombie`. Siege 1 keeps its original entries and spawn timing.
+- Endless keeps a seed for the pattern rotation and rescales each pattern's
+  wave sizes proportionally to 900. Existing campaign saves take that seed
+  from their saved RNG. Variant placement in the schedule uses a local RNG
+  so it leaves combat's RNG sequence intact.
+- Neutralised runners and brutes recover at their intact mass. Blast kills
+  retain the existing falloff-based mass deposit. Rank scales steady fear
+  and the immediate shock from a nearby archer death.
+- Version 4 preserves the existing save slot and fortification behavior.
+  The results rank previews the promotion that Continue will apply.

@@ -1178,8 +1178,9 @@ block sight lines, gates and walls do.
   keyboard. The browser context menu is suppressed on the map.
 
 **Zombies.**
-- HP 36 (three arrows). Speed 1.35 tiles/s, varying ±10% per zombie.
-- Melee: 6 damage/s against archers, 8 HP/s against walls.
+- Shamblers have 36 HP (three arrows). Base speed is 1.35 tiles/s, varying
+  ±10% per zombie. Runners and brutes use the modifiers in §16.10.
+- Base melee: 6 damage/s against archers, 8 HP/s against walls.
 - Movement uses one shared flow field toward the keep base over the two-layer
   graph, ramps included. It is recomputed whenever the structure or ramp
   revision changes.
@@ -1206,7 +1207,7 @@ block sight lines, gates and walls do.
   walls a body stays put, and a full open-field heap spills onto a neighbour.
 - Corpse *mass* (corpse-equivalents, fractional since §16.8) is stored per
   tile in a `Float32Array` and drawn as aggregated heaps, never one entity per
-  body. An intact body is 1.0.
+  body. An intact shambler is 1.0 corpse-equivalents (§16.10).
 - **Heap height** at a wall base = its own bodies + 0.5 × each orthogonal
   wall-base neighbour's, so a fought-over stretch of wall piles up together.
 - Heaps of 4 or more bodies slow ground movement (×0.85).
@@ -1253,10 +1254,8 @@ salient full of zombies is a legitimate way to finish.
 - The overlay is recomputed when something changes, not every frame.
 
 **Sieges and progression.**
-- Siege n has round(180 × 1.55^(n−1)) zombies, capped at 900. They spawn in
-  groups of 16 over about 45 s.
-- Entries rotate: 3 announced for siege 1, 5 for siege 2, all 8 afterwards.
-  Preparation shows the entry markers.
+- The ten campaign sieges have authored waves, entries and variant mixes
+  (§16.10). Preparation shows the announced entry markers.
 - Victory pays 300 G plus corpse recovery (§16.8). Kills pay nothing during the
   siege (changed 2026-12-02); they are counted and listed in the results.
 - Replacement archers cost 60 G each. The roster cap is the original 12 + 2
@@ -1712,8 +1711,8 @@ the current corpse count. Shared flow and weighted friendly routes account
 for obstacle delays. Construction and fill revisions cache navigation;
 no per-tick graph rebuild is introduced.
 
-**Persistence and observation.** This order saved JSON as version 2 (now 3,
-§16.8); old version 1 text still loads. Legacy stairs choose the first orthogonal walkable ground side
+**Persistence and observation.** This order saved JSON as version 2.
+Current saves are version 4 (§16.10). Legacy stairs choose the first orthogonal walkable ground side
 in n/e/s/w order with a ground route to the keep, else any walkable side.
 With none they revert to a wall and refund 5 G. Other castle pieces, treasury
 and archers persist. The storage key remains `canyonKeep.zombie.v1` so
@@ -1767,15 +1766,16 @@ blast and detection radii are drawn only while a charge is selected,
 hovered, or about to be placed.
 
 **Corpse mass.** `state.zombie.corpses` is a `Float32Array(4096)` of
-corpse-equivalents. Arrow, melee and fall kills leave 1.0, blast kills less.
+corpse-equivalents. Arrow, melee and fall kills leave the kind's intact mass
+(§16.10). Blast kills use the falloff above.
 Ramps, pile stages and warnings, the ×0.85 heap slowdown, ditch fill and
 morale all read mass. The kill count (`killed`) is separate. A death is
 processed exactly once (the first blow that takes hp to 0).
 
 **Corpse recovery economy.** There is no kill bounty in Zombie Siege. On
 victory: recoveryMass = all corpse mass on the field − fallen archers'
-bodies (`archerMass`, buried, never sold) + 1 per neutralised zombie still
-standing (the garrison finishes them off). recoveryGold =
+bodies (`archerMass`, buried, never sold) + the intact mass of neutralised
+zombies still standing (the garrison finishes them off). recoveryGold =
 floor(recoveryMass) × `recoveryGold` (1 G). payout = 300 + recoveryGold,
 collected once by Continue. A defeat pays nothing, and Retry restores the
 exact pre-siege treasury. No battle action costs or earns gold, so nothing
@@ -1785,7 +1785,8 @@ by blasts, recovery income, victory reward, total earned, surviving archers
 and losses, defence damage (HP lost by pieces built before the siege) and
 keep damage.
 
-**Saves.** Version 3. Versions 1 (stair migration, §16.7) and 2 still load.
+**Saves.** Charges were introduced in version 3. Versions 1–3 still load
+into the current version 4 (§16.10).
 Charges keep `mode` and `threshold` and load as armed. Preparation saves
 hold no corpses. `bountyGold` from older saves is dropped.
 
@@ -1832,3 +1833,85 @@ unless it lands within 5 map pixels of a figure's centre.
 keep): line, corner, T, cross, end or lone piece. The sixteen shapes are built
 once and the neighbours are read from the cached graph, so every change of
 structure updates them. A fallen segment is a visible gap.
+
+### 16.10 Campaign progression, variants and leadership (2026-12-03)
+
+The Zombie Siege campaign runs through ten authored encounters. Preparation
+shows the attack briefing and its active entrances. The start check and
+coverage overlay use those entrances. Each wave specifies its start, entries,
+size, and density (group size and the time they take to enter). A siege's
+configured mix supplies a seeded distribution of kinds across its spawns.
+
+| Siege | Horde | Featured attack | Construction and garrison unlocks |
+|---|---:|---|---|
+| 1 | 180 | Original three-entry schedule and shamblers | Wall, gate, stairs, archer, stances, basic fallback, corpse recovery |
+| 2 | 250 | Corpse piles against a concentrated northern line | Half wall |
+| 3 | 330 | Three directions and runners | Ditch |
+| 4 | 420 | A heavier second wave from the west | High wall, high stairs |
+| 5 | 480 | Brutes arrive with runners and shamblers | |
+| 6 | 560 | Dense rushes from the east and south | Charge, scuttle connector |
+| 7 | 640 | Heavy waves threaten to overrun a western outer line | Flying bridge, drawbridge |
+| 8 | 760 | Two huge, dense waves | |
+| 9 | 840 | Four simultaneous assaults | |
+| 10 | 900 | Every approach, dense rushes and a heavy follow-up | |
+
+**Unlocks.** `src/data/zombie/progression.js` exposes each key's siege,
+name and purpose, and the siege briefing text. `src/sim/zombie/progression.js`
+exposes `unlocked(state,key)`, `unlocksAt(siege)` (registry keys),
+`commandSlots(state)` and `campaignStage(state)` (`'campaign'` or
+`'endless'`). Command capacity is 0, 1, 2, 2, 2, 3, 3, 4, 5, 5 and stays
+at 5 in Endless. Later command and specialist features have registry entries
+for their scheduled unlocks. The build API checks unlocks for previews and
+placements (including lines and spans), wall upgrades, stair conversion and
+recruitment. Refusal returns `{ok:false, locked:true, reason}` with
+`Locked: <Name> unlocks at Siege N`. Loaded pieces can be used, repaired,
+rebuilt, demolished and refunded at any siege. Manual controls keep their
+usual behavior, including detonating owned charges or connectors and
+operating owned drawbridges.
+
+Locked tools remain clickable in preparation to explain their unlock and
+purpose. They cannot become the selected tool. The first preparation for a
+siege with new available tools opens a dismissible briefing in the HUD.
+`seeUnlocks()` records the shown siege in `state.zombie.seenUnlocks`, and
+the Unlocks button reopens the available briefing.
+
+**Zombie kinds.** Starting values in `CONFIG.zombie.kinds` are below.
+Multipliers apply to base movement speed (with the usual ±10% variation)
+and direct damage. Structure damage includes the keep and its door.
+
+| Kind | HP | Speed | Wall/gate damage | Archer damage | Intact corpse mass |
+|---|---:|---:|---:|---:|---:|
+| Shambler | 36 | ×1 | ×1 | ×1 | 1.0 |
+| Runner | 22 | ×1.6 | ×0.5 | ×1 | 0.8 |
+| Brute | 160 | ×0.7 | ×3 | ×2 | 2.0 |
+
+Runners have a distinct narrow silhouette and brutes are larger and
+darker. All kinds render in batches. Clean kills add mass through the
+existing pile system. Recovery counts each dead zombie's deposited remains
+and each still-living neutralised zombie's intact mass once.
+
+**Leadership.** On victory, XP is 100 + round(60 × survivors / starting
+garrison) + 30 if the keep has at least 75% HP + 15 per distinct completed
+order, capped at 45 from orders. An empty starting garrison contributes
+zero survival XP. The current per-siege completed order count is zero.
+Results show the award and projected rank, including promotion. Continue
+applies XP to `state.zombie.leadership = {xp, rank, rewarded}` only when
+`siegeIndex > rewarded` and records the rewarded siege. Recruit, Sergeant,
+Lieutenant, Captain and Commander begin at 0, 150, 400, 750 and 1200 XP.
+Rank reduces fear by four percentage points per rank above Recruit, to a
+maximum of 16%. Command slots depend on campaign progress.
+
+**Campaign complete.** The Siege 10 victory card offers **Continue in Endless
+Mode**. The castle, surviving roster, leadership and paid-out treasury
+carry over. From Siege 11 the HUD and saved continuation say
+**Endless — Siege N**. Every registry key is unlocked. Endless rotates
+through all ten patterns from a seeded starting point, resizes the waves to
+900 total, and changes the mix with at most 30% runners and 8% brutes. HP
+increases by 4% per endless siege, up to 40% above base.
+
+**Saves.** Version 4 persists leadership, the last seen unlock briefing and
+the encounter seed. Versions 1–3 start with XP of 150 × sieges survived,
+`rewarded` equal to sieges survived, and `seenUnlocks` equal to the
+current siege minus one. Rank derives from migrated XP. Existing archers
+get `kind:'archer'`. Existing pieces retain their saved state. Retry restores
+the entire pre-siege snapshot, including leadership and the encounter seed.

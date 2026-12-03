@@ -5,6 +5,9 @@ import { graph, surfaceHeight, isTall, corpseMass, rampThreshold } from '../sim/
 export const TILE = 20;
 export const VIEW = { width: 1280, height: 800 };
 const ZS = 1.4; // zombie sprite scale: readable at 1x on a scaled-down canvas
+const zombiePalettes = ['#b9c08f', '#a7b583', '#c7bf98', '#d8a47c', '#667348'];
+const zombiePalette = a => a.kind === 'runner' ? 3 : a.kind === 'brute' ? 4 : a.id % 3;
+const zombieScale = a => ZS * (a.kind === 'brute' ? 1.5 : 1);
 const SPANS = new Set(['bridge', 'drawbridge']);
 const WORLD = ZOMBIE_SIZE * TILE, N = ZOMBIE_SIZE * ZOMBIE_SIZE, TAU = Math.PI * 2;
 const hash = (x, y, seed = 0) => {
@@ -708,26 +711,35 @@ export class ZombieRenderer {
     }
   }
 
-  // Three batched palettes and one head pass: no per-zombie objects, saves or paths.
+  // One path per occupied body palette, one for heads and one for climbing.
   // `layer` 0 draws the ground crowd, 1 draws battlement walkers and climbers;
   // omitted, it draws everyone.
   zombies(c, zombies, layer) {
     const shown = a => a.hp > 0 && (layer === undefined || (layer === 1) === (a.layer === 1 || !!a.climb));
-    for (let palette = 0; palette < 3; palette++) {
-      // Pale, sickly bodies with a dark outline so the horde reads against the olive grass.
-      c.fillStyle = ['#b9c08f', '#a7b583', '#c7bf98'][palette]; c.strokeStyle = '#141c12'; c.lineWidth = 1.6; c.beginPath();
-      for (const a of zombies) if (a.id % 3 === palette && shown(a)) {
-        const x=unitX(a),y=unitY(this.nav,a);
-        const s = ZS, sway = Math.sin(this.time * (3 + a.id % 3) + a.id) * .6, w = 2.6 + a.id % 3 * .3;
-        c.moveTo(x - w * s, y - 3 * s); c.lineTo(x + w * s, y - 3 * s); c.lineTo(x + (w + 1) * s, y + s); c.lineTo(x + s, y + s);
-        c.lineTo(x + (2 + sway) * s, y + 5 * s); c.lineTo(x, y + 5 * s); c.lineTo(x - s, y + 2 * s); c.lineTo(x - 2 * s, y + 5 * s); c.lineTo(x - 3 * s, y + 5 * s); c.closePath();
+    for (let palette = 0; palette < zombiePalettes.length; palette++) {
+      let started = false;
+      for (const a of zombies) if (zombiePalette(a) === palette && shown(a)) {
+        if (!started) {
+          c.fillStyle = zombiePalettes[palette]; c.strokeStyle = '#141c12'; c.lineWidth = 1.6; c.beginPath();
+          started = true;
+        }
+        const x = unitX(a), y = unitY(this.nav,a), s = zombieScale(a), runner = a.kind === 'runner';
+        const sway = Math.sin(this.time * (3 + a.id % 3) + a.id) * .6;
+        const shoulder = runner ? x + 2 * s : x, w = runner ? 2 : 2.6 + a.id % 3 * .3;
+        const stride = runner ? 1.5 : 1;
+        c.moveTo(shoulder - w * s, y - 3 * s); c.lineTo(shoulder + w * s, y - 3 * s);
+        c.lineTo(x + (w + 1) * s, y + s); c.lineTo(x + s, y + s);
+        c.lineTo(x + (2 + sway) * s * stride, y + 5 * s); c.lineTo(x, y + 5 * s);
+        c.lineTo(x - s, y + 2 * s); c.lineTo(x - 2 * s * stride, y + 5 * s); c.lineTo(x - 3 * s * stride, y + 5 * s); c.closePath();
       }
-      c.stroke(); c.fill();
+      if (started) { c.stroke(); c.fill(); }
     }
     c.fillStyle = '#e4ddb0'; c.beginPath();
     for (const a of zombies) if (shown(a)) {
-      const x=unitX(a),y=unitY(this.nav,a);
-      c.moveTo(x + 2.3 * ZS, y - 5 * ZS); c.arc(x, y - 5 * ZS, 2.3 * ZS, 0, TAU);
+      const s = zombieScale(a), runner = a.kind === 'runner';
+      const x = unitX(a) + (runner ? 2 * s : 0), y = unitY(this.nav,a) - 5 * s;
+      const radius = (runner ? 1.9 : 2.3) * s;
+      c.moveTo(x + radius, y); c.arc(x, y, radius, 0, TAU);
     }
     c.fill();
     c.strokeStyle = '#d7d29a'; c.lineWidth = 1.2; c.beginPath();

@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { CONFIG } from '../src/config.js';
 import { graph, route, flow } from '../src/sim/zombie/graph.js';
 import { canShoot, chooseTarget, aggroTarget, addCorpse, stepCombat } from '../src/sim/zombie/combat.js';
-import { zombieGame, place, line, quietSiege, zombie, tile, node, at, position } from './zombie-helpers.js';
+import { zombieGame, zombieGameAt, place, line, quietSiege, zombie, tile, node, at, position } from './zombie-helpers.js';
 
 test('zombie: ground/elevated range and castle eye-height LOS are respected',()=>{
   const g=zombieGame(),a=g.z.archers[0];
@@ -138,7 +138,7 @@ test('zombie: zombies take 1.5 seconds to climb a corpse ramp and spread along i
 });
 
 test('zombie: scuttle fuse isolates a component and rubble blocks ground AND battlement flow',()=>{
-  const g=zombieGame();place(g,'stairs',25,25);const connector=place(g,'connector',26,25);line(g,'wall',27,25,29,25);
+  const g=zombieGameAt(6);place(g,'stairs',25,25);const connector=place(g,'connector',26,25);line(g,'wall',27,25,29,25);
   const wall=g.z.structures.find(s=>s.x===27),wallHp=wall.hp;
   const before=flow(g.state);
   assert.ok(route(g.state,node(28,25,1),[node(24,25)]));
@@ -171,7 +171,7 @@ test('zombie: a disconnected, archer-free component neutralises after fifteen se
 });
 
 test('zombie: scuttle blast hits physical occupants, not adjacent walkers with cached crossing nodes',()=>{
-  const g=zombieGame();place(g,'stairs',25,25);
+  const g=zombieGameAt(6);place(g,'stairs',25,25);
   const connector=place(g,'connector',26,25);place(g,'wall',27,25);
   quietSiege(g);g.z.archers=[];
   const approaching=zombie(g,25,25,{layer:1,x:25.6,node:node(25,25,1),_moveTo:node(26,25,1),hp:40,speed:0});

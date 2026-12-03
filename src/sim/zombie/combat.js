@@ -3,9 +3,11 @@ import { random } from '../rng.js';
 import { W, N, nodeOf, centerOf, graph, flow, route, invalidate, breachCostOf, carriesDeck, pileHeight, corpseMass, pileMass, ditchDepth, ditchFillBucket, rampThreshold, surfaceHeight, doorNodes, doorSecure, isDoorEdge, isSpan } from './graph.js';
 import { updateMorale, deathShock, fireFactor, danger } from './morale.js';
 import { updateStance, withdrawing } from './stance.js';
+import { zombieHpMultiplier } from './encounters.js';
 
 const directions = [[1, 0], [0, 1], [-1, 0], [0, -1]];
 const rules = () => CONFIG.zombie;
+export const kindOf = unit => rules().kinds[unit.kind] ?? rules().kinds.shambler;
 const alive = unit => unit.hp > 0;
 const distance = (a, b) => Math.hypot(a.x - b.x, a.y - b.y);
 const tileOf = unit => Math.floor(unit.y) * W + Math.floor(unit.x);
@@ -240,9 +242,9 @@ export function pileProgress(state, x, y) {
 }
 
 // A death is processed exactly once: the first blow that takes hp to 0
-// deposits `mass` corpse-equivalents (1 for an intact body, less for a
-// blast kill) and counts the kill. No gold is paid here (SPEC §16.8).
-export function damageZombie(state, zombie, damage, mass = 1) {
+// deposits the kind's intact mass (or the blast's reduced mass) in
+// corpse-equivalents and counts the kill. Gold is recovered on victory.
+export function damageZombie(state, zombie, damage, mass = kindOf(zombie).corpseMass) {
   if (!alive(zombie)) return false;
   zombie.hp = Math.max(0, zombie.hp - damage);
   if (zombie.hp > 0) return false;
@@ -265,9 +267,9 @@ function damageArcher(state, archer, damage) {
 
 // The keep door is battered like a wall; once down it stays open (rubble in
 // the doorway) and the internal stair joins the horde's field.
-function bashDoor(state, dt) {
+function bashDoor(state, damage) {
   const door = state.zombie.keep.door;
-  door.hp = Math.max(0, door.hp - rules().wallDps * dt);
+  door.hp = Math.max(0, door.hp - damage);
   if (door.hp <= 1e-9) {
     door.hp = 0; state.zombie.doorBreachedAt = state.time;
     state.zombie.structureRevision++; invalidate(state);
@@ -315,10 +317,12 @@ function spawnTile(state, entry, id) {
 
 export function spawnZombie(state, entry) {
   const id = state.nextId++, lane = laneOf(id), from = spawnTile(state, entry, id);
+  const kind = entry.kind ?? 'shambler', stats = kindOf(entry);
+  const hp = stats.hp * zombieHpMultiplier(state.siegeIndex);
   const zombie = {
-    id, x: from.x + .5 + lane[0] * rules().laneGround, y: from.y + .5 + lane[1] * rules().laneGround, layer: 0, lane,
-    hp: rules().zombieHp, maxHp: rules().zombieHp,
-    speed: rules().zombieSpeed * (1 + (random(state) * 2 - 1) * rules().speedVariation),
+    id, kind, x: from.x + .5 + lane[0] * rules().laneGround, y: from.y + .5 + lane[1] * rules().laneGround, layer: 0, lane,
+    hp, maxHp: hp,
+    speed: rules().zombieSpeed * stats.speedMultiplier * (1 + (random(state) * 2 - 1) * rules().speedVariation),
     neutralised: false, noRouteSeconds: 0, idleSeconds: 0, climb: null,
   };
   state.zombie.zombies.push(zombie);
@@ -706,8 +710,8 @@ function tickArchers(state, dt) {
   }
 }
 
-function bash(state, wall, dt) {
-  wall.hp = Math.max(0, wall.hp - rules().wallDps * dt);
+function bash(state, wall, damage) {
+  wall.hp = Math.max(0, wall.hp - damage);
   if (wall.hp <= 1e-9) destroyWall(state, wall);
 }
 
@@ -757,14 +761,15 @@ function tickZombie(state, zombie, dt) {
   zombie.noRouteSeconds = finite ? 0 : (zombie.noRouteSeconds ?? 0) + dt;
   zombie.neutralised = zombie.noRouteSeconds >= rules().neutralSeconds - 1e-9;
   if (zombie.neutralised) return;
+  const stats = kindOf(zombie), wallDamage = rules().wallDps * stats.wallDpsMultiplier * dt;
   const target = aggroTarget(state, zombie);
   if (target && !zombie.climb && distance(zombie, target) <= rules().meleeRadius && sameLayerComponent(nav, zombie, target)) {
-    damageArcher(state, target, rules().unitDps * dt); zombie.idleSeconds = (zombie.idleSeconds ?? 0) + dt; return;
+    damageArcher(state, target, rules().unitDps * stats.unitDpsMultiplier * dt); zombie.idleSeconds = (zombie.idleSeconds ?? 0) + dt; return;
   }
   // A zombie hunting the roof's defenders makes for the door, not the masonry.
   const huntingRoof = target && target.layer === 1 && zombie.layer === 0 && onKeep(state, nodeOf(target) % N);
   if (zombie.layer === 0 && !huntingRoof && !zombie.climb && (field.dist[current] === 0 || onKeep(state, current % N))) {
-    state.zombie.keep.hp = Math.max(0, state.zombie.keep.hp - rules().wallDps * rules().keepDamageFactor * dt);
+    state.zombie.keep.hp = Math.max(0, state.zombie.keep.hp - wallDamage * rules().keepDamageFactor);
     state.zombie.keepReached = true; return;
   }
   let next = zombie.climb?.to ?? zombie._moveTo, following = false;
@@ -787,10 +792,10 @@ function tickZombie(state, zombie, dt) {
   const before = field.dist[current];
   zombie.idleSeconds = (zombie.idleSeconds ?? 0) + dt;
   if (next != null && next < N && activeWall(nav.walls[next])) {
-    bash(state, nav.walls[next], dt); return;
+    bash(state, nav.walls[next], wallDamage); return;
   }
   if (next != null && !zombie.climb && isDoorEdge(current, next)) {
-    if (doorSecure(state)) { bashDoor(state, dt); return; }
+    if (doorSecure(state)) { bashDoor(state, wallDamage); return; }
     // The narrow stair takes one zombie at a time.
     const door = state.zombie.keep.door;
     if (state.time < (door.nextEntry ?? 0) - 1e-9) return;
@@ -798,7 +803,7 @@ function tickZombie(state, zombie, dt) {
   }
   if (zombie.idleSeconds >= rules().antiIdleSeconds) {
     const wall = antiIdleWall(state, zombie, field);
-    if (wall) { bash(state, wall, dt); return; }
+    if (wall) { bash(state, wall, wallDamage); return; }
   }
   if (next != null) {
     const crowd = danger(state).crowd, fresh = zombie._moveTo == null && !zombie.climb;

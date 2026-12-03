@@ -238,7 +238,8 @@ export class Interface {
   zombieTitleCard(){
     let card=this.el.results.querySelector('.zombie-choice');
     if(!card){card=document.createElement('article');card.className='stage-choice zombie-choice';this.el.results.querySelector('.commission-cards').append(card);}
-    html(card,`<div class="commission-mark" aria-hidden="true">☠</div><h3>Zombie Siege</h3><p>Shape the horde with walls. Hold the refuge against an unending siege.</p><div class="contract-buttons"><button class="primary" data-action="stageZombie">New</button>${zombieSave.valid()?'<button data-action="continueZombie">Continue</button>':''}</div>`);
+    const continueLabel=zombieSave.continueLabel();
+    html(card,`<div class="commission-mark" aria-hidden="true">☠</div><h3>Zombie Siege</h3><p>Shape the horde with walls. Defend the keep through ten sieges, then fight on in Endless Mode.</p><div class="contract-buttons"><button class="primary" data-action="stageZombie">New</button>${continueLabel?`<button data-action="continueZombie">${escapeText(continueLabel)}</button>`:''}</div>`);
   }
   title(){
     this.el.palette.hidden=true;this.el.request.hidden=true;this.el.results.hidden=false;this.blockedRoadTiles=[];html(this.el.resources,'');html(this.el.actions,'');html(this.el['battle-stats'],'');this.el['phase-label'].textContent='CANYON KEEP';this.el.clock.textContent='CHOOSE YOUR COMMISSION';this.el.status.textContent='Two commissions. One engineer.';

@@ -4,7 +4,7 @@
 import { CONFIG } from '../src/config.js';
 import { canShoot } from '../src/sim/zombie/combat.js';
 import { flow, graph, nodeOf } from '../src/sim/zombie/graph.js';
-import { zombieGame } from './zombie-helpers.js';
+import { zombieGameAt } from './zombie-helpers.js';
 
 export const DEFENCES = {
   // One long line across the approach with a central two-tile opening.
@@ -41,7 +41,7 @@ function put(g, type, x, y) {
 }
 
 export function buildDefence(kind, seed = 777) {
-  const g = zombieGame(seed), start = g.state.gold;
+  const g = zombieGameAt(kind === 'corridor' ? 7 : kind === 'salient' ? 6 : 1, seed), start = g.state.gold;
   const posts = DEFENCES[kind](g);
   posts.forEach((p, i) => {
     const r = g.api.post(g.z.archers[i].id, p.x, p.y, p.layer);
@@ -50,17 +50,16 @@ export function buildDefence(kind, seed = 777) {
   return { g, spent: start - g.state.gold };
 }
 
-// The real siege schedule (groups of spawnGroupSize over spawnSeconds), all
-// from one northern entry so every plan faces the identical approach.
-export function releaseHorde(g, count = 180) {
-  g.z.entries = [{ id: 'north', x: 30, y: 0, name: 'North', edge: 'north' }];
+// Siege 1 density at a controlled horde size and approach so plans face the
+// same pressure even when their tools unlock at different campaign stages.
+export function releaseHorde(g, count = 180, entries = [{ id: 'north', x: 30, y: 0, name: 'North', edge: 'north' }]) {
   const r = g.api.startSiege();
   if (!r.ok) throw new Error(`start: ${r.reason}`);
-  // startSiege's own formula, at an arbitrary horde size.
-  const rules = CONFIG.zombie, groups = Math.ceil(count / rules.spawnGroupSize), entry = g.z.entries[0];
+  g.z.entries = entries;
+  const rules = CONFIG.zombie, groups = Math.ceil(count / rules.spawnGroupSize);
   g.z.schedule = Array.from({ length: count }, (_, i) => ({
     t: (Math.floor(i / rules.spawnGroupSize) + (i % rules.spawnGroupSize) / rules.spawnGroupSize * rules.spawnGroupWindow) * rules.spawnSeconds / groups,
-    ...entry }));
+    ...entries[Math.floor(i / rules.spawnGroupSize) % entries.length] }));
   g.z.totalZombies = count;
 }
 
