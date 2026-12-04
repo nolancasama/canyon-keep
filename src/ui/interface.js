@@ -102,6 +102,7 @@ export class Interface {
     }
     if(['briefing','journal','scoutReport','start','retry','title','stageCanyon','stageFrontier','generateFrontier','playSeed','replayFrontier'].includes(action))this.guardsOpen=false;
     // Castle Builder owns its own screen (src/ui/castle-interface.js).
+    if(action==='debugZombie'){api.zombie.debugEnter();globalThis.__zombieUi?.debug.toggle(true);this.refresh();return;}
     if(action==='stageZombie'){api.selectStage('zombie');this.refresh();return;}
     if(action==='continueZombie'){const loaded=api.zombie.loadZombie(zombieSave.load());if(!loaded.ok)this.notify(loaded.reason);this.refresh();return;}
     if(action==='stageCastle'){api.startCastle({skills:this.career.record.skills});this.refresh();return;}
@@ -239,7 +240,7 @@ export class Interface {
     let card=this.el.results.querySelector('.zombie-choice');
     if(!card){card=document.createElement('article');card.className='stage-choice zombie-choice';this.el.results.querySelector('.commission-cards').append(card);}
     const continueLabel=zombieSave.continueLabel();
-    html(card,`<div class="commission-mark" aria-hidden="true">☠</div><h3>Zombie Siege</h3><p>Shape the horde with walls. Defend the keep through ten sieges, then fight on in Endless Mode.</p><div class="contract-buttons"><button class="primary" data-action="stageZombie">New</button>${continueLabel?`<button data-action="continueZombie">${escapeText(continueLabel)}</button>`:''}</div>`);
+    html(card,`<div class="commission-mark" aria-hidden="true">☠</div><h3>Zombie Siege</h3><p>Shape the horde with walls. Defend the keep through ten sieges, then fight on in Endless Mode.</p><div class="contract-buttons"><button class="primary" data-action="stageZombie">New</button>${continueLabel?`<button data-action="continueZombie">${escapeText(continueLabel)}</button>`:''}<button class="quiet" data-action="debugZombie" title="Developer testing: any siege, everything unlocked. Your campaign save is not touched.">Debug sandbox</button></div>`);
   }
   title(){
     this.el.palette.hidden=true;this.el.request.hidden=true;this.el.results.hidden=false;this.blockedRoadTiles=[];html(this.el.resources,'');html(this.el.actions,'');html(this.el['battle-stats'],'');this.el['phase-label'].textContent='CANYON KEEP';this.el.clock.textContent='CHOOSE YOUR COMMISSION';this.el.status.textContent='Two commissions. One engineer.';

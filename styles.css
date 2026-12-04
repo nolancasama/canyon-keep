@@ -91,6 +91,16 @@
 .zombie-legend span{display:inline-block;padding:2px 9px;margin-right:4px;border:1px solid #c3e1cd66;color:#eef9e8}.zombie-legend .coverage-0{background:#37483b}.zombie-legend .coverage-1{background:#246879}.zombie-legend .coverage-2{background:#2b908b}.zombie-legend .coverage-3{background:#acf0d7;color:#19382c}
 .zombie-roster small{display:block;font-size:9px}.zombie-actions .active{border-color:#d8c68b;background:#434d35}.zombie-actions .danger{color:#ffc09c;border-color:#bc795b}
 .zombie-roster{display:grid;grid-template-columns:repeat(4,1fr);gap:4px}.zombie-roster button{margin:0;padding:5px 2px}.zombie-roster button.active,.zombie-order-buttons .active{border-color:#e6d28c;background:#4a5135}
+.zombie-debug{border-color:#b98a3e;background:#241f17;margin-bottom:0}.zombie-debug[hidden]{display:none}
+.zombie-debug button,.zombie-section.zombie-debug .zombie-command-heading button{width:auto;margin:0;padding:5px 6px;font-size:10px}
+.zombie-debug button[aria-pressed="true"]{border-color:var(--gold);background:#4a5135}
+.zombie-section.zombie-debug .debug-exit{width:100%;border-color:#b98a3e}.zombie-debug p.debug-note{color:#ffcf8a}
+.debug-pair,.debug-layers{display:grid;grid-template-columns:1fr 1fr;gap:4px;margin:6px 0}
+.zombie-debug label{display:grid;gap:2px;margin:6px 0;color:#d4decf}
+.zombie-debug :is(input,select){width:100%;min-width:0;padding:4px;color:var(--text);background:#121e1b;border:1px solid #697663;border-radius:2px;font:inherit}
+.zombie-section.zombie-debug h3{margin:10px 0 4px;display:flex;justify-content:space-between;align-items:center}
+.zombie-debug dl{margin:0}.debug-row{display:grid;grid-template-columns:72px 1fr;gap:6px;padding:2px 0;border-top:1px solid #453c2b}.debug-row dt{color:#a8b5a5}.debug-row dd{margin:0;overflow-wrap:anywhere}.debug-row.bad dd{color:#ff9b91}
+.zombie-app.debug-sandbox .theater{outline:2px solid #b98a3e;outline-offset:4px}.zombie-app.debug-sandbox #zombie-phase{color:#ffb84d}
 .zombie-group-roster,.zombie-command{margin-bottom:0;min-width:0}
 .zombie-command-heading,.zombie-command-tools,.zombie-command-row{display:flex;align-items:center;gap:4px}
 .zombie-command-heading{justify-content:space-between;margin-bottom:6px}

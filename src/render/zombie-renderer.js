@@ -1,5 +1,6 @@
 import { CONFIG } from '../config.js';
 import { ZOMBIE_MAP, ZOMBIE_SIZE } from '../data/zombie/map.js';
+import { drawNavigation } from './zombie-navigation.js';
 import { graph, surfaceHeight, isTall, corpseMass, rampThreshold } from '../sim/zombie/graph.js';
 
 export const TILE = 20;
@@ -153,6 +154,8 @@ export class ZombieRenderer {
     this.arrows(c, state);
     this.blasts(c, z, state);
     this.keepLabels(c, z.keep, z.archers, z.zombies);
+    if (ui.debug?.open) drawNavigation(c, this.nav, ui);
+    if (ui.keepSelected) { c.strokeStyle = '#ffe4a0'; c.lineWidth = 2; c.strokeRect(z.keep.x * TILE - 2, z.keep.y * TILE - 4, z.keep.w * TILE + 4, z.keep.h * TILE + 5); }
     this.preview(c, ui);
     this.chargeRadii(c, z, ui);
     this.orderMarks(c, ui);
@@ -175,7 +178,7 @@ export class ZombieRenderer {
       this.label(c, text, view.width - w / 2 - 14, 28, '#ffe4a0', '600 12px system-ui');
     }
     if (state.phase === 'siege' && state.speed === 0) {
-      c.fillStyle = '#17252260'; c.fillRect(0, 0, view.width, view.height);
+      if (!ui.debug?.open) { c.fillStyle = '#17252260'; c.fillRect(0, 0, view.width, view.height); }
       this.label(c, 'PAUSED', view.width / 2, 42, '#f5e5b7', '600 20px system-ui');
     }
     if (state.phase === 'prep' && ui.coverageVisible) this.legend(c);

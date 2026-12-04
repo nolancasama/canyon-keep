@@ -1,6 +1,22 @@
 # Current State
 
 ## Status
+**Zombie Siege debug sandbox, navigation diagnostics and keep repair
+(2026-12-04).** DEBUG / [I] (or Debug sandbox on the title card) opens a
+developer panel: any siege with everything unlocked on a copy of the castle,
+never saved; seed, restart and reset controls; and overlays plus a click-a-zombie
+inspector that read the simulation's own flow field and decisions. Keep HP can be
+bought back in preparation (1 G per 5 HP). New: `src/sim/zombie/debug.js`,
+`src/sim/zombie/diagnostics.js`, `src/render/zombie-navigation.js`,
+`src/ui/zombie-debug-panel.js`, `test/zombie-debug.test.js`. Rules: SPEC
+§16.15–16.16. `npm run test:zombie`: 278 pass. Canyon and Castle pass; the same
+13 Frontier failures remain. Fifty seconds of Siege 9 (840 zombies) are
+bit-identical to the previous build. Browser-verified with real mouse input on
+hardware Chromium (GTX 1080) at 1366×768: about 30 fps with 793 zombies inside a
+breached ring, panel open or closed. `test/index.js` now lists every zombie file;
+seven were missing from `npm test`. Not human-playtested. Watch in play: whether
+1 G per 5 HP makes the keep too cheap to lose.
+
 **Zombie Siege automatic gates, selection and camera (2026-12-04).** Gates
 and Siege 4 High Gates use Automatic, Hold Open and Locked modes with friendly
 route requests, physical opening/closing and obstruction reporting; saves

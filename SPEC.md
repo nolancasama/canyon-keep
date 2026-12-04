@@ -1414,7 +1414,7 @@ and result objects are defensive copies. No API method touches storage or DOM.
   repair/rebuild cost or `null` if there is no player piece; `repair(x,y)`
   returns `{ok:true,cost}`. These act on intact pieces, ruins and rubble plugs
   in preparation. The keep cannot be built, moved, demolished or repaired by
-  these piece commands. Repairs preserve piece IDs. Preparation edits move a
+  these piece commands. `repairKeep` repairs it (§16.15). Repairs preserve piece IDs. Preparation edits move a
   defender whose supporting tile disappears/is blocked to the nearest valid
   ground tile; its saved preparation post remains the Fall Back destination.
 - `post(id,x,y,layer=0)` returns `{ok:true}` in preparation, instantly posting
@@ -2266,3 +2266,63 @@ drag-line placement and preview. Its lifted stonework, heavy iron-bound
 doors, high crenellations and flanking piers distinguish it at normal zoom.
 Both gate types swing their doors with motion progress and display a small
 mode mark: Automatic unmarked, Hold Open an open chevron, Locked a lock.
+
+### 16.15 Keep repair (2026-12-04)
+
+Keep damage carries over between sieges and victory repairs none of it. From
+Siege 1 the player can buy HP back **in preparation only**, with ordinary gold:
+1 G per `CONFIG.zombie.keepRepair.hpPerGold` (5) HP, rounded **up** to whole
+gold, so splitting a repair never makes it cheaper. A repair restores at most
+the missing HP. It touches nothing else: walls keep their own Repair tool, and
+the door is still rehung free after a victory.
+
+- `keepRepair()` quotes `{available,hp,maxHp,missing,full,step,budget}`; each
+  offer is `{hp,cost,affordable}`. `step` is a fixed 100 HP
+  (`keepRepair.step`); `budget` is what the whole gold in the treasury buys.
+- `repairKeep(hp)` restores up to `hp` (omitted: all of it) and returns
+  `{ok,cost,restored,hp}`.
+- Click the keep, use the Repair tool on it, or press "Keep damaged · repair
+  it" in the side panel. The panel shows HP, missing HP, the full price, Repair
+  100 HP, Repair fully and, when a full repair is out of reach, "Spend what I
+  have". During a battle it shows HP only.
+
+### 16.16 Debug sandbox and navigation diagnostics (2026-12-04)
+
+**Sandbox.** DEBUG in the top bar, [I], or Debug sandbox on the title card
+opens a developer panel. Enable Debug Mode copies the castle (as it stood in
+preparation) into a new state carrying `zombie.debug`, and sets the campaign
+state aside. Exit puts that exact state back, a running battle included; a
+sandbox opened from the title returns there.
+
+- `serializeZombie` returns null for any state with `zombie.debug`, so no
+  save path can store a sandbox. The loader discards the field. A sandbox
+  lasts until exit, Return to title or a page reload.
+- `debug.unlockAll` is read in one place, `progression.js`: `unlocked`,
+  `commandSlots` (5) and `garrisonCap` (at least Siege 10's, 30). Encounters use
+  `siegeIndex` and never see it, so Siege 1 stays Siege 1.
+- Unlimited Gold refills the treasury around every api call; the real purse
+  comes back when it is switched off.
+- Sandbox victories pay no leadership XP. Leadership rank is the campaign's.
+- Choosing a siege (1–10, Endless 11–20) keeps the sandbox castle and, in
+  battle, returns to preparation first. The seed sets both the encounter seed and
+  the generator; Restore seed rewinds to it. Restart from preparation returns
+  to the castle that started the battle. Reset test battle clears the field to the
+  starting castle with the same siege, seed and switches.
+- API: `debugStatus, debugEnter, debugExit, debugSet, debugSiege, debugSeed,
+  debugRestart, debugReset`.
+
+**Navigation diagnostics.** Read-only, usable in the sandbox and the campaign,
+and drawn only while the panel is open. There is no second pathfinder.
+`tickZombie` records its branch on the zombie (`_act`, `_step`, `_via`, `_prey`,
+`_hit`), which nothing in the simulation reads. `navigation()` exposes the
+horde's own flow field and graph. `inspectZombie(id)` joins the recorded
+decision to the flow field, or to the hunters' own `chasePath`.
+
+- Layers, all off by default: Keep routes (red where the next step breaks
+  something), Terrain, Breach costs, Stairs & ramps, Crowds & stuck (thresholds in
+  `CONFIG.zombie.diagnostics`).
+- With no soldiers selected, click a zombie for its action, target, route,
+  next step, destination, level, route validity, planned breach and structure HP.
+  Its path is drawn yellow towards the keep, pink towards a soldier.
+- The path is the plan from where the zombie stands. Between equally short
+  steps it may sidestep to a less crowded tile (§16.4) and continue from there.

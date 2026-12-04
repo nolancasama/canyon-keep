@@ -440,6 +440,13 @@ CONFIG.zombie = {
   // gold per whole corpse-equivalent (recoveryGold), on top of victoryGold.
   victoryGold: 300, recoveryGold: 1, recruitCost: 60, capGrowth: 2,
   roofOverrun: 8, repairRate: 0.5,
+  // Keep repair (SPEC §16.15): preparation only, 1 gold per hpPerGold HP,
+  // rounded up to whole gold. `step` is the fixed partial repair on offer.
+  keepRepair: { hpPerGold: 5, step: 100 },
+  // Debug diagnostics (SPEC §16.16): display thresholds the sim never reads.
+  // A tile is congested from crowdTile zombies; a zombie is stuck after
+  // stuckSeconds without progress while neither fighting nor breaking anything.
+  diagnostics: { crowdTile: 6, stuckSeconds: 3 },
   // Crowd movement (SPEC §16.4). Each zombie walks to its own spot inside a
   // tile (laneGround/laneDeck from the tile centre) and picks among equally
   // short next tiles by crowding (crowdWeight per body), favouring the

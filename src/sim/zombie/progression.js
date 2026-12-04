@@ -3,8 +3,12 @@ import { COMMAND_SLOTS, UNLOCKS } from '../../data/zombie/progression.js';
 
 const lastSiege = COMMAND_SLOTS.length;
 
+// Debug sandbox (SPEC §16.16): the one override for unlocks, command slots and
+// the garrison cap. Encounters read siegeIndex and never see it.
+export const allUnlocked = state => !!state.zombie?.debug?.unlockAll;
+
 export function unlocked(state, key) {
-  return Object.hasOwn(UNLOCKS, key) && state.siegeIndex >= UNLOCKS[key].siege;
+  return Object.hasOwn(UNLOCKS, key) && (allUnlocked(state) || state.siegeIndex >= UNLOCKS[key].siege);
 }
 
 export function lockedTool(state, key) {
@@ -14,7 +18,15 @@ export function lockedTool(state, key) {
 }
 
 export function commandSlots(state) {
-  return COMMAND_SLOTS[Math.min(state.siegeIndex, lastSiege) - 1];
+  return COMMAND_SLOTS[(allUnlocked(state) ? lastSiege : Math.min(state.siegeIndex, lastSiege)) - 1];
+}
+
+// The cap grows with each siege survived. All Unlocks grants at least the final
+// siege's cap: Siege 1's starting garrison already fills its own, which would
+// leave no room to recruit a specialist.
+export function garrisonCap(state) {
+  const { startingArchers, capGrowth } = CONFIG.zombie, { survived } = state.zombie;
+  return startingArchers + capGrowth * (allUnlocked(state) ? Math.max(survived, lastSiege - 1) : survived);
 }
 
 export function unlocksAt(siege) {
@@ -48,7 +60,7 @@ export function fearMultiplier(state) {
 }
 
 export function victoryXp(state, survivors, garrison, ordersCompleted) {
-  if (state.phase !== 'victory' || state.siegeIndex <= state.zombie.leadership.rewarded) return 0;
+  if (state.zombie.debug || state.phase !== 'victory' || state.siegeIndex <= state.zombie.leadership.rewarded) return 0;
   const config = CONFIG.zombie.leadership;
   const { hp, maxHp } = state.zombie.keep;
   return config.victoryXp +

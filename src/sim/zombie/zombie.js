@@ -10,7 +10,9 @@ import { shotCheck, spawnZombie, stepCombat, pileProgress, startDrawbridge, sett
 import { resetMorale } from './morale.js';
 import { STANCES, fallbackStatus } from './stance.js';
 import { encounterAt, spawnSchedule } from './encounters.js';
-import { campaignComplete, lockedTool, rankForXp, unlocksAt, victoryXp } from './progression.js';
+import { campaignComplete, garrisonCap, lockedTool, rankForXp, unlocksAt, victoryXp } from './progression.js';
+import { debugApi, keepPurseFull, restorePreparation } from './debug.js';
+import { inspectZombie, navigationOverlay } from './diagnostics.js';
 import { zoneApi, loadZones, resetZones } from './zones.js';
 import { commandApi, loadCommand } from './command.js';
 import { stepOrders, resetOrders, noteManual, soundAlarm, groupFallBack } from './orders.js';
@@ -78,6 +80,8 @@ function newArcher(state,node,kind='archer') {
   const a={id:state.nextId++, kind, ...p,hp,maxHp:hp,post:{...p},route:null,cooldown:0};
   supply(a);resetMorale(a);return a;
 }
+// Whole gold, rounded up, so splitting a repair never makes it cheaper.
+const keepRepairCost=hp=>Math.ceil(hp/rules().keepRepair.hpPerGold-1e-9);
 const isDoorTile=(x,y)=>{const d=rules().keepDoor;return x===d.x&&y===d.y;};
 function changed(state) {
   state.zombie.structureRevision++;state.zombie.postingRevision++;
@@ -100,7 +104,7 @@ function supportPreparationPosts(state) {
 function supported(g,n) {return n>=0&&n<2*N&&(n<N?!!g.walk[n]:!!(g.decks[n-N]||g.roof[n-N]));}
 
 export function serializeZombie(state) {
-  if(state.stageId!=='zombie'||state.phase!=='prep') return null;
+  if(state.stageId!=='zombie'||state.phase!=='prep'||state.zombie.debug) return null;
   return JSON.stringify({version:4,state},function(key,value) {
     return isGate(this)&&(key==='motion'||key.startsWith('_gate'))?undefined:value;
   });
@@ -111,6 +115,7 @@ export function deserializeZombie(text) {
   const saved=JSON.parse(text), state=saved?.state;
   if(![1,2,3,4].includes(saved?.version)||state?.stageId!=='zombie'||state.phase!=='prep'||!state.zombie) throw new Error('Invalid Zombie Siege save');
   const z=state.zombie,k=ZOMBIE_MAP.keep;
+  delete z.debug;
   if(!Number.isSafeInteger(state.siegeIndex)||state.siegeIndex<1||!Number.isFinite(state.gold)||state.gold<0||
     !Number.isInteger(state.rng?.seed)||!Number.isSafeInteger(state.nextId)||state.nextId<1||
     !Array.isArray(z.structures)||!Array.isArray(z.archers)||!z.keep||
@@ -250,7 +255,8 @@ function finish(state,result,reason) {
 
 export function zombieApi(getState,setState,returnToTitle) {
   const current=()=>getState().stageId==='zombie'?getState():null;
-  const run=fn=>(...args)=>{const state=current();return state?fn(state,...args):fail('No Zombie Siege');};
+  const run=fn=>(...args)=>{const state=current();if(!state) return fail('No Zombie Siege');
+    keepPurseFull(state);const result=fn(state,...args);const after=current();if(after) keepPurseFull(after);return result;};
   const prep=state=>state.phase==='prep';
   const api={
     price:type=>Object.hasOwn(rules().prices,type)?rules().prices[type]:null,
@@ -394,6 +400,23 @@ export function zombieApi(getState,setState,returnToTitle) {
       for(const p of isSpan(s)?spanOf(state,s):[s]) {p.hp=p.maxHp;p.destroyed=false;p.rubble=false;delete p.fuse;}
       changed(state);return {ok:true,cost};
     }),
+    // Keep repair (SPEC §16.15). The quote: full price, the fixed step, and
+    // what the treasury's whole gold buys when that is less than a full repair.
+    keepRepair:run(state=>{
+      const {hp,maxHp}=state.zombie.keep,missing=Math.max(0,maxHp-hp),{step,hpPerGold}=rules().keepRepair;
+      const offer=amount=>{const restored=Math.min(amount,missing),cost=keepRepairCost(restored);return {hp:restored,cost,affordable:restored>0&&state.gold>=cost};};
+      return {ok:true,available:prep(state),hp,maxHp,missing,full:offer(missing),step:offer(step),budget:offer(Math.floor(state.gold)*hpPerGold)};
+    }),
+    repairKeep:run((state,amount=Infinity)=>{
+      if(!prep(state)) return fail('Preparation only');
+      if(typeof amount!=='number'||!(amount>0)) return fail('Invalid repair amount');
+      const keep=state.zombie.keep,missing=keep.maxHp-keep.hp;
+      if(!(missing>0)) return fail('The keep is undamaged');
+      const restored=Math.min(amount,missing),cost=keepRepairCost(restored);
+      if(state.gold<cost) return {...fail('Not enough gold'),cost};
+      state.gold-=cost;keep.hp=restored===missing?keep.maxHp:keep.hp+restored;
+      return {ok:true,cost,restored,hp:keep.hp};
+    }),
     post:run((state,id,x,y,layer=0)=>{
       const check=postCheck(state,id,x,y,layer);if(!check.ok) return check;
       const a=state.zombie.archers.find(a=>a.id===id),target=check.node;
@@ -468,7 +491,7 @@ export function zombieApi(getState,setState,returnToTitle) {
       if(!SOLDIER_KINDS.includes(kind)) return fail('Unknown soldier');
       const locked=lockedTool(state,UNIT_KEY[kind]);if(locked) return locked;
       if(!Number.isSafeInteger(count)||count<1) return fail('Invalid recruit count');
-      const z=state.zombie,cap=rules().startingArchers+rules().capGrowth*z.survived;
+      const z=state.zombie,cap=garrisonCap(state);
       if(z.archers.filter(alive).length+count>cap) return fail('Archer cap reached');
       const cost=count*recruitCostOf(kind);if(state.gold<cost) return fail('Not enough gold');
       const base=keepBaseNodes(state).filter(n=>canStand(graph(state),n)&&fromKeep(state,n));if(!base.length) return fail('Keep access is blocked');
@@ -523,7 +546,7 @@ export function zombieApi(getState,setState,returnToTitle) {
       for(const a of z.zombies) if(alive(a)&&a.layer===1&&g.components[nodeOf(a)]>=0) compromised.add(g.components[nodeOf(a)]);
       return {compromisedComponents:[...compromised].sort((a,b)=>a-b),battlementComponents:g.components.slice(N),deckHeight:g.deckHeight.slice(),ditchDepth:Float32Array.from({length:N},(_,t)=>ditchDepth(g,t)),corpses:z.corpses.slice(),pileHeights:pileHeights(state,g),ramps:g.ramps.map(r=>({...r})),entries:structuredClone(z.entries),
         totalZombies:z.totalZombies,remaining:Math.max(0,z.totalZombies-z.spawned)+z.zombies.filter(a=>alive(a)&&!a.neutralised).length,
-        archerCap:rules().startingArchers+rules().capGrowth*z.survived,
+        archerCap:garrisonCap(state),
         door:{...doorNodes(),hp:z.keep.door.hp,maxHp:z.keep.door.maxHp,secure:doorSecure(state)}};
     }),
     startSiege:run(state=>{
@@ -578,12 +601,16 @@ export function zombieApi(getState,setState,returnToTitle) {
     }),
     retry:run(state=>{
       if(state.phase!=='defeat'||!state.snapshot) return fail('Defeat retry only');
-      setState(structuredClone(state.snapshot));return {ok:true};
+      setState(restorePreparation(state));return {ok:true};
     }),
     returnToTitle,
     saveZombie:()=>current()?serializeZombie(current()):null,
     loadZombie:text=>{try {const state=deserializeZombie(text);setState(state);return {ok:true};}catch(error){return fail(error.message);}},
     results:()=>current()?.results?structuredClone(current().results):null,
+    // Debug sandbox and read-only navigation diagnostics (SPEC §16.16).
+    ...debugApi({getState,setState,returnToTitle,run,prepareEncounter,changed,create:createZombieState}),
+    inspectZombie:run(inspectZombie),
+    navigation:run(navigationOverlay),
     ...zoneApi(run),
     ...commandApi(run,{
       route:(state,from,to)=>route(state,from,[to]),

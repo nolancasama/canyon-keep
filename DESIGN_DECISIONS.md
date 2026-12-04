@@ -2129,3 +2129,31 @@ camera never jumps by itself in battle.
   110 ms spikes.
 - High Gates carry twin turrets above the battlement. Colour and 4 px of lift
   alone did not separate them from a standard gate at normal zoom.
+
+## 2026-12-04 — Debug sandbox, navigation diagnostics and keep repair
+
+User's plan, accepted with these changes:
+
+- **Sandbox as a separate state, not a mode flag on the campaign.** The
+  campaign state object is parked and put back on exit; the save function refuses
+  a sandbox. Rejected: a cloned save slot (more storage paths to get wrong) and
+  raising `siegeIndex` (changes the wave; the plan ruled it out too).
+- **All Unlocks also raises the garrison cap to Siege 10's 30.** Not in the
+  plan, but Siege 1's 12 starting archers fill its cap of 12, so no sniper or
+  flamethrower could be recruited.
+- **Leadership rank is not maxed.** Command slots and orders are unlocked, but
+  rank reduces fear, which would change the difficulty of the siege under test.
+- **Unlimited Gold refills the purse** around each api call, rather than adding
+  an exception to every price check.
+- **Two separate resets.** "Restart from preparation" keeps the castle you built;
+  "Reset test battle" clears the field.
+- **Diagnostics record decisions where they are made** (`tickZombie`) and read
+  the live flow field and chase paths. Rejected: recomputing a decision for
+  display, which could disagree with the simulation. A test runs the same battle
+  with and without diagnostics and requires identical results.
+- **Diagnostics also work in the campaign** (read-only), so a strange zombie can
+  be inspected where it happens. They draw only while the panel is open.
+- **Keep repair: 1 G per 5 HP, rounded up** to whole gold. The keep is restored
+  only on request; the free door rehang is unchanged.
+- Zombie behaviour is unchanged. Crowd-pressure gate damage and wall durability
+  stay separate proposals.

@@ -840,7 +840,7 @@ function antiIdleWall(state, zombie, field) {
   return best;
 }
 
-function chasePath(state, zombie, target) {
+export function chasePath(state, zombie, target) {
   const key = `${revision(state)}:${nodeOf(zombie)}:${nodeOf(target)}`;
   let cache = state.zombieChaseCache;
   if (!cache || cache.revision !== revision(state)) cache = hidden(state, 'zombieChaseCache', { revision: revision(state), paths: new Map() });
@@ -849,7 +849,7 @@ function chasePath(state, zombie, target) {
   return cache.paths.get(key);
 }
 
-function canReachArcher(state, zombie) {
+export function canReachArcher(state, zombie) {
   const goals = state.zombie.archers.filter(alive).map(nodeOf).sort((a, b) => a - b);
   if (!goals.length) return false;
   const key = `${revision(state)}:${goals.join(',')}`;
@@ -867,64 +867,78 @@ function canReachArcher(state, zombie) {
   return !!cache.reachable[nodeOf(zombie)];
 }
 
+// What a zombie did this tick, for the diagnostics (SPEC §16.16). Written where
+// the decision is made and never read by the simulation:
+//   _act   the branch taken          _step  node it is moving to or attacking
+//   _prey  the soldier it senses     _hit   structure it is bashing
+//   _via   why it chose that step: 'chase' (path to a soldier), 'keep' (the
+//          shared field) or 'mill' (no route, pacing a cut-off deck)
+function note(zombie, act, step = null, hit = null) { zombie._act = act; zombie._step = step; zombie._hit = hit; }
+
 function tickZombie(state, zombie, dt) {
   if (!alive(zombie)) return;
   let field = flow(state), nav = field.graph, current = nodeOf(zombie);
   const finite = Number.isFinite(field.dist[current]) || canReachArcher(state, zombie);
   zombie.noRouteSeconds = finite ? 0 : (zombie.noRouteSeconds ?? 0) + dt;
   zombie.neutralised = zombie.noRouteSeconds >= rules().neutralSeconds - 1e-9;
-  if (zombie.neutralised) return;
+  if (zombie.neutralised) { note(zombie, 'neutralised'); return; }
   // Burning zombies may stagger, and a screaming one stops attacking (SPEC §16.12).
-  if (stagger(state, zombie, dt)) return;
+  if (stagger(state, zombie, dt)) { note(zombie, 'stagger'); return; }
   const stats = kindOf(zombie), wallDamage = rules().wallDps * stats.wallDpsMultiplier * dt;
   const target = aggroTarget(state, zombie);
+  zombie._prey = target?.id ?? null;
   if (target && !zombie.climb && distance(zombie, target) <= rules().meleeRadius && sameLayerComponent(nav, zombie, target)) {
+    note(zombie, 'melee');
     damageArcher(state, target, rules().unitDps * stats.unitDpsMultiplier * dt); zombie.idleSeconds = (zombie.idleSeconds ?? 0) + dt; return;
   }
   // A zombie hunting the roof's defenders makes for the door, not the masonry.
   const huntingRoof = target && target.layer === 1 && zombie.layer === 0 && onKeep(state, nodeOf(target) % N);
   if (zombie.layer === 0 && !huntingRoof && !zombie.climb && (field.dist[current] === 0 || onKeep(state, current % N))) {
     state.zombie.keep.hp = Math.max(0, state.zombie.keep.hp - wallDamage * rules().keepDamageFactor);
-    state.zombie.keepReached = true; return;
+    state.zombie.keepReached = true; note(zombie, 'keep'); return;
   }
   let next = zombie.climb?.to ?? zombie._moveTo, following = false;
   if (next == null || !edgeExists(nav, current, next)) {
-    next = null; zombie._moveTo = null; zombie.climb = null;
+    next = null; zombie._moveTo = null; zombie.climb = null; zombie._via = null;
     if (target) {
       const path = chasePath(state, zombie, target);
       next = path?.find(node => node !== current) ?? null;
+      if (next != null) zombie._via = 'chase';
     }
-    if (next == null) { next = steer(state, zombie, field, current); following = next != null; }
+    if (next == null) { next = steer(state, zombie, field, current); following = next != null; if (following) zombie._via = 'keep'; }
     // Cut-off zombies keep walking their parapet while the continuous
     // no-route timer runs. Node parity makes milling deterministic.
     if (next == null && zombie.layer === 1) {
       const neighbours = nav.adj[current].filter(edge => edge.node >= N);
       if (neighbours.length) {
         next = neighbours.find(edge => edge.node !== zombie._previousNode)?.node ?? neighbours[0].node;
+        zombie._via = 'mill';
       }
     }
   }
   const before = field.dist[current];
   zombie.idleSeconds = (zombie.idleSeconds ?? 0) + dt;
   if (next != null && next < N && activeWall(nav.walls[next])) {
+    note(zombie, 'breach', next, nav.walls[next].id);
     bash(state, nav.walls[next], wallDamage); return;
   }
   if (next != null && !zombie.climb && isDoorEdge(current, next)) {
-    if (doorSecure(state)) { bashDoor(state, wallDamage); return; }
+    if (doorSecure(state)) { note(zombie, 'door', next); bashDoor(state, wallDamage); return; }
     // The narrow stair takes one zombie at a time.
     const door = state.zombie.keep.door;
-    if (state.time < (door.nextEntry ?? 0) - 1e-9) return;
+    if (state.time < (door.nextEntry ?? 0) - 1e-9) { note(zombie, 'queue', next); return; }
     door.nextEntry = state.time + rules().stairGap;
   }
   if (zombie.idleSeconds >= rules().antiIdleSeconds) {
     const wall = antiIdleWall(state, zombie, field);
-    if (wall) { bash(state, wall, wallDamage); return; }
+    if (wall) { note(zombie, 'frustrated', next, wall.id); bash(state, wall, wallDamage); return; }
   }
+  note(zombie, next == null ? 'stuck' : 'move', next);
   if (next != null) {
     const crowd = danger(state).crowd, fresh = zombie._moveTo == null && !zombie.climb;
     // The horde presses on a full tile rather than piling into it; hunters
     // chasing a defender and climbers are never held back.
-    if (following && crowd[next] >= rules().crowdFull && !nav.adj[current].find(e => e.node === next)?.climb) return;
+    if (following && crowd[next] >= rules().crowdFull && !nav.adj[current].find(e => e.node === next)?.climb) { zombie._act = 'crowd'; return; }
     // A body committing to a step counts there at once, so zombies deciding
     // later in the same tick see it.
     if (fresh) { crowd[next]++; if (crowd[current]) crowd[current]--; }
