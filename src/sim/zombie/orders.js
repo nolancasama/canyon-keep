@@ -1,6 +1,7 @@
 import { CONFIG } from '../../config.js';
 import { N, W, graph, isGate, nodeOf, route } from './graph.js';
 import { threatAt } from './stance.js';
+import { pressureStatus } from './pressure.js';
 import { ACTIONS, LETTERS, actionTarget, alarmName, fallbackState, groupOf, zombiesNear } from './command.js';
 import { updateZones, zoneCount } from './zones.js';
 import { burning, pieceBurning } from './fire.js';
@@ -25,14 +26,26 @@ export function resetOrders(state) {
 }
 
 function note(state, group, text, kind = 'order', at = null) {
-  const c = state.zombie.command, entry = { time: state.time, group: group?.id ?? null, text, kind, ...(at ? { at: { ...at } } : {}) };
+  const c = state.zombie.command, entry = { time: state.time, group: group?.id ?? null, text, kind, ...(at ? { at: { x: at.x, y: at.y } } : {}) };
   c.log.push(entry);
   if (c.log.length > 200) c.log.splice(0, c.log.length - 200);
   // The feed merges an identical line still on screen rather than repeating it.
   const last = c.feed.findLast(e => e.text === text && state.time - e.time < rules.feedSeconds);
-  if (last) { last.time = state.time; last.count = (last.count ?? 1) + 1; if (at) last.at = { ...at }; }
+  if (last) { last.time = state.time; last.count = (last.count ?? 1) + 1; if (at) last.at = { x: at.x, y: at.y }; }
   else c.feed.push({ ...entry, count: 1 });
   if (c.feed.length > 20) c.feed.splice(0, c.feed.length - 20);
+}
+
+// One warning per crisis: it re-arms once the crowd has been beaten back.
+export function warnGates(state) {
+  for (const gate of state.zombie.structures) {
+    if (gate._gateStress === undefined) continue;
+    const { stage } = pressureStatus(gate);
+    if (stage === 'critical' && !gate._gateWarned) {
+      gate._gateWarned = true;
+      note(state, null, `${gate.type === 'highgate' ? 'High Gate' : 'Gate'} about to give way`, 'alarm', gate);
+    } else if (stage === 'holding' && gate._gateWarned) delete gate._gateWarned;
+  }
 }
 
 const tileAt = p => ({ x: Math.floor(p.x), y: Math.floor(p.y) });

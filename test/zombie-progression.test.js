@@ -1,3 +1,4 @@
+import { masonryDps } from '../src/sim/zombie/pressure.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { CONFIG } from '../src/config.js';
@@ -345,6 +346,7 @@ test('variants: kinds apply the frozen stats to live combat and use their own co
   const variants = { shambler: [36, 1, 1, 1, 1], runner: [22, 1.6, .5, 1, .8], brute: [160, .7, 3, 2, 2] };
   const base = zombieGame();
   const speed = spawnZombie(base.state, { x: 20, y: 20 }).speed;
+  const masonry = { shambler: .12, runner: .04, brute: 2.5 };
   for (const [kind, [hp, speedFactor, wallFactor, unitFactor, corpseMass]] of Object.entries(variants)) {
     const g = zombieGame();
     const enemy = spawnZombie(g.state, { x: 20, y: 20, kind });
@@ -361,11 +363,17 @@ test('variants: kinds apply the frozen stats to live combat and use their own co
     near(defender.maxHp - defender.hp, R.unitDps * unitFactor * .1);
 
     g.z.archers = [];
+    // Stone wears at the kind's masonry rate; the keep keeps the old one.
     const wall = place(g, 'wall', 20, 19);
+    near(masonryDps(g.state, enemy), masonry[kind]);
+    for (const [x, y] of [[19, 20], [21, 20], [20, 21], [19, 19], [21, 19], [20, 18]]) place(g, 'wall', x, y);
     position(enemy, 20, 20);
-    enemy.idleSeconds = R.antiIdleSeconds;
     stepCombat(g.state, .1);
-    near(wall.maxHp - wall.hp, R.wallDps * wallFactor * .1);
+    near(g.z.structures.reduce((sum, s) => sum + s.maxHp - s.hp, 0), masonry[kind] * .1);
+    position(enemy, 33, 31);
+    const keepHp = g.z.keep.hp; stepCombat(g.state, .1);
+    near(keepHp - g.z.keep.hp, R.wallDps * wallFactor * .1 * R.keepDamageFactor);
+    position(enemy, 20, 20);
 
     assert.equal(damageZombie(g.state, enemy, hp), true);
     assert.equal(damageZombie(g.state, enemy, hp), false);

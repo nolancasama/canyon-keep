@@ -150,11 +150,12 @@ test('diagnostics: an unavoidable gate is shown as the planned breach, then as t
   let i = g.api.inspectZombie(u.id);
   assert.equal(i.breach.id, gate.id); assert.equal(i.breach.breachCost, CONFIG.zombie.gateBreachCost); assert.equal(i.attacking, null);
   g.api.step(5); i = g.api.inspectZombie(u.id);
-  assert.equal(i.decision, 'breach'); assert.equal(i.attacking.id, gate.id); assert.equal(i.attacking.hp, gate.hp); assert.ok(gate.hp < gate.maxHp);
+  assert.equal(i.decision, 'push'); assert.equal(i.attacking.id, gate.id); assert.equal(i.attacking.hp, gate.hp); assert.equal(gate.hp, gate.maxHp, 'one zombie only leans on it');
 });
 
 test('diagnostics: hunting, melee and keep attacks are told apart', () => {
   const g = zombieGame(); quietSiege(g); g.z.archers.length = 1; const a = g.z.archers[0]; position(a, 20, 20, 0); a.hp = a.maxHp = 1e6;
+  a.stance = 'hold';
   const u = zombie(g, 23, 20, { hp: 1e6, maxHp: 1e6 }); g.api.step(CONFIG.zombie.dt);
   let i = g.api.inspectZombie(u.id);
   assert.equal(i.chasing, true); assert.equal(i.prey.id, a.id);

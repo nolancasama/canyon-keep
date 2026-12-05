@@ -57,7 +57,7 @@ test('zombie: archer targeting prioritises own wall, climbers, threatened allies
 
 test('zombie: unlimited arrows deal twelve damage at one shot/s and melee halves fire rate',()=>{
   const damage=(distance,seconds=1.1)=>{
-    const g=zombieGame(),a=g.z.archers[0];position(a,25,25);Object.assign(a,{hp:1e6,cooldown:0});g.z.archers=[a];
+    const g=zombieGame(),a=g.z.archers[0];position(a,25,25);Object.assign(a,{hp:1e6,cooldown:0,stance:'hold'});g.z.archers=[a];
     const target=zombie(g,25+distance,25,{hp:1e6,maxHp:1e6,speed:0});
     for(let i=0;i<Math.round(seconds*60);i++) stepCombat(g.state,1/60);
     return 1e6-target.hp;
@@ -75,8 +75,11 @@ test('zombie: shared breach-cost flow prefers an open detour and eight idle seco
     visited.add(next);assert.equal(wallNodes.has(next),false,'open route avoids expensive breaches');next=field.next[next];
   }
   assert.equal(field.dist[next],0);assert.equal(flow(g.state),field,'horde shares one cached field');
+  // Only a zombie that cannot move on bashes: the tile ahead is packed solid.
   const idle=zombieGame();const wall=place(idle,'wall',25,24);idle.z.archers=[];
-  zombie(idle,25,25,{speed:0});const hp=wall.hp;
+  zombie(idle,25,25,{speed:0});const ahead=flow(idle.state).next[node(25,25)],hp=wall.hp;
+  // Equally short ways round are packed too, deeply enough to stay full.
+  for(const n of new Set([ahead,node(26,25),node(25,26)])) for(let i=0;i<60;i++) zombie(idle,n%64,Math.floor(n/64),{speed:0});
   stepCombat(idle.state,7.9);assert.equal(wall.hp,hp);
   stepCombat(idle.state,.11);assert.ok(wall.hp<hp,'anti-idle bashes an adjacent wall after eight seconds');
 });

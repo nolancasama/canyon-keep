@@ -1,5 +1,6 @@
 import { CONFIG } from '../../config.js';
 import { W, isGate, nodeOf, invalidate } from './graph.js';
+import { clearPressure, pressureStatus } from './pressure.js';
 
 export const GATE_MODES = ['auto', 'open', 'locked'];
 const intact = gate => isGate(gate) && !gate.destroyed && !gate.rubble && gate.hp > 0;
@@ -33,6 +34,7 @@ function useOf(state, gate) {
 function physical(state, gate, open) {
   if (gate.open === open) return;
   gate.open = open;
+  clearPressure(gate);
   changed(state);
 }
 
@@ -78,7 +80,7 @@ export function setGateMode(state, id, mode) {
 /** Preparation and siege boundaries discard motion, never save it. */
 export function settleGates(state) {
   for (const gate of state.zombie.structures) if (isGate(gate)) {
-    delete gate.motion; delete gate._gateIdle;
+    delete gate.motion; delete gate._gateIdle; clearPressure(gate);
     if (intact(gate)) physical(state, gate, modeOf(gate) === 'open');
   }
 }
@@ -144,5 +146,5 @@ export function gateStatus(state, id) {
   else if (gate.open) message = use.users ? 'Open for soldiers passing through.' : 'Open. Waiting to close.';
   else message = 'Closed. Soldiers will open it when they need to pass.';
   return { id: gate.id, type: gate.type, name: gate.type === 'highgate' ? 'High Gate' : 'Gate', mode,
-    open: gate.open, motion, progress, obstructed, users: use.users, message };
+    open: gate.open, motion, progress, obstructed, users: use.users, message, pressure: pressureStatus(gate) };
 }

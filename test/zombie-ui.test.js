@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createGame } from '../src/sim/campaign.js';
+import { CONFIG } from '../src/config.js';
 import { zombieSave } from '../src/ui/zombie-save.js';
 import { ZombieInterface } from '../src/ui/zombie-interface.js';
 import { ZombieRenderer, VIEW, TILE } from '../src/render/zombie-renderer.js';
@@ -361,7 +362,7 @@ function zombieRenderProbe(){
   const context=new Proxy({}, {
     get(target,key){
       if(key in target)return target[key];
-      return (...args)=>{calls.push({method:key,args,fillStyle:target.fillStyle,strokeStyle:target.strokeStyle});if(key==='measureText')return {width:String(args[0]).length*7};};
+      return (...args)=>{calls.push({method:key,args,fillStyle:target.fillStyle,strokeStyle:target.strokeStyle,globalAlpha:target.globalAlpha});if(key==='measureText')return {width:String(args[0]).length*7};};
     },
     set(target,key,value){target[key]=value;return true;},
   });
@@ -369,6 +370,72 @@ function zombieRenderProbe(){
   renderer.time=0;renderer.canvas={getBoundingClientRect:()=>({width:1280})};
   return {renderer,context,calls};
 }
+
+test('zombie renderer: every weapon ring uses its own world-space range on both layers at every zoom',()=>{
+  const {renderer,context,calls}=zombieRenderProbe();
+  const ranges={archer:[7,9],sniper:[12,14],flamer:[2.5,2.5]};
+  for(const [kind,layers] of Object.entries(ranges))for(const layer of [0,1]){
+    const a={id:1,kind,hp:40,x:24.25,y:20.75,layer},state={zombie:{archers:[a]}};
+    const before=structuredClone(state);
+    for(const zoom of [.6,1,2]){
+      calls.length=0;context.setTransform(zoom,0,0,zoom,-100*zoom,-200*zoom);
+      renderer.selectedRanges(context,state,{selectedIds:new Set([a.id]),camera:{x:100,y:200,zoom}});
+      assert.deepEqual(calls.find(c=>c.method==='setTransform').args,[zoom,0,0,zoom,-100*zoom,-200*zoom]);
+      assert.deepEqual(calls.filter(c=>c.method==='arc').map(c=>c.args),[[a.x*TILE,a.y*TILE,layers[layer]*TILE,0,Math.PI*2]],`${kind}, layer ${layer}, zoom ${zoom}`);
+      assert.equal(calls.filter(c=>c.method==='stroke').length,2,'the readable two-stroke single ring is preserved');
+      assert.ok(calls.filter(c=>c.method==='stroke').every(c=>c.globalAlpha===1));
+    }
+    assert.deepEqual(state,before,'range presentation leaves the soldier unchanged');
+  }
+});
+
+test('zombie renderer: mixed selections retain each soldier position, kind colour and fade without vanishing',()=>{
+  const {renderer,context,calls}=zombieRenderProbe();
+  const units=['archer','sniper','flamer'].map((kind,i)=>({id:i+1,kind,hp:40,x:20.25+i,y:21.75+i,layer:i%2}));
+  const draw=archers=>{
+    calls.length=0;renderer.selectedRanges(context,{zombie:{archers}},{selectedIds:new Set(archers.map(a=>a.id))});
+    return calls.filter(c=>c.method==='stroke');
+  };
+  const mixed=draw(units);
+  assert.deepEqual(calls.filter(c=>c.method==='arc').map(c=>c.args.slice(0,3)),[[405,435,140],[425,455,280],[445,475,50]]);
+  assert.equal(new Set(mixed.filter((c,i)=>i%2===1).map(c=>c.strokeStyle)).size,3,'weapon kinds have distinct restrained accents');
+  assert.ok(mixed.every(c=>c.globalAlpha<1&&c.globalAlpha>.5),'a small mixed selection is slightly fainter');
+  const large=draw(Array.from({length:30},(_,i)=>({...units[i%3],id:i+1})));
+  assert.equal(large.length,60,'all selected soldiers still have their own rings');
+  assert.ok(large.every(c=>c.globalAlpha<mixed[0].globalAlpha&&c.globalAlpha>=.35),'a full garrison is fainter still, never invisible');
+});
+
+test('zombie renderer: a flamer cone needs a real aim and an active burst or its cooldown',()=>{
+  const {renderer,context,calls}=zombieRenderProbe();
+  const a={id:1,kind:'flamer',hp:50,x:20.5,y:21.5,layer:1};
+  const draw=patch=>{
+    calls.length=0;renderer.selectedRanges(context,{zombie:{archers:[{...a,...patch}]}},{selectedIds:new Set([1])});
+    return calls.filter(c=>c.method==='arc');
+  };
+  for(const patch of [{burst:1},{cooldown:2},{aim:null,burst:1},{aim:0,burst:0,cooldown:0}]){
+    assert.equal(draw(patch).length,1,'without aim or burst activity only the circle is drawn');
+    assert.equal(calls.some(c=>c.method==='fill'),false);
+  }
+  const half=CONFIG.zombie.flamer.coneDegrees*Math.PI/360;
+  for(const patch of [{aim:0,burst:1,cooldown:0},{aim:1.2,burst:0,cooldown:2}]){
+    const arcs=draw(patch);
+    assert.equal(arcs.length,2);assert.deepEqual(arcs[0].args,[410,430,50,patch.aim-half,patch.aim+half]);
+    assert.ok(calls.some(c=>c.method==='moveTo'&&c.args[0]===410&&c.args[1]===430));
+    assert.equal(calls.filter(c=>c.method==='fill').length,1,'the cone has a light fill');
+  }
+});
+
+test('zombie renderer: Hold Ground has a small square while only withdrawing shows the bright chevron',()=>{
+  const {renderer,context,calls}=zombieRenderProbe();renderer.nav=graph(createGame({stage:'zombie'}).state);
+  const a={id:1,kind:'archer',hp:40,maxHp:40,x:20.5,y:21.5,layer:0};
+  const draw=patch=>{calls.length=0;renderer.archer(context,{...a,...patch},false);};
+  draw({stance:'hold'});
+  assert.ok(calls.some(c=>c.method==='fillRect'&&c.fillStyle==='#9fd3e6'&&c.args[2]===3&&c.args[3]===3));
+  draw({stance:'distance'});
+  assert.equal(calls.some(c=>c.method==='fillRect'&&c.fillStyle==='#9fd3e6'||c.method==='stroke'&&c.strokeStyle==='#ffe4a0'),false,'resting default has no stance mark');
+  draw({stance:'distance',withdrawing:true});
+  assert.ok(calls.some(c=>c.method==='stroke'&&c.strokeStyle==='#ffe4a0'));
+});
 
 test('zombie renderer: soldier geometry preserves feet through ground, high gates and climbs',()=>{
   const {game}=zombieGameAt(4,42),state=game.state,api=game.api.zombie;
@@ -406,6 +473,14 @@ test('zombie renderer: gate leaf geometry follows motion and mode marks differ',
   assert.equal(closed.some(c=>c.strokeStyle==='#b4f0d6'),false);
   assert.ok(held.some(c=>c.method==='stroke'&&c.strokeStyle==='#b4f0d6'),'Hold Open has an open chevron');
   assert.ok(locked.some(c=>c.method==='fillRect'&&c.fillStyle==='#ffe0a0'&&c.args[2]===5&&c.args[3]===4),'Locked has a lock body');
+  // Pressure bows the leaves; holding and merely scratched gates stay still.
+  const scratched=draw({hp:119}),strained=draw({_gateStress:20,_gatePressure:20});
+  assert.deepEqual(path(scratched).slice(0,8),path(closed).slice(0,8),'a gate that holds does not move');
+  assert.notDeepEqual(path(strained),path(closed),'a straining gate visibly bends');
+  const marks=patch=>{calls.length=0;const gate={...s,...patch};renderer.byTile.set(20*64+20,gate);renderer.strainMarks(context,{structures:[gate],keep:{x:30,y:30,w:3,h:3}});renderer.byTile.delete(20*64+20);return calls.filter(c=>c.method==='arc');};
+  assert.equal(marks({}).length,0);
+  assert.equal(marks({_gateStress:7,_gatePressure:7}).length,1,'building pressure is marked');
+  assert.ok(marks({_gateStress:30,_gatePressure:30,hp:20})[0].args[1]>20*20+20,'on the keep side, clear of the crowd');
   const high=draw({type:'highgate',maxHp:200,hp:200});
   assert.ok(high.some(c=>c.method==='fillRect'&&c.fillStyle==='#8294a3'&&c.args[1]===396),'high gate piers rise with high battlements');
   assert.ok(high.some(c=>c.method==='stroke'&&c.strokeStyle==='#9b9fa1'),'high gate leaves carry heavier iron bands');

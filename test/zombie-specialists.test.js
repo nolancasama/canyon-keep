@@ -17,6 +17,7 @@ function squad(siege, kind, x = 20, y = 20) {
   const g = zombieGameAt(siege); g.state.gold = 10000;
   const r = ok(g.api.recruit(1, kind)), unit = g.z.archers.find(a => a.id === r.ids[0]);
   ok(g.api.post(unit.id, x, y, 0));
+  ok(g.api.stance([unit.id], 'hold')); // Isolate weapon geometry from withdrawal.
   g.z.archers = [unit];
   return { g, unit };
 }
@@ -116,6 +117,7 @@ test('flamethrower friendly fire: one friend in the cone is burned, two make it 
   const ids = ok(g.api.recruit(2, 'archer')).ids, [a, b] = ids.map(id => g.z.archers.find(u => u.id === id));
   ok(g.api.post(a.id, 21, 20, 0)); ok(g.api.post(b.id, 22, 20, 0));
   g.z.archers = [unit, a, b];
+  ok(g.api.stance([a.id, b.id], 'hold'));
   battle(g); const target = still(g, 22, 20, { hp: 1e4, maxHp: 1e4 }); target.x += .3;
   for (const u of [a, b]) u.cooldown = 1e9;
   g.api.step(1);
@@ -123,6 +125,49 @@ test('flamethrower friendly fire: one friend in the cone is burned, two make it 
   b.hp = 0; g.api.step(R.flamer.burstSeconds + dt * 2);
   assert.equal(unit.shots, 1);
   assert.equal(a.hp, R.archerHp - R.flamer.friendlyDamage);
+});
+
+test('Keep Distance flamer fires a complete burst at an approaching battlement zombie before withdrawing safely', () => {
+  const { g, unit } = squad(8, 'flamer');
+  line(g, 'wall', 10, 20, 30, 20);
+  position(unit, 20, 20, 1); unit.post = { x: unit.x, y: unit.y, layer: 1 };
+  ok(g.api.stance([unit.id], 'distance')); battle(g);
+  const approaching = zombie(g, 24, 20, { layer: 1, hp: 1e4, maxHp: 1e4 });
+  let fired = false, withdrew = false, burstTicks = 0;
+  for (let i = 0; i < 12 / dt && !withdrew; i++) {
+    const wasBurst = unit.burst > 0;
+    g.api.step(dt);
+    fired ||= unit.shots > 0;
+    if (wasBurst) { burstTicks++; assert.equal(unit.withdrawing, false, 'finishes its burst in place'); }
+    if (unit.withdrawing) {
+      assert.equal(fired, true, 'fires before withdrawing');
+      assert.equal(unit.burst, 0); assert.ok(unit.route?.length, 'a safe retreat exists');
+      withdrew = true;
+    }
+  }
+  assert.equal(fired, true); assert.ok(burstTicks > 1); assert.equal(withdrew, true);
+  assert.ok(approaching.hp < approaching.maxHp, 'the burst reaches the approaching zombie');
+  // A durable, unstaggered shambler can nip during the final burst ticks;
+  // the burst must finish, then the flamer escapes without further injury.
+  assert.ok(unit.hp >= unit.maxHp - R.unitDps * R.stance.evalSeconds, 'withdraws before a quarter second of melee');
+  const hp = unit.hp;
+  for (let i = 0; i < 10 / dt && unit.withdrawing; i++) g.api.step(dt);
+  assert.equal(unit.withdrawing, false, 'reaches the safe retreat');
+  assert.equal(unit.hp, hp, 'takes no damage while withdrawing');
+});
+
+test('Keep Distance flamer without fuel uses the general threat distance and retreats beyond it', () => {
+  const { g, unit } = squad(8, 'flamer');
+  line(g, 'wall', 10, 20, 30, 20);
+  position(unit, 20, 20, 1); unit.post = { x: unit.x, y: unit.y, layer: 1 };
+  ok(g.api.stance([unit.id], 'distance')); battle(g);
+  still(g, 24, 20, { layer: 1, hp: 1e4, maxHp: 1e4 });
+  g.api.step(.3);
+  assert.equal(unit.withdrawing, false, 'four steps is outside a fueled flamer\'s danger distance');
+  unit.fuel = 0; g.api.step(.3);
+  assert.equal(unit.withdrawing, true, 'an empty flamer sees the same four-step threat');
+  const goal = unit.route.at(-1) % (64 * 64);
+  assert.ok(Math.abs(goal % 64 - 24) > R.stance.threatSteps, 'destination is beyond the general five-step threat');
 });
 
 test('burning: lasts its time, kills shamblers, brutes outlast it, then a short immunity', () => {
@@ -265,6 +310,7 @@ test('900 zombies with four flamethrowers burning stays within 1.5× the no-fire
     const ids = fire ? ok(g.api.recruit(4, 'flamer')).ids : [];
     ids.forEach((id, i) => ok(g.api.post(id, 26 + i * 4, 22, 0)));
     g.z.archers = g.z.archers.filter(a => ids.includes(a.id));
+    if (ids.length) ok(g.api.stance(ids, 'hold'));
     battle(g);
     for (let i = 0; i < 900; i++) still(g, 8 + i % 48, 18 + Math.floor(i / 48) % 10, { hp: 1e9, maxHp: 1e9 });
     for (const a of g.z.archers) a.fuel = 1e6;

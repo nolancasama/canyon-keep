@@ -312,9 +312,11 @@ CONFIG.zombie = {
   // factions. Ditches fill before bodies contribute to a ramp (SPEC §16.7).
   stairClimbSeconds: 1.2, keepJoinSeconds: 1, vaultSeconds: 1.75, halfWallSpeed: 0.8, halfWallWear: 1,
   ditchDepth: 1, ditchInSeconds: 0.6, ditchOutSeconds: 2.2, ditchSpeed: 0.6, ditchFillMass: 10, ditchFillBuckets: 4,
-  gateBreachCost: 8, highGateBreachCost: 14,
+  // Breach costs are walking-equivalents (tiles) of the time a breach takes, so
+  // the horde takes any open way round, then a gate, and masonry last (SPEC §16.17).
+  gateBreachCost: 24, highGateBreachCost: 40,
   gateOpenSeconds: 0.6, gateCloseSeconds: 0.8, gateHoldSeconds: 0.6, gateApproachSteps: 4,
-  bridgeMaxSpan: 6, fallDamage: 10,
+  bridgeMaxSpan: 6, bridgeLandingCost: 10, bridgeLandingSeconds: 1.2, fallDamage: 10,
   // Retractable drawbridge (SPEC §16.6): a shorter, dearer span the player
   // raises and lowers in drawbridgeSeconds. Each zombie standing on its deck
   // wears it by drawbridgeWear HP/s (shared over the span); below jamBelow of
@@ -330,7 +332,25 @@ CONFIG.zombie = {
     runner: { hp: 22, speedMultiplier: 1.6, wallDpsMultiplier: 0.5, unitDpsMultiplier: 1, corpseMass: 0.8 },
     brute: { hp: 160, speedMultiplier: 0.7, wallDpsMultiplier: 3, unitDpsMultiplier: 2, corpseMass: 2 },
   },
-  unitDps: 6, wallDps: 8, aggroRange: 4, antiIdleSeconds: 8, breachCost: 25,
+  unitDps: 6, wallDps: 8, aggroRange: 4, antiIdleSeconds: 8, breachCost: 150, highBreachCost: 270,
+  // Masonry (walls, high walls, stairs, connectors) loses masonryDps per zombie;
+  // wallDps is for the keep and its door only. Gates are not bashed at all.
+  masonryDps: { shambler: 0.12, runner: 0.04, brute: 2.5 },
+  // Gate pressure (SPEC §16.17). A pushing crowd's mass, at most `cap`, drives
+  // stress with a short lag; HP is lost at rate × (pressure − hold). `depth` is
+  // how many tiles back the crush reaches. The rest are display thresholds.
+  pressureMass: { shambler: 1, runner: 0.5, brute: 3 },
+  gatePressure: {
+    depth: 6, cap: 60, buildSeconds: 2.5, reliefSeconds: 2,
+    gate: { hold: 10, rate: 0.7 }, highgate: { hold: 15, rate: 0.5 },
+    buildingAt: 0.5, damagedHp: 0.75, criticalHp: 0.35, criticalSeconds: 5,
+  },
+  // A gate whose crowd stays too small for gatePatience goes out of favour
+  // (gateAvoidCost) for gateAvoidSeconds, one gatehouse at a time.
+  gatePatience: 20, gateAvoidSeconds: 40, gateAvoidCost: 60,
+  // With every wave in and nothing lost on either side for `seconds`, the last
+  // zombies tear at what blocks them, so a siege always ends.
+  stalemate: { seconds: 45, gateDps: 1, masonryDps: 1.2 },
   corpseSlowAt: 4, corpseSlow: 0.85, rampAt: 14, rampAtHigh: 22, climbSeconds: 1.5,
   // Deaths within corpseGatherSteps ground steps of a wall base roll to the
   // fullest unfinished pile there, so heaps form instead of thin smears.
@@ -484,9 +504,9 @@ CONFIG.zombie = {
     // Heaps from pileFrom of a ramp worry archers on the wall they lean on.
     pileWarn: 2.5, pileFrom: 0.6, groundNear: 8, groundRadius: 2.5, crowd: 0.25, crowdBelow: 0.3, crowdRadius: 4, crowdFree: 10,
     neighbourCompromised: 2.5, neighbourRadius: 6, trapped: 3, deathShock: 18, deathRadius: 4,
-    // Hold Ground (the default stance) damps fear by holdFactor and routs only
-    // below holdRoutBelow; Keep Distance takes fear undamped and routs below
-    // routBelow (SPEC §16.5). Hold Ground was the old opt-in Hold at 0.6/12.
+    // Hold Ground damps fear by holdFactor and routs only below holdRoutBelow;
+    // Keep Distance (the default) takes fear undamped and routs below routBelow
+    // (SPEC §16.5). Hold Ground was the old opt-in Hold at 0.6/12.
     supportRadius: 3, supportEach: 0.15, supportMax: 0.5, holdFactor: 0.8, withdrawFactor: 0.5, keepFactor: 0.5,
     rallyBoost: 35, rallyCooldown: 20, rallyCalm: 4, safeRadius: 7,
   },
@@ -496,5 +516,6 @@ CONFIG.zombie = {
   // withdrawal, to its fallback first. The bow is idle on the move and for
   // settleSeconds after arriving; a new withdrawal waits cooldown seconds.
   // sectionSearch bounds the other positions tried on a fallback section.
-  stance: { evalSeconds: 0.25, threatSteps: 5, settleSeconds: 0.75, cooldown: 1.5, sectionSearch: 12 },
+  // Fueled flamers wait until flamerThreatSteps and always finish a burst.
+  stance: { evalSeconds: 0.25, threatSteps: 5, flamerThreatSteps: 2, settleSeconds: 0.75, cooldown: 1.5, sectionSearch: 12 },
 };

@@ -1,5 +1,5 @@
 import { CONFIG } from '../../config.js';
-import { N, nodeOf, centerOf, graph, flow, breachCostOf, doorNodes, doorSecure, isDoorEdge, stairEntry } from './graph.js';
+import { N, nodeOf, centerOf, graph, flow, breachCostOf, doorNodes, doorSecure, isDoorEdge, stairEntry, surfaceHeight } from './graph.js';
 import { canReachArcher, chasePath } from './combat.js';
 
 // Read-only navigation diagnostics (SPEC §16.16). There is no pathfinder here:
@@ -51,10 +51,10 @@ export function inspectZombie(state, id) {
   const stair = !!zombie.climb && (zombie.climb.stair || zombie.climb.transition === 'stair');
   return {
     id, kind: zombie.kind, hp: zombie.hp, maxHp: zombie.maxHp, x: zombie.x, y: zombie.y, layer: zombie.layer,
-    height: nav.deckHeight[current % N] * (current >= N ? 1 : 0),
+    height: surfaceHeight(nav, zombie),
     decision: zombie._act ?? null, via: zombie._via ?? null, climbing: zombie.climb ? stair ? 'stair' : zombie.climb.transition ?? 'climb' : null,
     prey: prey && { id: prey.id, kind: prey.kind, x: prey.x, y: prey.y, layer: prey.layer },
-    chasing, attacking, breach: zombie._act === 'breach' || zombie._act === 'door' ? attacking : breach,
+    chasing, attacking, breach: ['breach', 'push', 'door'].includes(zombie._act) ? attacking : breach,
     next: step == null ? null : point(step), goal: path.length > 1 ? point(path.at(-1)) : null, path: path.map(point),
     // Only a keep route or a reachable soldier keeps a zombie from being neutralised.
     keepRoute, keepDistance: keepRoute ? field.dist[current] : null, routeValid: keepRoute || canReachArcher(state, zombie),
@@ -82,7 +82,7 @@ export function navigationOverlay(state) {
     crowds.set(node, cell);
   }
   return {
-    next: field.next, dist: field.dist, walk: nav.walk, walls: nav.walls, breaches, stairs, ramps: nav.ramps,
+    next: field.next, dist: field.dist, walk: nav.walk, walls: nav.walls, breaches, stairs, ramps: nav.ramps, landings: nav.landings,
     door: { ...doorNodes(), secure: doorSecure(state) },
     crowds: [...crowds.values()].filter(c => c.count >= rules().diagnostics.crowdTile || c.stuck > 0),
   };

@@ -4,6 +4,7 @@ import { W, N, nodeOf, centerOf, graph, friendlyAdj, flow, route, invalidate, br
 import { requestGateOpening, tickGates } from './gates.js';
 import { updateMorale, deathShock, fireFactor, danger } from './morale.js';
 import { updateStance, withdrawing } from './stance.js';
+import { clearPressure, masonryDps, tickGatePressure, tickStalemate } from './pressure.js';
 import { zombieHpMultiplier } from './encounters.js';
 import { burnFactor, ignite, stagger, tickFire } from './fire.js';
 
@@ -128,6 +129,22 @@ function sameLayerComponent(nav, a, b) {
     ((a.layer ?? 0) === 0 || nav.components[nodeOf(a)] >= 0 && nav.components[nodeOf(a)] === nav.components[nodeOf(b)]);
 }
 
+// Landings connect different-height sections for pursuit, while melee and
+// same-level target priority retain the existing battlement components.
+function landingComponents(nav, component) {
+  nav.landingReach ??= new Map();
+  if (!nav.landingReach.has(component)) {
+    const seen = new Set(component >= 0 ? [component] : []);
+    for (const current of seen) for (const l of nav.landings) {
+      const a = nav.components[N + l.bridge], b = nav.components[N + l.anchor];
+      if (a === current) seen.add(b);
+      if (b === current) seen.add(a);
+    }
+    nav.landingReach.set(component, seen);
+  }
+  return nav.landingReach.get(component);
+}
+
 // Battlement components a ground zombie can scale from where it stands: those
 // reached by a corpse ramp within rampSense steps of open ground. A crowd
 // around a new ramp converges on it, rather than only the bodies already on it.
@@ -139,7 +156,7 @@ function rampComponents(nav, tile) {
       for (let head = 0; head < queue.length; head++) {
         const ground = queue[head], d = steps.get(ground);
         if (!nav.rampReach.has(ground)) nav.rampReach.set(ground, new Set());
-        nav.rampReach.get(ground).add(nav.components[N + r.wall]);
+        for (const component of landingComponents(nav, nav.components[N + r.wall])) nav.rampReach.get(ground).add(component);
         if (d < rules().rampSense) for (const other of neighbourIndices(ground)) if (nav.walk[other] && !steps.has(other)) { steps.set(other, d + 1); queue.push(other); }
       }
     }
@@ -163,7 +180,9 @@ export function aggroTarget(state, zombie) {
     // A heap against the wall makes the archers above it reachable prey.
     const viaRamp = scalable && archer.layer === 1 && scalable.has(nav.components[nodeOf(archer)]) ||
       atDoor && archer.layer === 1 && onKeep(state, nodeOf(archer) % N) && nav.components[nodeOf(archer)] === roofComponent;
-    if (!viaRamp && !sameLayerComponent(nav, zombie, archer)) continue;
+    const viaLanding = zombie.layer === 1 && archer.layer === 1 &&
+      landingComponents(nav, nav.components[nodeOf(zombie)]).has(nav.components[nodeOf(archer)]);
+    if (!viaRamp && !viaLanding && !sameLayerComponent(nav, zombie, archer)) continue;
     const d = distance(zombie, archer);
     if (!viaRamp && d > rules().aggroRange) continue;
     if (d <= bestDistance && (!best || d < bestDistance || archer.id < best.id)) { best = archer; bestDistance = d; }
@@ -283,7 +302,7 @@ function damageArcher(state, archer, damage, shock = 1) {
 export function destroyPiece(state, s) {
   if (s.destroyed) return;
   if (isSpan(s)) {
-    const span = spanPieces(state, s), fallen = span.filter(p => carriesDeck(p)).map(p => p.y * W + p.x);
+    const span = spanPieces(state, s), fallen = span.filter(p => !p.destroyed && (p.type === 'bridge' || !p.raised && p.motion?.to !== 'lowered')).map(p => p.y * W + p.x);
     for (const p of span) { p.hp = 0; p.destroyed = true; delete p.motion; p.burning = 0; }
     deckGone(state, fallen);
   } else destroyWall(state, s);
@@ -563,7 +582,7 @@ function tickHalfWalls(state, dt) {
 
 function destroyWall(state, wall) {
   wall.hp = 0; wall.destroyed = true;
-  if (isGate(wall)) { delete wall.motion; delete wall._gateIdle; }
+  if (isGate(wall)) { delete wall.motion; delete wall._gateIdle; clearPressure(wall); }
   state.zombie.structureRevision++; invalidate(state);
   const nav = graph(state), tile = wall.y * W + wall.x;
   for (const unit of [...state.zombie.archers, ...state.zombie.zombies]) {
@@ -651,7 +670,7 @@ export function detonateCharge(state, charge) {
   }
   for (const s of fallenSpans) {
     if (s.destroyed) continue;
-    const span = spanPieces(state, s), fallen = span.filter(p => carriesDeck(p)).map(p => p.y * W + p.x);
+    const span = spanPieces(state, s), fallen = span.filter(p => !p.destroyed && (p.type === 'bridge' || !p.raised && p.motion?.to !== 'lowered')).map(p => p.y * W + p.x);
     for (const p of span) { p.hp = 0; p.destroyed = true; delete p.motion; }
     deckGone(state, fallen);
   }
@@ -827,6 +846,15 @@ function bash(state, wall, damage) {
   if (wall.hp <= 1e-9) destroyWall(state, wall);
 }
 
+// Gates answer only to the crowd's pressure (SPEC §16.17); masonry wears away
+// at each kind's own slow rate.
+function strike(state, zombie, wall, act, next, dt) {
+  const gate = isGate(wall);
+  note(zombie, gate ? 'push' : act, next, wall.id);
+  zombie._push = zombie.layer === 0 && zombie._via === 'keep';
+  if (!gate) bash(state, wall, masonryDps(state, zombie) * dt);
+}
+
 function antiIdleWall(state, zombie, field) {
   const nav = field.graph, current = nodeOf(zombie);
   if (zombie.layer !== 0) return null;
@@ -870,12 +898,13 @@ export function canReachArcher(state, zombie) {
 // What a zombie did this tick, for the diagnostics (SPEC §16.16). Written where
 // the decision is made and never read by the simulation:
 //   _act   the branch taken          _step  node it is moving to or attacking
-//   _prey  the soldier it senses     _hit   structure it is bashing
+//   _prey  the soldier it senses     _hit   structure it is bashing or pushing
 //   _via   why it chose that step: 'chase' (path to a soldier), 'keep' (the
 //          shared field) or 'mill' (no route, pacing a cut-off deck)
 function note(zombie, act, step = null, hit = null) { zombie._act = act; zombie._step = step; zombie._hit = hit; }
 
 function tickZombie(state, zombie, dt) {
+  zombie._push = false;
   if (!alive(zombie)) return;
   let field = flow(state), nav = field.graph, current = nodeOf(zombie);
   const finite = Number.isFinite(field.dist[current]) || canReachArcher(state, zombie);
@@ -884,7 +913,7 @@ function tickZombie(state, zombie, dt) {
   if (zombie.neutralised) { note(zombie, 'neutralised'); return; }
   // Burning zombies may stagger, and a screaming one stops attacking (SPEC §16.12).
   if (stagger(state, zombie, dt)) { note(zombie, 'stagger'); return; }
-  const stats = kindOf(zombie), wallDamage = rules().wallDps * stats.wallDpsMultiplier * dt;
+  const stats = kindOf(zombie), keepDamage = rules().wallDps * stats.wallDpsMultiplier * dt;
   const target = aggroTarget(state, zombie);
   zombie._prey = target?.id ?? null;
   if (target && !zombie.climb && distance(zombie, target) <= rules().meleeRadius && sameLayerComponent(nav, zombie, target)) {
@@ -894,7 +923,7 @@ function tickZombie(state, zombie, dt) {
   // A zombie hunting the roof's defenders makes for the door, not the masonry.
   const huntingRoof = target && target.layer === 1 && zombie.layer === 0 && onKeep(state, nodeOf(target) % N);
   if (zombie.layer === 0 && !huntingRoof && !zombie.climb && (field.dist[current] === 0 || onKeep(state, current % N))) {
-    state.zombie.keep.hp = Math.max(0, state.zombie.keep.hp - wallDamage * rules().keepDamageFactor);
+    state.zombie.keep.hp = Math.max(0, state.zombie.keep.hp - keepDamage * rules().keepDamageFactor);
     state.zombie.keepReached = true; note(zombie, 'keep'); return;
   }
   let next = zombie.climb?.to ?? zombie._moveTo, following = false;
@@ -919,26 +948,33 @@ function tickZombie(state, zombie, dt) {
   const before = field.dist[current];
   zombie.idleSeconds = (zombie.idleSeconds ?? 0) + dt;
   if (next != null && next < N && activeWall(nav.walls[next])) {
-    note(zombie, 'breach', next, nav.walls[next].id);
-    bash(state, nav.walls[next], wallDamage); return;
+    strike(state, zombie, nav.walls[next], 'breach', next, dt); return;
   }
   if (next != null && !zombie.climb && isDoorEdge(current, next)) {
-    if (doorSecure(state)) { note(zombie, 'door', next); bashDoor(state, wallDamage); return; }
+    if (doorSecure(state)) { note(zombie, 'door', next); bashDoor(state, keepDamage); return; }
     // The narrow stair takes one zombie at a time.
     const door = state.zombie.keep.door;
     if (state.time < (door.nextEntry ?? 0) - 1e-9) { note(zombie, 'queue', next); return; }
     door.nextEntry = state.time + rules().stairGap;
   }
-  if (zombie.idleSeconds >= rules().antiIdleSeconds) {
+  // Everyone following the shared field leans on whatever the crush is against.
+  zombie._push = zombie.layer === 0 && zombie._via === 'keep';
+  // Queued in a gate's crush is work, not idling: they don't claw at the stone.
+  if (zombie._push && nav.crush?.[current]) zombie.idleSeconds = 0;
+  const crowd = danger(state).crowd, fresh = zombie._moveTo == null && !zombie.climb;
+  const full = node => crowd[node] >= rules().crowdFull && !nav.adj[current].find(e => e.node === node)?.climb;
+  if (following && full(next)) next = sidestep(nav, field, crowd, current) ?? next;
+  // The horde presses on a full tile rather than piling into it; hunters
+  // chasing a defender and climbers are never held back.
+  const waiting = following && full(next);
+  // Only a zombie that cannot move takes it out on what is beside it: with a
+  // way open it goes, however long it has been waiting.
+  if ((next == null || waiting) && zombie.idleSeconds >= rules().antiIdleSeconds) {
     const wall = antiIdleWall(state, zombie, field);
-    if (wall) { note(zombie, 'frustrated', next, wall.id); bash(state, wall, wallDamage); return; }
+    if (wall) { strike(state, zombie, wall, 'frustrated', next, dt); return; }
   }
-  note(zombie, next == null ? 'stuck' : 'move', next);
-  if (next != null) {
-    const crowd = danger(state).crowd, fresh = zombie._moveTo == null && !zombie.climb;
-    // The horde presses on a full tile rather than piling into it; hunters
-    // chasing a defender and climbers are never held back.
-    if (following && crowd[next] >= rules().crowdFull && !nav.adj[current].find(e => e.node === next)?.climb) { zombie._act = 'crowd'; return; }
+  note(zombie, next == null ? 'stuck' : waiting ? 'crowd' : 'move', next);
+  if (next != null && !waiting) {
     // A body committing to a step counts there at once, so zombies deciding
     // later in the same tick see it.
     if (fresh) { crowd[next]++; if (crowd[current]) crowd[current]--; }
@@ -972,6 +1008,18 @@ function steer(state, zombie, field, current) {
     if (s < score) { score = s; choice = e.node; }
   }
   return choice;
+}
+
+// Held up by a full tile: step across to a clearly emptier one that is just as
+// close to the keep. Only a face several tiles wide (the keep's own) offers
+// one, so a queue there spreads along it instead of standing in file.
+function sidestep(nav, field, crowd, current) {
+  let best = null, least = Math.min(crowd[current] - 2, rules().crowdFull - 1);
+  for (const e of nav.adj[current]) {
+    if (e.climb || e.stair || (e.node >= N) !== (current >= N) || Math.abs(field.dist[e.node] - field.dist[current]) > 1e-9) continue;
+    if (crowd[e.node] <= least) { best = e.node; least = crowd[e.node] - 1; }
+  }
+  return best;
 }
 
 // Soft collision on a tile-bucket spatial hash (linked lists in typed arrays,
@@ -1041,5 +1089,8 @@ export function stepCombat(state, dt) {
   tickArchers(state, dt);
   for (const zombie of state.zombie.zombies) tickZombie(state, zombie, dt);
   tickFire(state, dt, damageZombie, destroyPiece);
+  // After every death of the tick, so the fallen no longer push.
+  tickStalemate(state);
+  for (const gate of tickGatePressure(state, dt)) destroyWall(state, gate);
   separate(state, dt);
 }

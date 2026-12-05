@@ -1,6 +1,26 @@
 # Current State
 
 ## Status
+**Zombie Siege fortress balance (2026-12-05).** The user's plan, accepted with
+amendments (DESIGN_DECISIONS 2026-12-05). Rules: SPEC §16.5, §16.7, §16.17.
+- Range rings use combat's `rangeOf()`; flamethrowers show their cone while firing.
+  New soldiers are Keep Distance; a fuelled flamethrower waits until 2 steps.
+- Flat flying bridges join walls one level apart (+10 G) through a landing cut into
+  the higher anchor. It is derived from the live span, never from ground.
+- Masonry takes very little from ordinary zombies. Gates fall only to a crowd's
+  pressure (or fire and charges): `src/sim/zombie/pressure.js`. A stalemate rule
+  lets the last few survivors end a siege.
+- Queued zombies now spread along the keep's face. They used to jam in front of an
+  open gate, which wall-bashing hid.
+- `npm run test:zombie`: 310 pass. Non-zombie: the same 13 Frontier failures. Test
+  files run 4 at a time; at 8 the wall-clock budget tests starve each other.
+- Browser-verified with real mouse input on hardware Chromium (GTX 1080) at 1366×768
+  and 1920×1080: bridge drawing, both factions on the landing, rings, every gate
+  stage. 800 zombies at a gate: 50 fps, same as the previous build. No Chromebook figure.
+- Not human-playtested. Watch in play: corpse ramps are now the main way in, so is
+  a tight ring at the keep too weak and ramp clearing too limited? Do gates hold long
+  enough to matter in sieges 1–3?
+
 **Zombie Siege debug sandbox, navigation diagnostics and keep repair
 (2026-12-04).** DEBUG / [I] (or Debug sandbox on the title card) opens a
 developer panel: any siege with everything unlocked on a copy of the castle,

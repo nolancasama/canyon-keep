@@ -61,6 +61,13 @@ export function drawNavigation(c, nav, ui) {
       c.strokeRect(x - TILE / 2 + 1, y - TILE / 2 + 1, TILE - 2, TILE - 2);
       if (s.entry != null) { c.beginPath(); arrow(c, nodeX(s.entry), nodeY(nav, s.entry), x, y); c.stroke(); }
     }
+    c.strokeStyle = COLOR.access; c.lineWidth = 2.5; c.beginPath();
+    for (const l of data.landings ?? []) {
+      const a=N+l.bridge,b=N+l.anchor;
+      arrow(c,nodeX(a),nodeY(nav,a),nodeX(b),nodeY(nav,b));
+      arrow(c,nodeX(b),nodeY(nav,b),nodeX(a),nodeY(nav,a));
+    }
+    c.stroke();
     c.strokeStyle = COLOR.ramp; c.lineWidth = 3; c.beginPath();
     for (const r of data.ramps) arrow(c, nodeX(r.ground), nodeY(nav, r.ground), nodeX(N + r.wall), nodeY(nav, N + r.wall));
     c.stroke();

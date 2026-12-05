@@ -113,11 +113,11 @@ test('zombie elevation: unequal adjacent decks stay separate until a high stair 
   assert.equal(surfaceHeight(nav, { climb: { from: high, to: low, remaining: .6, total: 1.2 } }), 2.5);
 });
 
-test('zombie elevation: spans refuse unequal anchors, and equal high anchors carry high decks', () => {
+test('zombie elevation: drawbridges refuse unequal anchors, and equal high bridge anchors carry high decks', () => {
   const g = zombieGameAt(7);
   place(g, 'wall', 20, 20); place(g, 'highwall', 24, 20);
   const gold = g.state.gold;
-  for (const type of ['bridge', 'drawbridge']) {
+  for (const type of ['drawbridge']) {
     const plan = g.api.previewBridge(20, 20, 24, 20, type);
     assert.equal(plan.ok, false); assert.match(plan.reason, /height/);
     assert.equal(g.api.placeBridge(20, 20, 24, 20, type).ok, false);

@@ -2,6 +2,8 @@ import { CONFIG } from '../config.js';
 import { ZOMBIE_MAP, ZOMBIE_SIZE } from '../data/zombie/map.js';
 import { drawNavigation } from './zombie-navigation.js';
 import { graph, surfaceHeight, isTall, corpseMass, rampThreshold } from '../sim/zombie/graph.js';
+import { rangeOf } from '../sim/zombie/combat.js';
+import { pressureStatus } from '../sim/zombie/pressure.js';
 
 export const TILE = 20;
 export const VIEW = { width: 1280, height: 800 };
@@ -145,6 +147,7 @@ export class ZombieRenderer {
     this.zombies(c, z.zombies, 0);
     for (const a of z.archers) if (a.hp > 0 && a.layer !== 1&&!a.climb) this.archer(c, a, ui.selectedIds?.has(a.id), ui.hoverUnitId === a.id);
     for (const s of z.structures) if(SPANS.has(s.type)){c.save();c.translate(0,-Math.max(0,(this.nav.deckHeight[s.y*ZOMBIE_SIZE+s.x]||s.height||2)-2)*HEIGHT_PX);if(s.type==='bridge')this.bridge(c,s,ui);else this.drawbridge(c,s,ui);c.restore();}
+    for (const landing of this.nav.landings ?? []) this.landing(c, {x:landing.anchor%ZOMBIE_SIZE,y:Math.floor(landing.anchor/ZOMBIE_SIZE),dir:landing.dir}, this.nav.deckHeight[landing.anchor]);
     if(state.phase==='prep'&&ui.coverageVisible&&ui.coverageData?.deckCounts)this.deckCoverage(c,ui.coverageData);
     this.zombies(c, z.zombies, 1);
     for (const a of z.archers) if (a.hp > 0 && (a.layer === 1||a.climb)) this.archer(c, a, ui.selectedIds?.has(a.id), ui.hoverUnitId === a.id);
@@ -153,6 +156,7 @@ export class ZombieRenderer {
     this.fire(c, state);
     this.arrows(c, state);
     this.blasts(c, z, state);
+    if (state.phase === 'siege') this.strainMarks(c, z);
     this.keepLabels(c, z.keep, z.archers, z.zombies);
     if (ui.debug?.open) drawNavigation(c, this.nav, ui);
     if (ui.keepSelected) { c.strokeStyle = '#ffe4a0'; c.lineWidth = 2; c.strokeRect(z.keep.x * TILE - 2, z.keep.y * TILE - 4, z.keep.w * TILE + 4, z.keep.h * TILE + 5); }
@@ -258,12 +262,18 @@ export class ZombieRenderer {
     const progress = s.motion ? 1 - Math.max(0, s.motion.remaining) / s.motion.total : 0;
     const opened = s.motion ? s.motion.to === 'open' ? progress : 1 - progress : s.open ? 1 : 0;
     c.fillStyle = '#211d18'; c.fillRect(px, py, pw, ph);
+    // Under a crowd the leaves bow inwards and judder; hurt ones hang off true.
+    const strain = pressureStatus(s), stage = ['holding', 'building', 'straining', 'critical'].indexOf(strain.stage);
+    const bow = stage * 1.1, judder = stage ? Math.sin(this.time * (14 + stage * 8) + s.x) * stage * .55 : 0;
+    const sag = { sound: 0, damaged: 1.5, critical: 3, broken: 3 }[strain.damage];
     // Hinged leaves narrow across the opening and swing into the passage.
     for (const side of [-1, 1]) {
       const hingeX = h ? px + (side < 0 ? 0 : pw) : px, hingeY = h ? py : py + (side < 0 ? 0 : ph);
       const reach = (h ? pw : ph) / 2 * (1 - opened * .86), swing = opened * (high ? 6 : 4), dir = -side;
       const points = h ? [[hingeX, py], [hingeX + dir * reach, py + swing], [hingeX + dir * reach, py + ph], [hingeX, py + ph - swing]]
         : [[px, hingeY], [px + swing, hingeY + dir * reach], [px + pw, hingeY + dir * reach], [px + pw - swing, hingeY]];
+      for (const i of [1, 2]) { points[i][0] += h ? judder : bow * side; points[i][1] += h ? bow + (side > 0 ? sag : 0) : judder; }
+      if (!h && side > 0) { points[1][0] += sag; points[2][0] += sag; }
       c.fillStyle = high ? '#5a3c2b' : '#7a5532'; c.strokeStyle = '#30271f'; c.lineWidth = high ? 1.7 : 1;
       c.beginPath(); points.forEach(([a,b],i)=>i?c.lineTo(a,b):c.moveTo(a,b)); c.closePath(); c.fill(); c.stroke();
       for (const t of [.3,.72]) {
@@ -299,9 +309,33 @@ export class ZombieRenderer {
     }
     if (s.hp < s.maxHp) {
       for (let i = 0; i < Math.ceil((1 - s.hp / s.maxHp) * 4); i++) line(c, px + 2 + i * 2, py + 2 + i * 3, px + 5 + i * 2, py + 6 + i * 3, '#1c140d', 1.2);
+      // Daylight through split timbers, and a hinge torn from the pier.
+      if (sag) line(c, px + pw * .6, py + ph * .25, px + pw * .45, py + ph * .8, '#e9c98f', sag > 2 ? 2 : 1.2);
+      if (sag > 2) line(c, x + 14, y + 8 - lift, x + 18, y + 4 - lift, '#c9ccd0', 1.8);
       c.fillStyle = '#242e26'; c.fillRect(x + 2, y + 20, 16, 2); c.fillStyle = '#e5a479'; c.fillRect(x + 2, y + 20, 16 * s.hp / s.maxHp, 2);
     }
     if (s.id === ui.selectedStructureId) { c.strokeStyle = '#ffce70'; c.lineWidth = 2; c.strokeRect(x - 2, y - 2 - lift, 24, 24 + lift); }
+  }
+
+  // Over everyone, on the keep's side of the gate, where the crowd is not.
+  // One mark per gatehouse, on its first leaf.
+  strainMarks(c, z) {
+    const gate = (x, y) => { const s = this.byTile.get(y * ZOMBIE_SIZE + x); return (s?.type === 'gate' || s?.type === 'highgate') && !s.open && !s.destroyed; };
+    for (const s of z.structures) if (gate(s.x, s.y) && !gate(s.x - 1, s.y) && !gate(s.x, s.y - 1)) {
+      const stage = ['holding', 'building', 'straining', 'critical'].indexOf(pressureStatus(s).stage);
+      if (stage <= 0) continue;
+      const h = this.gateAxis(s) === 'h', dx = h ? 0 : Math.sign(z.keep.x + z.keep.w / 2 - s.x) || 1, dy = h ? Math.sign(z.keep.y + z.keep.h / 2 - s.y) || 1 : 0;
+      this.strainMark(c, s.x * TILE + 10 + dx * 23, s.y * TILE + 11 + dy * (dy < 0 ? 38 : 25), stage);
+    }
+  }
+
+  // Chevrons pressing on the gate, one per stage; the last is a red alarm.
+  strainMark(c, x, y, stage) {
+    const critical = stage === 3, pulse = critical ? 1 + .2 * Math.sin(this.time * 12) : 1;
+    c.fillStyle = critical ? '#7c1d14ee' : '#182522e0'; c.strokeStyle = critical ? '#ffd0b0' : '#f0b35a'; c.lineWidth = 1.2;
+    c.beginPath(); c.arc(x, y, (critical ? 9 : 8) * pulse, 0, TAU); c.fill(); c.stroke();
+    if (critical) { c.fillStyle = '#fff1dd'; c.fillRect(x - 1.2, y - 5, 2.4, 6); c.fillRect(x - 1.2, y + 2.4, 2.4, 2.4); return; }
+    for (let i = 0; i < stage; i++) { const top = y - 2.4 + (i - (stage - 1) / 2) * 3.6; line(c, x - 3, top, x, top + 2.8, '#ffd489', 1.5); line(c, x, top + 2.8, x + 3, top, '#ffd489', 1.5); }
   }
 
   // A thin timber deck with rails, raised to battlement height. It is drawn
@@ -516,6 +550,21 @@ export class ZombieRenderer {
     // Amber: in preparation, an entrance the garrison cannot walk to.
     c.restore();this.entranceArrow(c,x,y,s.dir,this.cutStairs?.has(s.id)?'#ffb35c':undefined);
     if(s.type==='highstairs')this.label(c,'3',x+3,y+4,'#effaff','bold 6px system-ui');
+  }
+
+  // A recess in the high anchor, descending only to the adjoining flat deck.
+  // Project each tread at its own height: the opening never reaches ground.
+  landing(c,s,height=CONFIG.zombie.highWallHeight){
+    const [dx,dy]=({n:[0,-1],e:[1,0],s:[0,1],w:[-1,0]})[s.dir],cx=(s.x+.5)*TILE,cy=s.y*TILE+(dy?15:14);
+    const point=(u,v)=>[cx-dy*u+dx*v,cy+dx*u+dy*v-(height-Math.max(0,v)/10)*HEIGHT_PX];
+    c.fillStyle='#182b34';c.strokeStyle='#263d4b';c.lineWidth=2;
+    c.beginPath();for(const [i,[u,v]] of [[-6,-3],[6,-3],[6,10],[-6,10]].entries()){const p=point(u,v);i?c.lineTo(...p):c.moveTo(...p);}c.closePath();c.fill();c.stroke();
+    for(let i=0;i<4;i++){
+      const a=point(-5,i*2.5),b=point(5,i*2.5),d=point(-5,(i+1)*2.5),e=point(5,(i+1)*2.5);
+      c.fillStyle=i%2?'#8098a4':'#b9cbd0';c.beginPath();c.moveTo(...a);c.lineTo(...b);c.lineTo(...e);c.lineTo(...d);c.closePath();c.fill();
+      line(c,...a,...b,'#e1eef0',1);
+    }
+    const a=point(-5,10),b=point(5,10);line(c,...a,...b,'#ddc58c',1.5);
   }
 
   halfwall(c,s,ui){
@@ -883,11 +932,22 @@ export class ZombieRenderer {
 
   selectedRanges(c, state, ui) {
     if (!ui.selectedIds?.size) return;
-    for (const a of state.zombie.archers) if (a.hp > 0 && ui.selectedIds.has(a.id)) {
-      const radius = (CONFIG.zombie.archerRange + (a.layer ? CONFIG.zombie.elevatedRange : 0)) * TILE;
-      c.strokeStyle = '#153e3d99'; c.lineWidth = 3; c.beginPath(); c.arc(a.x * TILE, a.y * TILE, radius, 0, TAU); c.stroke();
-      c.strokeStyle = '#9de5d5a6'; c.lineWidth = 1; c.setLineDash([5, 5]); c.stroke(); c.setLineDash([]);
+    const selected = state.zombie.archers.filter(a => a.hp > 0 && ui.selectedIds.has(a.id));
+    c.save();
+    // Fainter in a crowd, but a full garrison keeps visible rings.
+    c.globalAlpha = Math.max(.45, Math.max(1, selected.length) ** -.25);
+    for (const a of selected) {
+      const radius = rangeOf(a) * TILE, x = a.x * TILE, y = a.y * TILE;
+      const color = a.kind === 'sniper' ? '#c0b5dfa6' : a.kind === 'flamer' ? '#e4bd98a6' : '#9de5d5a6';
+      if (a.kind === 'flamer' && a.aim != null && (a.burst > 0 || a.cooldown > 0)) {
+        const half = CONFIG.zombie.flamer.coneDegrees * Math.PI / 360;
+        c.fillStyle = '#e4bd9824'; c.beginPath(); c.moveTo(x, y);
+        c.arc(x, y, radius, a.aim - half, a.aim + half); c.closePath(); c.fill();
+      }
+      c.strokeStyle = '#153e3d99'; c.lineWidth = 3; c.beginPath(); c.arc(x, y, radius, 0, TAU); c.stroke();
+      c.strokeStyle = color; c.lineWidth = 1; c.setLineDash([5, 5]); c.stroke(); c.setLineDash([]);
     }
+    c.restore();
   }
 
   // One path per occupied body palette, one for heads and one for climbing.
@@ -922,7 +982,7 @@ export class ZombieRenderer {
     }
     c.fill();
     c.strokeStyle = '#d7d29a'; c.lineWidth = 1.2; c.beginPath();
-    for (const a of zombies) if (a.climb && shown(a)) {
+    for (const a of zombies) if (a.climb && a.climb.transition !== 'landing' && shown(a)) {
       const x=unitX(a),y=unitY(this.nav,a);
       c.moveTo(x - 3, y); c.lineTo(x - 5, y - 8); c.moveTo(x + 3, y); c.lineTo(x + 5, y - 9);
     }
@@ -936,6 +996,7 @@ export class ZombieRenderer {
     // On the keep's internal stair: a faded figure moving between the
     // doorway and the stair head, with the direction of travel.
     const stair = a.climb?.stair ? 1 - Math.max(0, a.climb.remaining) / (a.climb.total ?? CONFIG.zombie.stairSeconds) : null;
+    const landing = a.climb?.transition === 'landing';
     if (stair !== null) {
       c.globalAlpha = .45 + .25 * Math.sin(this.time * 6);
     }
@@ -968,14 +1029,16 @@ export class ZombieRenderer {
     } else {
       c.strokeStyle = '#eed9a4'; c.lineWidth = 1.3; c.beginPath(); c.arc(x + 4, y - 3, 4, -1.2, 1.2); c.stroke();
     }
-    line(c, x - 2, y + 2, x - 2, y + 5, '#d1c39d', 1.6); line(c, x + 2, y + 2, x + 2, y + 5, '#d1c39d', 1.6);
+    const step=landing?Math.sin(climbProgress(a)*Math.PI*4)*1.5:0;
+    line(c, x - 2, y + 2, x - 2, y + 5+step, '#d1c39d', 1.6); line(c, x + 2, y + 2, x + 2, y + 5-step, '#d1c39d', 1.6);
     const pips = 4, hp = a.hp / a.maxHp * pips;
     for (let i = 0; i < pips; i++) { c.fillStyle = '#162923'; c.fillRect(x - 7 + i * 3.5, y - 15, 3, 3); c.fillStyle = hp > i ? (hp > 1.5 ? '#b5e7c4' : '#ff9a78') : '#45534b'; c.fillRect(x - 7 + i * 3.5, y - 15, Math.min(1, Math.max(0, hp - i)) * 3, 3); }
     // Nerve: a thin bar under the HP pips once it has been shaken.
     const morale = a.morale ?? 100;
     if (morale < 99.5) { c.fillStyle = '#162923'; c.fillRect(x - 7, y - 11.5, 13.5, 1.8); c.fillStyle = morale >= 60 ? '#e6d48a' : morale >= 25 ? '#f0a35c' : '#ff6b5a'; c.fillRect(x - 7, y - 11.5, 13.5 * morale / 100, 1.8); }
-    // Keep Distance: a small backward chevron (Hold Ground, the default, is unmarked).
-    if (a.stance === 'distance') { c.strokeStyle = a.withdrawing ? '#ffe4a0' : '#9fd3e6'; c.lineWidth = 1.6; c.beginPath(); c.moveTo(x - 6, y - 7); c.lineTo(x - 10, y - 4); c.lineTo(x - 6, y - 1); c.stroke(); }
+    // Resting Keep Distance is unmarked; Hold Ground has a small square glyph.
+    if (a.withdrawing) { c.strokeStyle = '#ffe4a0'; c.lineWidth = 1.6; c.beginPath(); c.moveTo(x - 6, y - 7); c.lineTo(x - 10, y - 4); c.lineTo(x - 6, y - 1); c.stroke(); }
+    else if ((a.stance ?? 'hold') === 'hold') { c.fillStyle = '#9fd3e6'; c.fillRect(x - 9, y - 5.5, 3, 3); }
     if (a.moraleState === 'shaken') this.label(c, '!', x + 7, y - 13, '#ffd36b', 'bold 9px system-ui');
     else if (a.moraleState === 'routing') {
       if (a.lastStand) { c.strokeStyle = '#ff6b5a'; c.lineWidth = 1.4; c.beginPath(); c.arc(x, y - 2, 9, 0, TAU); c.stroke(); }
@@ -1026,6 +1089,11 @@ export class ZombieRenderer {
         this.gate(c, {id:-1,type:ui.tool,x:p.x,y:p.y,hp:1,maxHp:1,open:false,mode:'auto'}, ui);
         c.restore();
       }
+      if (SPANS.has(ui.tool) && ui.bridgePlan?.anchors?.length === 2) {
+        const plan=ui.bridgePlan,height=plan.height??Math.min(...plan.anchors.map(a=>this.nav.deckHeight[a.y*ZOMBIE_SIZE+a.x]||CONFIG.zombie.wallHeight));
+        c.save();c.globalAlpha=.65;c.translate(0,-Math.max(0,height-2)*HEIGHT_PX);
+        this.bridge(c,{id:-1,x:p.x,y:p.y,type:ui.tool,anchors:plan.anchors,hp:1,maxHp:1},ui);c.restore();
+      }
       if (p.access && p.ok) {
         // A proposed staircase: its treads, its entrance tile and its status.
         this.stairs(c, { x: p.x, y: p.y, dir: p.dir, type: p.type });
@@ -1046,6 +1114,10 @@ export class ZombieRenderer {
       if(p.dir)this.entranceArrow(c,x,y,p.dir,p.ok?'#d5ffe9':'#ffd1ad');
       if (!p.ok) { line(c, x + 5, y + 5, x + 15, y + 15, '#ffd2b7', 1.5); line(c, x + 15, y + 5, x + 5, y + 15, '#ffd2b7', 1.5); }
     }
+    if (ui.bridgePlan?.landing) {
+      c.save();c.globalAlpha=.85;this.landing(c,ui.bridgePlan.landing);c.restore();
+    }
+    if (SPANS.has(ui.tool) && ui.bridgePlan && ui.hover) this.chip(c,ui,ui.hover.x,ui.hover.y,`${ui.bridgePlan.cost} G${ui.bridgePlan.landing?' · internal stair included':''}`,ui.bridgePlan.ok?ACCESS.connected:ACCESS.blocked);
     // Deployment and stairs say beside the pointer what will happen, or why not.
     const bad = ui.previewCells.find(p => !p.ok);
     if (ui.hover && this.state.phase === 'prep' && (ui.groupPlan || bad && ui.tool === 'stairs')) {

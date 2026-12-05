@@ -139,6 +139,9 @@
 /* Zombie pointer intent owns the canvas cursor. */
 #zombie-canvas{cursor:default}
 .zombie-palette{max-height:calc(100dvh - 145px);overflow:auto}
+/* The notch at half width is what the gate can hold. */
+.gate-pressure p{margin:4px 0}.gate-pressure-bar{position:relative;height:7px;background:#18231f;border:1px solid #4d5b50}.gate-pressure-bar i{display:block;height:100%;background:#9fc79a}.gate-pressure-bar::after{content:"";position:absolute;left:50%;top:-3px;bottom:-3px;width:2px;background:#f1eed6}
+.gate-pressure.building b{color:#ffe0a0}.gate-pressure.building i{background:#e8c46a}.gate-pressure.straining b{color:#ffb38a}.gate-pressure.straining i{background:#e88a4f}.gate-pressure.critical b{color:#ff8a78}.gate-pressure.critical i{background:#e2503f}
 .zombie-section .gate-modes{display:flex;margin:8px 0;gap:0}
 .zombie-section .gate-modes button{flex:1;min-width:0;width:auto;margin:0;padding:6px 3px;border-radius:0;font-size:10px}
 .zombie-section .gate-modes button:first-child{border-radius:3px 0 0 3px}

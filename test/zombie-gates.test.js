@@ -4,6 +4,7 @@ import { CONFIG } from '../src/config.js';
 import { graph, route, friendlyAdj, nodeOf, pieceHeight, rampThreshold, edgeCost } from '../src/sim/zombie/graph.js';
 import { fallbackFlight, fallbackStatus } from '../src/sim/zombie/stance.js';
 import { findRefuge, updateMorale } from '../src/sim/zombie/morale.js';
+import { destroyPiece } from '../src/sim/zombie/combat.js';
 import { ignite } from '../src/sim/zombie/fire.js';
 import { zombieGame, zombieGameAt, place, line, quietSiege, zombie, tile, node, position, until } from './zombie-helpers.js';
 
@@ -190,8 +191,7 @@ test('automatic gate navigation 11: destruction drops motion and makes a physica
   const { g, gate, a } = yard(); ok(g.api.post(a.id, 31, 37)); battle(g, [a]);
   ok(g.api.move([a.id], 31, 40)); g.api.step(.1);
   assert.equal(g.api.gateStatus(gate.id).motion, 'opening');
-  gate.hp = 1; const z = zombie(g, 31, 39, { hp: 1e9, speed: 0 });
-  assert.ok(until(g, () => gate.destroyed, 3)); z.hp = 0;
+  destroyPiece(g.state, gate);
   assert.equal(gate.motion ?? null, null); assert.equal(graph(g.state).walk[gateNode], 1);
   assert.ok(route(g.state, node(31, 37), [node(31, 40)], { hostile: true }));
 });
@@ -258,7 +258,7 @@ test('high gate 1-2: locked before Siege 4 and available with the frozen balance
   const g = zombieGameAt(4); place(g, 'highwall', 19, 20); place(g, 'highwall', 21, 20);
   const gate = place(g, 'highgate', 20, 20);
   assert.equal(gate.maxHp, 200); assert.equal(gate.mode, 'auto'); assert.equal(gate.open, false);
-  assert.equal(R.prices.highgate, 70); assert.equal(R.highGateBreachCost, 14);
+  assert.equal(R.prices.highgate, 70); assert.equal(R.highGateBreachCost, 40);
   assert.equal(R.charge.resistance.highgate, .8); assert.equal(g.api.gateStatus(gate.id).name, 'High Gate');
 });
 
@@ -300,7 +300,7 @@ test('high gate 8: damage, repair, demolition and destruction use standard gate 
   assert.equal(ok(g.api.demolish(gate.x, gate.y)).refund, R.prices.highgate);
   assert.equal(graph(g.state).walk[gateNode], 1);
   const next = place(g, 'highgate', gate.x, gate.y); battle(g, []); next.hp = 1;
-  zombie(g, 31, 39, { speed: 0, hp: 1e9 }); assert.ok(until(g, () => next.destroyed, 3));
+  for (let i = 0; i < 24; i++) zombie(g, 31, 39, { speed: 0, hp: 1e9 }); assert.ok(until(g, () => next.destroyed, 5));
   assert.equal(graph(g.state).walk[gateNode], 1); assert.equal(graph(g.state).decks[gateNode], null);
 });
 

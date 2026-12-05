@@ -42,6 +42,8 @@ function put(g, type, x, y) {
 
 export function buildDefence(kind, seed = 777) {
   const g = zombieGameAt(kind === 'corridor' ? 7 : kind === 'salient' ? 6 : 1, seed), start = g.state.gold;
+  // Compare defence geometry with soldiers holding their assigned firing posts.
+  g.api.stance(g.z.archers.map(a => a.id), 'hold');
   const posts = DEFENCES[kind](g);
   posts.forEach((p, i) => {
     const r = g.api.post(g.z.archers[i].id, p.x, p.y, p.layer);

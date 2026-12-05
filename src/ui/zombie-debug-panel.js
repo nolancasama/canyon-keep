@@ -8,16 +8,16 @@ import { VIEW, unitPosition } from '../render/zombie-renderer.js';
 const LAYERS = { routes: ['Keep routes', 'The shared route every zombie follows to the keep. Red: the next step breaks a wall or gate.'],
   terrain: ['Terrain', 'Green: walkable. Amber: breakable. Red: never passable.'],
   costs: ['Breach costs', 'What breaking through adds to a route, in tiles of walking.'],
-  access: ['Stairs & ramps', 'Green: usable stairs. Pink: corpse ramps climbable now.'],
+  access: ['Stairs, landings & ramps', 'Green: usable stairs and bridge landings. Pink: corpse ramps climbable now.'],
   crowds: ['Crowds & stuck', `Tiles holding ${CONFIG.zombie.diagnostics.crowdTile} or more zombies. Red with !: some have made no progress for ${CONFIG.zombie.diagnostics.stuckSeconds} s.`] };
 const PIECE = { wall: 'Wall', highwall: 'High Wall', gate: 'Gate', highgate: 'High Gate', stairs: 'Stairs', highstairs: 'High Stairs', connector: 'Scuttle Connector', keep: 'Keep', keepdoor: 'Keep door' };
 const KIND = { shambler: 'Shambler', runner: 'Runner', brute: 'Brute' }, SOLDIER = { archer: 'Archer', sniper: 'Sniper', flamer: 'Flamethrower' };
 const DOING = {
   move: 'Walking', crowd: 'Waiting: the next tile is full', queue: 'Waiting its turn on the keep stair', stuck: 'Nowhere to go',
-  melee: 'Attacking a soldier', keep: 'Attacking the keep', door: 'Battering the keep door', breach: 'Breaking through',
+  melee: 'Attacking a soldier', keep: 'Attacking the keep', door: 'Battering the keep door', breach: 'Breaking through', push: 'Pushing with the crowd',
   frustrated: 'No progress: attacking the nearest structure', stagger: 'Staggering (on fire)', neutralised: 'Neutralised: cut off, out of the fight',
 };
-const CLIMB = { stair: 'Climbing stairs', ramp: 'Climbing a corpse ramp', vault: 'Vaulting a half wall', 'ditch-in': 'Dropping into a ditch', 'ditch-out': 'Climbing out of a ditch', 'keep-join': 'Scrambling along the keep' };
+const CLIMB = { stair: 'Climbing stairs', landing: 'Crossing an internal bridge stair', ramp: 'Climbing a corpse ramp', vault: 'Vaulting a half wall', 'ditch-in': 'Dropping into a ditch', 'ditch-out': 'Climbing out of a ditch', 'keep-join': 'Scrambling along the keep' };
 const tile = p => `${Math.floor(p.x)}, ${Math.floor(p.y)}`;
 const hp = s => `${Math.ceil(s.hp)} / ${s.maxHp} HP`;
 const lastSiege = COMMAND_SLOTS.length;

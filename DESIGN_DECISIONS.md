@@ -2157,3 +2157,85 @@ User's plan, accepted with these changes:
   only on request; the free door rehang is unchanged.
 - Zombie behaviour is unchanged. Crowd-pressure gate damage and wall durability
   stay separate proposals.
+
+## 2026-12-05 — Fortress balance: ranges, stance default, bridge landings, masonry, gate pressure (frozen design)
+
+The user's plan, accepted with the amendments marked **(amended)**. Not in scope:
+ground access from landings, corpses on battlements, sloping bridges,
+mixed-height drawbridges, new zombie types or stages.
+
+**A. Ranges and stance**
+- Range circles come from combat's `rangeOf()`; the renderer holds no formula.
+  A flamethrower also shows its cone, along its real `aim`, only while it is
+  firing or reloading from a burst. No aim, no cone.
+- New soldiers (starting garrison and recruits, every kind) are Keep Distance.
+  A saved soldier without a stance still loads as Hold Ground.
+- **(amended)** A flamethrower with fuel uses its own shorter threat distance
+  (`stance.flamerThreatSteps`): the general 5 steps is twice its 2.5-tile range,
+  so it would always leave before firing. It never abandons a burst. Out of fuel
+  it behaves like everyone else. Destinations are still judged at 5 steps.
+
+**B. Mixed-height flying bridges**
+- The span is flat at the lower anchor's height. The landing is *derived*, not
+  stored as a structure: while a live span piece touches its own anchor and that
+  anchor's deck is exactly one level higher, the graph has one timed two-way
+  edge (`transition: 'landing'`, `bridgeLandingSeconds`) between the two decks.
+  Rejected: a separate stair piece, which could outlive its bridge. With a
+  derived edge, losing the bridge or the anchor cannot leave a phantom stair.
+- The landing never touches ground and leaves the high wall's type, HP, deck and
+  own stairs alone. Only the span's own anchors get one, never a wall it passes.
+- The surcharge (`bridgeLandingCost`) is part of the cost of the span piece at
+  the high anchor, so refund and repair need no special case and cannot charge
+  twice.
+
+**C. Masonry**
+- Structure damage is by material. Walls, high walls, integrated stairs and
+  connectors are masonry with per-kind rates (`masonryDps`): shambler 0.12,
+  runner 0.04, brute 2.5 HP/s. A 150 HP wall costs a lone brute a minute, a 270 HP
+  high wall nearly two. Half-wall wear, the keep and the keep's own door are
+  unchanged: the last line must still fall.
+
+**D. Gate pressure**
+- Nobody bashes a gate. Pressure is the summed mass (`pressureMass`: shambler 1,
+  runner 0.5, brute 3) of the zombies pushing on it: on ground tiles whose flow
+  field leads into the gate, connected to it through occupied tiles, within
+  `pressureDepth`, and actually pushing (not staggering, climbing, fighting,
+  chasing elsewhere). Not a radius count.
+- Temporary stress follows pressure with a short lag and subsides when the crowd
+  thins. Permanent damage is the gate's HP, lost at
+  `rate × max(0, min(stress, pressure) − hold)`, with pressure capped. Linear
+  from zero at `hold`, so one more zombie never jumps the result, and killing
+  pushers takes effect at once. Standard: hold 10, rate 0.7. High: hold 15,
+  rate 0.5 (tuned from 0.6 and 0.45 to the plan's times).
+- **(amended)** Gate tiles side by side are one gatehouse: they share the whole
+  crowd's pressure and the weakest pushed leaf takes the damage. Per-tile
+  pressure would make a three-wide gate three times stronger than a narrow one.
+- Fire, charges and open gates are unchanged. Locked is not stronger.
+- **(amended)** Stalemate rule. "Small crowds never breach" would let a few
+  survivors in dead ground stop a siege from ever ending. Once the last wave is
+  in and `stalemate.seconds` pass with no death on either side, no keep or door
+  damage and no structure lost, the remaining zombies tear at what blocks them:
+  gates take `stalemate.gateDps` each and masonry at least `stalemate.masonryDps`. Any of
+  those events resets the clock.
+
+**E. Routing**
+- Breach costs are walking-equivalents of the time a breach takes: walls far
+  above gates, high walls above walls, gates above any ordinary detour.
+- A gate whose crowd has been too small for `gatePatience` seconds goes out of
+  favour (extra cost for `gateAvoidSeconds`). At most one gate is out of favour
+  at a time, so two crowds that each fail merge at one gate instead of swapping.
+  The cost changes the shared field only at those moments, never per frame.
+
+**F. Found while implementing**
+- Strong walls exposed an old jam. Once eight zombies filled the one keep-base tile
+  a single-file route ends on, everyone behind them stopped for good: 88 of 160
+  stood before an *open* gate. They used to get out by punching through the walls
+  beside them. Held-up zombies may now step across to an equally close, emptier
+  tile, so they spread along the keep's face.
+- Anti-idle bashing used to outrank walking: a zombie idle for 8 s kept hitting a
+  wall after a way opened next to it. It now applies only to zombies that cannot move.
+- Same scripted tight ring, before and after, sieges 1-10: walls and gates now
+  survive and the horde climbs corpse ramps instead. A passive ring around the keep
+  still loses; the salient layout now clears the 180-zombie probe it used to stall on.
+- Slice B was written by Codex, which then reached its usage limit; C was written
+  by Claude at the user's request.

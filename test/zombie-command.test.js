@@ -53,6 +53,7 @@ function battle(g) {
 
 function commandFixture(siege, x = 20, y = 20) {
   const g = zombieGameAt(siege), [archer] = g.z.archers;
+  archer.stance = 'hold';
   ok(g.api.post(archer.id, x, y, 0));
   g.z.archers = [archer];
   return { g, archer, reserve: group(g, [archer]) };
@@ -222,6 +223,7 @@ test('compromised positions require three nearby ground zombies or one on the gr
 
   const h = zombieGameAt(4), [a, b, c] = h.z.archers;
   h.z.archers = [a, b, c];
+  for (const unit of h.z.archers) unit.stance = 'hold';
   place(h, 'stairs', 19, 14);
   line(h, 'wall', 20, 14, 27, 14);
   place(h, 'stairs', 19, 18);

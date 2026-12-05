@@ -73,8 +73,8 @@ test('zombie gates: a closed-gate ring passes Start Siege, a solid ring does not
   while (field.dist[n] > 0 && seen.length < 40) { seen.push(n); n = field.next[n]; }
   assert.ok(seen.includes(tile(31, 26)), 'flow crosses the gate tile');
   const walls = g.z.structures.filter(s => s.type === 'wall').map(s => s.hp);
-  for (let i = 0; i < 6; i++) zombie(g, 31, 22 - i);
-  assert.ok(until(g, () => gate.destroyed, 60), 'zombies batter the closed gate down');
+  for (let i = 0; i < 24; i++) zombie(g, 30 + i % 3, 22 - Math.floor(i / 3));
+  assert.ok(until(g, () => gate.destroyed, 60), 'the crowd forces the closed gate');
   assert.deepEqual(g.z.structures.filter(s => s.type === 'wall').map(s => s.hp), walls, 'walls untouched');
   assert.equal(graph(g.state).walk[tile(31, 26)], 1, 'a destroyed gate is a passable breach');
   assert.ok(until(g, () => g.z.keep.hp < g.z.keep.maxHp, 30), 'the horde pours through the breach');

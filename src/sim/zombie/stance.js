@@ -18,9 +18,9 @@ const standing = canStand;
  * a ramp costs its climb, the keep stair its climb and only once the door is
  * down. Climbers count on the battlement they are climbing onto.
  */
-export function threatAt(state, node) {
+export function threatAt(state, node, limit = S().threatSteps) {
   if (node < 0) return 0;
-  const r = CONFIG.zombie, nav = graph(state), counts = danger(state).counts, limit = S().threatSteps;
+  const r = CONFIG.zombie, nav = graph(state), counts = danger(state).counts;
   const secure = doorSecure(state);
   // Search incoming edges: a trench's climb out and drop in differ, and a
   // rising drawbridge is exit-only. Threats must have a route toward us.
@@ -163,12 +163,16 @@ export function updateStance(state, archer, dt) {
     if (archer.moraleState === 'routing' || archer.ordered) archer.withdrawing = false;
     return;
   }
+  // Finish the flame burst before considering a new withdrawal, even when
+  // that burst spent the last fuel. Destinations still use threatSteps.
+  if (archer.kind === 'flamer' && archer.burst > 0) return;
+  const threatSteps = archer.kind === 'flamer' && archer.fuel > 0 ? s.flamerThreatSteps : s.threatSteps;
   const moving = archer.withdrawing && !!archer.route?.length, stale = moving && archer.routeRevision !== revision(state);
   archer.stanceClock = (archer.stanceClock ?? 0) + dt;
   if (!stale && archer.stanceClock + 1e-9 < s.evalSeconds) return;
   archer.stanceClock = 0;
   if (moving && !stale && !threatAt(state, archer.route.at(-1))) return;
-  if (!moving && (state.time < (archer.withdrawReady ?? 0) - 1e-9 || !(archer.threatened = threatAt(state, nodeOf(archer)) > 0))) return;
+  if (!moving && (state.time < (archer.withdrawReady ?? 0) - 1e-9 || !(archer.threatened = threatAt(state, nodeOf(archer), threatSteps) > 0))) return;
   archer.threatened = true;
   const plan = withdrawalPath(state, archer);
   if (plan) {

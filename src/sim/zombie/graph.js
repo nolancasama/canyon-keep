@@ -24,7 +24,9 @@ export const unstableDeck = s => !!s && s.type === 'drawbridge' && alive(s) && s
 // Tall pieces stop sight lines and gather corpse piles; a span is a thin
 // deck with open air beneath it.
 export const isTall = s => !!s && alive(s) && !isSpan(s) && !lowObstacle(s);
-export const breachCostOf = s => isGate(s) ? s.type === 'highgate' ? CONFIG.zombie.highGateBreachCost : CONFIG.zombie.gateBreachCost : CONFIG.zombie.breachCost;
+export const breachCostOf = s => isGate(s)
+  ? (s.type === 'highgate' ? CONFIG.zombie.highGateBreachCost : CONFIG.zombie.gateBreachCost) + (s._gateAvoid != null ? CONFIG.zombie.gateAvoidCost : 0)
+  : s.type === 'highwall' || s.type === 'highstairs' ? CONFIG.zombie.highBreachCost : CONFIG.zombie.breachCost;
 export const pieceHeight = s => !s || lowObstacle(s) ? 0 : s.type === 'highwall' || s.type === 'highstairs' || s.type === 'highgate' ? CONFIG.zombie.highWallHeight : isSpan(s) && Number.isFinite(s.height) ? s.height : CONFIG.zombie.wallHeight;
 export const corpseMass = (corpses, tile) => corpses?.[tile] ?? 0;
 export const ditchFillBucket = (corpses, tile) => Math.min(CONFIG.zombie.ditchFillBuckets, Math.floor(corpseMass(corpses, tile) / CONFIG.zombie.ditchFillMass * CONFIG.zombie.ditchFillBuckets));
@@ -193,10 +195,14 @@ export function graph(state) {
     if (alive(structure) && structure.type === 'halfwall') halfwalls[tile] = structure;
     if (alive(structure) && structure.type === 'ditch') ditches[tile] = structure;
   }
-  // Height is derived from anchors, including old saves with no stored height.
-  for (let tile = 0; tile < N; tile++) if (isSpan(decks[tile])) {
+  // Legacy spans without a stored height inherit their anchors' lower deck.
+  // Stored decks stay fixed if an anchor is later lost or rebuilt.
+  for (let tile = 0; tile < N; tile++) if (isSpan(decks[tile]) && !Number.isFinite(decks[tile].height)) {
     const anchors = decks[tile].anchors?.map(p => p.y * W + p.x) ?? [];
-    if (anchors.length === 2 && deckHeight[anchors[0]] === deckHeight[anchors[1]] && deckHeight[anchors[0]] > 0) deckHeight[tile] = deckHeight[anchors[0]];
+    if (anchors.length === 2 && anchors.every(a => decks[a] && !isSpan(decks[a]))) {
+      const low = Math.min(...anchors.map(a => deckHeight[a])), high = Math.max(...anchors.map(a => deckHeight[a]));
+      if (low > 0 && (high === low || decks[tile].type === 'bridge' && high - low === 1)) deckHeight[tile] = low;
+    }
   }
   for (let tile = 0; tile < N; tile++) walk[tile] = terrain[tile] && !roof[tile] && !walls[tile] && !rubble[tile] ? 1 : 0;
   const edge = (a, b, cost = 1, details = {}) => {
@@ -208,7 +214,20 @@ export function graph(state) {
     if (both) link(a, b, seconds * CONFIG.zombie.zombieSpeed, details);
     else edge(a, b, seconds * CONFIG.zombie.zombieSpeed, details);
   };
-  const ramps = [], unstable = new Uint8Array(N), ground = { halfwalls, ditches, corpses: zombie.corpses };
+  const ramps = [], landings = [], unstable = new Uint8Array(N), ground = { halfwalls, ditches, corpses: zombie.corpses };
+  // A landing belongs only to a live bridge touching its own higher anchor.
+  // Add it before integrated stair edges, so a high stair facing this bridge
+  // uses the landing's duration without adding a second edge or ground access.
+  for (let tile = 0; tile < N; tile++) if (decks[tile]?.type === 'bridge') {
+    const bridge = decks[tile];
+    for (const p of bridge.anchors ?? []) {
+      if (!inside(p.x, p.y)) continue;
+      const anchor = p.y * W + p.x, dx = tile % W - p.x, dy = Math.floor(tile / W) - p.y;
+      if (Math.abs(dx) + Math.abs(dy) !== 1 || !decks[anchor] || isSpan(decks[anchor]) || deckHeight[anchor] - deckHeight[tile] !== 1) continue;
+      timed(N + tile, N + anchor, CONFIG.zombie.bridgeLandingSeconds, 'landing');
+      landings.push({ span: bridge.span, bridge: tile, anchor, dir: dx > 0 ? 'e' : dx < 0 ? 'w' : dy > 0 ? 's' : 'n' });
+    }
+  }
   for (let tile = 0; tile < N; tile++) unstable[tile] = unstableDeck(decks[tile]) ? 1 : 0;
   for (let tile = 0; tile < N; tile++) {
     for (const other of neighbours(tile)) {
@@ -265,7 +284,7 @@ export function graph(state) {
     adj[door.ground].push({ node: door.roof, cost, seconds, stair: true });
     adj[door.roof].push({ node: door.ground, cost, seconds, stair: true });
   }
-  const result = { adj, components, componentCount, doorSecure: doorSecure(state), walk, walls, decks, deckHeight, halfwalls, ditches, corpses: zombie.corpses, tall, ramps, rubble, roof, terrain, unstable,
+  const result = { adj, components, componentCount, doorSecure: doorSecure(state), walk, walls, decks, deckHeight, halfwalls, ditches, corpses: zombie.corpses, tall, ramps, landings, rubble, roof, terrain, unstable,
     structureRevision: zombie.structureRevision, rampRevision: zombie.rampRevision };
   cache.set(zombie, result);
   return result;

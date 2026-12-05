@@ -96,6 +96,7 @@ test('keep door: zombies cannot use a secured entrance, batter it down, then fil
 test('keep door: the breached keep stays defensible and its door is rehung between sieges', () => {
   const g = zombieGame();
   postRoof(g, g.z.archers.slice(0, 6));
+  g.api.stance(ids(g.z.archers.slice(0, 6)), 'hold');
   g.z.archers = g.z.archers.slice(0, 6); quietSiege(g); keepAlive(g);
   g.z.keep.door.hp = 0; g.z.structureRevision++;
   for (let i = 0; i < 10; i++) zombie(g, 31 + (i % 3) - 1, 35 + Math.floor(i / 3));
@@ -209,6 +210,7 @@ test('morale: same-walkway zombies frighten more than a crowd below, friends ste
   const trial = (layer, friends = 0) => {
     const g = zombieGame(); place(g, 'stairs', 19, 20); line(g, 'wall', 20, 20, 30, 20);
     const a = g.z.archers[0], pals = g.z.archers.slice(1, 1 + friends);
+    g.api.stance(ids([a, ...pals]), 'hold');
     g.api.post(a.id, 25, 20, 1); pals.forEach((p, i) => g.api.post(p.id, 24 - i % 2 * 2, 20, 1));
     g.z.archers = [a, ...pals]; quietSiege(g); keepAlive(g);
     for (const u of g.z.archers) { u.cooldown = 1e9; u.hp = 1e6; }
@@ -230,7 +232,8 @@ test('morale: a group under attack does not all break together; the routed flee 
   for (const a of six) { a.cooldown = 1e9; a.hp = 1e6; }
   const raiders = [zombie(g, 33, 20, { layer: 1, speed: 0, hp: 1e6 }), zombie(g, 32, 20, { layer: 1, speed: 0, hp: 1e6 })];
   const paths = new Map();
-  // Hold Ground (the default stance since SPEC §16.5) damps fear, so even the
+  g.api.stance(ids(six), 'hold');
+  // Hold Ground damps fear, so even the
   // archers beside the raiders take ~11 s to break, but they do break.
   for (let i = 0; i < 14 * 60; i++) {
     g.api.step(1 / 60);
@@ -247,6 +250,7 @@ test('morale: a group under attack does not all break together; the routed flee 
 
 test('morale: with nowhere else safe, a panicking archer flees across the ground into the keep and up its stair', () => {
   const g = zombieGame(), a = g.z.archers[0];
+  g.api.stance([a.id], 'hold');
   assert.equal(g.api.post(a.id, 31, 35).ok, true); g.z.archers = [a]; quietSiege(g); keepAlive(g);
   a.morale = 30; a.cooldown = 1e9;
   for (const [x, y] of [[33, 36], [24, 35], [38, 33], [31, 26], [26, 29], [36, 28], [31, 41]]) zombie(g, x, y, { speed: 0, hp: 1e6 });
@@ -275,7 +279,7 @@ test('stance and rally: Hold Ground resists panic better than Keep Distance; Ral
     a.cooldown = 1e9; a.hp = 1e6; zombie(g, 27, 20, { layer: 1, speed: 0, hp: 1e6 });
     g.api.step(6); return { g, a };
   };
-  assert.equal(zombieGame().z.archers[0].stance, 'hold', 'Hold Ground is the default');
+  assert.equal(zombieGame().z.archers[0].stance, 'distance', 'Keep Distance is the default');
   const steady = run('hold').a, scared = run('distance');
   assert.ok(steady.morale > scared.a.morale, `hold ${steady.morale} vs ${scared.a.morale}`);
   assert.equal(scared.a.withdrawKind, 'cornered', 'Keep Distance with nowhere to go stands');
@@ -338,6 +342,7 @@ test('group orders: a routing archer obeys a player-directed withdrawal', () => 
 
 test('scenario A: six roof archers alone shoot the horde; the door is attacked, breached and the roof contested', () => {
   const g = zombieGame(5), six = g.z.archers.slice(0, 6);
+  g.api.stance(ids(six), 'hold');
   assert.equal(g.api.postGroup(ids(six), 31, 31, 31, 31, 1).ok, true);
   g.z.archers = six; assert.equal(g.api.startSiege().ok, true);
   let stair = false, roofZombie = false;

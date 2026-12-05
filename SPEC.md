@@ -1095,16 +1095,21 @@ unlimited. There are no other resources. Every number is configurable.
   (or a gate of the same drag stroke), or cut into an intact plain wall for
   40 G minus that wall's HP-scaled refund. Built closed in Automatic mode;
   Automatic, Hold Open and Locked govern its physical passage (§16.13).
-  Closed: physically blocks ground for everyone, is bashed
-  like a wall but with a breach cost of 8 instead of 25, so the horde assaults
-  it rather than the walls. Open: ground passes. Destroyed: a passable breach
+  Closed: physically blocks ground for everyone and falls only to the crowd's
+  pressure, fire or explosives (§16.17). Its breach cost is far below a wall's,
+  so the horde assaults it rather than the walls. Open: ground passes. Destroyed: a passable breach
   with no walkway. Its walkway joins adjacent equal-height battlements whatever its state.
 - **High Gate:** Siege 4, 70 G, 200 HP, height 3; joins high battlements and
   uses the same three gate modes (§16.13).
 - **Flying bridge:** 20 G per span tile, 100 HP each. A straight span of 1–6
   open ground tiles whose two ends rest on wall-family pieces (not the keep,
   not another bridge). The ground below stays walkable; the deck is at
-  battlement height. Units on it fall to the ground (10 damage) if either
+  the lower anchor's battlement height. Anchors may be equal or differ by
+  exactly one level. A mixed-height flying bridge costs another 10 G, paid on
+  the span tile next to the high anchor. That anchor has a recessed internal
+  stair landing: a two-way 1.2 s deck transition with no ground access. It is
+  derived from the live span, disappears with it, and leaves the high anchor's
+  type, HP and own stairs unchanged. Units on it fall to the ground (10 damage) if either
   anchor is destroyed or detonated, which drops the whole span as non-blocking
   debris. Anchors can't be demolished while a span rests on them. Demolish,
   refund and rebuild act on the whole span; rebuilding needs both anchors.
@@ -1115,7 +1120,7 @@ pro-rata, and destroyed or detonated pieces are rebuilt at their price. There
 are numeric deck heights, with timed transitions between them (§16.7). Start Siege checks that every active entry still has a
 ground route to the keep's base (as Canyon checks its road), so the player
 can't seal the keep. Closed gates count as part of that route, being
-legitimate attackable entrances; solid walls don't. Zombies can still bash through walls.
+legitimate attackable entrances; solid walls don't. Zombies can wear through masonry, but slowly (§16.17).
 
 **Layers.** Two layers share every tile: ground and battlement. A piece may
 block the ground (wall, stairs, connector, closed gate), carry a deck (every
@@ -1188,16 +1193,20 @@ block sight lines, gates and walls do.
 - Movement uses one shared flow field toward the keep base over the two-layer
   graph, ramps included. It is recomputed whenever the structure or ramp
   revision changes.
-- Wall tiles are passable in the field at a high breach cost (about 25
-  tiles), so an open corridor always beats bashing. A zombie bashes only when
+- Wall and gate tiles are passable in the field at a breach cost in tiles of
+  walking (§16.17), so an open corridor beats a gate and a gate beats masonry. A zombie bashes only when
   its next step is a wall.
 - Aggro: a zombie diverts to an archer only when the archer is on the same
   layer and battlement component and within 4 tiles. Elevated archers on
   other components are ignored, which is what makes salients work. The one
   exception: a ground zombie on or beside a corpse ramp senses archers on
   that ramp's battlement within 7 tiles and climbs after them.
-- Anti-idle: a zombie that makes no flow progress for 8 s bashes the cheapest
-  adjacent wall along its field.
+- Anti-idle: a zombie that cannot move on, outside a gate's crush, and has made
+  no flow progress for 8 s bashes the cheapest adjacent wall along its field.
+  With a way open it goes, however long it has waited.
+- A zombie held up by a full tile steps across to a tile just as close to the
+  keep holding at least two fewer bodies. Only the approach to the keep's own
+  face offers one, so a queue there spreads along it instead of standing in file.
 - Crowds use light separation, not physics, updated in O(n) per tick through
   a spatial hash. Target: 600 live zombies at 60 fps on desktop.
 - At the keep base, zombies damage the keep (2200 HP; it takes 50% damage).
@@ -1308,7 +1317,7 @@ zombies climbing onto it (7), heaps of 60%+ of a ramp leaning on it (up to
 neighbouring walkway (2.5), a crowd beyond 10 within 4 tiles (0.25 each, 30%
 of that for an elevated archer), and being cornered (3). An archer dying within 4 tiles
 costs 18 at once. Friends on the same level within 3 tiles damp fear
-(15% each, up to 50%), as do Hold Ground (×0.8, the default stance, §16.5), a deliberate order or withdrawal while walking
+(15% each, up to 50%), as do Hold Ground (×0.8, §16.5), a deliberate order or withdrawal while walking
 it (×0.5), Rally's calm (×0.5 for 4 s) and standing on the keep roof, the
 last stronghold (×0.5). Fixed per-archer courage (±18%, from its id) scales
 fear, so a squad doesn't break at once. Morale recovers at 5/s, or 12/s with
@@ -1356,11 +1365,12 @@ holds Move, Fall Back, To Keep, Rally, Hold Ground / Keep Distance, Set and Clea
 Fallback, Detonate and Raise/Lower drawbridge. Gates show Automatic, Hold
 Open and Locked controls (§16.14). It shows the
 selection's morale, stance and fallback status, and the keep door's state.
-The roster marks shaken and fleeing archers, Keep Distance (⇠) and a set
+The roster marks shaken and fleeing archers, Hold Ground (▪) and a set
 fallback (⚑). On the map,
 shaken archers tremble under an amber "!"; fleeing ones show a red "!!" and
-speed lines; a last stand has a red ring; Keep Distance shows a small
-backward chevron (pale gold while withdrawing). A morale
+speed lines; a last stand has a red ring; Hold Ground shows a small square,
+and a withdrawing soldier shows a bright backward chevron. Resting Keep
+Distance soldiers have no stance mark. A morale
 bar sits under the HP pips once nerve has slipped. Arrows are drawn at the
 zombie actually shot.
 
@@ -1563,19 +1573,25 @@ runs on the one shared flow field: no per-zombie pathfinding.
 
 ### 16.5 Standing orders and fallback positions (2026-12-01)
 
-Every archer has a persistent stance, set in preparation or battle (the
+Every soldier has a persistent stance, set in preparation or battle (the
 selection is kept, so a fallback can be set next):
-- **Hold Ground** (default, recruits too): stays at its post, shoots, never
+- **Hold Ground**: stays at its post, shoots, never
   withdraws because enemies approach. Fear ×0.8; routs below 18. It still
   breaks under enough pressure. It replaces the old opt-in Hold (×0.6, 12),
-  and old saves load as Hold Ground.
-- **Keep Distance**: fear undamped, routs below 25, but withdraws first.
+  and saved soldiers without a stance load as Hold Ground. Explicit stances
+  persist through saves, siege continue, retry and the debug sandbox.
+- **Keep Distance** (default for the starting garrison and recruits of every
+  kind): fear undamped, routs below 25, but withdraws first.
   Every 0.25 s it counts zombies that could *walk* to it within 5 steps:
   plain steps 1, a corpse ramp its climb (about 2), the keep stair only once
   the door is down. Zombies below an intact wall with no stairs, ramp or
   bridge nearby are no threat. Zombies on its walkway, crossing a bridge to
   it, climbing a ramp beside it or crossing open ground toward a ground
-  archer are. A threatened archer withdraws to, in order:
+  archer are. A flamethrower with fuel checks its own danger within
+  `stance.flamerThreatSteps` (2 steps), never starts withdrawing during a
+  burst, and uses the usual 5 steps once out of fuel. Withdrawal destinations
+  always use the usual 5-step threat test. A threatened archer withdraws to,
+  in order:
   1. its designated fallback, if free, unthreatened and reachable;
   2. another free, unthreatened spot on the fallback's section, nearest the
      fallback first (a lost fallback's section continues from standing
@@ -1657,7 +1673,12 @@ The frozen 2026-12-02 fortification design governs these additions. Node
 identity stays `layer*4096+tile`: ground is layer 0, every deck is layer 1.
 `graph().deckHeight[tile]` is 2 for standard walls, gates, connectors and
 standard stairs; 3 for high walls, high gates and high stairs; 3.5 for the keep roof.
-Spans inherit their two equal-height anchors. Unequal anchors are refused.
+Flying bridges inherit the lower anchor's height; equal anchors or a difference
+of exactly one level are allowed. The high anchor joins only its own adjacent
+live span through a timed 1.2 s `landing` edge, never through ground. The 10 G
+landing surcharge belongs to that end span piece for refund and repair.
+Rebuilding requires both anchors to join the stored deck height and any required
+landing to have been paid on that end. Drawbridges still require equal anchors.
 Adjacent decks link directly only at equal height; battlement components
 likewise connect only equal heights. A wall touching the keep joins the roof
 through timed 1 s `keep-join` edges. It gives **no way up from the ground**;
@@ -2045,8 +2066,8 @@ groups, stances, fallbacks, morale, routes, roof capacity, death and saves are
 shared; only HP, price and weapon differ. `recruit(count, kind)` charges 60 /
 120 / 150 G against the one roster cap; snipers unlock at Siege 5
 (`sniper`), flamethrowers at Siege 8 (`flamethrower`), and the API refuses
-them earlier. Rounds and fuel refill at the start of every siege and are never
-saved.
+them earlier. All kinds start in Keep Distance (§16.5). Rounds and fuel refill
+at the start of every siege and are never saved.
 
 **Sniper.** HP 40. Range 12 (+2 on a deck) through the bow's own geometry
 (§16.3): no shot through masonry, parapets or high walls; dead ground applies.
@@ -2063,6 +2084,11 @@ then fires a 1.5 s burst every 4 s, 10 bursts per siege. Each zombie the cone
 reaches during a burst takes 10 and ignites (once per burst). A friendly unit
 in the cone takes 10 and 12 morale; with more than one friend in the cone it
 holds fire ("holding fire: friends in the flame").
+
+Selected soldiers show their own weapon range (§16.14): archers 7 / 9 tiles
+on ground / elevated, snipers 12 / 14, flamethrowers 2.5 / 2.5. A selected
+flamethrower also shows its real aimed cone only during a burst or its
+subsequent cooldown, and only when an aim is defined.
 
 **Burning zombies.** Burning lasts 6 s at 8 HP/s; once out, a zombie cannot
 ignite again for 4 s. On ignition, 35% stagger for 1.5 s: they lurch about
@@ -2153,7 +2179,7 @@ Unrelated gate revisions preserve an in-progress climb/vault or committed
 walking step when its target and edge remain valid.
 
 **High Gate.** Unlocked at Siege 4: 70 G, 200 HP, deck height 3, breach cost
-14 (standard gate 8), charge resistance 0.8. It burns like a standard gate.
+40 (standard gate 24), charge resistance 0.8. It burns like a standard gate.
 It needs carried non-span decks at height 3 on opposite sides of one axis;
 other high gates planned in the same multi-tile stroke qualify. Preview,
 single placement and line placement share this validation and explain a
@@ -2162,9 +2188,9 @@ wall's HP-scaled refund), and upgrades an intact standard gate for the
 70−40 G price difference. Gate upgrades retain id, mode, physical open flag
 and HP fraction. An anchored span prevents the height conversion, with the
 same reason as a high-wall conversion. Repair, refund, demolition, scuttle,
-charges, fire, zombie bashing and destruction follow standard gate rules.
+charges, fire, crowd pressure (§16.17) and destruction follow standard gate rules.
 Its deck and corpse-ramp threshold use height 3; it cannot join a standard
-battlement directly. Only existing High Stairs change level; no new height
+battlement directly. High Stairs and flying-bridge landings change level; no other height
 transition is introduced.
 
 **API.** `isGate(piece)` in `graph.js` identifies either type.
@@ -2205,6 +2231,14 @@ rifle and tank/nozzle silhouettes remain distinct, with dark edging against
 stone and crowds. Health, morale, status marks and weapon origins follow
 the scaled figure; selection rings sit clear of it. High Gate soldiers
 stand at deck height 3.
+
+Each selected living soldier has a range circle centred on its actual
+position, using combat's `rangeOf()` in world space; camera zoom only scales
+the canvas. Kinds use restrained colour differences, with lower alpha as
+selection size grows so overlapping rings leave the field readable. A single
+selection retains the existing readable ring. A flamethrower's lightly filled
+cone uses `CONFIG.zombie.flamer.coneDegrees`, the same radius and its real
+`aim`, only during a burst or its subsequent cooldown; no aim means no cone.
 
 One pointer-intent function returns `pan`, `build`, `destination`, `command`,
 `unit`, `structure` or `none`, with its unit/structure and validity where
@@ -2326,3 +2360,46 @@ decision to the flow field, or to the hunters' own `chasePath`.
   Its path is drawn yellow towards the keep, pink towards a soldier.
 - The path is the plan from where the zombie stands. Between equally short
   steps it may sidestep to a less crowded tile (§16.4) and continue from there.
+
+### 16.17 Masonry, gate pressure and breach routing (2026-12-05)
+
+**Masonry.** Walls, high walls, integrated stairs and scuttle connectors lose
+`masonryDps` per zombie working on them: shambler 0.12, runner 0.04, brute
+2.5 HP/s. A lone brute needs about a minute for a 150 HP wall and nearly two for
+a 270 HP high wall. The keep and its door still take `wallDps`; half-wall wear,
+drawbridge wear, fire, charges and fuses are unchanged. Corpse ramps are the
+ordinary way past intact stone.
+
+**Gate pressure** (`src/sim/zombie/pressure.js`). No zombie damages a gate alone.
+- *Who pushes:* ground zombies following the shared field, on tiles whose field
+  leads into the gate, joined to it through occupied tiles, at most 6 tiles deep.
+  Bodies that are dead, staggering, climbing, fighting, hunting or cut off by a gap
+  do not count. Mass: shambler 1, runner 0.5, brute 3.
+- *Stress* follows pressure with a 2.5 s lag and eases over 2 s. It is transient:
+  opening the gate or ending the siege drops it.
+- *Damage* is permanent HP loss at rate × max(0, min(stress, pressure, 60) − hold)
+  per second, so killing pushers takes effect the same tick.
+
+| | hold | rate | 15 | 25 | 40 shamblers |
+|---|---:|---:|---:|---:|---:|
+| Gate, 120 HP | 10 | 0.7 | ~40 s | ~16 s | ~10 s |
+| High Gate, 200 HP | 15 | 0.5 | holds | ~45 s | ~21 s |
+
+- Closed gates side by side are one gatehouse: they share the whole crowd's
+  pressure and the weakest pushed leaf takes the damage.
+- Locked is no stronger than Automatic. An open gate takes no pressure.
+- Feedback: holding, building (half of hold), straining (over hold), critical
+  (over hold with little HP left). The leaves bow and judder, hurt ones sag and
+  split, a mark stands on the keep's side, and the feed warns once per crisis. The
+  gate's panel shows a bar with a notch at what it holds. No countdown.
+
+**Routing.** Breach costs in tiles: gate 24, High Gate 40, wall 150, high wall
+270. A gate whose crowd has stayed within its hold, without growing, for 20 s
+goes out of favour (+60 tiles) for 40 s, then cannot again for 80 s. One
+gatehouse at a time, so two crowds that each fail join up. Only the shared field
+is recomputed, at those moments.
+
+**Stalemate.** Once every wave is in and 45 s pass with no death, no keep or door
+damage and no structure lost, each pusher does 1 HP/s to its gate and masonry
+takes at least 1.2 HP/s from anyone working on it, until something gives. Without
+it a few survivors in dead ground could hold up the end of a siege for ever.

@@ -15,7 +15,7 @@ import { debugApi, keepPurseFull, restorePreparation } from './debug.js';
 import { inspectZombie, navigationOverlay } from './diagnostics.js';
 import { zoneApi, loadZones, resetZones } from './zones.js';
 import { commandApi, loadCommand } from './command.js';
-import { stepOrders, resetOrders, noteManual, soundAlarm, groupFallBack } from './orders.js';
+import { stepOrders, warnGates, resetOrders, noteManual, soundAlarm, groupFallBack } from './orders.js';
 
 const rules = () => CONFIG.zombie;
 const fail = reason => ({ok:false, reason});
@@ -77,7 +77,7 @@ function supply(a) {
 }
 function newArcher(state,node,kind='archer') {
   const p=centerOf(node),hp=maxHpOf(kind);
-  const a={id:state.nextId++, kind, ...p,hp,maxHp:hp,post:{...p},route:null,cooldown:0};
+  const a={id:state.nextId++, kind, ...p,hp,maxHp:hp,post:{...p},stance:'distance',route:null,cooldown:0};
   supply(a);resetMorale(a);return a;
 }
 // Whole gold, rounded up, so splitting a repair never makes it cheaper.
@@ -169,8 +169,8 @@ export function deserializeZombie(text) {
       !Number.isFinite(a.hp)||a.hp<=0||a.hp>maxHpOf(a.kind??'archer')||!a.post||!validTile(Math.floor(a.post.x),Math.floor(a.post.y))||![0,1].includes(a.post.layer)||
       a.hold!==undefined&&typeof a.hold!=='boolean'||a.stance!==undefined&&!STANCES.includes(a.stance)||
       a.fallback!=null&&(!Number.isFinite(a.fallback.x)||!Number.isFinite(a.fallback.y)||!validTile(Math.floor(a.fallback.x),Math.floor(a.fallback.y))||![0,1].includes(a.fallback.layer))) throw new Error('Invalid saved archer');
-    // Saves from before standing orders: every archer holds its ground (the
-    // old opt-in Hold flag folds into the default); fallbacks persist.
+    // Saves without standing orders still hold their ground; explicit stances
+    // and fallbacks persist, independently of the default for new soldiers.
     if(a.fallback===null) delete a.fallback;
     a.kind??='archer';a.maxHp=maxHpOf(a.kind);supply(a);
     ids.add(a.id);a.route=null;delete a.climb;resetMorale(a);
@@ -213,6 +213,7 @@ export function stepZombie(state,dt=rules().dt) {
   const z=state.zombie;
   while(z.spawnIndex<z.schedule.length&&z.schedule[z.spawnIndex].t<=state.time) spawnZombie(state,z.schedule[z.spawnIndex++]);
   stepCombat(state,dt);
+  warnGates(state);
   stepOrders(state,ORDER_ACTIONS);
   const roof=new Set(keepRoofNodes(state));
   const overrun=z.zombies.filter(a=>a.hp>0&&!a.neutralised&&a.layer===1&&roof.has(nodeOf(a))).length>=rules().roofOverrun;
@@ -394,7 +395,17 @@ export function zombieApi(getState,setState,returnToTitle) {
       const cost=api.repairPrice(x,y);if(cost===null) return fail('Choose a wall piece');
       const s=at(state,x,y);
       if(isSpan(s)&&!s.anchors.every(p=>anchorAt(state,p.x,p.y))) return fail('Rebuild both bridge anchors first');
-      if(isSpan(s)&&new Set(s.anchors.map(p=>pieceHeight(at(state,p.x,p.y)))).size!==1) return fail('Bridge anchors must have equal heights');
+      if(isSpan(s)) {
+        const heights=s.anchors.map(p=>pieceHeight(at(state,p.x,p.y))),height=s.height??Math.min(...heights);
+        if(heights.some(h=>h!==height&&(s.type!=='bridge'||h!==height+1))) return fail('Bridge anchors cannot join the stored span height');
+        if(Math.min(...heights)!==height) return fail('Rebuild an anchor at the stored bridge deck height');
+        // The paid landing belongs to the end piece. Rebuilding changed anchors
+        // must not create a landing on an end that never paid for one.
+        if(s.type==='bridge') for(const anchor of s.anchors) {
+          const end=spanOf(state,s).find(p=>Math.abs(p.x-anchor.x)+Math.abs(p.y-anchor.y)===1);
+          if(pieceHeight(at(state,anchor.x,anchor.y))===height+1&&(!end||end.cost<rules().prices.bridge+rules().bridgeLandingCost)) return fail('Stored span has no paid landing at this anchor');
+        }
+      }
       if(state.gold<cost) return fail('Not enough gold');
       state.gold-=cost;
       for(const p of isSpan(s)?spanOf(state,s):[s]) {p.hp=p.maxHp;p.destroyed=false;p.rubble=false;delete p.fuse;}
@@ -639,7 +650,7 @@ export function zombieApi(getState,setState,returnToTitle) {
   // whose two ends rest on wall-family battlements. Dragging may start on the
   // anchors or on the first open tile; anchors are found one tile beyond.
   function bridge(state,x0,y0,x1,y1,preview,type='bridge') {
-    const price=rules().prices[type],maxSpan=type==='drawbridge'?rules().drawbridgeMaxSpan:rules().bridgeMaxSpan,none={ok:false,tiles:[],cost:0,anchors:[],groundClear:true};
+    const price=rules().prices[type],maxSpan=type==='drawbridge'?rules().drawbridgeMaxSpan:rules().bridgeMaxSpan,none={ok:false,tiles:[],cost:0,anchors:[],landing:null,groundClear:true};
     if(!prep(state)) return {...none,reason:'Preparation only'};
     if(!isSpan({type})) return {...none,reason:'Unknown bridge type'};
     const locked=lockedTool(state,type);if(locked) return {...none,...locked};
@@ -665,19 +676,30 @@ export function zombieApi(getState,setState,returnToTitle) {
       const anchored=ends.every(p=>anchorAt(state,p.x,p.y));
       let reason=tiles.find(t=>!t.ok)?.reason??null;
       if(!reason&&!anchored) reason='Both ends must rest on a wall battlement';
-      if(!reason&&pieceHeight(at(state,ends[0].x,ends[0].y))!==pieceHeight(at(state,ends[1].x,ends[1].y))) reason='Bridge anchors must have equal heights';
+      const heights=anchored?ends.map(p=>pieceHeight(at(state,p.x,p.y))):[],difference=Math.abs(heights[0]-heights[1]);
+      if(!reason&&difference!==0&&(type!=='bridge'||difference!==1)) reason=type==='drawbridge'?'Drawbridge anchors must have equal heights':'Bridge anchors must have equal heights or differ by exactly one level';
       if(!reason&&!span.length) reason='Drag across the open ground between two walls';
       if(!reason&&span.length>maxSpan) reason=`Longest ${type==='drawbridge'?'drawbridge ':''}span is ${maxSpan} tiles`;
-      const cost=span.length*price;
+      let landing=null;
+      if(anchored&&type==='bridge'&&difference===1&&span.length) {
+        const high=ends[heights[0]>heights[1]?0:1],near=span.find(p=>Math.abs(p.x-high.x)+Math.abs(p.y-high.y)===1);
+        if(near) {
+          const dir=near.x<high.x?'w':near.x>high.x?'e':near.y<high.y?'n':'s';
+          landing={x:high.x,y:high.y,dir,cost:rules().bridgeLandingCost};
+          tiles.find(t=>t.x===near.x&&t.y===near.y).cost+=landing.cost;
+        }
+      }
+      const cost=tiles.reduce((sum,t)=>sum+t.cost,0);
       if(!reason&&state.gold<cost) reason='Not enough gold';
       const plan={ok:!reason,tiles:reason?tiles.map(t=>({...t,ok:false,reason:t.reason??reason})):tiles,cost,
-        anchors:ends.map(p=>({...p,ok:anchorAt(state,p.x,p.y)})),groundClear:true,...(reason?{reason}:{})};
+        anchors:ends.map(p=>({...p,ok:anchorAt(state,p.x,p.y)})),height:anchored?Math.min(...heights):null,landing,groundClear:true,...(reason?{reason}:{})};
       if(!best||plan.ok&&!best.ok) best=plan;
     }
     if(preview||!best.ok) return best;
     const span=state.nextId,anchors=best.anchors.map(({x,y})=>({x,y}));
-    for(const t of best.tiles) state.zombie.structures.push({id:state.nextId++,type,x:t.x,y:t.y,height:pieceHeight(at(state,anchors[0].x,anchors[0].y)),hp:hpOf(type),maxHp:hpOf(type),...(type==='drawbridge'?{raised:false}:{}),
-      cost:price,destroyed:false,rubble:false,span,anchors:anchors.map(p=>({...p}))});
+    const height=Math.min(...anchors.map(p=>pieceHeight(at(state,p.x,p.y))));
+    for(const t of best.tiles) state.zombie.structures.push({id:state.nextId++,type,x:t.x,y:t.y,height,hp:hpOf(type),maxHp:hpOf(type),...(type==='drawbridge'?{raised:false}:{}),
+      cost:t.cost,destroyed:false,rubble:false,span,anchors:anchors.map(p=>({...p}))});
     state.gold-=best.cost;changed(state);
     return {...best,span};
   }
