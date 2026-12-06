@@ -2483,3 +2483,28 @@ screenshots.
   and zone picks show the tile grid and the proposed rectangle. A pick
   completes on click release so panning and pinching leave it pending.
 - The preparation map and its status line begin at the top of the workspace.
+
+### Redesign verification (controller)
+
+- Slices 1-3 were implemented by Codex and reviewed by Claude in the browser.
+  The Playwright suite was started by Codex, which stopped at its usage
+  limit; Claude wrote `tests/e2e/zombie-ui.spec.js` (the user: "do yourself if
+  codex runs out").
+- Canvas width share, before → after (prep / battle): 1280×720 60/60% →
+  63/75%; 1366×768 62/62% → 65/77%; 1440×900 67/67% → 67/78%;
+  1920×1080 69/69% → 75/81%. No page scroll at any of the four.
+- `npm run e2e` 14/14 on hardware Chromium (Apple A18 Pro, ANGLE Metal):
+  preparation building with the cost status and refusal banner, Start Siege,
+  rail hidden and camera kept in battle, roster/Shift/box selection,
+  Move keeps the selection, Escape and right-click cancel, H stance, groups,
+  an IF/THEN order with a real wall pick, pick cancel by Escape and by closing
+  the panel, editing while paused, the critical keep alert, gate modes, the
+  Debug drawer, a touch tap and a real two-finger pinch (CDP touch), reduced
+  motion, and pointer alignment at the four viewports. Harness proof: with
+  selection retention deliberately broken, exactly the selection test failed,
+  and it passed again after the revert.
+- The first run's 6 failures were all harness mistakes (selectors matching
+  other modes' palettes, the banner element, case, a gate fixture, a synthetic
+  pinch the browser could not capture). None were app defects.
+- Still open: a real Chromebook FPS figure and touch session; human
+  playtesting of discoverability (hints, alert usefulness).

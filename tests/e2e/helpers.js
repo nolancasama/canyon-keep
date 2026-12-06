@@ -1,0 +1,97 @@
+import { expect } from '@playwright/test';
+
+export const VIEWPORTS = [
+  { width: 1280, height: 720 },
+  { width: 1366, height: 768 },
+  { width: 1440, height: 900 },
+  { width: 1920, height: 1080 },
+];
+
+export const canvas = page => page.locator('#zombie-canvas');
+export const action = (page, name) => page.locator(`[data-action="${name}"]`);
+export const readState = (page, read, arg) => page.evaluate(read, arg);
+export const precondition = (actual, description) => expect(actual, `HARNESS_PRECONDITION_FAILED: ${description}`);
+export const pollPrecondition = (read, description) =>
+  expect.poll(read, { message: `HARNESS_PRECONDITION_FAILED: ${description}` });
+
+export async function startZombie(page, { siegeIndex = 1, pieces = [], posts = [] } = {}) {
+  await page.goto('/');
+  await page.waitForFunction(() => window.__game && window.__zombieUi, null, { timeout: 10_000 })
+    .catch(error => { throw new Error('HARNESS_PRECONDITION_FAILED: the game did not initialize', { cause: error }); });
+  const fixture = await page.evaluate(async ({ siegeIndex, pieces, posts }) => {
+    const { encounterAt } = await import('/src/sim/zombie/encounters.js');
+    const game = window.__game;
+    if (!game.api.selectStage('zombie')) return 'selectStage did not start Zombie Siege';
+    const state = game.state;
+    const z = state.zombie;
+    if (siegeIndex !== 1) {
+      const { entries, count, announcement } = encounterAt(siegeIndex, z.encounterSeed);
+      state.siegeIndex = siegeIndex;
+      Object.assign(z, { survived: siegeIndex - 1, entries, totalZombies: count, announcement });
+    }
+    for (const [type, x, y] of pieces) {
+      const result = game.api.zombie.place(type, x, y);
+      if (!result.ok) return `could not place ${type} at ${x},${y}: ${result.reason}`;
+    }
+    for (const [index, x, y, layer = 0] of posts) {
+      const archer = z.archers[index];
+      if (!archer) return `missing soldier at roster index ${index}`;
+      const result = game.api.zombie.post(archer.id, x, y, layer);
+      if (!result.ok) return `could not post soldier ${archer.id} at ${x},${y}: ${result.reason}`;
+    }
+    return null;
+  }, { siegeIndex, pieces, posts });
+  precondition(fixture, 'Zombie Siege fixture setup').toBeNull();
+  await pollPrecondition(() => readState(page, () => {
+    const { __game: game, __zombieUi: ui } = window;
+    return ui.lastState === game.state && ui.lastPhase === 'prep' ? game.state.siegeIndex : null;
+  }), 'the UI entered preparation for the requested siege').toBe(siegeIndex);
+  await precondition(canvas(page), 'the Zombie Siege canvas is visible').toBeVisible();
+}
+
+export async function startSiege(page) {
+  const start = action(page, 'start');
+  await precondition(start, 'the HUD Start Siege button is visible and ready').toBeVisible();
+  await precondition(start, 'the HUD Start Siege button is enabled').toBeEnabled();
+  await start.click();
+  await pollPrecondition(() => phase(page), 'the HUD Start Siege click entered battle').toBe('siege');
+}
+
+export async function pauseSiege(page) {
+  const pause = action(page, 'pause');
+  await precondition(pause, 'the HUD offers Pause in a running battle').toHaveText(/Pause/);
+  await pause.click();
+  await pollPrecondition(() => readState(page, () => window.__game.state.speed), 'the battle is paused').toBe(0);
+}
+
+export const phase = page => readState(page, () => window.__game.state.phase);
+
+export async function tilePoint(page, x, y) {
+  const point = await canvas(page).evaluate((element, { x, y }) => {
+    const { camera } = window.__zombieUi;
+    const rect = element.getBoundingClientRect();
+    const px = rect.left + ((x + .5) * 20 - camera.x) * camera.zoom * rect.width / 1280;
+    const py = rect.top + ((y + .5) * 20 - camera.y) * camera.zoom * rect.height / 800;
+    return { x: px, y: py, onCanvas: document.elementFromPoint(px, py) === element };
+  }, { x, y });
+  precondition(point.onCanvas, `tile (${x}, ${y}) maps to an unobstructed point on the canvas`).toBe(true);
+  return { x: point.x, y: point.y };
+}
+
+export async function clickTile(page, x, y, options) {
+  const point = await tilePoint(page, x, y);
+  await page.mouse.click(point.x, point.y, options);
+}
+
+export async function dragTiles(page, start, end, duringDrag) {
+  const from = await tilePoint(page, ...start);
+  const to = await tilePoint(page, ...end);
+  await page.mouse.move(from.x, from.y);
+  await page.mouse.down();
+  try {
+    await page.mouse.move(to.x, to.y, { steps: 5 });
+    await duringDrag?.();
+  } finally {
+    await page.mouse.up();
+  }
+}

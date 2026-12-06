@@ -6,6 +6,13 @@
   "scripts": {
     "start": "node serve.js",
     "test": "node --test --test-concurrency=4 test/",
-    "test:zombie": "node --test --test-concurrency=4 test/zombie*.test.js"
+    "test:zombie": "node --test --test-concurrency=4 test/zombie*.test.js",
+    "e2e": "node tests/support/test-lock.mjs -- \"playwright test --project=functional\"",
+    "e2e:visual": "node tests/support/test-lock.mjs -- \"playwright test --project=visual --pass-with-no-tests\"",
+    "e2e:full": "node tests/support/test-lock.mjs -- \"playwright test --pass-with-no-tests\"",
+    "test:kit": "node tests/support/test-lock.mjs -- \"node --test tests/support/kit.selftest.mjs\""
+  },
+  "devDependencies": {
+    "@playwright/test": "1.63.0"
   }
 }

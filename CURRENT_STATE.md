@@ -1,6 +1,20 @@
 # Current State
 
 ## Status
+**Zombie Siege UI/UX redesign (2026-12-06).** The user's 19-section plan,
+accepted with amendments (DESIGN_DECISIONS 2026-12-06, redesign entry and
+slice notes). Compact HUD with a phase-action slot (Start Siege + readiness,
+or Pause and speed). The construction rail exists only in preparation. Battle
+map 77% of the width at 1366x768 (was 62%). There is a context panel: alerts
+(src/ui/zombie-alerts.js), a soldier card with a command grid and two-state
+stance, inspection and tool cards, group rows, IF/THEN order cards with map
+picks, and Controls. The selection is kept after orders. A pending-action banner,
+first-time hints (localStorage `zombie-hints`) and a Debug drawer. UI only; no
+simulation change. Playwright suite: `npm run e2e` (14 tests, port 5180, machine
+lock) and `npm run e2e:visual`. Canyon Keep is not yet in the testing port
+registry (TESTING_WORKFLOW section 11); add 5180 there on NolanPC. Not
+human-playtested; no Chromebook figure.
+
 **Zombie Siege fortress balance (2026-12-05).** The user's plan, accepted with
 amendments (DESIGN_DECISIONS 2026-12-05). Rules: SPEC §16.5, §16.7, §16.17.
 - Range rings use combat's `rangeOf()`; flamethrowers show their cone while firing.

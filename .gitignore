@@ -2,3 +2,5 @@ node_modules/
 .ai/
 .tmp/
 .claude/checkpoint/
+test-results/
+playwright-report/
