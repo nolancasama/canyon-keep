@@ -5,6 +5,7 @@ import { pressureStatus } from './pressure.js';
 import { ACTIONS, LETTERS, actionTarget, alarmName, fallbackState, groupOf, zombiesNear } from './command.js';
 import { updateZones, zoneCount } from './zones.js';
 import { burning, pieceBurning } from './fire.js';
+import { rangeOf } from './combat.js';
 
 // The conditional-order evaluator (SPEC §16.11). Deterministic and driven by
 // the fixed step: every evalSeconds it refreshes the zone counts once, then
@@ -138,7 +139,6 @@ export function fallbackFrom(state, group, start, actions, snapshot = null) {
 function members(state, group) {
   return state.zombie.archers.filter(a => alive(a) && group.members.includes(a.id));
 }
-const rangeOf = a => CONFIG.zombie.archerRange + (a.layer === 1 ? CONFIG.zombie.elevatedRange : 0);
 const centroid = units => ({ x: units.reduce((s, a) => s + a.x, 0) / units.length, y: units.reduce((s, a) => s + a.y, 0) / units.length });
 
 // Whether a condition holds now, and a short reason for the log.

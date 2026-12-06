@@ -49,6 +49,16 @@ hardware Chromium (GTX 1080) at 1366×768, 1920×1080 and 1024×640; 100 fps wit
 700 live zombies, the same as before. Not human-playtested. Watch in play:
 whether a horde diverting to a briefly open gate feels fair, and whether High
 Gates are worth 70 G.
+**Zombie Siege machicolations and downward fire (2026-12-06).** The keep has
+machicolations on all four faces. Soldiers on its 8 edge tiles (not the centre)
+shoot or spray into the dead ground at its foot through a 'drop' shot: it starts
+at the opening and is still blocked by other masonry. Flamethrowers also drop from
+standard and high walls, and their range is 3.5 planar tiles (was 2.5). Fire and
+corpse rules are unchanged; regression tests were added. Rules: SPEC §16.3 (drop
+shots), §16.12; design and verification: DESIGN_DECISIONS 2026-12-06. The sim was
+done by Codex, the renderer by Claude. In battle the keep's name box is hidden
+(the HUD has its HP). Not human-playtested: check whether keep-edge drop fire makes
+the door assault too easy, and whether 3.5-tile flamers now dominate wall bases.
 
 **Zombie Siege campaign progression (2026-12-03).** Ten authored encounters
 introduce runners, brutes and fortification unlocks. The Zombie Siege UI

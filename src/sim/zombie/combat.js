@@ -56,15 +56,6 @@ function cellsAlong(a, b) {
   return cells;
 }
 
-/**
- * Full shot test: 'ok', or why not — 'range', 'blind' (dead ground below the
- * archer's own parapet) or 'obstructed' (masonry, rock or the keep between).
- * The arrow flies straight from the archer's eye to the target's body. The
- * archer steps up to the parapet facing the target, so its eye starts
- * parapetReach inside the edge of the surface it stands on. The arrow must
- * clear that parapet lip, and the top + parapet of every taller surface it
- * crosses. The target's own tile never blocks: a zombie on a parapet is exposed.
- */
 // Weapon range by kind (SPEC §16.12): bows and rifles gain elevatedRange on a
 // deck; the flamethrower's reach is its own.
 export function rangeOf(unit) {
@@ -73,7 +64,22 @@ export function rangeOf(unit) {
   return (unit.kind === 'sniper' ? r.sniper.range : r.archerRange) + (unit.layer === 1 ? r.elevatedRange : 0);
 }
 
+/**
+ * Classify a shot as 'ok', 'drop', 'range', 'blind' or 'obstructed'.
+ * Direct shots start inside the shooter's parapet and must clear its lip.
+ * Drop shots start at deck height on the outer face. Both must clear the
+ * intervening obstacles and any ditch rim on the target tile.
+ */
 export function shotCheck(state, archer, target) {
+  return checkShot(state, archer, target);
+}
+
+export function dropOrigin(state, unit, target) {
+  const opening = {};
+  return checkShot(state, unit, target, opening) === 'drop' ? opening : null;
+}
+
+function checkShot(state, archer, target, opening) {
   const r = rules(), D = distance(archer, target);
   if (D > rangeOf(archer) + 1e-9) return 'range';
   // Units inside the keep's stair are behind solid walls.
@@ -102,8 +108,16 @@ export function shotCheck(state, archer, target) {
   // Same-level combat along one walkway: no parapet between them.
   if (archer.layer === 1 && target.layer === 1 && !archer.climb && !target.climb && heightOf(state, target) === standing && standable(Math.floor(target.x), Math.floor(target.y)) && cells.slice(k).every(c => c.y * W + c.x === endTile)) return 'ok';
   const sExit = cells[k].t0 * D, origin = archer.layer === 1 ? Math.max(0, sExit - r.parapetReach) : 0;
-  const heightAt = s => D - origin > 1e-9 ? eye + (aim - eye) * (Math.max(origin, s) - origin) / (D - origin) : aim;
-  if (archer.layer === 1 && heightAt(sExit) < standing + r.parapetHeight - 1e-9) return 'blind';
+  let heightAt = s => D - origin > 1e-9 ? eye + (aim - eye) * (Math.max(origin, s) - origin) / (D - origin) : aim;
+  let shot = 'ok';
+  if (archer.layer === 1 && heightAt(sExit) < standing + r.parapetHeight - 1e-9) {
+    const exit = cells[k];
+    const adjacent = Math.abs(exit.x - Math.floor(archer.x)) + Math.abs(exit.y - Math.floor(archer.y)) === 1;
+    const dropDeck = nav.roof[startTile] || (archer.kind === 'flamer' && nav.tall[startTile] && nav.decks[startTile]);
+    if (archer.climb || !adjacent || !dropDeck) return 'blind';
+    shot = 'drop';
+    heightAt = s => D - sExit > 1e-9 ? standing + (aim - standing) * (s - sExit) / (D - sExit) : aim;
+  }
   // The target tile is otherwise exempt from obstruction, but a shot into a
   // trench still has to pass its near rim before reaching the lowered body.
   if (target.layer !== 1 && ditchDepth(state, endTile) > 0) {
@@ -119,10 +133,19 @@ export function shotCheck(state, archer, target) {
     const need = top + (nav.halfwalls[c.y * W + c.x] ? 0 : r.parapetHeight) - 1e-9;
     if (heightAt(c.t0 * D) < need || heightAt(c.t1 * D) < need) return 'obstructed';
   }
-  return 'ok';
+  if (shot === 'drop' && opening) {
+    const t = cells[k].t0;
+    opening.x = archer.x + (target.x - archer.x) * t;
+    opening.y = archer.y + (target.y - archer.y) * t;
+    opening.h = standing;
+  }
+  return shot;
 }
 
-export const canShoot = (state, archer, target) => shotCheck(state, archer, target) === 'ok';
+export function canShoot(state, archer, target) {
+  const shot = shotCheck(state, archer, target);
+  return shot === 'ok' || shot === 'drop';
+}
 
 function sameLayerComponent(nav, a, b) {
   return (a.layer ?? 0) === (b.layer ?? 0) &&
@@ -343,7 +366,7 @@ export function inCone(state, flamer, unit, aim) {
   if (d > r.range + 1e-9 || d < 1e-9) return d < 1e-9 && unit !== flamer;
   let diff = Math.abs(Math.atan2(unit.y - flamer.y, unit.x - flamer.x) - aim);
   if (diff > Math.PI) diff = 2 * Math.PI - diff;
-  return diff <= r.coneDegrees / 2 * Math.PI / 180 + 1e-9 && shotCheck(state, flamer, unit) === 'ok';
+  return diff <= r.coneDegrees / 2 * Math.PI / 180 + 1e-9 && canShoot(state, flamer, unit);
 }
 function fireFlamer(state, archer, dt) {
   const r = rules().flamer, z = state.zombie;
@@ -356,7 +379,7 @@ function fireFlamer(state, archer, dt) {
     for (const friend of z.archers) if (friend !== archer && alive(friend) && !hits.has(-friend.id) && inCone(state, archer, friend, archer.aim)) {
       hits.add(-friend.id); friend.morale = Math.max(0, (friend.morale ?? 100) - r.friendlyFear); damageArcher(state, friend, r.friendlyDamage, rules().fire.fireDeathShock);
     }
-    if (archer.burst <= 1e-9) { archer.burst = 0; archer.burstHits = null; }
+    if (archer.burst <= 1e-9) { archer.burst = 0; archer.burstHits = null; archer.burstFrom = null; }
     return;
   }
   if (archer.cooldown > 1e-9 || !(archer.fuel > 0)) return;
@@ -366,6 +389,7 @@ function fireFlamer(state, archer, dt) {
   const friends = z.archers.filter(f => f !== archer && alive(f) && inCone(state, archer, f, aim)).length;
   if (friends > r.maxFriends) { archer.blocked = 'friends'; return; }
   archer.blocked = null; archer.aim = aim; archer.burst = r.burstSeconds; archer.burstHits = new Set();
+  archer.burstFrom = dropOrigin(state, archer, target);
   archer.fuel--; archer.cooldown = r.burstEvery; archer.shots = (archer.shots ?? 0) + 1; archer.lastTargetId = target.id;
 }
 

@@ -387,7 +387,7 @@ CONFIG.zombie = {
   // Specialists (SPEC §16.12). They share the archer's model and orders;
   // only the weapon differs. Ammunition and fuel refill every preparation.
   sniper: { cost: 120, hp: 40, range: 12, damage: 75, seconds: 3, ammo: 24 },
-  flamer: { cost: 150, hp: 50, range: 2.5, coneDegrees: 50, burstSeconds: 1.5, burstEvery: 4, bursts: 10, damage: 10, friendlyDamage: 10, friendlyFear: 12, maxFriends: 1 },
+  flamer: { cost: 150, hp: 50, range: 3.5, coneDegrees: 50, burstSeconds: 1.5, burstEvery: 4, bursts: 10, damage: 10, friendlyDamage: 10, friendlyFear: 12, maxFriends: 1 },
   // Fire (SPEC §16.12). Zombies burn for `seconds` at `dps`; contact spread is
   // checked every spreadEvery s and capped at maxBurning. Only `combustible`
   // pieces burn. A zombie's corpse mass loses massLoss × min(1, burn/seconds).

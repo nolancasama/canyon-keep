@@ -73,7 +73,7 @@ export const recruitCostOf=kind=>kind==='sniper'?rules().sniper.cost:kind==='fla
 function supply(a) {
   if(a.kind==='sniper') a.ammo=rules().sniper.ammo; else delete a.ammo;
   if(a.kind==='flamer') a.fuel=rules().flamer.bursts; else delete a.fuel;
-  delete a.burst;delete a.burstHits;delete a.aim;delete a.blocked;delete a.lastShot;delete a.screamCalm;
+  delete a.burst;delete a.burstHits;delete a.burstFrom;delete a.aim;delete a.blocked;delete a.lastShot;delete a.screamCalm;
 }
 function newArcher(state,node,kind='archer') {
   const p=centerOf(node),hp=maxHpOf(kind);
@@ -550,7 +550,7 @@ export function zombieApi(getState,setState,returnToTitle) {
     }),
     coverage:run((state,archerId=null)=>coverage(state,archerId)),
     // The full reason one archer can or cannot hit a ground tile: the same
-    // geometry the bow uses ('ok'|'range'|'blind'|'obstructed').
+    // geometry the weapons use ('ok'|'drop'|'range'|'blind'|'obstructed').
     shotAt:run((state,id,x,y,layer=0)=>{const a=state.zombie.archers.find(a=>a.id===id&&alive(a));return a&&validTile(x,y)&&[0,1].includes(layer)?shotCheck(state,a,{x:x+.5,y:y+.5,layer}):null;}),
     observations:run(state=>{
       const z=state.zombie,g=graph(state),compromised=new Set();
@@ -1000,7 +1000,7 @@ function coverage(state,archerId=null) {
     const target=centerOf(layer*N+i);let ok=0,blind=0,keepBlind=0,obstructed=0;
     for(const a of archers) {
       const shot=shotCheck(state,a,target);
-      if(shot==='ok') ok++;
+      if(shot==='ok'||shot==='drop') ok++;
       else if(shot==='blind') {blind++;if(roof.has(nodeOf(a))) keepBlind++;}
       else if(shot==='obstructed') obstructed++;
     }

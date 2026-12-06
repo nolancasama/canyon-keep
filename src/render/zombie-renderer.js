@@ -2,7 +2,7 @@ import { CONFIG } from '../config.js';
 import { ZOMBIE_MAP, ZOMBIE_SIZE } from '../data/zombie/map.js';
 import { drawNavigation } from './zombie-navigation.js';
 import { graph, surfaceHeight, isTall, corpseMass, rampThreshold } from '../sim/zombie/graph.js';
-import { rangeOf } from '../sim/zombie/combat.js';
+import { dropOrigin, rangeOf } from '../sim/zombie/combat.js';
 import { pressureStatus } from '../sim/zombie/pressure.js';
 
 export const TILE = 20;
@@ -157,7 +157,7 @@ export class ZombieRenderer {
     this.arrows(c, state);
     this.blasts(c, z, state);
     if (state.phase === 'siege') this.strainMarks(c, z);
-    this.keepLabels(c, z.keep, z.archers, z.zombies);
+    this.keepLabels(c, z.keep, z.archers, z.zombies, state.phase === 'siege');
     if (ui.debug?.open) drawNavigation(c, this.nav, ui);
     if (ui.keepSelected) { c.strokeStyle = '#ffe4a0'; c.lineWidth = 2; c.strokeRect(z.keep.x * TILE - 2, z.keep.y * TILE - 4, z.keep.w * TILE + 4, z.keep.h * TILE + 5); }
     this.preview(c, ui);
@@ -420,15 +420,24 @@ export class ZombieRenderer {
       if (a.hp <= 0) continue;
       const feet = soldierGeometry(this.nav, a), x = feet.x + (a.kind === 'flamer' ? 7 : 9) * SOLDIER_SCALE, y = feet.y - (a.kind === 'flamer' ? 7 : 10) * SOLDIER_SCALE;
       if (a.burst > 0) {
-        const half = cfg.flamer.coneDegrees / 2 * Math.PI / 180, r = cfg.flamer.range * TILE;
-        const grad = c.createRadialGradient(x, y, 2, x, y, r);
+        // The cone runs from the nozzle (or the machicolation opening it sprays
+        // through) to the ground at full planar range, so an elevated burst is
+        // drawn descending onto the crowd it actually reaches.
+        const half = cfg.flamer.coneDegrees / 2 * Math.PI / 180, R = cfg.flamer.range;
+        const o = a.burstFrom ? { x: a.burstFrom.x * TILE, y: a.burstFrom.y * TILE - a.burstFrom.h * HEIGHT_PX } : { x, y };
+        const ex = (a.x + R * Math.cos(a.aim)) * TILE, ey = (a.y + R * Math.sin(a.aim)) * TILE - (a.layer === 1 ? 0 : 2);
+        const r = Math.max(TILE, Math.hypot(ex - o.x, ey - o.y)), aim = Math.atan2(ey - o.y, ex - o.x);
+        const grad = c.createRadialGradient(o.x, o.y, 2, o.x, o.y, r);
         grad.addColorStop(0, '#fff1a8d0'); grad.addColorStop(.45, '#ff9a2fa0'); grad.addColorStop(1, '#c2341000');
-        c.fillStyle = grad; c.beginPath(); c.moveTo(x, y);
-        c.arc(x, y, r * (.92 + .08 * Math.sin(t * 40)), a.aim - half, a.aim + half); c.closePath(); c.fill();
+        c.fillStyle = grad; c.beginPath(); c.moveTo(o.x, o.y);
+        c.arc(o.x, o.y, r * (.92 + .08 * Math.sin(t * 40)), aim - half, aim + half); c.closePath(); c.fill();
+        if (a.burstFrom) line(c, x, y, o.x, o.y, '#ffb35ccc', 2);
       }
       if (a.lastShot && state.time - a.lastShot.t < .18) {
         const tx = a.lastShot.x * TILE, ty = a.lastShot.y * TILE - (a.lastShot.layer ? 7 : 2);
-        line(c, x, y, tx, ty, '#fff3c8e0', 1.2);
+        const o = dropOrigin(state, a, a.lastShot);
+        if (o) line(c, o.x * TILE, o.y * TILE - o.h * HEIGHT_PX, tx, ty, '#fff3c8e0', 1.2);
+        else line(c, x, y, tx, ty, '#fff3c8e0', 1.2);
       }
     }
     const flame = (x, y, size, seed) => {
@@ -675,10 +684,24 @@ export class ZombieRenderer {
   keep(c, k) {
     const x = k.x * TILE, y = k.y * TILE, w = k.w * TILE, h = k.h * TILE;
     c.fillStyle = '#16221b80'; c.fillRect(x + 5, y + 8, w + 2, h + 2);
+    // Machicolations (SPEC §16.3): a corbelled gallery standing proud of all
+    // four faces, its floor pierced by dark openings between the corbels.
+    // North, west and east are drawn under the keep's top, so only the
+    // projecting band shows; the south one hangs on the visible front face.
+    const out = 4;
+    const gallery = (gx, gy, len, across) => {
+      const rect = (a, b, la, lb) => across ? c.fillRect(gx + a, gy + b, la, lb) : c.fillRect(gx + b, gy + a, lb, la);
+      c.fillStyle = '#5d685f'; rect(0, 0, len, out);
+      c.fillStyle = '#121915'; for (let s = 3; s + 5 <= len - 2; s += 10) rect(s, 1, 5, out - 1);
+      c.fillStyle = '#b9bea5'; for (let s = 0; s <= len - 2; s += 10) rect(s, 0, 2, out);
+    };
+    gallery(x - out, y - out, w + 2 * out, true);
+    gallery(x - out, y - out, h - 3 + out, false); gallery(x + w, y - out, h - 3 + out, false);
     c.fillStyle = '#69776c'; c.fillRect(x, y + 6, w, h - 3);
     c.fillStyle = '#a1ab94'; c.fillRect(x, y, w, h - 7);
     c.strokeStyle = '#d1d4b3'; c.lineWidth = 2; c.strokeRect(x + 5, y + 5, w - 10, h - 17);
     c.fillStyle = '#536b63'; c.fillRect(x + 9, y + 9, w - 18, h - 25);
+    gallery(x - out, y + h - 4, w + 2 * out, true);
     c.fillStyle = '#d5cfaa';
     for (let i = 0; i < 6; i++) { c.fillRect(x + i * 10, y - 2, 6, 6); c.fillRect(x + i * 10, y + h - 9, 6, 5); }
   }
@@ -734,18 +757,24 @@ export class ZombieRenderer {
   }
 
   // Drawn after archers so roof defenders never cover the keep's status.
-  keepLabels(c, k, archers, zombies) {
+  keepLabels(c, k, archers, zombies, battle) {
     const x = k.x * TILE, y = k.y * TILE, w = k.w * TILE, h = k.h * TILE;
     let occupants = 0, hostile = 0;
     for (const a of archers) if (a.hp > 0 && a.layer === 1 && a.x >= k.x && a.x < k.x + k.w && a.y >= k.y && a.y < k.y + k.h) occupants++;
     for (const a of zombies) if (a.hp > 0 && a.layer === 1 && a.x >= k.x && a.x < k.x + k.w && a.y >= k.y && a.y < k.y + k.h) hostile++;
-    c.fillStyle = '#182d26ed'; c.fillRect(x - 8, y - 25, w + 16, 17);
-    this.label(c, `KEEP  ${Math.ceil(k.hp)} / ${k.maxHp}`, x + w / 2, y - 13, '#f5e6b9', 'bold 9px system-ui');
+    // In battle the HUD carries the keep's HP, so the name box over the north
+    // face goes and the fight at its machicolations stays visible.
+    if (!battle) {
+      c.fillStyle = '#182d26ed'; c.fillRect(x - 8, y - 25, w + 16, 17);
+      this.label(c, `KEEP  ${Math.ceil(k.hp)} / ${k.maxHp}`, x + w / 2, y - 13, '#f5e6b9', 'bold 9px system-ui');
+    }
     c.fillStyle = '#293d31'; c.fillRect(x - 8, y - 8, w + 16, 3);
     c.fillStyle = k.hp / k.maxHp > .4 ? '#a5d0a1' : '#eb8467'; c.fillRect(x - 8, y - 8, (w + 16) * Math.max(0, k.hp / k.maxHp), 3);
-    // Beside the keep, clear of the doorway on its south face.
+    // Beside the keep, clear of the doorway on its south face; see-through in battle.
+    if (battle) c.globalAlpha = .55;
     c.fillStyle = '#182d26eb'; c.fillRect(x + w + 4, y + h - 16, 58, 14);
     this.label(c, `ROOF ${occupants}/${CONFIG.zombie.roofCapacity}${hostile ? `  ! ${hostile}` : ''}`, x + w + 33, y + h - 6, hostile ? '#ffac8b' : '#c6e6d8', 'bold 9px system-ui');
+    c.globalAlpha = 1;
   }
 
   // Heaps are cached off-screen and redrawn only when a body is added or the
@@ -1063,7 +1092,8 @@ export class ZombieRenderer {
       if (state.phase !== 'siege' || a.hp <= 0 || before == null || a.cooldown <= before + .1) continue;
       // The simulation records whom each archer actually shot.
       const target = z.zombies.find(e => e.id === a.lastTargetId) ?? null;
-      if (target) {const from=soldierGeometry(this.nav,a),to=unitPosition(this.nav,target,3);this.shots.push({x:from.x+7*SOLDIER_SCALE,y:from.y-8*SOLDIER_SCALE,tx:to.x,ty:to.y,at:this.time});}
+      // A machicolation shot leaves from the opening on the wall face, not over the parapet.
+      if (target) {const drop=dropOrigin(state,a,target),g=soldierGeometry(this.nav,a),from=drop?{x:drop.x*TILE,y:drop.y*TILE-drop.h*HEIGHT_PX}:{x:g.x+7*SOLDIER_SCALE,y:g.y-8*SOLDIER_SCALE},to=unitPosition(this.nav,target,3);this.shots.push({x:from.x,y:from.y,tx:to.x,ty:to.y,at:this.time});}
     }
     for (let i = this.shots.length - 1; i >= 0; i--) {
       const s = this.shots[i], t = (this.time - s.at) / .18;

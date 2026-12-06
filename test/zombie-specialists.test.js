@@ -4,10 +4,10 @@ import assert from 'node:assert/strict';
 import { performance } from 'node:perf_hooks';
 import { CONFIG } from '../src/config.js';
 import { createGame } from '../src/sim/campaign.js';
-import { nodeOf } from '../src/sim/zombie/graph.js';
-import { ignite } from '../src/sim/zombie/fire.js';
-import { damageZombie, inCone } from '../src/sim/zombie/combat.js';
-import { line, place, quietSiege, zombie, zombieGameAt, position } from './zombie-helpers.js';
+import { graph, nodeOf } from '../src/sim/zombie/graph.js';
+import { ignite, tickFire } from '../src/sim/zombie/fire.js';
+import { damageZombie, destroyPiece, inCone } from '../src/sim/zombie/combat.js';
+import { line, place, quietSiege, zombie, zombieGameAt, at, node, position, tile } from './zombie-helpers.js';
 
 const R = CONFIG.zombie, F = R.fire, dt = R.dt;
 const ok = r => { assert.equal(r.ok, true, r.reason); return r; };
@@ -98,6 +98,7 @@ test('flamethrower: a short cone ignites several, stops at walls, burns fuel, ne
   const behind = still(g, 18, 20, { hp: 1e4, maxHp: 1e4 });
   g.api.step(dt * 2);
   assert.equal(unit.fuel, R.flamer.bursts - 1);
+  assert.equal(unit.burstFrom, null, 'an ordinary burst starts at the flamer');
   g.api.step(R.flamer.burstSeconds);
   assert.equal(front.filter(z => z.burning > 0).length, 3, 'every zombie in the cone');
   assert.equal(behind.burning ?? 0, 0); assert.equal(behind.hp, 1e4);
@@ -109,6 +110,65 @@ test('flamethrower: a short cone ignites several, stops at walls, burns fuel, ne
   const walled = still(h.g, 22, 20, { hp: 1e4, maxHp: 1e4 });
   h.g.api.step(3);
   assert.equal(h.unit.shots ?? 0, 0); assert.equal(walled.burning ?? 0, 0);
+});
+
+test('flamethrower ground reach is 3.5 planar tiles and its cone is 50 degrees', () => {
+  for (const [distance, hits] of [[3.49, true], [3.51, false]]) {
+    const { g, unit } = squad(8, 'flamer');
+    battle(g);
+    const target = still(g, 24, 20, { hp: 1000 });
+    target.x = unit.x + distance;
+    assert.equal(inCone(g.state, unit, target, 0), hits);
+    g.api.step(dt * 2);
+    assert.equal(target.burning > 0, hits);
+  }
+  const { g, unit } = squad(8, 'flamer');
+  for (const [degrees, inside] of [[24.99, true], [25.01, false]]) {
+    const angle = degrees * Math.PI / 180;
+    const target = { x: unit.x + 3 * Math.cos(angle), y: unit.y + 3 * Math.sin(angle), layer: 0 };
+    assert.equal(inCone(g.state, unit, target, 0), inside);
+  }
+});
+
+test('flamethrowers drop onto the foot of standard walls, high walls, stair decks and the keep', () => {
+  for (const [deck, height] of [['wall', 2], ['highwall', 3], ['stairs', 2], ['keep', 3.5]]) {
+    const { g, unit } = squad(8, 'flamer');
+    const [x, y] = deck === 'keep' ? [31, 30] : [20, 20];
+    if (deck !== 'keep') place(g, deck, x, y);
+    battle(g);
+    position(unit, x, y, 1);
+    const target = still(g, x, y - 1, { hp: 1000 });
+    target.y = y - .1;
+    // The nozzle can reach the foot via a drop shot without changing its cone.
+    assert.equal(g.api.shotAt(unit.id, x, y - 1), 'drop', deck);
+    g.api.step(dt);
+    assert.deepEqual(unit.burstFrom, { x: x + .5, y, h: height }, deck);
+    g.api.step(dt);
+    assert.ok(target.burning > 0 && target.hp <= 1000 - R.flamer.damage, deck);
+    g.api.step(R.flamer.burstSeconds);
+    assert.equal(unit.burstFrom, null, deck);
+    for (const zombie of g.z.zombies) zombie.hp = 0;
+    g.api.step(dt);
+    ok(g.api.continue());
+    assert.equal(Object.hasOwn(JSON.parse(g.api.saveZombie()).state.zombie.archers[0], 'burstFrom'), false);
+  }
+});
+
+test('a Keep Distance flamer fires at the wall foot when zombies have no route up', () => {
+  const { g, unit } = squad(8, 'flamer');
+  line(g, 'wall', 20, 20, 21, 20);
+  ok(g.api.stance([unit.id], 'distance'));
+  battle(g);
+  position(unit, 20, 20, 1);
+  unit.fallback = at(21, 20, 1);
+  unit.stanceClock = R.stance.evalSeconds;
+  const target = still(g, 20, 21, { hp: 1000 });
+  g.api.step(dt * 2);
+  assert.equal(unit.threatened, false);
+  assert.equal(unit.withdrawing, false);
+  assert.equal(nodeOf(unit), node(20, 20, 1));
+  assert.equal(unit.lastTargetId, target.id);
+  assert.ok(target.burning > 0);
 });
 
 test('flamethrower friendly fire: one friend in the cone is burned, two make it hold fire', () => {
@@ -280,6 +340,42 @@ test('fire costs remains: burn-then-arrow halves a body, and burning piles lose 
   assert.ok(h.z.fire.burned > 0);
   for (const u of h.z.zombies) u.hp = 0; h.api.step(dt);
   assert.ok(h.api.results().corpseBurned > 0);
+});
+
+test('fire kills leave reduced remains down to the exact 50 percent floor', () => {
+  for (const [seconds, expectedMass] of [[F.seconds / 2, .75], [F.seconds, .5]]) {
+    const g = zombieGameAt(8);
+    battle(g);
+    const target = still(g, 10, 10, { hp: F.dps * seconds });
+    assert.equal(ignite(g.state, target), true);
+    tickFire(g.state, seconds, damageZombie, destroyPiece);
+    assert.equal(target.hp, 0);
+    assert.equal(mass(g), expectedMass);
+  }
+});
+
+test('burning a completed pile removes its ramp edges and is deterministic by seed', () => {
+  const run = () => {
+    const g = zombieGameAt(8, 77);
+    place(g, 'wall', 20, 20);
+    const base = tile(20, 21), wall = tile(20, 20), deck = node(20, 20, 1);
+    g.z.corpses[base] = R.rampAt;
+    g.z.rampRevision++;
+    battle(g);
+    const before = graph(g.state);
+    assert.deepEqual(before.ramps, [{ ground: base, wall }]);
+    assert.ok(before.adj[base].some(edge => edge.node === deck));
+    const torch = still(g, 20, 21, { hp: 1000 });
+    assert.equal(ignite(g.state, torch), true);
+    g.api.step(F.spreadEvery + dt);
+    const after = graph(g.state);
+    assert.ok(g.z.corpses[base] > 0 && g.z.corpses[base] < R.rampAt);
+    assert.deepEqual(after.ramps, []);
+    assert.equal(after.adj[base].some(edge => edge.node === deck), false);
+    assert.equal(after.adj[deck].some(edge => edge.node === base), false);
+    return g.z.corpses;
+  };
+  assert.deepEqual(run(), run());
 });
 
 test('fireIn orders react to fire in a zone; saves hold no fire and refill specialists', () => {

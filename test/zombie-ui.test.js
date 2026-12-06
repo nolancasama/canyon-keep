@@ -373,7 +373,7 @@ function zombieRenderProbe(){
 
 test('zombie renderer: every weapon ring uses its own world-space range on both layers at every zoom',()=>{
   const {renderer,context,calls}=zombieRenderProbe();
-  const ranges={archer:[7,9],sniper:[12,14],flamer:[2.5,2.5]};
+  const ranges={archer:[7,9],sniper:[12,14],flamer:[3.5,3.5]};
   for(const [kind,layers] of Object.entries(ranges))for(const layer of [0,1]){
     const a={id:1,kind,hp:40,x:24.25,y:20.75,layer},state={zombie:{archers:[a]}};
     const before=structuredClone(state);
@@ -397,7 +397,7 @@ test('zombie renderer: mixed selections retain each soldier position, kind colou
     return calls.filter(c=>c.method==='stroke');
   };
   const mixed=draw(units);
-  assert.deepEqual(calls.filter(c=>c.method==='arc').map(c=>c.args.slice(0,3)),[[405,435,140],[425,455,280],[445,475,50]]);
+  assert.deepEqual(calls.filter(c=>c.method==='arc').map(c=>c.args.slice(0,3)),[[405,435,140],[425,455,280],[445,475,70]]);
   assert.equal(new Set(mixed.filter((c,i)=>i%2===1).map(c=>c.strokeStyle)).size,3,'weapon kinds have distinct restrained accents');
   assert.ok(mixed.every(c=>c.globalAlpha<1&&c.globalAlpha>.5),'a small mixed selection is slightly fainter');
   const large=draw(Array.from({length:30},(_,i)=>({...units[i%3],id:i+1})));
@@ -419,7 +419,7 @@ test('zombie renderer: a flamer cone needs a real aim and an active burst or its
   const half=CONFIG.zombie.flamer.coneDegrees*Math.PI/360;
   for(const patch of [{aim:0,burst:1,cooldown:0},{aim:1.2,burst:0,cooldown:2}]){
     const arcs=draw(patch);
-    assert.equal(arcs.length,2);assert.deepEqual(arcs[0].args,[410,430,50,patch.aim-half,patch.aim+half]);
+    assert.equal(arcs.length,2);assert.deepEqual(arcs[0].args,[410,430,70,patch.aim-half,patch.aim+half]);
     assert.ok(calls.some(c=>c.method==='moveTo'&&c.args[0]===410&&c.args[1]===430));
     assert.equal(calls.filter(c=>c.method==='fill').length,1,'the cone has a light fill');
   }

@@ -158,7 +158,7 @@ test('deployment: a drag lays a group evenly along a walkway round a corner; fai
   assert.match(g.api.postGroup(ids(seven), 31, 31, 31, 31, 1).reason, /Keep roof is full/);
 });
 
-test('blind spots: dead ground below a wall and a wider one below the keep; same-level and climbers are visible', () => {
+test('blind spots: walls and the keep centre have dead ground; keep edges can drop', () => {
   const g = zombieGame();
   line(g, 'wall', 20, 20, 30, 20);
   const a = g.z.archers[0]; position(a, 25, 20, 1);
@@ -173,6 +173,11 @@ test('blind spots: dead ground below a wall and a wider one below the keep; same
   const roof = g.z.archers[1]; position(roof, 31, 31, 1);
   assert.equal(shotCheck(g.state, roof, at(31, 33)), 'blind'); assert.equal(shotCheck(g.state, roof, at(31, 34)), 'blind');
   assert.equal(shotCheck(g.state, roof, at(31, 35)), 'ok', 'the keep still commands the plain beyond its foot');
+  // Machicolations give the edge tile drop access to the same dead ground.
+  position(roof, 31, 32, 1);
+  assert.equal(shotCheck(g.state, roof, at(31, 33)), 'drop');
+  assert.equal(shotCheck(g.state, roof, at(31, 34)), 'drop');
+  assert.equal(shotCheck(g.state, roof, at(31, 35)), 'ok');
 });
 
 test('blind spots: a perpendicular salient covers the main wall\'s dead ground, and the overlay says so', () => {

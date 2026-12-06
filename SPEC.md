@@ -1350,14 +1350,26 @@ shooter's eye is 1.1 above its feet; it aims at 0.6 above the target's feet
 facing the target, so the arrow starts `parapetReach` 0.3 inside the edge of
 the surface it stands on. The arrow flies straight and must clear:
 - the shooter's own parapet lip (its surface + 0.6) where it leaves that
-  surface. Failing this is **dead ground** ('blind'): about 1.2 tiles beyond
-  a wall's face, about 1.8 beyond the keep's;
+  surface. Failing this is **dead ground** ('blind') unless a drop shot is
+  available: about 1.2 tiles beyond a wall's face, about 1.8 beyond the keep's;
 - the top + 0.6 parapet of every taller surface it crosses (walls, the keep);
   rock and rubble stop it outright. Failing this is 'obstructed'.
-The target's own tile never blocks. Two archers on one walkway (same height)
+The target's own tile is exempt from obstruction, but a shot into a ditch
+must clear the near rim. Two archers on one walkway (same height)
 shoot each other's targets without any parapet test. A bridge deck is a thin
-span: arrows pass beneath it. So a wall can't shoot the zombies at its own
-foot, but a perpendicular salient can, along the base of the main wall.
+span: arrows pass beneath it. Bows and rifles on ordinary walls leave dead
+ground at their foot, which a perpendicular salient can cover.
+
+**Drop shots (2026-12-06).** When the direct shot would be blind, a soldier
+standing on a keep-roof edge can use a machicolation. A flamethrower can
+also drop from a wall or stair deck (§16.12). The first tile the ray enters
+off the shooter's own surface must share a side with the shooter's tile:
+each corner of the 3×3 roof covers two faces, and the centre has no access.
+A climbing soldier cannot drop. The shot runs straight from the opening
+at deck height on the outer face to the usual aim height, with the same
+obstruction and ditch-rim checks. A clear shot is 'drop' and counts as
+covered. A blocked drop is 'obstructed'. Range stays planar, measured
+between unit centres, and damage and rate are unchanged.
 
 **HUD.** Gold, siege number, zombies remaining and killed, archers alive, keep
 HP, pause and 1×/2×/4× speed. A selection panel for soldiers and structures
@@ -1463,7 +1475,7 @@ and result objects are defensive copies. No API method touches storage or DOM.
   every living archer. `classes` (exported `COVER`): 0 none, 1 one archer,
   2 overlapping, 3 wall dead ground, 4 dead ground covered by supporting
   fire, 5 in range but obstructed, 6 keep dead ground.
-  `shotAt(id,x,y,layer=0)` returns that archer's `'ok'|'range'|'blind'|'obstructed'`
+  `shotAt(id,x,y,layer=0)` returns that archer's `'ok'|'drop'|'range'|'blind'|'obstructed'`
   for a ground or deck tile. `deckCounts` / `deckClasses` describe deck targets,
   including lower decks; the overlay draws small outlined coverage bars on
   those tiles. Ground arrays retain their existing meaning. Index arrays by
@@ -2058,7 +2070,8 @@ saved.
 ### 16.12 Specialists and fire (2026-12-03)
 
 Design: DESIGN_DECISIONS 2026-12-03 (campaign frozen design, and the order 3
-notes). Values in `CONFIG.zombie.sniper`, `.flamer` and `.fire`.
+notes) and 2026-12-06 (downward fire). Values in `CONFIG.zombie.sniper`,
+`.flamer` and `.fire`.
 
 **One soldier model.** Archers, snipers and flamethrowers are all entries in
 `state.zombie.archers` with `kind: 'archer'|'sniper'|'flamer'`. Selection,
@@ -2070,7 +2083,7 @@ them earlier. All kinds start in Keep Distance (§16.5). Rounds and fuel refill
 at the start of every siege and are never saved.
 
 **Sniper.** HP 40. Range 12 (+2 on a deck) through the bow's own geometry
-(§16.3): no shot through masonry, parapets or high walls; dead ground applies.
+(§16.3): masonry blocks, with drop shots into dead ground from keep edges.
 75 damage, one shot per 3 s, 24 rounds per siege. It never fires with a zombie
 within melee radius on its level. Target mode per sniper (`setTargetMode(ids,
 mode)`, Siege 5): `brute` (default), `runner`, `shambler`, `climbers`, `gate`
@@ -2078,8 +2091,9 @@ mode)`, Siege 5): `brute` (default), `runner`, `shambler`, `climbers`, `gate`
 zombie comes first, then the one nearest the keep (or nearest, in that mode).
 A group's Prioritize order overrides the mode. Clean kills leave whole bodies.
 
-**Flamethrower.** HP 50. A 50° cone, 2.5 tiles, no elevation bonus; every
-target needs the same line of fire as an arrow. It aims at its usual target,
+**Flamethrower.** HP 50. A 50° cone, 3.5 tiles of planar range, no elevation
+bonus. It uses the same firing geometry as an arrow and can drop from wall,
+stair and keep-roof edges (§16.3). It aims at its usual target,
 then fires a 1.5 s burst every 4 s, 10 bursts per siege. Each zombie the cone
 reaches during a burst takes 10 and ignites (once per burst). A friendly unit
 in the cone takes 10 and 12 morale; with more than one friend in the cone it

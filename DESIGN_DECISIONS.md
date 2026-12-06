@@ -2239,3 +2239,82 @@ mixed-height drawbridges, new zombie types or stages.
   still loses; the salient layout now clears the 180-zombie probe it used to stall on.
 - Slice B was written by Codex, which then reached its usage limit; C was written
   by Claude at the user's request.
+## 2026-12-06 — Machicolations, downward fire, flamethrower 3.5 tiles
+
+The user's plan ("Machicolations and Flamethrower Improvements"), accepted with
+amendments. Stones, battlement corpses, corpse-ramp climbing onto the keep
+roof, mixed-height bridge entrances, new flamer upgrades and keep tiers stay
+deferred.
+
+- **One rule for every downward attack: the drop shot.** `shotCheck` keeps
+  its classes and gains `'drop'`. When the normal shot would be `'blind'`
+  (dead ground under the unit's own parapet) and the unit is *drop-eligible*,
+  the shot is re-tested from the opening: the point where the ray leaves the
+  unit's own surface (the outer face, `cells[k].t0 * D`), at the deck height
+  `standing`, to the target's aim height. The same obstruction walk applies
+  from there (other masonry, rock, half walls, the target's ditch rim). Pass →
+  `'drop'`, fail → `'obstructed'`. The keep's parapet is ignored only because
+  the opening is beyond it; nothing else is.
+  Rejected: a separate downward-geometry system, or exempting the parapet
+  for all shots (would shoot through masonry).
+- **Edge access.** Drop-eligible only when the first cell the ray enters off
+  the unit's own surface is 4-adjacent to the unit's tile, i.e. the unit
+  stands on the edge tile facing the target. The keep's 3×3 roof: the 8
+  perimeter tiles qualify (corners cover two faces), the centre never does,
+  and no shot crosses the roof interior.
+- **Who.** Machicolations are part of the keep, so every soldier on a
+  keep-roof edge tile uses them (archer, sniper, flamer) at normal damage and
+  rate. On ordinary walls (standard 2, high 3, stairs) only flamethrowers
+  drop: the nozzle reaches over the parapet. Archers on walls keep their dead
+  ground; supporting fire from salients remains the answer there.
+  This reverses the 2026-12-03 note that a wall flamer "mostly meets its own
+  dead ground". Snipers on the keep: an amendment (the plan said archers);
+  the openings are the structure's, not the bow's.
+- **Range model: planar.** All weapon ranges are horizontal distance between
+  unit centres, as before. Flamethrower `CONFIG.zombie.flamer.range` 2.5 → 3.5,
+  the one value used by targeting, the cone (`inCone`), the renderer and UI.
+  Height does not shorten or lengthen reach; a high-wall or keep-foot zombie
+  is 0.5–1.5 tiles away horizontally, well inside 3.5. Cone stays 50°.
+- **Coverage overlay** counts `'drop'` as covered, so the keep foot under an
+  edge archer is no longer KEEP_BLIND for it.
+- **`orders.js` "in range"** used its own bow-only `rangeOf`; it now uses
+  combat's kind-aware `rangeOf` (one authority).
+- **Fire and corpses unchanged** (mass loss ≤ 50%, pile burn, ramps falling
+  below threshold); this update adds regression tests only.
+- **Visuals.** The keep gets a corbelled machicolation band projecting past
+  its walls with dark slots, distinct from the crenels. Drop arrows, tracers
+  and flame cones start at the opening, not the soldier's eye, so they visibly
+  descend from the wall face.
+
+### Implementation notes
+
+- Flamers use the navigation graph's tall decks for wall access, including
+  gate and connector tops. Bridge and drawbridge spans do not qualify.
+- A flame burst records the opening for its initial target. Each unit in
+  the cone still gets its own line-of-fire check.
+
+### Renderer notes and verification (controller)
+
+- **Flame cone geometry on screen.** The cone runs from the nozzle, or from
+  `burstFrom` (the opening), to the ground point at full planar range along
+  the aim. On screen an elevated burst therefore tilts down onto the crowd it
+  reaches instead of lying flat at deck height. Its angle and length are
+  computed in screen space; the sim cone stays planar.
+- **Arrows and sniper tracers** start at `dropOrigin` for a drop shot.
+- **Selected range ring** now uses combat's kind-aware `rangeOf`. It drew the
+  bow's 7/9 for every kind, so flamers showed 9 and snipers 9 instead of 14.
+  This is a display fix; no weapon range changed except the flamer's.
+- **Keep labels in battle.** The "KEEP hp" box sat over the north face and
+  hid the machicolation fight there. In battle it is dropped (the HUD shows
+  keep HP) and only the thin HP bar stays. The ROOF chip is drawn at 55%
+  opacity. Preparation is unchanged. Rejected: moving the box elsewhere; every
+  side of the keep is a fighting face now.
+- Verification: `npm run test:zombie` 213/213 (Codex; 11 new tests). Browser,
+  hardware Chromium (Apple A18 Pro, ANGLE Metal) at 1366×768, scratch script
+  under the test lock, Siege 8 scene. Flamers on a standard wall, a high wall
+  and the keep's north edge each burst from their opening (h 2 / 3 / 3.5) and
+  ignite the zombie at the base. Keep-edge archers fire at the foot. All four
+  machicolation faces are visible at zoom 100% and 250%. No console errors
+  apart from one pre-existing 404. With about 690 live zombies packed around
+  the keep the page holds 60 fps (vsync cap). That is a Mac figure, not a
+  Chromebook one. Not human-playtested.
