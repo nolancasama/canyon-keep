@@ -2318,3 +2318,137 @@ deferred.
   apart from one pre-existing 404. With about 690 live zombies packed around
   the keep the page holds 60 fps (vsync cap). That is a Mac figure, not a
   Chromebook one. Not human-playtested.
+
+## 2026-12-06 — Zombie Siege UI/UX redesign (frozen design)
+
+The user's 19-section redesign plan, accepted with amendments **(changed)**.
+Principle: the battlefield is the game; the interface supports it. UI only:
+no simulation, balance, save-format or unlock change. Baseline at 1366×768:
+the canvas is 851×532 (62% of the width) in both phases, the locked
+construction palette stays in battle, the command bar wraps onto two rows and
+the shortcut text runs below the fold. Before screenshots were taken at
+1366×768, 1280×720, 1440×900 and 1920×1080. There was no earlier mockup in
+this session; the layout follows the plan's text.
+
+**Layout.**
+- **(changed) The canvas keeps its fixed 1280×800 internal resolution
+  (`VIEW`), scaled by CSS.** Its displayed size is
+  min(column width, available height × 1.6). Pointer mapping already scales
+  from the canvas rect, so camera, hit tests and tests stay valid. Rejected: a
+  dynamically sized VIEW (touches every camera path, renderer caches and
+  tests, for little gain).
+- The whole Zombie Siege screen fits the viewport (100dvh) with no page
+  scroll at 1280×720 and up. The side panels scroll inside themselves.
+- **Top HUD**, one row of about 52 px: brand mark (small), Keep (number +
+  bar, flashes red briefly on loss), Siege N · phase, Horde (remaining;
+  killed in the tooltip), Garrison alive/cap, Gold (prominent in
+  preparation, muted in battle), then a fixed **phase-action slot**:
+  preparation shows **Start Siege N** with the readiness reason beside it;
+  battle shows Pause/Resume and 1×/2×/4× (current one highlighted). Debug and
+  Sound are small icon buttons at the far right.
+- **Preparation:** left tool rail (about 150 px; categories Fortifications /
+  Movement & access / Defences / Management / Soldiers, icon + short label +
+  price; locked tools collapsed into one "Locked · see Unlocks" line per
+  category, not full rows) | battlefield | right context panel (about 290 px).
+- **Battle:** the tool rail is removed; battlefield | right context panel.
+  Target: battlefield at least 72% of the width at 1366×768. The camera's
+  world position and zoom are kept across the layout change. The canvas
+  coordinate system does not change, so nothing jumps.
+- Under 1100 px wide the right panel moves below the map. The existing
+  ≤760 px mobile rules are kept.
+
+**Right context panel** (top to bottom): Alerts strip (battle; at most 3) ·
+Selection / inspection card · Command groups roster (compact) · Command
+editor (O, collapsible) · Controls (collapsed `<details>`). The old "Announced
+entries" and readiness sections move into the preparation inspection card's
+idle state.
+
+**Selection and commands.**
+- One soldier: kind icon + "#id", HP bar, morale bar + word, stance, position
+  (Keep roof / Battlement h / Ground), weapon range (`rangeOf`), rounds or
+  fuel, current action (holding / moving / withdrawing / fleeing / last
+  stand). Several: count, composition by kind, steady/shaken/fleeing counts,
+  stance (or "Mixed"), fallback status.
+- Primary command grid of large buttons (≥40 px) with shortcut labels: Move
+  [E] and Fall Back [B] first and largest, then To Keep [K], Rally [R], Set
+  Fallback [F], and a two-state segmented Hold Ground | Keep Distance [H].
+  An action that cannot apply is disabled with a one-line reason under the
+  grid. Contextual rows only when relevant: sniper target mode, flamer fuel and
+  friendly-fire block, fallback details, group membership.
+- **(changed, the plan's recommendation) The selection is kept after Move, Fall
+  Back, To Keep, Rally, Set Fallback and stance changes.** Shift-click still
+  adds/removes. Shift no longer matters when issuing an order. Update the test
+  and the help text that said otherwise.
+- **Pending-action banner:** whenever the next map click has a special
+  meaning (Move, Set Fallback, a construction tool, an order-editor pick), a
+  single line over the bottom of the map says so, e.g. "Move · click a
+  destination · Esc cancels". Right-click / Escape always cancels. Closing a
+  panel cancels its pick.
+
+**Alerts.** New pure module `src/ui/zombie-alerts.js` derives alerts each
+UI tick from existing state and observations only. Critical: keep HP below
+35%, keep door broken or under attack, gate critical (pressure), soldiers on a
+compromised position. Warning: gate under heavy strain, a corpse ramp near or at
+climbable, a wall section destroyed, a group or soldier routing or cut off.
+Information: a wave arriving, an alarm raised. Each has a stable key, text with
+a location ("Gate (South): heavy strain"), severity, icon and focus target.
+A key is shown once while unchanged and re-announced only when its severity
+rises. Clicking focuses the camera and selects/inspects the target. No
+flashing: critical items get a red edge and icon. On the map, only the
+existing strain marks and pile pulses are used; they are hidden below
+overview zoom.
+
+**Inspection card.** Walls, high walls, gates (HP, open/closed, mode
+Automatic / Hold Open / Locked, pressure word + bar + trend, breach danger), bridges
+and drawbridges (state, landing, raise/lower), charges (mode, threshold,
+nearby count, Detonate as a red "danger" button set apart), the keep (HP, door,
+repair in preparation, threats). Reuse the existing `structureInfo`,
+`pressureLine` and `keepInfo` content and restyle it.
+
+**Construction.** Selecting a tool shows its card in the right panel: name,
+price, gold, behaviour line, shortcut. Drag previews show the total cost
+beside the pointer and mark invalid cells red; a failed placement shows its
+reason in the pending-action banner. **(changed) No construction undo** in
+this pass.
+
+**Command groups / orders.** Roster as compact rows (name, count, stance or
+Mixed, active fallback letter, warning icon). Click selects the members;
+double-click or Z focuses. Order rows are IF/THEN cards (on/off, priority
+number, ↑/↓, Edit, ✕), with the top enabled rule marked. Map picks use the
+pending-action banner and highlight valid targets. Semantics unchanged.
+
+**Help and onboarding.** The permanent shortcut paragraph and the bottom
+key strip are removed. Shortcuts appear on buttons and in tooltips. A
+collapsed "Controls" section lists them all. First-time hints (selecting a
+soldier, placing a wall, stairs, a fallback, a group, an order, starting a
+siege) appear once in the banner line and are remembered in localStorage
+(`zombie-hints`, try/catch, UI-only, never in the save). No modals in battle.
+
+**Debug.** The Developer panel becomes a drawer over the right panel, opened
+by the Debug button or I, hidden when closed, with a distinct striped border.
+Contents unchanged.
+
+**Typography and accessibility.** HUD numbers 20 px, panel headings 14 px,
+buttons 13 px, body 13 px, secondary text at least 12 px. Colour plus
+icon/text, never colour alone. `:focus-visible` outlines. Touch targets
+≥40 px in panels. `prefers-reduced-motion` disables UI transitions and the
+keep-HP flash. Gameplay effects are unchanged. No blur or heavy shadows. Panel
+DOM is rebuilt only when its content key changes (the existing `html()` diff),
+and the order editor is never rebuilt while a field in it has focus.
+
+**Verification.** Headless node tests for the new logic (alerts, selection
+retention, pending banner text, hint memory). A project Playwright suite
+(`tests/e2e`, hardware Chromium, through the machine test lock, not part of
+`npm test`) with real clicks, keys and touch at 1366×768 first, then
+1280×720, 1440×900 and 1920×1080, plus reduced-motion. Before/after
+screenshots.
+
+### Slice 1 notes
+
+- Preparation posting retains its existing Shift behavior. The selection
+  retention change applies to Move, Fall Back, To Keep, Rally, Set Fallback
+  and stance.
+- Unlocks, the garrison roster, coverage and existing structure actions sit
+  with the inspection controls in the right panel. The map retains a small
+  status line for placement feedback, elapsed battle time and zoom. The
+  pending-action banner describes the tool or order and how to cancel it.

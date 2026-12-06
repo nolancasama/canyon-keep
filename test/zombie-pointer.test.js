@@ -129,7 +129,7 @@ test('zombie pointer: cursors refresh on tools, invalid previews, Space and canc
 
 test('zombie pointer: Space pans while a clicked tool button still has the focus, and builds nothing',t=>{
   const {ui,canvas,key,z}=fixture(t);ui.select('wall');
-  const button={tagName:'BUTTON',closest:selector=>/(^|,)button/.test(selector)?{}:null};
+  const button={tagName:'BUTTON',closest:selector=>selector.split(',').includes('button')?{}:null};
   key(' ',{target:button});assert.equal(ui.spaceHeld,true);assert.equal(canvas.style.cursor,'grab');assert.equal(z.structures.length,0);
 });
 
@@ -204,5 +204,7 @@ test('zombie High Gate: locked palette, upgrades and high battlement body pickin
   assert.match(ui.structureInfo(gate),new RegExp(`Upgrade to High Gate · ${preview.cost} G`));
   ui.action('gateMode','open');const originalId=gate.id;ui.action('upgradeGate');assert.equal(gate.type,'highgate');assert.equal(gate.id,originalId);assert.equal(gate.mode,'open');assert.match(ui.structureInfo(gate),/<h2>HIGH GATE<\/h2>/);
   const a=z.archers[0];isolate(a,30,40,1);ui.select('select');ui.selectedIds.clear();ui.camera.zoom=1.5;ui.centerOn(gate);click(body(a));assert.deepEqual([...ui.selectedIds],[a.id]);
-  const locked=fixture(t,1);assert.match(locked.ui.el.palette.innerHTML,/<button class="tool locked" data-tool="highgate"[^>]*title="[^"]*Siege 4/);
+  const locked=fixture(t,1);
+  assert.doesNotMatch(locked.ui.el.palette.innerHTML,/data-tool="highgate"/);
+  assert.match(locked.ui.el.palette.innerHTML,/High Gate · Siege 4[^"]*">\d+ locked, see Unlocks/);
 });

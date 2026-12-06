@@ -70,7 +70,7 @@ export class DebugPanel {
     }
     // A swapped state is picked up (and the old selection dropped) first.
     if (ui.active()) { ui.update(0); if (result) ui.handleResult(result, message); }
-    if (ui.active()) { this.refreshData(); ui.refresh(); }
+    if (ui.active()) { this.refreshData(); this.render(true); ui.refresh(); }
   }
   set(element, value) {
     if (element._html === value) return;
@@ -79,9 +79,9 @@ export class DebugPanel {
     element._html = value; element.innerHTML = value;
     if (key) element.querySelector(key)?.focus();
   }
-  render() {
+  render(committed = false) {
     this.root.hidden = !this.open;
-    if (!this.open) return;
+    if (!this.open || !committed && this.root.contains?.(document.activeElement)) return;
     const s = this.ui.state, status = this.api.debugStatus(), button = (action, label, extra = '') => `<button data-debug="${action}" ${extra}>${label}</button>`;
     const toggle = (action, label) => button(action, `${label}: ${status[action] ? 'On' : 'Off'}`, `aria-pressed="${status[action]}"`);
     const sieges = Array.from({ length: Math.max(lastSiege * 2, s.siegeIndex) }, (_, i) => i + 1)

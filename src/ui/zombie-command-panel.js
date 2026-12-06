@@ -210,7 +210,7 @@ export class CommandPanel {
   // ---- rendering -------------------------------------------------------
   // `force` redraws after a committed change even while a field has focus,
   // then puts the focus back on the same field.
-  render(force = false) {
+  render(force = false, passive = false) {
     const ui = this.ui, s = this.state, z = s.zombie;
     if (!z) return;
     if (this.pick || ui.intent.kind === 'command') ui.preview();
@@ -220,23 +220,26 @@ export class CommandPanel {
     const g = this.group(), sel = ui.selectedIds.size, battle = s.phase === 'siege';
     const live = id => z.archers.filter(a => a.hp > 0 && (id == null || a.id === id));
     const chips = groups.map(x => `<button data-cmd="selectGroup" data-value="${x.id}" aria-pressed="${x.id === this.groupId}" title="Select ${esc(x.name)} · double-click to focus [Z]">${esc(x.name)} · ${x.members.length}</button>`).join('');
-    html(this.el.groups, `<h2>COMMAND GROUPS</h2><div class="zombie-command-tools">${chips || '<span class="zombie-hint">Select soldiers, then form a group.</span>'}</div><div class="zombie-command-tools"><button data-cmd="newGroup" ${!sel ? 'disabled' : ''} title="Form a named group from the selected soldiers">New group from selection</button><button data-cmd="toggle" aria-pressed="${this.open}" aria-controls="zombie-command">Command [O]</button></div>`);
+    if (!passive || !this.el.groups.contains?.(document.activeElement)) {
+      html(this.el.groups, `<h2>COMMAND GROUPS</h2><div class="zombie-command-tools">${chips || '<span class="zombie-hint">Select soldiers, then form a group.</span>'}</div><div class="zombie-command-tools"><button data-cmd="newGroup" ${!sel ? 'disabled' : ''} title="Form a named group from the selected soldiers">New group from selection</button><button data-cmd="toggle" aria-pressed="${this.open}" aria-controls="zombie-command">Command [O]</button></div>`);
+    }
     this.el.command.hidden = !this.open;
     this.renderFeed();
     if (!this.open) { ui.commandOverlay = null; return; }
     // Don't rebuild a field the player is typing in.
     const focused = this.el.command.contains(document.activeElement) && /INPUT|SELECT/.test(document.activeElement.tagName) ? document.activeElement : null;
-    const typing = focused && !force, refocus = force && focused?.dataset.field;
+    const editing = focused && !force || passive && this.el.command.contains(document.activeElement);
+    const refocus = force && focused?.dataset.field;
     const tabs = [['orders', 'Orders'], ['fallbacks', 'Fallbacks'], ['zones', 'Zones', 'zoneCounts'], ['alarms', 'Alarms', 'alarms']];
-    html(this.el.tabs, tabs.map(([id, label, key]) => `<button data-cmd="tab" data-value="${id}" aria-pressed="${this.tab === id}" ${key && !unlocked(s, key) ? `disabled title="${esc(lockedTool(s, key).reason)}"` : ''}>${label}</button>`).join(''));
-    if (!typing) {
+    if (!editing) {
+      html(this.el.tabs, tabs.map(([id, label, key]) => `<button data-cmd="tab" data-value="${id}" aria-pressed="${this.tab === id}" ${key && !unlocked(s, key) ? `disabled title="${esc(lockedTool(s, key).reason)}"` : ''}>${label}</button>`).join(''));
       html(this.el.body, g ? this.groupBody(g, live) : '<p class="zombie-hint">Choose a group above, or select soldiers and form one. Groups keep their fallbacks and orders between sieges.</p>');
       html(this.el.editor, g && this.draft ? this.editor(g) : '');
       if (refocus && !this.el.command.contains(document.activeElement)) this.el.command.querySelector(`[data-field="${refocus}"]`)?.focus();
     }
     const now = performance.now();
     this.el.notice.textContent = this.pick ? this.pickText() : now < (this.messageUntil ?? 0) ? this.message : '';
-    html(this.el.status, g && battle ? this.recent(g) : '');
+    if (!editing) html(this.el.status, g && battle ? this.recent(g) : '');
     ui.commandOverlay = {
       fallbacks: g ? this.api.groupFallbacks(g.id) : [],
       zones: this.tab === 'zones' || this.draft?.cond.type === 'zoneEntered' || this.pick?.kind === 'zone' ? this.api.zones().filter(x => typeof x.id === 'number') : [],
@@ -329,7 +332,7 @@ export class CommandPanel {
     // Screams join the feed so they read without sound (SPEC §16.12).
     const screams = battle ? (s.zombie.fire?.events ?? []).filter(e => s.time - e.time < feedSeconds).map(e => ({ kind: 'alarm', time: e.time, text: `A burning zombie cries out: “${e.line}”`, count: 1 })) : [];
     const feed = battle ? [...this.api.commandFeed(), ...screams].sort((a, b) => a.time - b.time).slice(-CONFIG.zombie.command.feedLines) : [];
-    html(this.el.feed, feed.map(e => {
+    if (!this.el.feed.contains?.(document.activeElement)) html(this.el.feed, feed.map(e => {
       const text = `${esc(e.text)}${e.count > 1 ? ` ×${e.count}` : ''}`;
       const at = e.kind === 'alarm' && Number.isFinite(e.at?.x) && Number.isFinite(e.at?.y) ? e.at : null;
       return `<p class="${e.kind}" data-time="${e.time}">${at ? `<button data-alarm-focus="${at.x},${at.y}" title="Focus alarm location" aria-label="Focus alarm: ${esc(e.text)}">${text}</button>` : text}</p>`;

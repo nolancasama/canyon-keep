@@ -1153,7 +1153,7 @@ block sight lines, gates and walls do.
   Pointer priority, hover and camera controls are specified in §16.14.
 - *Preparation:* click one archer, then a destination, to post it exactly
   there. With several selected, a click spreads them over the nearest free
-  positions on that level; with the **Archer post** tool, a drag along a
+  positions on that level; with the **Soldier post** tool, a drag along a
   walkway (from open ground or from one of the selected archers) lays them
   evenly along that section, round corners, ends included. A tile another
   archer holds is skipped. Every assignment is validated first; if the group
@@ -1169,8 +1169,8 @@ block sight lines, gates and walls do.
     wall joined to the roof), one per roof tile while there is room, then to
     the keep's foot;
   - **Hold Ground / Keep Distance** [H], **Set Fallback** [F] (§16.5) and
-    **Rally** [R] (§16.2). A successful order clears the selection unless
-    Shift is held; a failed one keeps it (§16.5).
+    **Rally** [R] (§16.2). Orders keep the selection so the same soldiers
+    can receive another command (§16.5).
   Archers that can't go stay put and are named with the reason (for example
   "Cut off on a walkway with no stairs", "Keep roof is full"); the rest go.
   The order fails only if nobody can go. Player orders override a rout.
@@ -1371,12 +1371,31 @@ obstruction and ditch-rim checks. A clear shot is 'drop' and counts as
 covered. A blocked drop is 'obstructed'. Range stays planar, measured
 between unit centres, and damage and rate are unchanged.
 
-**HUD.** Gold, siege number, zombies remaining and killed, archers alive, keep
-HP, pause and 1×/2×/4× speed. A selection panel for soldiers and structures
-holds Move, Fall Back, To Keep, Rally, Hold Ground / Keep Distance, Set and Clear
-Fallback, Detonate and Raise/Lower drawbridge. Gates show Automatic, Hold
-Open and Locked controls (§16.14). It shows the
-selection's morale, stance and fallback status, and the keep door's state.
+**Zombie Siege UI.** A single top row shows Keep HP and its bar, siege and
+phase, horde remaining (killed in the tooltip), living garrison and cap, and
+gold. The phase-action slot holds Start Siege and its readiness reason in
+preparation, or Pause/Resume and 1×/2×/4× speed in battle. Debug [I] opens
+a drawer over the right panel. Sound is beside it.
+
+The viewport contains a map and independently scrolling side panels.
+Preparation adds a left rail for Fortifications, Movement & access,
+Defences, Management and Soldiers. Battle hides the rail and widens the
+map without moving or zooming the camera. The 1280×800 canvas scales to the
+smaller of the map column width or 1.6 times the available map height. Below
+1100 CSS pixels, the right panel moves below the map.
+
+The right panel contains the selection or inspection card and its contextual
+controls, the command groups roster, Command [O], and collapsed Controls.
+The idle preparation card shows announced entries and readiness. A single
+soldier's card shows HP and morale bars, stance, position, range, supplies
+when applicable and current action. A group shows its composition, morale
+counts, stance and fallback status. The soldier command grid offers Move,
+Fall Back, To Keep and Rally in battle, and Set Fallback and the Hold
+Ground / Keep Distance selector in either phase. Contextual controls
+include Clear fallback, Detonate and Raise/Lower drawbridge. Gates show
+Automatic, Hold Open and Locked (§16.14). Pending map actions for building,
+posting, Move and Set Fallback appear in a banner along the map's lower edge.
+
 The roster marks shaken and fleeing archers, Hold Ground (▪) and a set
 fallback (⚑). On the map,
 shaken archers tremble under an amber "!"; fleeing ones show a red "!!" and
@@ -1633,10 +1652,11 @@ selection is kept, so a fallback can be set next):
   to a flag, green when reachable, amber when cut off, red with a cross when
   the position is gone. The panel summarises "Fallback: 3 set · 1 cut off".
   A preparation change that strands more fallbacks says so.
-- **Selection.** A successful Move, group move, post, Fall Back, To Keep or
-  Set Fallback clears the selection (its destinations stay marked briefly).
-  Holding Shift while confirming keeps it. There are no queued orders. A
-  failed order keeps the selection and explains. Stance changes keep it.
+- **Selection.** Move, Fall Back, To Keep, Rally, Set Fallback and stance
+  changes keep the selection. Shift-click adds or removes soldiers, and
+  destinations stay marked briefly after movement or fallback placement.
+  Preparation posting clears the selection unless Shift is held. There
+  are no queued orders. Failed orders keep the selection and explain.
   Right-click and Escape cancel a pending Set Fallback like a pending Move.
 
 API: `stance(ids, 'hold'|'distance'?)` (omitted toggles), `previewFallback`
@@ -1855,7 +1875,7 @@ an isolated stair's arrow is amber, and work that cuts stairs off says so.
 
 **Deployment.** In preparation each archer needs its own free position with a
 route from the keep. `post` refuses an occupied tile. Pointing at a position
-with archers selected (Inspect or Archer post) previews it (`previewPost`,
+with archers selected (Inspect or Soldier post) previews it (`previewPost`,
 `previewGroup`): destination tiles, the walk from the keep over ground, stairs
 and walkways, the stairs used, and the surface's height. A refusal names the
 cause and marks the piece to change: a stair facing away, a locked gate, a
@@ -1908,9 +1928,10 @@ rebuilt, demolished and refunded at any siege. Manual controls keep their
 usual behavior, including detonating owned charges or connectors and
 operating owned drawbridges.
 
-Locked tools remain clickable in preparation to explain their unlock and
-purpose. They cannot become the selected tool. The first preparation for a
-siege with new available tools opens a dismissible briefing in the HUD.
+Each preparation tool category groups locked tools into a “N locked, see
+Unlocks” line. Its tooltip lists unlock sieges and purposes. The first
+preparation for a siege with new available tools opens a dismissible
+briefing in the right panel.
 `seeUnlocks()` records the shown siege in `state.zombie.seenUnlocks`, and
 the Unlocks button reopens the available briefing.
 
@@ -2043,7 +2064,7 @@ route, raises when they are clear, or is refused ("Raise refused: N defenders
 crossing"); it never strands anyone. Manual raising is unchanged.
 Completed distinct orders count toward victory XP (§16.10, at most 3).
 
-**UI.** Command groups roster above the sidebar (select a group, form one from
+**UI.** Command groups roster in the right panel (select a group, form one from
 the selection). Command panel (O, closed by default): name, rank, commands
 used/available, members, stance, target priority, Members = selection,
 Disband; tabs Orders (IF → THEN list with on/off, ↑/↓, Edit, ✕; an editor with

@@ -84,11 +84,11 @@ test('zombie UI: camera hit-testing inverts rendering after zoom, pan and overvi
   assert.deepEqual(ui.tileAt(point(50.5,20.5)),{x:50,y:20});
 });
 
-test('zombie UI: locked tools explain their purpose and unlock siege, and briefings reopen after reload',t=>{
+test('zombie UI: locked tools collapse by category, and briefings reopen after reload',t=>{
   const {game,ui,event}=interfaceFixture(t),api=game.api.zombie;
   const halfWallButton=()=>ui.el.palette.innerHTML.match(/<button [^>]*data-tool="halfwall"[^>]*>.*?<\/button>/)?.[0]??'';
-  assert.match(halfWallButton(),/class="tool locked"/);
-  assert.match(halfWallButton(),/Unlocks at Siege 2.*low stone obstacles/);
+  assert.equal(halfWallButton(),'');
+  assert.match(ui.el.palette.innerHTML,/Half Wall · Siege 2.*locked, see Unlocks/);
   assert.match(ui.el.unlocks.innerHTML,/Siege 1 — First Contact/);
   assert.equal(ui.el.unlocks.hidden,false);
 
@@ -116,7 +116,7 @@ test('zombie UI: locked tools explain their purpose and unlock siege, and briefi
   ui.action('continue');ui.update(0);
   assert.equal(ui.el.unlocks.hidden,false);
   assert.match(ui.el.unlocks.innerHTML,/Siege 2.*Half Wall/s);
-  assert.doesNotMatch(halfWallButton(),/locked/);
+  assert.match(halfWallButton(),/low stone obstacles/);
   ui.select('halfwall');
   assert.equal(ui.tool,'halfwall');
 });
@@ -130,8 +130,71 @@ test('zombie UI: campaign completion opens Endless Mode and labels the saved run
   assert.match(ui.el.modal.innerHTML,/Campaign complete/);
   assert.match(ui.el.modal.innerHTML,/Continue in Endless Mode/);
   ui.action('continue');ui.update(0);
-  assert.match(ui.el.phase.textContent,/Endless — Siege 11/);
+  assert.match(ui.el.resources.innerHTML,/Endless — Siege 11/);
   assert.equal(zombieSave.continueLabel(),'Continue · Endless — Siege 11');
+});
+
+test('zombie UI: HUD action slot and rail switch phases without moving the camera',t=>{
+  const {ui}=interfaceFixture(t);
+  const slot=ui.el['phase-actions'],camera={...ui.camera};
+  assert.equal(ui.el.palette.hidden,false);
+  assert.match(slot.innerHTML,/Start Siege 1/);
+  assert.match(slot.innerHTML,/All entries have an open ground route/);
+  assert.doesNotMatch(slot.innerHTML,/data-action="pause"/);
+  const ready=ui.readiness;
+  ui.readiness={ok:false,reason:'North entry is blocked'};
+  ui.refresh();
+  assert.match(slot.innerHTML,/data-action="start"[^>]*disabled/);
+  assert.match(slot.innerHTML,/North entry is blocked/);
+  ui.readiness=ready;
+
+  ui.action('start');ui.update(0);
+  assert.equal(ui.el.palette.hidden,true);
+  assert.deepEqual(ui.camera,camera);
+  assert.doesNotMatch(slot.innerHTML,/Start Siege/);
+  assert.match(slot.innerHTML,/Pause \[P\]/);
+  assert.match(slot.innerHTML,/class="speed active" data-action="speed" data-value="1" aria-pressed="true"/);
+  ui.action('speed','4');
+  assert.match(slot.innerHTML,/class="speed active" data-action="speed" data-value="4" aria-pressed="true"/);
+  ui.action('pause');
+  assert.match(slot.innerHTML,/Resume \[P\]/);
+  assert.doesNotMatch(ui.el.actions.innerHTML,/data-action="(?:start|pause|speed)"/);
+});
+
+test('zombie UI: Move, Fall Back and stance keep selection, and Escape clears pending banners',t=>{
+  const {game,ui,event}=interfaceFixture(t),api=game.api.zombie,banner=ui.el.pending;
+  const key=k=>ui.keydown({key:k,code:k,target:{tagName:'CANVAS'},preventDefault(){}});
+  ui.select('wall');
+  assert.equal(banner.hidden,false);
+  assert.equal(banner.textContent,'Wall · drag to build · 10 G per tile · Esc cancels');
+  key('Escape');
+  assert.equal(banner.hidden,true);
+  assert.equal(banner.textContent,'');
+
+  ui.action('start');
+  const [soldier]=game.state.zombie.archers;
+  ui.action('archer',soldier.id);
+  key('e');
+  assert.equal(banner.textContent,'Move · click a destination · Esc cancels');
+  key('Escape');
+  assert.equal(banner.hidden,true);
+  assert.equal(banner.textContent,'');
+  assert.deepEqual([...ui.selectedIds],[soldier.id]);
+
+  let moves=0,retreats=0;
+  const move=api.move,fallBack=api.fallBack;
+  api.move=(...args)=>{moves++;return move(...args);};
+  api.fallBack=(...args)=>{retreats++;return fallBack(...args);};
+  key('e');ui.pointerDown(event(30,37));ui.pointerUp(event(30,37));
+  assert.equal(moves,1);
+  assert.equal(banner.hidden,true);
+  assert.deepEqual([...ui.selectedIds],[soldier.id]);
+  key('b');
+  assert.equal(retreats,1);
+  assert.deepEqual([...ui.selectedIds],[soldier.id]);
+  key('h');
+  assert.deepEqual([...ui.selectedIds],[soldier.id]);
+  assert.match(ui.el.info.innerHTML,/data-value="hold" aria-pressed="true"/);
 });
 
 test('zombie UI: drag previews, partial invalid tiles, refunds and autosave use public commands',t=>{
@@ -254,10 +317,8 @@ test('zombie UI: box selection spans heights; a drag deploys a group; a battle c
   assert.equal(new Set([a,b,c,d].map(u=>u.route.at(-1))).size,4,'distinct destinations');
   assert.equal(ui.orderMarks.cells.length,4);
   api.step(.1);assert.ok([a,b,c,d].every(u=>u.y<21.5),'nobody teleports');
-  // Hold and Rally act on the whole selection.
-  assert.equal(ui.selectedIds.size,0,'a successful order clears the selection');
-  // Stance and Rally act on the whole selection and keep it.
-  ui.selectedIds=new Set([a.id,b.id,c.id,d.id]);
+  // Move, stance and Rally all preserve the selected group.
+  assert.equal(ui.selectedIds.size,4,'a successful order keeps the selection');
   ui.action('stance','distance');assert.ok([a,b,c,d].every(u=>u.stance==='distance'));assert.equal(ui.selectedIds.size,4);
   ui.action('rally');assert.ok([a,b,c,d].every(u=>u.rallyReady>game.state.time));
 });
@@ -315,13 +376,13 @@ test('zombie renderer: 600 figures are batched into five paths and leave observa
   assert.deepEqual(units,before);
 });
 
-test('zombie UI: orders clear the selection unless Shift is held; Set Fallback by click or drag; G works a drawbridge; lost fallbacks are reported',t=>{
+test('zombie UI: Set Fallback keeps the selection; posting keeps its Shift behavior; lost fallbacks are reported',t=>{
   const {game,ui,event}=interfaceFixture(t,7),api=game.api.zombie,z=()=>game.state.zombie;
   api.place('wall',19,20);api.place('stairs',19,20);for(let x=20;x<=26;x++)api.place('wall',x,20);
   api.place('wall',19,26);api.place('stairs',19,26);for(let x=20;x<=23;x++)api.place('wall',x,26);for(let x=27;x<=29;x++)api.place('wall',x,26);
   assert.equal(api.placeBridge(23,26,27,26,'drawbridge').ok,true);
   const [a,b,c]=z().archers;ui.syncData(true);
-  // Shift on the destination keeps the selection; a plain click clears it.
+  // Preparation posting still accepts Shift to keep the selection.
   ui.selectedIds=new Set([a.id]);ui.pointerDown(event(30,40,{shiftKey:true}));ui.pointerUp(event(30,40,{shiftKey:true}));
   assert.equal(a.x,30.5);assert.deepEqual([...ui.selectedIds],[a.id],'Shift keeps it');
   ui.pointerDown(event(31,40));ui.pointerUp(event(31,40));assert.equal(a.x,31.5);assert.equal(ui.selectedIds.size,0,'cleared');
@@ -338,7 +399,7 @@ test('zombie UI: orders clear the selection unless Shift is held; Set Fallback b
   assert.equal(ui.previewCells.filter(p=>p.ok&&p.fallback).length,3,'preview');assert.ok([a,b,c].every(u=>!u.fallback));
   ui.pointerUp(event(25,20));
   assert.ok([a,b,c].every(u=>u.fallback?.layer===1&&u.fallback.y===20.5));assert.equal(new Set([a,b,c].map(u=>u.fallback.x)).size,3);
-  assert.equal(ui.selectedIds.size,0);assert.equal(ui.fallbackPending,false);assert.equal(ui.orderMarks.kind,'fallback');
+  assert.deepEqual([...ui.selectedIds],[a.id,b.id,c.id]);assert.equal(ui.fallbackPending,false);assert.equal(ui.orderMarks.kind,'fallback');
   // Right-click and Escape cancel a pending Set Fallback without assigning anything.
   ui.selectedIds=new Set([a.id]);key('f');ui.pointerDown(event(22,20,{button:2}));assert.equal(ui.fallbackPending,false);assert.equal(ui.selectedIds.size,1);
   key('f');key('Escape');assert.equal(ui.fallbackPending,false);assert.equal(a.fallback.x!==undefined,true);
