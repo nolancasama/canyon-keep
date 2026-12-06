@@ -94,13 +94,13 @@ export class ZombieInterface {
     canvas.addEventListener('pointerdown',e=>this.pointerDown(e));
     canvas.addEventListener('pointermove',e=>this.pointerMove(e));
     canvas.addEventListener('pointerup',e=>this.pointerUp(e));
-    canvas.addEventListener('pointercancel',e=>{this.pointers.delete(e.pointerId);this.drag=null;this.box=null;this.deploy=null;this.pan=null;this.pinch=null;this.refreshPointer();});
+    canvas.addEventListener('pointercancel',e=>{this.pointers.delete(e.pointerId);this.drag=null;this.box=null;this.deploy=null;this.pan=null;this.pinch=null;this.commandPress=null;this.refreshPointer();});
     canvas.addEventListener('pointerleave',()=>{this.pointer=null;this.hoverUnitId=null;this.hoverElapsed=0;this.intent={kind:'none'};if(!this.drag&&!this.pan){this.hover=null;this.previewCells=[];}this.updateCursor();});
     canvas.addEventListener('wheel',e=>{if(!this.active())return;e.preventDefault();const p=this.canvasPoint(e);this.zoomAt(p.x,p.y,e.deltaY<0?1.15:1/1.15);},{passive:false});
     canvas.addEventListener('contextmenu',e=>e.preventDefault());
     document.addEventListener('keydown',e=>{if(this.active())this.keydown(e);});
     document.addEventListener('keyup',e=>this.keyup(e));
-    window.addEventListener('blur',()=>{this.spaceHeld=false;this.pointers.clear();this.pan=null;this.drag=null;this.box=null;this.deploy=null;this.pinch=null;this.refreshPointer();});
+    window.addEventListener('blur',()=>{this.spaceHeld=false;this.pointers.clear();this.pan=null;this.drag=null;this.box=null;this.deploy=null;this.pinch=null;this.commandPress=null;this.refreshPointer();});
   }
   get state(){return this.game.state;}
   get selectedConnectorId(){return this.selectedStructure()?.type==='connector'?this.selectedStructureId:null;}
@@ -147,7 +147,11 @@ export class ZombieInterface {
   canvasPoint(e){const rect=this.canvas.getBoundingClientRect();return {x:(e.clientX-rect.left)/rect.width*VIEW.width,y:(e.clientY-rect.top)/rect.height*VIEW.height};}
   worldAt(p){const c=this.camera;return {x:(c.x+p.x/c.zoom)/TILE,y:(c.y+p.y/c.zoom)/TILE};}
   tileAt(p){const world=this.worldAt(p);return {x:Math.max(0,Math.min(ZOMBIE_SIZE-1,Math.floor(world.x))),y:Math.max(0,Math.min(ZOMBIE_SIZE-1,Math.floor(world.y)))};}
-  clamp(){const c=this.camera,vw=VIEW.width/c.zoom,vh=VIEW.height/c.zoom;c.x=vw>=WORLD?(WORLD-vw)/2:Math.max(0,Math.min(WORLD-vw,c.x));c.y=vh>=WORLD?(WORLD-vh)/2:Math.max(0,Math.min(WORLD-vh,c.y));this.refreshPointer();}
+  commandTileAt(p){
+    const {x,y}=this.worldAt(p);
+    return x>=0&&y>=0&&x<ZOMBIE_SIZE&&y<ZOMBIE_SIZE ? {x:Math.floor(x),y:Math.floor(y)} : null;
+  }
+  clamp(){const c=this.camera,vw=VIEW.width/c.zoom,vh=VIEW.height/c.zoom;c.x=vw>=WORLD?(WORLD-vw)/2:Math.max(0,Math.min(WORLD-vw,c.x));c.y=vh>=WORLD?(WORLD-vh)/2:Math.max(0,Math.min(WORLD-vh,c.y));this.commandPress=null;this.refreshPointer();}
   zoomAt(px,py,factor){const c=this.camera,next=Math.max(VIEW.height/WORLD,Math.min(2.5,c.zoom*factor)),wx=c.x+px/c.zoom,wy=c.y+py/c.zoom;c.zoom=next;c.x=wx-px/next;c.y=wy-py/next;this.clamp();}
   centerOn(target){const c=this.camera;c.x=(target.x+(target.w??1)/2)*TILE-VIEW.width/c.zoom/2;c.y=(target.y+(target.h??1)/2)*TILE-VIEW.height/c.zoom/2;this.clamp();}
   focusAlert(key){
@@ -196,12 +200,12 @@ export class ZombieInterface {
     if(['victory','defeat'].includes(this.state.phase))return;
     this.audio?.unlock();this.canvas.focus({preventScroll:true});const p=this.canvasPoint(e);
     this.pointers.set(e.pointerId,p);this.canvas.setPointerCapture?.(e.pointerId);
-    if(this.pointers.size===2){const [a,b]=[...this.pointers.values()];this.pinch={d:Math.hypot(a.x-b.x,a.y-b.y),mx:(a.x+b.x)/2,my:(a.y+b.y)/2};this.drag=null;this.pan=null;this.box=null;this.deploy=null;return;}
-    if(e.button===1||this.spaceHeld){e.preventDefault?.();this.pan={x:p.x,y:p.y,moved:0};this.drag=null;this.box=null;this.deploy=null;this.pointer=p;this.refreshPointer();return;}
+    if(this.pointers.size===2){const [a,b]=[...this.pointers.values()];this.pinch={d:Math.hypot(a.x-b.x,a.y-b.y),mx:(a.x+b.x)/2,my:(a.y+b.y)/2};this.drag=null;this.pan=null;this.box=null;this.deploy=null;this.commandPress=null;return;}
+    if(e.button===1||this.spaceHeld){e.preventDefault?.();this.pan={x:p.x,y:p.y,moved:0};this.drag=null;this.box=null;this.deploy=null;this.commandPress=null;this.pointer=p;this.refreshPointer();return;}
     if(e.button!==0)return;
     this.pointer=p;this.pointerShift=!!e.shiftKey;this.hover=this.tileAt(p);this.preview();this.refreshPointer();
-    // A Command panel pick (fallback, zone corner, watched wall, destination) takes the click.
-    if(this.intent.kind==='command'){this.pointers.delete(e.pointerId);this.command.pickAt(this.hover,this.layerAt(this.hover));return;}
+    // Wait for release so a drag or second finger cannot place a target.
+    if(this.intent.kind==='command'){this.commandPress={id:e.pointerId,x:e.clientX,y:e.clientY,pick:this.command.pick};return;}
     const prep=this.state.phase==='prep';
     if(this.intent.kind==='build'){this.drag={start:{...this.hover}};this.preview();}
     // With archers chosen, a press on open ground or on one of the chosen
@@ -213,6 +217,7 @@ export class ZombieInterface {
   }
   pointerMove(e){
     if(!this.active())return;const p=this.canvasPoint(e);this.pointer=p;this.pointerShift=!!e.shiftKey;if(this.pointers.has(e.pointerId))this.pointers.set(e.pointerId,p);
+    if(this.commandPress?.id===e.pointerId&&Math.hypot(e.clientX-this.commandPress.x,e.clientY-this.commandPress.y)>6)this.commandPress=null;
     if(this.pinch&&this.pointers.size===2){const [a,b]=[...this.pointers.values()],d=Math.hypot(a.x-b.x,a.y-b.y),mx=(a.x+b.x)/2,my=(a.y+b.y)/2;this.zoomAt(mx,my,d/Math.max(1,this.pinch.d));this.camera.x-=(mx-this.pinch.mx)/this.camera.zoom;this.camera.y-=(my-this.pinch.my)/this.camera.zoom;this.clamp();this.pinch={d,mx,my};return;}
     if(this.pan){const dx=p.x-this.pan.x,dy=p.y-this.pan.y;this.pan.moved+=Math.abs(dx)+Math.abs(dy);if(this.pan.moved>4){this.camera.x-=dx/this.camera.zoom;this.camera.y-=dy/this.camera.zoom;this.clamp();}this.pan.x=p.x;this.pan.y=p.y;return;}
     if(this.box){this.box.x1=p.x;this.box.y1=p.y;}
@@ -227,6 +232,12 @@ export class ZombieInterface {
     if(!this.active()||e.button===2)return;
     const p=this.canvasPoint(e);this.pointer=p;this.pointerShift=!!e.shiftKey;this.hover=this.tileAt(p);
     if(this.pan){this.pan=null;this.refreshPointer();return;}
+    if(this.commandPress?.id===e.pointerId){
+      const press=this.commandPress,tile=this.commandTileAt(p);this.commandPress=null;
+      if(e.button===0&&!this.spaceHeld&&press.pick===this.command.pick&&Math.hypot(e.clientX-press.x,e.clientY-press.y)<=6&&
+        tile&&p.x>=0&&p.y>=0&&p.x<VIEW.width&&p.y<VIEW.height)this.command.pickAt(tile);
+      this.refreshPointer();return;
+    }
     if(this.box){const box=this.box;this.box=null;if(Math.abs(box.x1-box.x0)+Math.abs(box.y1-box.y0)<=6)this.inspect(p,box.shift);else this.boxSelect(box);return;}
     if(this.deploy){const d=this.deploy;this.deploy=null;
       if(d.fallback)this.setFallback(d.start,this.hover,d.layer);
@@ -263,12 +274,11 @@ export class ZombieInterface {
     if(!this.active())return {kind:'none'};
     if(this.pan||this.spaceHeld)return {kind:'pan'};
     if(!p)return {kind:this.command.picking?'command':this.movePending||this.fallbackPending?'destination':this.state.phase==='prep'&&(pieces.has(this.tool)||this.tool==='repair'||this.tool==='demolish')?'build':'none'};
-    const tile=this.tileAt(p),structure=this.structureAt(tile),prep=this.state.phase==='prep',ids=[...this.selectedIds],layer=this.layerAt(tile);
     if(this.command.picking){
-      const pick=this.command.pick,members=this.command.group()?.members??ids;
-      const valid=pick.kind==='anchor'?!!layer:pick.kind==='fallback'?this.api.previewFallback(members,tile.x,tile.y,tile.x,tile.y,layer).ok:pick.kind==='point'?(prep?this.api.previewGroup(members,tile.x,tile.y,tile.x,tile.y,layer):this.api.previewMove(members,tile.x,tile.y,layer)).ok:true;
-      return {kind:'command',structure,valid};
+      const tile=this.commandTileAt(p);
+      return {kind:'command',valid:!!tile&&this.command.pickLayer(tile)!==undefined};
     }
+    const tile=this.tileAt(p),structure=this.structureAt(tile),prep=this.state.phase==='prep',ids=[...this.selectedIds],layer=this.layerAt(tile);
     if(prep&&(pieces.has(this.tool)||this.tool==='repair'||this.tool==='demolish')){
       const current=this.hover?.x===tile.x&&this.hover?.y===tile.y&&this.previewCells.length;
       const cost=this.tool==='repair'?this.api.repairPrice(tile.x,tile.y):null;
@@ -522,6 +532,7 @@ export class ZombieInterface {
     }
   }
   keydown(e){
+    if(e.key==='Escape'&&this.command.picking){this.cancel();return;}
     if(/INPUT|TEXTAREA|SELECT/.test(e.target.tagName)||e.altKey||e.ctrlKey||e.metaKey)return;
     if(e.key==='Enter'&&e.target.closest?.('button,summary'))return;
     if(e.code==='Space'&&e.target.closest?.('button:focus-visible,summary,[data-debug],[data-action="debug"],[data-action="repairKeep"],[data-action="selectKeep"],[data-action="unlocks"],[data-action="dismissUnlocks"],[data-alarm-focus]'))return;
@@ -685,7 +696,7 @@ export class ZombieInterface {
     html(this.el.actions,`${prep?`<button data-action="unlocks" aria-controls="zombie-unlocks" aria-expanded="${showUnlocks}">Unlocks</button><button data-action="coverage" aria-pressed="${this.coverageVisible}">Coverage [C]</button>`:''}${stairButtons}${battle&&connector?`<button class="danger" data-action="detonate" ${connector.hp<=0||connector.destroyed||connector.rubble||connector.fuse!==undefined?'disabled':''}>Detonate [X]</button>`:''}<div class="zombie-map-tools">${battle?'<button data-action="selectAll">All soldiers</button>':''}<button data-action="overview">Overview [V]</button><button data-action="zoomOut" aria-label="Zoom out">−</button><button data-action="zoomIn" aria-label="Zoom in">+</button></div>`);
     this.el.actions.querySelector('[data-action="unlocks"]')?.setAttribute('aria-expanded',String(showUnlocks));
     this.el.actions.querySelector('[data-action="coverage"]')?.setAttribute('aria-pressed',String(this.coverageVisible));
-    this.command.render(false,true);this.debug.render();
+    this.command.render(true);this.debug.render();
     html(this.el.modal,over?this.resultsCard():'');this.el.modal.hidden=!over;
     this.renderPending(over);
     this.el.status.textContent=performance.now()<this.messageUntil?this.message:this.statusText();
@@ -902,7 +913,7 @@ export class ZombieInterface {
   }
   pendingAction(){
     const cancel=' · Esc cancels';
-    if(this.command.picking)return this.command.pickText().replace(' · right-click cancels',cancel);
+    if(this.command.picking)return this.command.pickText();
     if(this.selectedIds.size&&this.movePending)return 'Move · click a destination'+cancel;
     if(this.selectedIds.size&&this.fallbackPending)return 'Set Fallback · click or drag along a wall'+cancel;
     if(this.state.phase!=='prep')return '';

@@ -1,13 +1,18 @@
 import { CONFIG } from '../config.js';
 import { UNLOCKS } from '../data/zombie/progression.js';
+import { ZOMBIE_SIZE } from '../data/zombie/map.js';
 import { ACTIONS, CONDITIONS, LETTERS } from '../sim/zombie/command.js';
+import { canStand, carriesDeck, fromKeep, graph, N, nodeOf } from '../sim/zombie/graph.js';
 import { lockedTool, unlocked } from '../sim/zombie/progression.js';
 
 // Command groups, fallback plans, zones, alarms and conditional orders
 // (SPEC §16.11): the roster above the sidebar, the collapsible Command panel
 // (O) and the battle feed over the map. Everything goes through the api.
 const esc = value => String(value).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
-const html = (element, value) => { if (element && element._html !== value) { element._html = value; element.innerHTML = value; } };
+const focused = element => element?.contains?.(document.activeElement);
+const html = (element, value) => { if (element && element._html !== value && !focused(element)) { element._html = value; element.innerHTML = value; } };
+const sentence = value => value.charAt(0).toUpperCase() + value.slice(1);
+const tileIndex = ({ x, y }) => y * ZOMBIE_SIZE + x;
 const KINDS = Object.keys(CONFIG.zombie.kinds);
 const PLURAL = { shambler: 'shamblers', runner: 'runners', brute: 'brutes' };
 const SECTORS = { north: 'North Approach', east: 'East Approach', south: 'South Approach', west: 'West Approach', inner: 'Inner' };
@@ -24,21 +29,33 @@ const ACTION_DEFAULTS = {
 export class CommandPanel {
   constructor(ui) {
     this.ui = ui; this.open = false; this.groupId = null; this.tab = 'orders'; this.draft = null; this.pick = null; this.seen = {}; this.eventsOf = {};
-    this.el = Object.fromEntries(['groups', 'command', 'command-tabs', 'command-body', 'command-editor', 'command-notice', 'command-status', 'command-feed']
+    this.el = Object.fromEntries(['groups', 'group-create', 'command', 'command-toggle', 'command-content', 'command-tabs', 'command-body', 'command-editor', 'command-notice', 'command-status', 'command-feed',
+      'order-heading', 'condition-type', 'condition-fields', 'action-type', 'action-fields']
       .map(id => [id.replace('command-', ''), document.getElementById(`zombie-${id}`)]));
-    for (const root of [this.el.groups, this.el.command]) {
+    for (const root of [this.el.groups, this.el['group-create'], this.el.command]) {
       root?.addEventListener('click', e => {
         const b = e.target.closest('[data-cmd]'); if (!b || b.disabled) return;
         e.stopPropagation();
+        this.ui.audio?.unlock();
+        const { cmd, value } = b.dataset;
         // Track the logical entry: the roster may replace its buttons between
         // clicks while the live sidebar refreshes.
-        const groupClick = b.dataset.cmd === 'selectGroup' && e.detail !== 0;
+        const groupClick = cmd === 'selectGroup' && e.detail !== 0;
         const now = performance.now(), previous = this.groupClick;
-        this.groupClick = groupClick ? { id: b.dataset.value, time: now } : null;
-        this.act(b.dataset.cmd, b.dataset.value);
-        if (groupClick && previous?.id === b.dataset.value && now - previous.time <= 400) {
+        this.groupClick = groupClick ? { id: value, time: now } : null;
+        // Intentional button actions may change their own region. Move focus
+        // to the stable header before rendering, then restore it if possible.
+        const restore = document.activeElement === b && cmd !== 'selectGroup' && cmd !== 'toggle';
+        if (restore) this.el.toggle.focus({ preventScroll: true });
+        this.act(cmd, value);
+        if (restore && document.activeElement === this.el.toggle && this.open) {
+          const next = [...this.el.content.querySelectorAll('[data-cmd]')].find(button =>
+            !button.disabled && button.dataset.cmd === cmd && button.dataset.value === value && !button.closest('[hidden]'));
+          next?.focus({ preventScroll: true });
+        }
+        if (groupClick && previous?.id === value && now - previous.time <= 400) {
           this.groupClick = null;
-          const group = this.api.groups().find(g => g.id === Number(b.dataset.value));
+          const group = this.api.groups().find(g => g.id === Number(value));
           if (group) this.ui.focusUnits(group.members);
         }
       });
@@ -53,38 +70,92 @@ export class CommandPanel {
   get api() { return this.ui.api; }
   get state() { return this.ui.state; }
   group() { return this.groupId == null ? null : this.api.groups().find(g => g.id === this.groupId) ?? null; }
+  matchesSelection(group) {
+    const ids = this.ui.selectedIds;
+    return !!ids.size && group?.members.length === ids.size && group.members.every(id => ids.has(id));
+  }
+  pickSelectionChanged(group) {
+    return this.pick?.groupId != null && (this.pick.groupId !== group?.id || !this.matchesSelection(group));
+  }
   notice(text) { this.message = text; this.messageUntil = performance.now() + 4000; }
-  result(r, success) { if (!r) return; if (r.ok) { if (success) this.notice(success); if (this.state.phase === 'prep') this.ui.save?.(); } else this.notice(r.reason); this.render(true); }
-  toggle(force) { this.open = force ?? !this.open; if (!this.open) { this.pick = null; this.draft = null; } this.render(); }
+  result(r, success) { if (!r) return; if (r.ok) { if (success) this.notice(success); if (this.state.phase === 'prep') this.ui.save?.(); } else this.notice(r.reason); this.render(); }
+  toggle(force) {
+    this.open = force ?? !this.open;
+    if (!this.open) {
+      if (focused(this.el.content)) this.el.toggle.focus({ preventScroll: true });
+      this.pick = null; this.draft = null;
+    }
+    this.render();
+  }
 
   // ---- map picks -------------------------------------------------------
   get picking() { return !!this.pick; }
   pickText() {
     const p = this.pick; if (!p) return '';
-    return p.kind === 'fallback' ? 'Click a wall top, bridge, the keep roof or open ground for the next fallback · right-click cancels'
-      : p.kind === 'zone' ? (p.corner ? 'Click the opposite corner of the zone' : 'Click one corner of the new zone') + ' · right-click cancels'
-      : p.kind === 'anchor' ? 'Click a section of wall the order should watch · right-click cancels'
-      : 'Click the destination · right-click cancels';
+    const text = p.kind === 'fallback' ? 'Pick a fallback point'
+      : p.kind === 'zone' ? (p.corner ? 'Pick the opposite corner of the zone' : 'Pick the first corner of the zone')
+      : p.kind === 'anchor' ? 'Pick a wall for this condition'
+      : 'Pick a destination for this action';
+    return `${text} · Esc cancels`;
   }
-  pickAt(tile, layer) {
+  pickTargets() {
+    const kind = this.pick?.kind;
+    if (!kind || kind === 'zone') return null;
+    const nav = graph(this.state);
+    if (this.targets?.nav === nav && this.targets.kind === kind) return this.targets.tiles;
+    const tiles = new Map();
+    if (kind === 'anchor') {
+      for (const piece of this.state.zombie.structures) {
+        const i = tileIndex(piece);
+        if (carriesDeck(piece) && nav.components[N + i] >= 0) tiles.set(i, 1);
+      }
+    } else {
+      for (let i = 0; i < N; i++) {
+        if (canStand(nav, N + i)) tiles.set(i, 1);
+        else if (canStand(nav, i)) tiles.set(i, 0);
+      }
+    }
+    this.targets = { nav, kind, tiles };
+    return tiles;
+  }
+  pickLayer(tile) { return this.pick?.kind === 'zone' ? 0 : this.pickTargets()?.get(tileIndex(tile)); }
+  pickAt(tile) {
     const p = this.pick, g = this.group(); if (!p) return false;
+    if (this.pickSelectionChanged(g)) return this.cancelPick();
+    const layer = this.pickLayer(tile);
+    if (layer === undefined) {
+      this.ui.notify(p.kind === 'anchor' ? 'Choose a wall section' : 'Choose a standing position');
+      return true;
+    }
     if (p.kind === 'fallback' && g) {
       const r = this.api.addGroupFallback(g.id, tile.x, tile.y, layer);
       this.pick = null; this.result(r, r.ok ? `Fallback ${r.letter} set` : null);
     } else if (p.kind === 'zone') {
-      if (!p.corner) { p.corner = tile; this.ui.notify(this.pickText()); return true; }
+      if (!p.corner) { p.corner = tile; this.render(); return true; }
       const n = this.api.zones().filter(z => typeof z.id === 'number').length + 1;
       const r = this.api.addZone(`Zone ${n}`, p.corner.x, p.corner.y, tile.x, tile.y);
       this.pick = null; this.result(r, r.ok ? `Zone ${n} added` : null);
     } else if (p.kind === 'anchor' && this.draft) {
-      if (!layer) { this.ui.notify('Choose a wall section (a battlement), not open ground'); return true; }
-      Object.assign(this.draft.cond, { x: tile.x, y: tile.y }); this.draft.cond.name ??= `Wall ${tile.x},${tile.y}`; this.pick = null; this.render();
+      const c = this.draft.cond;
+      if (c.x !== tile.x || c.y !== tile.y) Object.assign(c, { x: tile.x, y: tile.y, name: `Wall ${tile.x},${tile.y}` });
+      this.pick = null; this.render();
+      this.el.editor.querySelector('[data-cmd="pickAnchor"]')?.focus({ preventScroll: true });
     } else if (p.kind === 'point' && this.draft) {
       Object.assign(this.draft.action, { x: tile.x, y: tile.y, layer }); this.pick = null; this.render();
+      this.el.editor.querySelector('[data-cmd="pickPoint"]')?.focus({ preventScroll: true });
     } else this.pick = null;
     return true;
   }
   cancelPick() { if (!this.pick) return false; this.pick = null; this.render(); return true; }
+  startPick(kind, group) {
+    if (!this.matchesSelection(group)) {
+      this.notice('Select the group in the roster before picking on the map.');
+    } else {
+      this.pick = { kind, groupId: group.id };
+      if (kind === 'fallback') this.ui.showHint('fallback', () => this.pick?.kind === 'fallback');
+    }
+    this.render();
+  }
 
   // ---- actions ---------------------------------------------------------
   act(cmd, value) {
@@ -96,25 +167,26 @@ export class CommandPanel {
         if (!group) return;
         this.groupId = id; this.draft = null; this.pick = null;
         ui.selectedIds = new Set(group.members); ui.selectedStructureId = null;
-        if (this.state.phase === 'prep') ui.tool = 'post';
-        ui.refresh(); this.render(); return;
+        ui.movePending = false; ui.fallbackPending = false;
+        ui.tool = this.state.phase === 'prep' ? 'post' : 'select';
+        ui.preview(); ui.refresh(); return;
       }
       case 'newGroup': {
         const n = api.groups().length + 1, r = api.createGroup(sel, `Group ${n}`);
         if (r.ok) {
-          this.groupId = r.id; this.open = true; this.tab = 'orders';
+          this.groupId = r.id; this.open = true; this.tab = 'orders'; this.draft = null; this.pick = null;
           ui.showHint('group', () => this.open && this.groupId === r.id, 3200);
         }
         this.result(r, r.ok ? `Group ${n} formed · rename it in the Command panel` : null); return;
       }
       case 'setMembers': this.result(g && api.setGroupMembers(g.id, sel), 'Members updated'); return;
-      case 'disband': if (g) { this.result(api.disbandGroup(g.id), `${g.name} disbanded`); this.groupId = null; } return;
+      case 'disband': if (g) this.result(api.disbandGroup(g.id), `${g.name} disbanded`); return;
       case 'tab': this.tab = value; this.draft = null; this.pick = null; this.render(); return;
-      case 'addFallback': this.pick = { kind: 'fallback' }; ui.showHint('fallback', () => this.pick?.kind === 'fallback'); ui.notify(this.pickText()); this.render(); return;
+      case 'addFallback': this.startPick('fallback', g); return;
       case 'fbUp': case 'fbDown': this.result(g && api.moveGroupFallback(g.id, value, cmd === 'fbUp' ? -1 : 1)); return;
       case 'fbRemove': this.result(g && api.removeGroupFallback(g.id, value)); return;
       case 'groupFallBack': this.result(g && api.groupFallBack(g.id), 'Falling back'); return;
-      case 'addZone': this.pick = { kind: 'zone' }; ui.notify(this.pickText()); this.render(); return;
+      case 'addZone': this.startPick('zone', g); return;
       case 'zoneRemove': this.result(api.removeZone(Number(value))); return;
       case 'raiseAlarm': this.result(api.raiseAlarm(this.alarmId(value)), 'Alarm raised'); return;
       case 'resetAlarm': this.result(api.resetAlarm(this.alarmId(value)), 'Alarm reset'); return;
@@ -123,18 +195,18 @@ export class CommandPanel {
         this.result(api.addAlarm(input?.value || `Alarm ${(this.state.zombie.alarms?.length ?? 0) + 1}`), 'Alarm added'); return;
       }
       case 'alarmRemove': this.result(api.removeAlarm(Number(value))); return;
-      case 'newOrder': this.draft = { id: null, cond: { type: 'zoneEntered', ...CONDITION_DEFAULTS.zoneEntered }, action: { type: 'stance', ...ACTION_DEFAULTS.stance }, enabled: true }; ui.showHint('orders', () => !!this.draft); this.render(); this.focusEditor(); return;
-      case 'editOrder': { const o = g?.orders.find(x => x.id === Number(value)); if (o) { this.draft = structuredClone(o); ui.showHint('orders', () => !!this.draft); this.render(); this.focusEditor(); } return; }
+      case 'newOrder': this.pick = null; this.draft = { id: null, cond: { type: 'zoneEntered', ...CONDITION_DEFAULTS.zoneEntered }, action: { type: 'stance', ...ACTION_DEFAULTS.stance }, enabled: true }; ui.showHint('orders', () => !!this.draft); this.render(); this.focusEditor(); return;
+      case 'editOrder': { const o = g?.orders.find(x => x.id === Number(value)); if (o) { this.pick = null; this.draft = structuredClone(o); ui.showHint('orders', () => !!this.draft); this.render(); this.focusEditor(); } return; }
       case 'orderUp': case 'orderDown': this.result(g && api.moveOrder(g.id, Number(value), cmd === 'orderUp' ? -1 : 1)); return;
       case 'orderRemove': this.result(g && api.removeOrder(g.id, Number(value))); return;
       case 'orderToggle': { const o = g?.orders.find(x => x.id === Number(value)); if (o) this.result(api.setOrderEnabled(g.id, o.id, !o.enabled)); return; }
-      case 'pickAnchor': this.pick = { kind: 'anchor' }; ui.notify(this.pickText()); this.render(); return;
-      case 'pickPoint': this.pick = { kind: 'point' }; ui.notify(this.pickText()); this.render(); return;
+      case 'pickAnchor': this.startPick('anchor', g); return;
+      case 'pickPoint': this.startPick('point', g); return;
       case 'saveOrder': {
         if (!g || !this.draft) return;
         const spec = { cond: this.draft.cond, action: this.draft.action, enabled: this.draft.enabled };
         const r = this.draft.id == null ? api.addOrder(g.id, spec) : api.updateOrder(g.id, this.draft.id, spec);
-        if (r.ok) this.draft = null;
+        if (r.ok) { this.draft = null; this.pick = null; }
         this.result(r, r.ok ? 'Order saved' : null); return;
       }
       case 'cancelOrder': this.draft = null; this.pick = null; this.render(); return;
@@ -149,9 +221,8 @@ export class CommandPanel {
     if (name.startsWith('fbName:')) { if (g) this.result(api.renameGroupFallback(g.id, name.slice(7), value)); return; }
     if (name.startsWith('zoneName:')) { this.result(api.renameZone(Number(name.slice(9)), value)); return; }
     const d = this.draft; if (!d) return;
-    if (name === 'condType') d.cond = { type: value, ...structuredClone(CONDITION_DEFAULTS[value] ?? {}) };
-    else if (name === 'actionType') { d.action = { type: value, ...structuredClone(ACTION_DEFAULTS[value] ?? {}) }; this.fillPiece(d.action); }
-    else if (name === 'enabled') d.enabled = value;
+    if (name === 'condType') { this.pick = null; d.cond = { type: value, ...structuredClone(CONDITION_DEFAULTS[value] ?? {}) }; }
+    else if (name === 'actionType') { this.pick = null; d.action = { type: value, ...structuredClone(ACTION_DEFAULTS[value] ?? {}) }; this.fillPiece(d.action); }
     else {
       const [part, key] = name.split('.'), target = part === 'cond' ? d.cond : d.action;
       if (key === 'count' || key === 'piece') target[key] = Number(value);
@@ -159,7 +230,7 @@ export class CommandPanel {
       else if (key === 'kind' && value === '') delete target.kind;
       else target[key] = value;
     }
-    this.render(true);
+    this.render(false, name);
   }
   fillPiece(action) {
     const want = action.type === 'detonate' ? ['charge', 'connector'] : ['drawbridge'];
@@ -211,40 +282,62 @@ export class CommandPanel {
   }
 
   // ---- rendering -------------------------------------------------------
-  // `force` redraws after a committed change even while a field has focus,
-  // then puts the focus back on the same field.
-  render(force = false, passive = false) {
+  rosterRow(group, members, active) {
+    const stances = new Set(members.map(a => a.stance));
+    const stance = stances.size > 1 ? 'Mixed' : stances.has('distance') ? 'Keep Distance' : members.length ? 'Hold Ground' : 'Empty';
+    const activeFallback = this.state.zombie.command?.groups?.[group.id]?.activeFallback;
+    const letter = group.fallbacks[activeFallback] && LETTERS[activeFallback];
+    const alerts = this.ui.alertMemory?.active;
+    const warnings = [];
+    if (alerts?.has(`compromised:group:${group.id}`)) warnings.push('Position compromised');
+    if (members.some(a => a.moraleState === 'routing')) warnings.push('Routing');
+    if (alerts?.has(`cut-off:group:${group.id}`) ||
+      this.state.phase === 'prep' && members.some(a => !fromKeep(this.state, nodeOf(a)))) warnings.push('Cut off');
+    return `<button class="zombie-group-row" data-cmd="selectGroup" data-value="${group.id}" aria-pressed="${active}" title="Select ${esc(group.name)} · double-click to focus [Z]">
+      <strong>${esc(group.name)}</strong><span>${members.length} soldier${members.length === 1 ? '' : 's'}</span><span>${stance}${letter ? ` · Fallback ${letter}` : ''}</span>
+      ${warnings.length ? `<span class="zombie-group-warning"><span aria-hidden="true">⚠</span> ${warnings.join(' · ')}</span>` : ''}</button>`;
+  }
+  render(passive = false, changedField) {
     const ui = this.ui, s = this.state, z = s.zombie;
     if (!z) return;
+    const groups = this.api.groups(), g = groups.find(group => group.id === this.groupId);
+    if (!g) { this.groupId = null; this.draft = null; }
+    if (this.pickSelectionChanged(g)) this.pick = null;
     if (this.pick || ui.intent.kind === 'command') ui.preview();
     ui.refreshPointer();
     if (!passive) ui.renderPending(!['prep', 'siege'].includes(s.phase));
-    const groups = this.api.groups();
-    if (this.groupId != null && !groups.some(g => g.id === this.groupId)) { this.groupId = null; this.draft = null; }
-    const g = this.group(), sel = ui.selectedIds.size, battle = s.phase === 'siege';
-    const live = id => z.archers.filter(a => a.hp > 0 && (id == null || a.id === id));
-    const chips = groups.map(x => `<button data-cmd="selectGroup" data-value="${x.id}" aria-pressed="${x.id === this.groupId}" title="Select ${esc(x.name)} · double-click to focus [Z]">${esc(x.name)} · ${x.members.length}</button>`).join('');
-    if (!passive || !this.el.groups.contains?.(document.activeElement)) {
-      html(this.el.groups, `<h2>COMMAND GROUPS</h2><div class="zombie-command-tools">${chips || '<span class="zombie-hint">Select soldiers, then form a group.</span>'}</div><div class="zombie-command-tools"><button data-cmd="newGroup" ${!sel ? 'disabled' : ''} title="Form a named group from the selected soldiers">New group from selection</button><button data-cmd="toggle" aria-pressed="${this.open}" aria-controls="zombie-command">Command [O]</button></div>`);
+    const sel = ui.selectedIds.size, battle = s.phase === 'siege';
+    const live = z.archers.filter(a => a.hp > 0);
+    const rows = groups.map(group => this.rosterRow(group, live.filter(a => group.members.includes(a.id)), this.matchesSelection(group)));
+    html(this.el.groups, rows.join(''));
+    if (focused(this.el.groups)) {
+      for (const button of this.el.groups.querySelectorAll('[data-cmd="selectGroup"]')) {
+        const group = groups.find(group => group.id === Number(button.dataset.value));
+        button.setAttribute('aria-pressed', String(this.matchesSelection(group)));
+      }
     }
-    this.el.command.hidden = !this.open;
+    html(this.el['group-create'], `<button data-cmd="newGroup" ${sel ? '' : 'disabled aria-describedby="zombie-group-create-reason"'}>New group from selection</button>${sel ? '' : '<p id="zombie-group-create-reason" class="zombie-hint">Select soldiers to form a group.</p>'}`);
+    this.el.content.hidden = !this.open;
+    this.el.toggle.textContent = this.open ? 'Close' : 'Open';
+    this.el.toggle.setAttribute?.('aria-expanded', String(this.open));
     this.renderFeed();
     if (!this.open) { ui.commandOverlay = null; return; }
-    // Don't rebuild a field the player is typing in.
-    const focused = this.el.command.contains(document.activeElement) && /INPUT|SELECT/.test(document.activeElement.tagName) ? document.activeElement : null;
-    const editing = focused && !force || passive && this.el.command.contains(document.activeElement);
-    const refocus = force && focused?.dataset.field;
     const tabs = [['orders', 'Orders'], ['fallbacks', 'Fallbacks'], ['zones', 'Zones', 'zoneCounts'], ['alarms', 'Alarms', 'alarms']];
-    if (!editing) {
-      html(this.el.tabs, tabs.map(([id, label, key]) => `<button data-cmd="tab" data-value="${id}" aria-pressed="${this.tab === id}" ${key && !unlocked(s, key) ? `disabled title="${esc(lockedTool(s, key).reason)}"` : ''}>${label}</button>`).join(''));
-      html(this.el.body, g ? this.groupBody(g, live) : '<p class="zombie-hint">Choose a group above, or select soldiers and form one. Groups keep their fallbacks and orders between sieges.</p>');
-      html(this.el.editor, g && this.draft ? this.editor(g) : '');
-      if (refocus && !this.el.command.contains(document.activeElement)) this.el.command.querySelector(`[data-field="${refocus}"]`)?.focus();
+    html(this.el.tabs, tabs.map(([id, label, key]) => `<button data-cmd="tab" data-value="${id}" aria-pressed="${this.tab === id}" ${key && !unlocked(s, key) ? `disabled title="${esc(lockedTool(s, key).reason)}"` : ''}>${label}</button>`).join(''));
+    html(this.el.body, g ? this.groupBody(g, live) : '<p class="zombie-hint">Choose a group above, or select soldiers and form one. Groups keep their fallbacks and orders between sieges.</p>');
+    const editing = g && this.draft;
+    if (!editing && focused(this.el.editor)) this.el.toggle.focus({ preventScroll: true });
+    this.el.editor.hidden = !editing;
+    if (editing) this.renderEditor(g, changedField);
+    for (const [cmd, kind] of [['pickAnchor', 'anchor'], ['pickPoint', 'point'], ['addFallback', 'fallback'], ['addZone', 'zone']]) {
+      this.el.content.querySelector(`[data-cmd="${cmd}"]`)?.setAttribute('aria-pressed', String(this.pick?.kind === kind));
     }
     const now = performance.now();
-    this.el.notice.textContent = this.pick ? this.pickText() : now < (this.messageUntil ?? 0) ? this.message : '';
-    if (!editing) html(this.el.status, g && battle ? this.recent(g) : '');
+    this.el.notice.textContent = now < (this.messageUntil ?? 0) ? this.message : '';
+    html(this.el.status, g && battle ? this.recent(g) : '');
     ui.commandOverlay = {
+      pick: this.pick,
+      targets: this.pickTargets(),
       fallbacks: g ? this.api.groupFallbacks(g.id) : [],
       zones: this.tab === 'zones' || this.draft?.cond.type === 'zoneEntered' || this.pick?.kind === 'zone' ? this.api.zones().filter(x => typeof x.id === 'number') : [],
       corner: this.pick?.kind === 'zone' ? this.pick.corner ?? null : null,
@@ -253,7 +346,7 @@ export class CommandPanel {
     };
   }
   groupBody(g, live) {
-    const s = this.state, slots = this.api.commandSlots(), rank = s.zombie.leadership?.rank ?? 'Recruit', members = live().filter(a => g.members.includes(a.id));
+    const s = this.state, slots = this.api.commandSlots(), rank = s.zombie.leadership?.rank ?? 'Recruit', members = live.filter(a => g.members.includes(a.id));
     const distance = members.filter(a => a.stance === 'distance').length;
     const stance = !members.length ? 'no living members' : distance === 0 ? 'Hold Ground' : distance === members.length ? 'Keep Distance' : `${members.length - distance} Hold · ${distance} Keep Distance`;
     const head = `<label class="zombie-command-row"><span>Name</span><input data-field="groupName" value="${esc(g.name)}" maxlength="48" aria-label="Group name"></label>
@@ -265,24 +358,37 @@ export class CommandPanel {
   orderTab(g, slots) {
     const locked = lockedTool(this.state, 'orders');
     if (locked) return `<h3>Conditional orders</h3><p class="zombie-hint">🔒 ${esc(locked.reason)}. Until then, command by hand: Hold Ground, Keep Distance, Fall Back and Rally always work.</p>`;
-    const rows = g.orders.map((o, i) => `<li class="${o.enabled ? '' : 'inactive'}"><div><strong>${i + 1}.</strong> IF ${esc(this.condText(o.cond))} → ${esc(this.actionText(o.action, g))}${o.enabled ? '' : ' (off)'}</div>
-      <div class="zombie-command-tools"><button data-cmd="orderToggle" data-value="${o.id}" aria-pressed="${o.enabled}">${o.enabled ? 'On' : 'Off'}</button><button data-cmd="orderUp" data-value="${o.id}" ${i === 0 ? 'disabled' : ''} aria-label="Raise priority">↑</button><button data-cmd="orderDown" data-value="${o.id}" ${i === g.orders.length - 1 ? 'disabled' : ''} aria-label="Lower priority">↓</button><button data-cmd="editOrder" data-value="${o.id}">Edit</button><button data-cmd="orderRemove" data-value="${o.id}" aria-label="Delete order">✕</button></div></li>`).join('');
+    const top = g.orders.find(o => o.enabled)?.id;
+    const rows = g.orders.map((o, i) => `<li class="zombie-order-card${o.enabled ? '' : ' inactive'}">
+      <div class="zombie-command-row"><span>Priority ${i + 1}${o.id === top ? ' · <b>Top</b>' : ''}</span><button data-cmd="orderToggle" data-value="${o.id}" aria-pressed="${o.enabled}" aria-label="Enable order ${i + 1}">${o.enabled ? 'On' : 'Off'}</button></div>
+      <p><b>IF</b> ${esc(sentence(this.condText(o.cond)))}</p>
+      <p><b>THEN</b> ${esc(sentence(this.actionText(o.action, g)))}</p>
+      <div class="zombie-command-tools"><button data-cmd="orderUp" data-value="${o.id}" ${i === 0 ? 'disabled' : ''} aria-label="Raise priority">↑</button><button data-cmd="orderDown" data-value="${o.id}" ${i === g.orders.length - 1 ? 'disabled' : ''} aria-label="Lower priority">↓</button><button data-cmd="editOrder" data-value="${o.id}">Edit</button><button data-cmd="orderRemove" data-value="${o.id}" aria-label="Delete order">✕</button></div></li>`).join('');
     return `<h3>Conditional orders · ${g.orders.length}/${slots}</h3><ol class="zombie-command-list">${rows || '<li class="inactive">No orders. The group acts only on your commands.</li>'}</ol>
       <div class="zombie-command-tools"><button data-cmd="newOrder" ${g.orders.length >= slots || this.draft ? 'disabled' : ''}>Add order</button></div><p class="zombie-hint">Higher orders win when several fire together. Each order fires once, then waits until its condition clears.</p>`;
   }
-  editor(g) {
+  renderEditor(g, changedField) {
+    const inField = focused(this.el.editor) && /INPUT|SELECT/.test(document.activeElement.tagName);
+    if (inField && changedField !== 'condType' && changedField !== 'actionType') return;
     const s = this.state, d = this.draft, opt = (value, label, key, current) => {
       const lock = key && lockedTool(s, key);
       return `<option value="${value}" ${value === current ? 'selected' : ''} ${lock ? 'disabled' : ''}>${esc(label)}${lock ? ` (Siege ${UNLOCKS[key].siege})` : ''}</option>`;
     };
+    if (!inField && this.renderedDraft !== d) {
+      this.renderedDraft = d;
+      // A previous draft may have left native values different from its markup.
+      for (const slot of ['condition-type', 'condition-fields', 'action-type', 'action-fields']) {
+        this.el[slot]._html = undefined;
+      }
+    }
     const zones = (field, value, position = false) => `<label>Zone<select data-field="${field}">${position ? opt('position', 'Our position', null, value) : ''}${Object.entries(SECTORS).map(([id, n]) => opt(id, n, null, value)).join('')}${this.api.zones().filter(z => typeof z.id === 'number').map(z => opt(String(z.id), z.name, null, String(value))).join('')}</select></label>`;
     const alarms = (field, value) => `<label>Alarm<select data-field="${field}">${this.api.alarms().map(a => opt(String(a.id), a.name, null, String(value))).join('')}</select></label>`;
     const kinds = (field, value, any = false) => `<label>Zombie type<select data-field="${field}">${any ? opt('', 'Any', null, value ?? '') : ''}${KINDS.map(k => opt(k, PLURAL[k], null, value)).join('')}</select></label>`;
     const letters = (field, value) => `<label>Fallback<select data-field="${field}">${LETTERS.map((l, i) => opt(l, `${l}${g.fallbacks[i] ? ` — ${g.fallbacks[i].name}` : ' (not set)'}`, l === 'A' ? null : 'multiFallback', value)).join('')}</select></label>`;
     const c = d.cond, a = d.action;
     let condFields = '';
-    if (c.type === 'zoneEntered') condFields = zones('cond.zone', c.zone) + `<label>At least<input type="number" min="1" max="900" data-field="cond.count" value="${c.count}" ${unlocked(s, 'zoneCounts') ? '' : 'disabled title="Counts above 1 unlock at Siege 3"'}></label>` + (unlocked(s, 'targetPriority') ? kinds('cond.kind', c.kind, true) : '');
-    else if (c.type === 'wallMounted') condFields = `<p>${c.x != null ? `Watching ${esc(c.name)}` : 'No wall chosen yet.'}</p><button data-cmd="pickAnchor" aria-pressed="${this.pick?.kind === 'anchor'}">Pick wall on map</button>`;
+    if (c.type === 'zoneEntered') condFields = zones('cond.zone', c.zone) + (unlocked(s, 'zoneCounts') ? `<label>At least<input type="number" min="1" max="${CONFIG.zombie.maxHorde}" data-field="cond.count" value="${c.count}"></label>` : '') + (unlocked(s, 'targetPriority') ? kinds('cond.kind', c.kind, true) : '');
+    else if (c.type === 'wallMounted') condFields = `<p>${c.x != null ? `Watching ${esc(c.name ?? `wall at ${c.x},${c.y}`)}` : 'No wall chosen yet.'}</p><button data-cmd="pickAnchor" aria-pressed="${this.pick?.kind === 'anchor'}">Pick wall on map</button>`;
     else if (c.type === 'alarmSounded') condFields = alarms('cond.alarm', c.alarm);
     else if (c.type === 'fallbackLost') condFields = letters('cond.letter', c.letter);
     else if (c.type === 'typeInRange') condFields = kinds('cond.kind', c.kind);
@@ -299,11 +405,13 @@ export class CommandPanel {
       const list = this.pieces(a.type === 'detonate' ? ['charge', 'connector'] : ['drawbridge']);
       actFields = list.length ? `<label>Piece<select data-field="action.piece">${list.map(p => opt(String(p.id), this.pieceName(p.id), null, String(a.piece))).join('')}</select></label>` : '<p class="pile-warning">Build one first.</p>';
     }
-    return `<h3>${d.id == null ? 'New order' : 'Edit order'}</h3>
-      <label>IF<select data-field="condType">${Object.entries(CONDITIONS).map(([t, def]) => opt(t, def.label, def.key, c.type)).join('')}</select></label>${condFields}
-      <label>THEN<select data-field="actionType">${Object.entries(ACTIONS).map(([t, def]) => opt(t, def.label, def.key, a.type)).join('')}</select></label>${actFields}
-      <p class="zombie-hint">IF ${esc(this.condText(c))} → ${esc(this.actionText(a, g))}</p>
-      <div class="zombie-command-tools"><button data-cmd="saveOrder">Save order</button><button data-cmd="cancelOrder">Cancel</button></div>`;
+    if (!inField) {
+      this.el['order-heading'].textContent = d.id == null ? 'New order' : 'Edit order';
+      html(this.el['condition-type'], `<label>Condition<select data-field="condType">${Object.entries(CONDITIONS).map(([t, def]) => opt(t, def.label, def.key, c.type)).join('')}</select></label>`);
+      html(this.el['action-type'], `<label>Action<select data-field="actionType">${Object.entries(ACTIONS).map(([t, def]) => opt(t, def.label, def.key, a.type)).join('')}</select></label>`);
+    }
+    if (!inField || changedField === 'condType') html(this.el['condition-fields'], condFields);
+    if (!inField || changedField === 'actionType') html(this.el['action-fields'], actFields);
   }
   fallbackTab(g) {
     const s = this.state, limit = unlocked(s, 'multiFallback') ? CONFIG.zombie.command.maxFallbacks : 1, list = this.api.groupFallbacks(g.id);
@@ -312,7 +420,7 @@ export class CommandPanel {
       <div class="zombie-command-tools"><button data-cmd="fbUp" data-value="${f.letter}" ${i === 0 ? 'disabled' : ''} aria-label="Earlier">↑</button><button data-cmd="fbDown" data-value="${f.letter}" ${i === list.length - 1 ? 'disabled' : ''} aria-label="Later">↓</button><button data-cmd="fbRemove" data-value="${f.letter}" aria-label="Delete fallback ${f.letter}">✕</button></div></li>`).join('');
     const lock = list.length >= 1 && limit === 1 ? lockedTool(s, 'multiFallback') : null;
     return `<h3>Fallback plan · ${list.length}/${limit}</h3><ol class="zombie-command-list">${rows || '<li class="inactive">No fallbacks. Fall Back uses each soldier’s own fallback or post.</li>'}</ol>
-      <div class="zombie-command-tools"><button data-cmd="addFallback" aria-pressed="${this.pick?.kind === 'fallback'}" ${list.length >= limit ? 'disabled' : ''}>Add fallback (click map)</button></div>
+      <div class="zombie-command-tools"><button data-cmd="addFallback" aria-pressed="${this.pick?.kind === 'fallback'}" ${list.length >= limit ? 'disabled' : ''}>Pick fallback point</button></div>
       ${lock ? `<p class="zombie-hint">🔒 More fallbacks: ${esc(lock.reason.replace('Locked: ', ''))}.</p>` : ''}<p class="zombie-hint">Fall Back [B] on this group goes to the next fallback that is still standing, reachable and not overrun.</p>`;
   }
   zoneTab() {
@@ -320,7 +428,7 @@ export class CommandPanel {
     const rows = zones.map(z => typeof z.id === 'number'
       ? `<li><div class="zombie-command-row"><input data-field="zoneName:${z.id}" value="${esc(z.name)}" maxlength="48" aria-label="Zone name"><span>${z.count}</span><button data-cmd="zoneRemove" data-value="${z.id}" aria-label="Delete zone">✕</button></div></li>`
       : `<li class="inactive"><div class="zombie-command-row"><span>${esc(z.name)}</span><span>${z.count}</span></div></li>`).join('');
-    return `<h3>Zones · zombies inside</h3><ul class="zombie-command-list">${rows}</ul><div class="zombie-command-tools"><button data-cmd="addZone" aria-pressed="${this.pick?.kind === 'zone'}" ${zones.filter(z => typeof z.id === 'number').length >= CONFIG.zombie.command.maxZones ? 'disabled' : ''}>Add zone (two clicks)</button></div>`;
+    return `<h3>Zones · zombies inside</h3><ul class="zombie-command-list">${rows}</ul><div class="zombie-command-tools"><button data-cmd="addZone" aria-pressed="${this.pick?.kind === 'zone'}" ${zones.filter(z => typeof z.id === 'number').length >= CONFIG.zombie.command.maxZones ? 'disabled' : ''}>Pick zone corners</button></div>`;
   }
   alarmTab() {
     const s = this.state, battle = s.phase === 'siege', custom = unlocked(s, 'customAlarms');

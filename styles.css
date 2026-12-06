@@ -99,6 +99,7 @@
 .zombie-app .zombie-workspace{display:grid;flex:1;min-height:0;grid-template-columns:150px minmax(0,1fr) 290px;gap:var(--zombie-gap)}
 .zombie-app.in-battle .zombie-workspace{grid-template-columns:minmax(0,1fr) 290px}
 .zombie-app .zombie-theater{display:grid;min-width:0;min-height:0;grid-template-rows:minmax(0,1fr) var(--zombie-status-height)}
+.zombie-app:not(.in-battle) .zombie-theater{grid-template-rows:auto var(--zombie-status-height);align-content:start}
 .zombie-app .zombie-wrap{
   align-self:center;
   width:min(100%,calc(var(--zombie-map-height) * 1.6));
@@ -176,7 +177,21 @@
 .zombie-command-list>li{padding:5px 0;border-top:1px solid #435246}
 .zombie-command-list .blocked{color:#ffba72}.zombie-command-list .lost{color:#ff9b91}
 .zombie-command-list .inactive{color:var(--muted)}
+.zombie-app .zombie-group-row{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:2px 6px;width:100%;min-height:40px;margin:4px 0;text-align:left;overflow-wrap:anywhere}
+.zombie-group-row > :nth-child(n+3){grid-column:1/-1;font-size:12px}
+.zombie-group-warning{color:#ffcb95}
+.zombie-command:has(#zombie-command-content[hidden]) .zombie-command-heading{margin-bottom:0}
+.zombie-app #zombie-command-tabs{display:grid;grid-template-columns:repeat(4,minmax(0,1fr))}
+.zombie-app #zombie-command-tabs button{min-width:0;padding-inline:2px;overflow-wrap:anywhere}
+.zombie-command-row > :is(input,select){min-width:0;max-width:100%;font:inherit}
+.zombie-command-row > input{flex:1}
+.zombie-command-list > .zombie-order-card{margin:6px 0;padding:6px;border:1px solid #526154;border-radius:3px;overflow-wrap:anywhere}
+.zombie-order-card.inactive > :is(div,p){color:var(--muted)}
+.zombie-order-card p > b{color:var(--gold)}
+.zombie-order-card.inactive p > b{color:inherit}
 .zombie-command-editor:not(:empty){margin:8px 0;padding:8px;border:1px solid #63785e;background:#202e26}
+.zombie-command-editor fieldset{min-width:0;margin:0 0 8px;padding:4px 6px 6px;border:1px solid #526154}
+.zombie-command-editor legend{padding-inline:4px;color:var(--gold);font-weight:600}
 .zombie-command-editor label{display:grid;gap:2px;margin:3px 0 6px;color:#d4decf}
 .zombie-command-editor :is(input,select){width:100%;min-width:0;padding:4px;color:var(--text);background:#121e1b;border:1px solid #697663;border-radius:2px;font:inherit}
 .zombie-command-editor :is(input,select):focus-visible,.zombie-command button:focus-visible,.zombie-group-roster button:focus-visible{outline:2px solid var(--gold);outline-offset:2px}

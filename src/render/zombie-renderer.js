@@ -466,6 +466,39 @@ export class ZombieRenderer {
   commandOverlay(c, ui) {
     const o = ui.commandOverlay;
     if (!o) return;
+    if (o.pick) {
+      c.save();
+      c.strokeStyle = '#a8f4d0'; c.fillStyle = '#a8f4d099'; c.lineWidth = 1.5;
+      if (o.pick.kind === 'zone') {
+        const size = ZOMBIE_SIZE * TILE;
+        c.strokeStyle = '#a8f4d055';
+        c.beginPath();
+        for (let i = 0; i <= size; i += TILE) {
+          c.moveTo(i, 0); c.lineTo(i, size);
+          c.moveTo(0, i); c.lineTo(size, i);
+        }
+        c.stroke();
+        if (o.corner && ui.hover && ui.intent?.kind === 'command') {
+          const x = Math.min(o.corner.x, ui.hover.x), y = Math.min(o.corner.y, ui.hover.y);
+          c.fillStyle = '#a8f4d033';
+          c.fillRect(x * TILE, y * TILE, (Math.abs(o.corner.x - ui.hover.x) + 1) * TILE, (Math.abs(o.corner.y - ui.hover.y) + 1) * TILE);
+        }
+      } else {
+        const { x: left, y: top, zoom } = ui.camera;
+        const right = left + VIEW.width / zoom, bottom = top + VIEW.height / zoom;
+        for (const [i, layer] of o.targets) {
+          const x = (i % ZOMBIE_SIZE) * TILE, y = Math.floor(i / ZOMBIE_SIZE) * TILE;
+          if (x + TILE < left || x > right || y + TILE < top || y > bottom) continue;
+          if (o.pick.kind === 'anchor') c.strokeRect(x + 1, y + 1, TILE - 2, TILE - 2);
+          else c.fillRect(x + TILE / 2 - 2, y + TILE / 2 - (layer ? 5 : 1), 4, 3);
+        }
+      }
+      if (ui.hover && ui.intent?.kind === 'command') {
+        c.strokeStyle = ui.intent.valid ? '#daffed' : '#ff9b91'; c.lineWidth = 2;
+        c.strokeRect(ui.hover.x * TILE + 1, ui.hover.y * TILE + 1, TILE - 2, TILE - 2);
+      }
+      c.restore();
+    }
     const color = { available: '#f2d27a', blocked: '#ffb35c', lost: '#ff6f6f' };
     for (const z of o.zones) {
       const x = z.x0 * TILE, y = z.y0 * TILE, w = (z.x1 - z.x0 + 1) * TILE, h = (z.y1 - z.y0 + 1) * TILE;

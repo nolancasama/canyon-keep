@@ -202,6 +202,147 @@ test('zombie UI: Move, Fall Back and stance keep selection, and Escape clears pe
   assert.match(ui.el.info.innerHTML,/data-value="hold" aria-pressed="true"/);
 });
 
+function commandClick(root,cmd,value,detail=1){
+  root.listeners.click({target:{closest:()=>({dataset:{cmd,value}})},detail,stopPropagation(){}});
+}
+
+test('zombie UI: group roster describes the group, selects its soldiers and focuses on double-click or Z',t=>{
+  const {game,ui}=interfaceFixture(t,4),api=ui.api,panel=ui.command;
+  assert.match(panel.el['group-create'].innerHTML,/disabled aria-describedby="zombie-group-create-reason"/);
+  assert.match(panel.el['group-create'].innerHTML,/Select soldiers to form a group/);
+  const [a,b]=game.state.zombie.archers;
+  const group=api.createGroup([a.id,b.id],'North watch');
+  assert.equal(group.ok,true);
+  assert.equal(api.addGroupFallback(group.id,31,31,1).ok,true);
+  ui.action('start');
+  a.stance='hold';b.stance='distance';a.moraleState='routing';
+  game.state.zombie.command.groups[group.id]={activeFallback:0};
+  ui.refresh();
+  const roster=panel.el.groups;
+  assert.match(roster.innerHTML,/North watch<\/strong><span>2 soldiers<\/span><span>Mixed · Fallback A/);
+  assert.match(roster.innerHTML,/⚠<\/span> Routing/);
+  assert.match(roster.innerHTML,/aria-pressed="false"/);
+
+  let focused;
+  const focus=ui.focusUnits.bind(ui);
+  ui.focusUnits=(ids=[...ui.selectedIds])=>{focused=ids;focus(ids);};
+  ui.overview();
+  const overview={...ui.camera};
+  commandClick(roster,'selectGroup',String(group.id));
+  assert.deepEqual([...ui.selectedIds],[a.id,b.id]);
+  assert.match(roster.innerHTML,/aria-pressed="true"/);
+  assert.match(ui.el.info.innerHTML,/2 soldiers/);
+  assert.equal(focused,undefined);
+  commandClick(roster,'selectGroup',String(group.id),2);
+  assert.deepEqual(focused,[a.id,b.id]);
+  assert.notDeepEqual(ui.camera,overview);
+  focused=null;
+  ui.keydown({key:'z',target:{tagName:'BUTTON'}});
+  assert.deepEqual(focused,[a.id,b.id]);
+});
+
+test('zombie UI: conditional cards show enabled priority and the editor changes only the current step fields',t=>{
+  const {game,ui}=interfaceFixture(t,3),api=ui.api,panel=ui.command;
+  const [soldier]=game.state.zombie.archers;
+  const group=api.createGroup([soldier.id],'North watch');
+  assert.equal(group.ok,true);
+  assert.equal(api.addOrder(group.id,{cond:{type:'wallMounted',x:29,y:31,name:'North wall'},action:{type:'fallbackTo',letter:'A'},enabled:true}).ok,true);
+  assert.equal(api.addOrder(group.id,{cond:{type:'zoneEntered',zone:'north',count:2},action:{type:'stance',stance:'hold'},enabled:true}).ok,true);
+  const orders=()=>api.groups().find(g=>g.id===group.id).orders;
+  const [retreat,hold]=orders();
+  commandClick(panel.el.groups,'selectGroup',String(group.id),0);
+  assert.equal(panel.el.content.hidden,true);
+  commandClick(panel.el.command,'toggle');
+  assert.equal(panel.el.content.hidden,false);
+  assert.match(panel.el.tabs.innerHTML,/Orders.*Fallbacks.*Zones.*Alarms/);
+  const cards=()=>panel.el.body.innerHTML.match(/<li class="zombie-order-card.*?<\/li>/gs);
+  assert.match(cards()[0],/Priority 1 · <b>Top<\/b>/);
+  assert.match(cards()[0],/<b>IF<\/b> Zombies mount North wall/);
+  assert.match(cards()[0],/<b>THEN<\/b> Retreat to Fallback A/);
+  commandClick(panel.el.command,'orderUp',String(hold.id));
+  assert.deepEqual(orders().map(o=>o.id),[hold.id,retreat.id]);
+  commandClick(panel.el.command,'orderDown',String(hold.id));
+  assert.deepEqual(orders().map(o=>o.id),[retreat.id,hold.id]);
+  commandClick(panel.el.command,'orderToggle',String(retreat.id));
+  assert.match(cards()[0],/zombie-order-card inactive/);
+  assert.doesNotMatch(cards()[0],/<b>Top<\/b>/);
+  assert.match(cards()[1],/Priority 2 · <b>Top<\/b>/);
+
+  ui.action('start');ui.action('pause');
+  commandClick(panel.el.command,'editOrder',String(hold.id));
+  assert.equal(game.state.speed,0);
+  assert.equal(panel.el.editor.hidden,false);
+  assert.match(panel.el['condition-fields'].innerHTML,/cond.zone.*cond.count/s);
+  assert.doesNotMatch(panel.el['condition-fields'].innerHTML,/pickAnchor|cond.kind/);
+  assert.match(panel.el['condition-type'].innerHTML,/positionCompromised"\s+disabled>.*Siege 4/);
+  const condition=panel.el['condition-type'];
+  const selector={tagName:'SELECT',dataset:{field:'condType'},value:'wallMounted'};
+  document.activeElement=selector;
+  panel.el.editor.contains=condition.contains=node=>node===selector;
+  const unchanged=condition.innerHTML;
+  panel.el.command.listeners.change({target:{closest:()=>selector}});
+  assert.equal(condition.innerHTML,unchanged);
+  assert.equal(document.activeElement,selector);
+  assert.match(panel.el['condition-fields'].innerHTML,/pickAnchor/);
+  assert.doesNotMatch(panel.el['condition-fields'].innerHTML,/cond.zone|cond.count/);
+  document.activeElement=null;
+  panel.field('actionType','toKeep');
+  assert.equal(panel.el['action-fields'].innerHTML,'');
+});
+
+test('zombie UI: a paused wall pick highlights, fills the draft and cancels without saving',t=>{
+  const {game,ui,event}=interfaceFixture(t,3),api=ui.api,panel=ui.command;
+  const [soldier]=game.state.zombie.archers;
+  assert.equal(api.place('wall',29,31).ok,true);
+  assert.equal(api.place('wall',29,32).ok,true);
+  const group=api.createGroup([soldier.id],'North watch');
+  const added=api.addOrder(group.id,{cond:{type:'wallMounted',x:29,y:31,name:'North wall'},action:{type:'toKeep'},enabled:true});
+  assert.equal(added.ok,true);
+  const order=()=>api.groups().find(g=>g.id===group.id).orders[0];
+  const original=structuredClone(order());
+  const cmd=(name,value)=>commandClick(panel.el.command,name,value);
+  const key=(k,tagName='CANVAS')=>ui.keydown({key:k,code:k,target:{tagName},preventDefault(){}});
+  const click=(x,y)=>{const e=event(x,y);ui.pointerDown(e);ui.pointerUp(e);};
+  const select=()=>commandClick(panel.el.groups,'selectGroup',String(group.id),0);
+  const pick=()=>{cmd('editOrder',String(original.id));cmd('pickAnchor');};
+  ui.action('start');ui.action('pause');select();key('o');pick();
+  assert.match(ui.el.pending.textContent,/^Pick a wall for this condition · Esc cancels/);
+  const {renderer,context,calls}=zombieRenderProbe();
+  renderer.commandOverlay(context,ui);
+  for(const y of [31,32])assert.ok(calls.some(c=>c.method==='strokeRect'&&c.args[0]===29*TILE+1&&c.args[1]===y*TILE+1));
+  click(28,32);
+  assert.equal(panel.picking,true,'open ground leaves the pick pending');
+
+  ui.pointerDown(event(29,32,{button:1}));ui.pointerMove(event(29,31));ui.pointerUp(event(29,31,{button:1}));
+  key('=');
+  const first=event(29,32),second=event(29,31,{pointerId:2});
+  ui.pointerDown(first);ui.pointerDown(second);ui.pointerUp(second);ui.pointerUp(first);
+  assert.equal(panel.picking,true,'pan and zoom leave the pick pending');
+
+  click(29,32);
+  assert.equal(panel.picking,false);
+  assert.equal(panel.draft.cond.y,32);
+  assert.match(panel.el['condition-fields'].innerHTML,/Watching Wall 29,32/);
+  assert.deepEqual(order(),original);
+  cmd('saveOrder');
+  assert.equal(order().cond.y,32);
+  assert.equal(panel.el.editor.hidden,true);
+  const saved=structuredClone(order());
+
+  for(const cancel of [
+    ()=>key('Escape','SELECT'),
+    ()=>ui.pointerDown(event(29,31,{button:2})),
+    ()=>cmd('toggle'),
+    ()=>{ui.selectedIds.clear();ui.refresh();},
+  ]){
+    if(!panel.open)cmd('toggle');
+    select();pick();cancel();
+    assert.equal(panel.picking,false);
+    assert.doesNotMatch(ui.el.pending.textContent,/Pick a wall/);
+    assert.deepEqual(order(),saved);
+  }
+});
+
 test('zombie UI: a battlefield alert focuses and selects its target',t=>{
   const {game,ui,clickAction}=interfaceFixture(t),z=game.state.zombie;
   place({api:ui.api,z},'wall',30,40);

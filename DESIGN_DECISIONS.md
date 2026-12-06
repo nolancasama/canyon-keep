@@ -2470,3 +2470,16 @@ screenshots.
 - Span previews count valid bridge cells and include the internal landing in
   the quoted cost when applicable. Failed placements, partial drags and
   posting refusals put the reported reason in the map banner.
+
+### Slice 3 notes
+
+- Group rows show the living member count, stance, active fallback and
+  member warnings. A row highlights when its members match the selection.
+  The Command header stays visible when collapsed.
+- Order cards label the first enabled rule Top. The editor keeps its
+  condition and action selectors in place while updating the fields for
+  the chosen type. Picks fill the draft and Save applies it.
+- Wall picks outline battlement targets, point picks mark standing surfaces,
+  and zone picks show the tile grid and the proposed rectangle. A pick
+  completes on click release so panning and pinching leave it pending.
+- The preparation map and its status line begin at the top of the workspace.

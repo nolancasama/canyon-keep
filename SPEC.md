@@ -2090,17 +2090,25 @@ route, raises when they are clear, or is refused ("Raise refused: N defenders
 crossing"); it never strands anyone. Manual raising is unchanged.
 Completed distinct orders count toward victory XP (§16.10, at most 3).
 
-**UI.** Command groups roster in the right panel (select a group, form one from
-the selection). Command panel (O, closed by default): name, rank, commands
-used/available, members, stance, target priority, Members = selection,
-Disband; tabs Orders (IF → THEN list with on/off, ↑/↓, Edit, ✕; an editor with
-condition/action dropdowns, locked choices marked with their siege, and map
-picks for a watched wall or a destination), Fallbacks (A–D with names,
-status, reorder, delete, add by clicking the map), Zones (live counts, add by
-two clicks), Alarms (status, Raise/Reset in battle, custom alarms). The map
-shows the selected group's lettered fallbacks with routes, and zones while
-relevant. Battle feed over the map's top-left: at most 4 lines, repeats merged
-(×n), each fading after 6 s; the panel keeps the group's last 10.
+**UI.** Right-panel group rows show the group's name, soldier count, stance
+(or Mixed), active fallback letter and warnings for routing, cut-off or
+compromised members. Click to select the members and show their soldier card.
+Double-click or press Z to focus the selection. Form a group from the current
+selection. Command (O) shows just its header when closed. It contains the
+group settings and four tabs: Orders, Fallbacks, Zones and Alarms. Each order
+card shows its priority, on/off toggle, separate IF and THEN descriptions,
+↑/↓, Edit and ✕. The highest enabled priority is marked Top. The two-step
+editor shows the chosen condition's and action's fields, marks locked choices
+with their siege, and supports Save and Cancel while paused. Fallbacks (A–D)
+show names and status, with reorder, delete and map placement. Zones show live
+counts and can be created with two map clicks. Alarms show status, Raise/Reset
+in battle and custom alarm controls. Map picks show the pending-action banner
+and highlight valid targets for watched walls, destinations, fallback points
+and zone corners. A click fills the order draft or places the fallback or
+zone. Escape, right-click, closing Command or deselecting the group cancels a
+pick. The map shows the group's lettered fallbacks with routes and relevant
+zones. The feed shows at most four lines at the top left, merges repeats (×n)
+and fades them after six seconds. The panel keeps the group's last ten.
 
 **API.** `groups()`, `createGroup(ids,name)`, `renameGroup`, `addToGroup`,
 `removeFromGroup`, `setGroupMembers`, `disbandGroup`, `setGroupPriority(id,

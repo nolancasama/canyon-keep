@@ -34,14 +34,25 @@
           <div id="zombie-actions" class="zombie-section zombie-context-actions"></div>
           <section id="zombie-unlocks" class="zombie-unlocks" aria-label="Siege unlocks" aria-live="polite" hidden></section>
           <div id="zombie-side"></div>
-          <div id="zombie-groups" class="zombie-section zombie-group-roster"></div>
-          <section id="zombie-command" class="zombie-section zombie-command" aria-labelledby="zombie-command-title" hidden>
-            <div class="zombie-command-heading"><h2 id="zombie-command-title">Command</h2><button type="button" class="quiet" data-cmd="toggle" aria-label="Close Command panel">Close</button></div>
+          <section class="zombie-section zombie-group-roster" aria-labelledby="zombie-groups-title">
+            <h2 id="zombie-groups-title">Command groups</h2>
+            <div id="zombie-groups"></div>
+            <div id="zombie-group-create"></div>
+          </section>
+          <section id="zombie-command" class="zombie-section zombie-command" aria-labelledby="zombie-command-title">
+            <div class="zombie-command-heading"><h2 id="zombie-command-title">Command [O]</h2><button id="zombie-command-toggle" type="button" class="quiet" data-cmd="toggle" aria-expanded="false" aria-controls="zombie-command-content">Open</button></div>
+            <div id="zombie-command-content" hidden>
             <nav id="zombie-command-tabs" class="zombie-command-tools" aria-label="Command settings"></nav>
             <div id="zombie-command-body"></div>
-            <div id="zombie-command-editor" class="zombie-command-editor"></div>
+            <div id="zombie-command-editor" class="zombie-command-editor" hidden>
+              <h3 id="zombie-order-heading"></h3>
+              <fieldset><legend>1. IF</legend><div id="zombie-condition-type"></div><div id="zombie-condition-fields"></div></fieldset>
+              <fieldset><legend>2. THEN</legend><div id="zombie-action-type"></div><div id="zombie-action-fields"></div></fieldset>
+              <div class="zombie-command-tools"><button data-cmd="saveOrder">Save order</button><button data-cmd="cancelOrder">Cancel</button></div>
+            </div>
             <p id="zombie-command-notice" role="status"></p>
             <div id="zombie-command-status"></div>
+            </div>
           </section>
           <details class="zombie-section zombie-controls">
             <summary>Controls</summary>
