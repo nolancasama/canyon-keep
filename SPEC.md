@@ -1384,8 +1384,9 @@ map without moving or zooming the camera. The 1280×800 canvas scales to the
 smaller of the map column width or 1.6 times the available map height. Below
 1100 CSS pixels, the right panel moves below the map.
 
-The right panel contains the selection or inspection card and its contextual
-controls, the command groups roster, Command [O], and collapsed Controls.
+The right panel contains the battle alerts, the selection or inspection card
+and its contextual controls, the command groups roster, Command [O], and
+collapsed Controls.
 The idle preparation card shows announced entries and readiness. A single
 soldier's card shows HP and morale bars, stance, position, range, supplies
 when applicable and current action. A group shows its composition, morale
@@ -1393,8 +1394,33 @@ counts, stance and fallback status. The soldier command grid offers Move,
 Fall Back, To Keep and Rally in battle, and Set Fallback and the Hold
 Ground / Keep Distance selector in either phase. Contextual controls
 include Clear fallback, Detonate and Raise/Lower drawbridge. Gates show
-Automatic, Hold Open and Locked (§16.14). Pending map actions for building,
-posting, Move and Set Fallback appear in a banner along the map's lower edge.
+Automatic, Hold Open and Locked (§16.14).
+
+In battle the strip shows up to three alerts, ordered by severity and then
+by newest announcement. An active alert keeps its announcement order until
+its severity rises. Critical alerts cover low keep HP, the door under attack
+or broken, imminent gate breaches and compromised soldier positions. Warnings
+cover gate strain or damage, corpse ramps nearing or reaching climbability,
+walls destroyed this siege, and soldiers routing or cut off. Waves and
+command alarms are informational. Each alert names its location, and
+clicking it centres the map and selects the relevant structure, keep or
+soldiers when applicable. Overview hides the strain marks and pile pulses.
+
+Inspection cards show a structure's type and compass location, health where
+applicable, and its relevant state and actions. Walls show deck height, stair
+access, landings and corpse ramp progress. Gates show leaf position and
+crowd pressure with its trend. Bridges show anchor and landing status.
+Drawbridges have a raise/lower control. Charges show mode, threshold and
+nearby zombie count and have a separate Detonate button in battle. Keep
+inspection shows HP, door condition, repair in preparation and active threats.
+
+The construction card shows the selected tool's price, available gold,
+behaviour and shortcut when applicable. Drag previews show the cost and
+count of valid tiles and the count blocked. Pending map actions and placement
+or posting refusals appear along the map's lower edge. A first-time hint
+follows the pending action when relevant, and disappears when its context
+ends. Only soldier-selection and fallback hints can appear in battle.
+Hints are remembered locally by the interface, outside the game save.
 
 The roster marks shaken and fleeing archers, Hold Ground (▪) and a set
 fallback (⚑). On the map,

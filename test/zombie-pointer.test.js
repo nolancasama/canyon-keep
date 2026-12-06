@@ -161,7 +161,7 @@ test('zombie camera: Z focuses living selections, uses minimum for spread groups
 
 test('zombie camera: logical soldier and group double-clicks survive sidebar rerenders',t=>{
   const {ui,z,api,elements}=fixture(t),[a,b]=z.archers;
-  const root=elements.get('zombie-app'),soldier=()=>({disabled:false,dataset:{action:'archer',value:String(a.id)}});
+  const root=elements.get('zombie-app'),soldier=()=>({disabled:false,getAttribute:()=>null,dataset:{action:'archer',value:String(a.id)}});
   const rootClick=()=>root.dispatch('click',{target:{closest:()=>soldier()},shiftKey:false,detail:1});
   ui.camera.zoom=.65;rootClick();assert.deepEqual([...ui.selectedIds],[a.id]);assert.equal(ui.camera.zoom,.65);
   ui.update(.16);rootClick();assert.ok(ui.camera.zoom>=1.2&&ui.camera.zoom<=2);assert.deepEqual([...ui.selectedIds],[a.id]);
@@ -187,7 +187,7 @@ test('zombie camera: located alarms are accessible buttons and focus only when c
 test('zombie gate controls: modes, keys, live status and preparation autosave use the public API',t=>{
   const {ui,z,api,key,place}=fixture(t);place('wall',29,40);place('wall',31,40);const gate=place('gate',30,40);ui.selectedStructureId=gate.id;ui.refresh();
   const info=()=>ui.structureInfo(gate);
-  assert.match(info(),/<h2>GATE<\/h2>/);assert.match(info(),/Closed/);assert.match(info(),/120 \/ 120 HP/);
+  assert.match(info(),/<h2>Gate · South<\/h2>/);assert.match(info(),/Closed/);assert.match(info(),/120 \/ 120 HP/);
   for(const [mode,label] of [['auto','Automatic'],['open','Hold Open'],['locked','Locked']]){
     ui.action('gateMode',mode);assert.equal(gate.mode,mode);assert.match(info(),new RegExp(`data-value="${mode}" aria-pressed="true">${label}`));assert.match(info(),new RegExp(api.gateStatus(gate.id).message.replace(/[.*+?^${}()|[\]\\]/g,'\\$&')));
     const saved=JSON.parse(zombieSave.load());assert.equal(saved.state.zombie.structures.find(s=>s.id===gate.id).mode,mode);
@@ -202,7 +202,7 @@ test('zombie High Gate: locked palette, upgrades and high battlement body pickin
   const f=fixture(t,4),{ui,z,api,place,body,click,isolate}=f;place('highwall',29,40);place('highwall',31,40);const gate=place('gate',30,40);
   ui.selectedStructureId=gate.id;ui.refresh();const preview=api.preview('highgate',30,40);assert.equal(preview.ok,true,preview.reason);
   assert.match(ui.structureInfo(gate),new RegExp(`Upgrade to High Gate · ${preview.cost} G`));
-  ui.action('gateMode','open');const originalId=gate.id;ui.action('upgradeGate');assert.equal(gate.type,'highgate');assert.equal(gate.id,originalId);assert.equal(gate.mode,'open');assert.match(ui.structureInfo(gate),/<h2>HIGH GATE<\/h2>/);
+  ui.action('gateMode','open');const originalId=gate.id;ui.action('upgradeGate');assert.equal(gate.type,'highgate');assert.equal(gate.id,originalId);assert.equal(gate.mode,'open');assert.match(ui.structureInfo(gate),/<h2>High Gate · South<\/h2>/);
   const a=z.archers[0];isolate(a,30,40,1);ui.select('select');ui.selectedIds.clear();ui.camera.zoom=1.5;ui.centerOn(gate);click(body(a));assert.deepEqual([...ui.selectedIds],[a.id]);
   const locked=fixture(t,1);
   assert.doesNotMatch(locked.ui.el.palette.innerHTML,/data-tool="highgate"/);

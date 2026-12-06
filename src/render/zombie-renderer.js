@@ -156,7 +156,7 @@ export class ZombieRenderer {
     this.fire(c, state);
     this.arrows(c, state);
     this.blasts(c, z, state);
-    if (state.phase === 'siege') this.strainMarks(c, z);
+    if (state.phase === 'siege' && cam.zoom > VIEW.height / (ZOMBIE_SIZE * TILE)) this.strainMarks(c, z);
     this.keepLabels(c, z.keep, z.archers, z.zombies, state.phase === 'siege');
     if (ui.debug?.open) drawNavigation(c, this.nav, ui);
     if (ui.keepSelected) { c.strokeStyle = '#ffe4a0'; c.lineWidth = 2; c.strokeRect(z.keep.x * TILE - 2, z.keep.y * TILE - 4, z.keep.w * TILE + 4, z.keep.h * TILE + 5); }
@@ -787,7 +787,7 @@ export class ZombieRenderer {
     const key = `${sum}:${weighted}:${z.structureRevision}`;
     if (key !== this.pileKey) { this.pileKey = key; this.paintPiles(counts, heights, z); }
     if (sum) c.drawImage(this.piles, 0, 0);
-    if (!heights) return;
+    if (!heights || ui.camera.zoom <= VIEW.height / (ZOMBIE_SIZE * TILE)) return;
     const pulse = .5 + .5 * Math.sin(this.time * 5);
     for (let n = 0; n < N; n++) {
       const p = heights[n] / this.pileThreshold(n);
@@ -1147,9 +1147,11 @@ export class ZombieRenderer {
     if (ui.bridgePlan?.landing) {
       c.save();c.globalAlpha=.85;this.landing(c,ui.bridgePlan.landing);c.restore();
     }
-    if (SPANS.has(ui.tool) && ui.bridgePlan && ui.hover) this.chip(c,ui,ui.hover.x,ui.hover.y,`${ui.bridgePlan.cost} G${ui.bridgePlan.landing?' · internal stair included':''}`,ui.bridgePlan.ok?ACCESS.connected:ACCESS.blocked);
-    // Deployment and stairs say beside the pointer what will happen, or why not.
     const bad = ui.previewCells.find(p => !p.ok);
+    const build = ui.buildChip?.();
+    if (build && ui.hover) this.chip(c, ui, ui.hover.x, ui.hover.y, build, bad ? ACCESS.blocked : ACCESS.connected);
+    else if (SPANS.has(ui.tool) && ui.bridgePlan && ui.hover) this.chip(c,ui,ui.hover.x,ui.hover.y,`${ui.bridgePlan.cost} G${ui.bridgePlan.landing?' · internal stair included':''}`,ui.bridgePlan.ok?ACCESS.connected:ACCESS.blocked);
+    // Deployment and stairs say beside the pointer what will happen, or why not.
     if (ui.hover && this.state.phase === 'prep' && (ui.groupPlan || bad && ui.tool === 'stairs')) {
       const text = bad ? bad.reason : ui.accessPlan?.ok ? ui.surfaceName(ui.accessPlan) : null;
       if (text) this.chip(c, ui, ui.hover.x, ui.hover.y, text, bad ? ACCESS.blocked : ACCESS.connected);

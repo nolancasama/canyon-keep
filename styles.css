@@ -122,9 +122,7 @@
   font-size:13px;
   line-height:1.25;
   text-align:center;
-  white-space:nowrap;
-  overflow:hidden;
-  text-overflow:ellipsis;
+  overflow-wrap:anywhere;
   pointer-events:none;
 }
 .zombie-app .zombie-palette{min-height:0;overflow:auto;padding:4px 3px 4px 0}
@@ -199,8 +197,10 @@
 .pile-warning{color:#ffb38a;font-weight:600}
 .stair-connected{color:#8ff0c0;font-weight:600}
 .result-row.sub{font-size:10px;color:var(--muted);border-bottom-style:dotted;padding-left:12px}.charge-count{font-variant-numeric:tabular-nums}.charge-count b{color:var(--gold);font-size:15px}.charge-trigger{color:var(--red);letter-spacing:1px}.charge-controls{display:flex;flex-wrap:wrap;align-items:center;gap:5px;margin:6px 0}.charge-controls span{font-size:11px;min-width:76px;text-align:center}.charge-controls button{padding:5px 9px}
-.zombie-section .charge-controls button{width:auto;margin-top:0;padding:5px 10px}.zombie-section .charge-controls [data-action="chargeMode"],.zombie-section .charge-controls [data-action="detonate"]{flex:1 1 100%}.zombie-section .charge-controls [data-action="chargeThreshold"]{min-width:34px;font-size:14px;line-height:1}.charge-controls span{flex:1}
-.zombie-section .charge-controls .danger{border-color:#b4604a;color:#ffc0a6;background:#3a2622}
+.zombie-section .charge-controls button{width:auto;margin-top:0;padding:5px 10px}.zombie-section .charge-controls [data-action="chargeMode"]{flex:1 1 100%}.zombie-section .charge-controls [data-action="chargeThreshold"]{min-width:34px;font-size:14px;line-height:1}.charge-controls span{flex:1}
+.zombie-danger-zone{border-top:1px solid #77463e;margin-top:12px;padding-top:5px}
+.zombie-section .zombie-danger-zone .danger{border-color:#bd6152;color:#ffd6c6;background:#532821}
+.zombie-section .zombie-danger-zone .danger:hover{background:#673127}
 
 /* The notch at half width is what the gate can hold. */
 .gate-pressure p{margin:4px 0}.gate-pressure-bar{position:relative;height:7px;background:#18231f;border:1px solid #4d5b50}.gate-pressure-bar i{display:block;height:100%;background:#9fc79a}.gate-pressure-bar::after{content:"";position:absolute;left:50%;top:-3px;bottom:-3px;width:2px;background:#f1eed6}
@@ -237,6 +237,22 @@
 .zombie-app .zombie-context-actions{display:flex;flex-wrap:wrap;gap:4px}
 .zombie-app .zombie-context-actions button{width:auto;margin:0;padding:5px 8px;letter-spacing:0}
 .zombie-app .zombie-context-actions button[aria-pressed="true"]{background:#4a5135;border-color:var(--gold)}
+.zombie-app .zombie-map-tools{flex:1 1 100%;display:grid;grid-template-columns:1fr 1fr auto auto;gap:4px}
+.zombie-app .zombie-map-tools:not(:has([data-action="selectAll"])){grid-template-columns:1fr auto auto}
+.zombie-app .zombie-map-tools button{min-width:0;padding-inline:5px;white-space:nowrap}
+.zombie-app #zombie-alerts{display:grid;gap:5px;margin-bottom:10px}
+.zombie-app #zombie-alerts[hidden]{display:none}
+.zombie-alert-announcement{position:absolute;width:1px;height:1px;clip-path:inset(50%);overflow:hidden;white-space:nowrap}
+.zombie-app .zombie-alert{display:flex;align-items:center;gap:8px;width:100%;padding:5px 8px;border-inline-start:4px solid #879589;text-align:left;letter-spacing:0;line-height:1.25}
+.zombie-app .zombie-alert.critical{border-inline-start-color:#e36f5e}
+.zombie-app .zombie-alert.warning{border-inline-start-color:#dfb463}
+.zombie-alert-icon{font-size:16px}
+.zombie-alert small{display:block;color:#d1d7c9;font-size:12px;text-transform:capitalize}
+.zombie-inspection-hp{margin-bottom:10px}
+.zombie-app .zombie-inspection-actions{display:flex;gap:5px}
+.zombie-keep-threats{margin:8px 0 0;padding-inline-start:18px;color:#ffb38a}
+.zombie-tool-card + h2{margin-top:12px;padding-top:12px;border-top:1px solid #465246}
+.zombie-app .zombie-section button[aria-disabled="true"]{opacity:.55;cursor:default}
 .zombie-app .zombie-orders{display:grid;grid-template-columns:repeat(6,minmax(0,1fr));gap:5px;margin:9px 0}
 .zombie-app .zombie-orders > button{grid-column:span 2;margin:0;padding:4px}
 .zombie-app .zombie-orders > .zombie-order-main{grid-column:span 3;min-height:48px;font-weight:650;border-color:#758367}
@@ -253,6 +269,7 @@
 .zombie-app .zombie-controls summary{padding-block:9px;color:var(--gold);font-size:14px;font-weight:600;cursor:pointer}
 .zombie-app .zombie-controls dl{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.3fr);gap:6px;margin:6px 0 0;font-size:12px}
 .zombie-app .zombie-controls dd{margin:0;color:#b8c6b6}
+.zombie-app .zombie-controls [data-action="title"]{margin-top:12px}
 @media (prefers-reduced-motion:reduce){
   .zombie-app *{transition:none}
   .zombie-app #zombie-keep.damaged strong{color:inherit}

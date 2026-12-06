@@ -6,7 +6,7 @@ import { zombieSave } from '../src/ui/zombie-save.js';
 import { ZombieInterface } from '../src/ui/zombie-interface.js';
 import { ZombieRenderer, VIEW, TILE } from '../src/render/zombie-renderer.js';
 import { graph } from '../src/sim/zombie/graph.js';
-import { zombieGameAt } from './zombie-helpers.js';
+import { place, zombieGameAt } from './zombie-helpers.js';
 
 function storageFixture(t){
   const original=Object.getOwnPropertyDescriptor(globalThis,'localStorage');
@@ -52,10 +52,10 @@ test('zombie UI: storage access failures are recoverable',t=>{
 // Input/controller checks only: this minimal DOM does not claim browser layout,
 // visual quality, native Canvas rendering or GPU performance verification.
 function interfaceFixture(t,siegeIndex=1){
-  storageFixture(t);
+  const storage=storageFixture(t);
   const originals=['document','window'].map(key=>[key,Object.getOwnPropertyDescriptor(globalThis,key)]);
   const elements=new Map();
-  const element=()=>({innerHTML:'',hidden:false,classList:{toggle(){}},addEventListener(){},querySelectorAll:()=>[],querySelector:()=>null,
+  const element=()=>({innerHTML:'',hidden:false,classList:{toggle(){}},listeners:{},addEventListener(type,fn){this.listeners[type]=fn;},querySelectorAll:()=>[],querySelector:()=>null,
     append(){},focus(){},setPointerCapture(){},getBoundingClientRect:()=>({left:24,top:36,width:640,height:400})});
   Object.defineProperty(globalThis,'document',{configurable:true,value:{getElementById(id){if(!elements.has(id))elements.set(id,element());return elements.get(id);},createElement:element,addEventListener(){}}});
   Object.defineProperty(globalThis,'window',{configurable:true,value:{addEventListener(){}}});
@@ -64,7 +64,11 @@ function interfaceFixture(t,siegeIndex=1){
   ui.update(0);
   const point=(x,y)=>({x:(x*TILE-ui.camera.x)*ui.camera.zoom,y:(y*TILE-ui.camera.y)*ui.camera.zoom});
   const event=(x,y,extra={})=>{const p=point(x+.5,y+.5);return {clientX:24+p.x/2,clientY:36+p.y/2,pointerId:1,button:0,preventDefault(){},...extra};};
-  return {game,ui,point,event};
+  const clickAction=(action,value)=>{
+    const button={dataset:{action,value},getAttribute:()=>null};
+    ui.root.listeners.click({target:{closest:()=>button},detail:1});
+  };
+  return {game,ui,point,event,storage,clickAction};
 }
 
 test('zombie UI: camera hit-testing inverts rendering after zoom, pan and overview at CSS scale',t=>{
@@ -163,6 +167,7 @@ test('zombie UI: HUD action slot and rail switch phases without moving the camer
 
 test('zombie UI: Move, Fall Back and stance keep selection, and Escape clears pending banners',t=>{
   const {game,ui,event}=interfaceFixture(t),api=game.api.zombie,banner=ui.el.pending;
+  ui.seenHints.add('wall');ui.seenHints.add('soldier');
   const key=k=>ui.keydown({key:k,code:k,target:{tagName:'CANVAS'},preventDefault(){}});
   ui.select('wall');
   assert.equal(banner.hidden,false);
@@ -195,6 +200,90 @@ test('zombie UI: Move, Fall Back and stance keep selection, and Escape clears pe
   key('h');
   assert.deepEqual([...ui.selectedIds],[soldier.id]);
   assert.match(ui.el.info.innerHTML,/data-value="hold" aria-pressed="true"/);
+});
+
+test('zombie UI: a battlefield alert focuses and selects its target',t=>{
+  const {game,ui,clickAction}=interfaceFixture(t),z=game.state.zombie;
+  place({api:ui.api,z},'wall',30,40);
+  place({api:ui.api,z},'wall',32,40);
+  const gate=place({api:ui.api,z},'gate',31,40);
+  ui.action('start');
+  gate._gateStress=gate._gatePressure=30;gate.hp=1;
+  ui.action('overview');ui.refresh();
+  assert.equal(ui.el.alerts.hidden,false);
+  assert.match(ui.el.alerts.innerHTML,/critical · New.*Gate \(South\): breach imminent/);
+  clickAction('alert',`gate:${gate.id}`);
+  assert.equal(ui.camera.zoom,1.5);
+  assert.equal(ui.camera.x,(gate.x+.5)*TILE-VIEW.width/3);
+  assert.equal(ui.camera.y,(gate.y+.5)*TILE-VIEW.height/3);
+  assert.equal(ui.selectedStructureId,gate.id);
+  assert.match(ui.el.info.innerHTML,/Gate · South/);
+
+  z.keep.hp=1;ui.camera.zoom=2;ui.refresh();
+  clickAction('alert','keep-health');
+  assert.equal(ui.camera.zoom,2);
+  assert.equal(ui.keepSelected,true);
+  assert.match(ui.el.info.innerHTML,/Keep health below 35%/);
+});
+
+test('zombie UI: gate mode buttons call the gate API and Detonate sits in a danger area',t=>{
+  const {game,ui,clickAction}=interfaceFixture(t,7),api=ui.api,z=game.state.zombie;
+  place({api,z},'wall',30,40);
+  place({api,z},'wall',32,40);
+  const gate=place({api,z},'gate',31,40);
+  const charge=place({api,z},'charge',22,22);
+  ui.selectedStructureId=gate.id;
+  const modes=[],setMode=api.setGateMode;
+  api.setGateMode=(...args)=>{modes.push(args);return setMode(...args);};
+  for(const [mode,label] of [['open','Hold Open'],['locked','Locked'],['auto','Automatic']]){
+    ui.refresh();
+    assert.match(ui.el.info.innerHTML,new RegExp(`data-action="gateMode" data-value="${mode}"[^>]*>${label}</button>`));
+    clickAction('gateMode',mode);
+    assert.equal(gate.mode,mode);
+  }
+  assert.deepEqual(modes,[[gate.id,'open'],[gate.id,'locked'],[gate.id,'auto']]);
+  ui.action('start');ui.selectedStructureId=charge.id;ui.refresh();
+  assert.match(ui.el.info.innerHTML,/<div class="zombie-danger-zone"><button class="danger" data-action="detonate">Detonate now \[X\]/);
+});
+
+test('zombie UI: the renderer shows valid drag cost and the banner shows placement and post refusals',t=>{
+  const {game,ui,event}=interfaceFixture(t),z=game.state.zombie;
+  place({api:ui.api,z},'wall',20,22);
+  place({api:ui.api,z},'wall',21,22);
+  ui.select('wall');
+  assert.match(ui.el.info.innerHTML,/10 G per tile.*1480 G available/);
+  ui.pointerDown(event(20,22));ui.pointerMove(event(27,22));
+  const {renderer,context,calls}=zombieRenderProbe();
+  renderer.state=game.state;
+  renderer.preview(context,ui);
+  assert.ok(calls.some(c=>c.method==='fillText'&&c.args[0]==='6 tiles · 60 G · 2 blocked'));
+
+  ui.pointerMove(event(21,22));
+  const reason=ui.api.previewLine('wall',20,22,21,22).reason;
+  ui.pointerUp(event(21,22));
+  assert.ok(ui.el.pending.textContent.includes(reason));
+  ui.bannerFailure.until=0;ui.refresh();
+  assert.equal(ui.el.pending.textContent.includes(reason),false);
+  const [soldier]=z.archers;
+  ui.action('archer',soldier.id);
+  const postReason=ui.api.previewPost(soldier.id,20,22,1).reason;
+  ui.pointerDown(event(20,22));ui.pointerUp(event(20,22));
+  assert.ok(postReason);
+  assert.ok(ui.el.pending.textContent.includes(postReason));
+});
+
+test('zombie UI: the first wall hint follows the action banner and is remembered across interfaces',t=>{
+  const {game,ui,storage}=interfaceFixture(t);
+  const hint='Drag to build a wall line and leave a route to the keep.';
+  ui.select('wall');
+  assert.ok(ui.el.pending.textContent.endsWith(`Esc cancels · ${hint}`));
+  assert.deepEqual(JSON.parse(storage.get('zombie-hints')),['wall']);
+  assert.equal(ui.api.saveZombie().includes('zombie-hints'),false);
+  ui.cancel();assert.equal(ui.el.pending.hidden,true);
+  ui.select('wall');assert.equal(ui.el.pending.textContent.includes(hint),false);
+  const reopened=new ZombieInterface(game,ui.canvas);
+  reopened.update(0);reopened.select('wall');
+  assert.ok(reopened.el.pending.textContent.endsWith('Esc cancels'));
 });
 
 test('zombie UI: drag previews, partial invalid tiles, refunds and autosave use public commands',t=>{

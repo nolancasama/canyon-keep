@@ -101,13 +101,16 @@ export class CommandPanel {
       }
       case 'newGroup': {
         const n = api.groups().length + 1, r = api.createGroup(sel, `Group ${n}`);
-        if (r.ok) { this.groupId = r.id; this.open = true; this.tab = 'orders'; }
+        if (r.ok) {
+          this.groupId = r.id; this.open = true; this.tab = 'orders';
+          ui.showHint('group', () => this.open && this.groupId === r.id, 3200);
+        }
         this.result(r, r.ok ? `Group ${n} formed · rename it in the Command panel` : null); return;
       }
       case 'setMembers': this.result(g && api.setGroupMembers(g.id, sel), 'Members updated'); return;
       case 'disband': if (g) { this.result(api.disbandGroup(g.id), `${g.name} disbanded`); this.groupId = null; } return;
       case 'tab': this.tab = value; this.draft = null; this.pick = null; this.render(); return;
-      case 'addFallback': this.pick = { kind: 'fallback' }; ui.notify(this.pickText()); this.render(); return;
+      case 'addFallback': this.pick = { kind: 'fallback' }; ui.showHint('fallback', () => this.pick?.kind === 'fallback'); ui.notify(this.pickText()); this.render(); return;
       case 'fbUp': case 'fbDown': this.result(g && api.moveGroupFallback(g.id, value, cmd === 'fbUp' ? -1 : 1)); return;
       case 'fbRemove': this.result(g && api.removeGroupFallback(g.id, value)); return;
       case 'groupFallBack': this.result(g && api.groupFallBack(g.id), 'Falling back'); return;
@@ -120,8 +123,8 @@ export class CommandPanel {
         this.result(api.addAlarm(input?.value || `Alarm ${(this.state.zombie.alarms?.length ?? 0) + 1}`), 'Alarm added'); return;
       }
       case 'alarmRemove': this.result(api.removeAlarm(Number(value))); return;
-      case 'newOrder': this.draft = { id: null, cond: { type: 'zoneEntered', ...CONDITION_DEFAULTS.zoneEntered }, action: { type: 'stance', ...ACTION_DEFAULTS.stance }, enabled: true }; this.render(); this.focusEditor(); return;
-      case 'editOrder': { const o = g?.orders.find(x => x.id === Number(value)); if (o) { this.draft = structuredClone(o); this.render(); this.focusEditor(); } return; }
+      case 'newOrder': this.draft = { id: null, cond: { type: 'zoneEntered', ...CONDITION_DEFAULTS.zoneEntered }, action: { type: 'stance', ...ACTION_DEFAULTS.stance }, enabled: true }; ui.showHint('orders', () => !!this.draft); this.render(); this.focusEditor(); return;
+      case 'editOrder': { const o = g?.orders.find(x => x.id === Number(value)); if (o) { this.draft = structuredClone(o); ui.showHint('orders', () => !!this.draft); this.render(); this.focusEditor(); } return; }
       case 'orderUp': case 'orderDown': this.result(g && api.moveOrder(g.id, Number(value), cmd === 'orderUp' ? -1 : 1)); return;
       case 'orderRemove': this.result(g && api.removeOrder(g.id, Number(value))); return;
       case 'orderToggle': { const o = g?.orders.find(x => x.id === Number(value)); if (o) this.result(api.setOrderEnabled(g.id, o.id, !o.enabled)); return; }
@@ -215,6 +218,7 @@ export class CommandPanel {
     if (!z) return;
     if (this.pick || ui.intent.kind === 'command') ui.preview();
     ui.refreshPointer();
+    if (!passive) ui.renderPending(!['prep', 'siege'].includes(s.phase));
     const groups = this.api.groups();
     if (this.groupId != null && !groups.some(g => g.id === this.groupId)) { this.groupId = null; this.draft = null; }
     const g = this.group(), sel = ui.selectedIds.size, battle = s.phase === 'siege';

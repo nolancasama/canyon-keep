@@ -2452,3 +2452,21 @@ screenshots.
   with the inspection controls in the right panel. The map retains a small
   status line for placement feedback, elapsed battle time and zoom. The
   pending-action banner describes the tool or order and how to cancel it.
+
+### Slice 2 notes
+
+- Alerts keep their announcement order even when displaced from the visible
+  three. A new or escalated alert gets a brief static New marker. The door
+  attack alert follows active bashing and the broken-door alert lasts until
+  the siege ends. The siege-start snapshot distinguishes newly destroyed
+  wall sections from earlier ruins.
+- Wave alerts last four simulation seconds and focus the wave's first entry.
+  Cut-off soldiers have no friendly path from the keep door. Group threat
+  alerts select the affected members.
+- The siege-start hint appears when the ready Start Siege button is focused
+  or pointed at in preparation so it can teach alerts before battle. The
+  fallback hint appears while choosing a destination. Stairs and group
+  creation hints briefly follow successful actions.
+- Span previews count valid bridge cells and include the internal landing in
+  the quoted cost when applicable. Failed placements, partial drags and
+  posting refusals put the reported reason in the map banner.

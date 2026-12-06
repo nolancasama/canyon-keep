@@ -28,7 +28,8 @@
       </section>
       <aside class="zombie-sidebar">
         <div class="zombie-context">
-          <div id="zombie-alerts" hidden></div>
+          <div id="zombie-alert-announcement" class="zombie-alert-announcement" role="status"></div>
+          <section id="zombie-alerts" aria-label="Battlefield alerts" hidden></section>
           <div id="zombie-info" class="zombie-section"></div>
           <div id="zombie-actions" class="zombie-section zombie-context-actions"></div>
           <section id="zombie-unlocks" class="zombie-unlocks" aria-label="Siege unlocks" aria-live="polite" hidden></section>
@@ -67,6 +68,7 @@
               <dt>Middle-drag / Space-drag</dt><dd>Pan</dd>
               <dt>WASD / arrows</dt><dd>Pan</dd>
             </dl>
+            <button class="quiet" data-action="title">Return to title</button>
           </details>
         </div>
         <section id="zombie-debug" class="zombie-section zombie-debug" aria-labelledby="zombie-debug-title" hidden>
