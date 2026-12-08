@@ -7,6 +7,7 @@ const cache = new WeakMap();
 const inside = (x, y) => x >= 0 && y >= 0 && x < W && y < W;
 const alive = structure => !structure.destroyed && !structure.rubble && structure.hp > 0;
 const branch = state => state.zombie ?? state;
+const terrainMask = Uint8Array.from({length:N},(_,tile)=>ZOMBIE_MAP.map[Math.floor(tile/W)][tile%W]!=='#');
 
 // Node identity keeps two layers; numeric deck heights describe elevation.
 // Low obstacles remain walkable ground and never acquire a deck or anchor.
@@ -171,20 +172,19 @@ export function stairEntry(g, tile, dir, height) {
   return g.deckHeight[other] > 0 && height - g.deckHeight[other] === 1 ? N + other : g.walk[other] ? other : null;
 }
 
-export function graph(state) {
-  const zombie = branch(state), old = cache.get(zombie);
-  if (old && old.structureRevision === zombie.structureRevision && old.rampRevision === zombie.rampRevision) return old;
-  const adj = Array.from({ length: N * 2 }, () => []);
+// Ground logistics needs occupancy only, without allocating navigation edges.
+export function groundLayout(state) {
+  const zombie = branch(state);
   // `walls` holds ground blockers (bashable, breach edges); `decks` holds
   // every piece with a walkable top, including open gates and bridges.
   const walk = new Uint8Array(N), walls = new Array(N).fill(null), decks = new Array(N).fill(null);
-  const rubble = new Uint8Array(N), roof = new Uint8Array(N), terrain = new Uint8Array(N), tall = new Uint8Array(N);
+  const rubble = new Uint8Array(N), roof = new Uint8Array(N), terrain = terrainMask.slice(), tall = new Uint8Array(N);
   const deckHeight = new Float32Array(N), halfwalls = new Array(N).fill(null), ditches = new Array(N).fill(null);
   const keep = zombie.keep ?? ZOMBIE_MAP.keep;
   for (let y = keep.y; y < keep.y + keep.h; y++) for (let x = keep.x; x < keep.x + keep.w; x++) {
     roof[y * W + x] = 1; deckHeight[y * W + x] = CONFIG.zombie.keepHeight;
   }
-  for (let tile = 0; tile < N; tile++) terrain[tile] = ZOMBIE_MAP.map[Math.floor(tile / W)][tile % W] !== '#';
+  let legacySpans=false;
   for (const structure of zombie.structures) {
     if (!inside(structure.x, structure.y)) continue;
     const tile = structure.y * W + structure.x;
@@ -194,10 +194,11 @@ export function graph(state) {
     if (isTall(structure)) { tall[tile] = 1; deckHeight[tile] = pieceHeight(structure); }
     if (alive(structure) && structure.type === 'halfwall') halfwalls[tile] = structure;
     if (alive(structure) && structure.type === 'ditch') ditches[tile] = structure;
+    if (isSpan(structure) && carriesDeck(structure) && !Number.isFinite(structure.height)) legacySpans=true;
   }
   // Legacy spans without a stored height inherit their anchors' lower deck.
   // Stored decks stay fixed if an anchor is later lost or rebuilt.
-  for (let tile = 0; tile < N; tile++) if (isSpan(decks[tile]) && !Number.isFinite(decks[tile].height)) {
+  if(legacySpans) for (let tile = 0; tile < N; tile++) if (isSpan(decks[tile]) && !Number.isFinite(decks[tile].height)) {
     const anchors = decks[tile].anchors?.map(p => p.y * W + p.x) ?? [];
     if (anchors.length === 2 && anchors.every(a => decks[a] && !isSpan(decks[a]))) {
       const low = Math.min(...anchors.map(a => deckHeight[a])), high = Math.max(...anchors.map(a => deckHeight[a]));
@@ -205,6 +206,14 @@ export function graph(state) {
     }
   }
   for (let tile = 0; tile < N; tile++) walk[tile] = terrain[tile] && !roof[tile] && !walls[tile] && !rubble[tile] ? 1 : 0;
+  return {walk,walls,decks,rubble,roof,terrain,tall,deckHeight,halfwalls,ditches};
+}
+
+export function graph(state) {
+  const zombie = branch(state), old = cache.get(zombie);
+  if (old && old.structureRevision === zombie.structureRevision && old.rampRevision === zombie.rampRevision) return old;
+  const adj = Array.from({ length: N * 2 }, () => []);
+  const {walk,walls,decks,rubble,roof,terrain,tall,deckHeight,halfwalls,ditches}=groundLayout(state);
   const edge = (a, b, cost = 1, details = {}) => {
     if (!adj[a].some(e => e.node === b)) adj[a].push({ node: b, cost, ...details });
   };

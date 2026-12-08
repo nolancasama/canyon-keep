@@ -1,19 +1,22 @@
 import { CONFIG } from '../../config.js';
-import { zombieApi } from './zombie.js';
+import { zombieApi, projection, finishConstruction } from './zombie.js';
 import { W, N, isSpan, isGate } from './graph.js';
 import { buildings, buildingPieces } from './buildings.js';
 import { logistics, buildingAccess } from './logistics.js';
-import { assignHomes } from './civilians.js';
 
 const rules = () => CONFIG.zombie.construction;
 const fail = reason => ({ok:false,reason});
 const priority = {high:0,normal:1,low:2};
 const instant = state => zombieApi(()=>state,()=>{},()=>{});
+const projections = new WeakMap();
+const invalidateProjects = state => projections.delete(state.zombie);
 // Copy only branches touched by placement. Never copy a battle snapshot/cache.
 function layout(state) {
-  return {...state,phase:'prep',salvage:Number.MAX_SAFE_INTEGER,
+  const next={...state,phase:'prep',salvage:Number.MAX_SAFE_INTEGER,
     zombie:{...state.zombie,debug:undefined,structures:state.zombie.structures.map(s=>({...s})),
       archers:state.zombie.archers.map(a=>({...a})),civilians:state.zombie.civilians.map(c=>({...c})),projects:[]}};
+  Object.defineProperty(next,projection,{value:true});
+  return next;
 }
 export function workCapacity(state) {
   return rules().garrisonLabour + rules().civilianLabour * state.zombie.civilians.filter(c=>c.alive!==false&&c.job==='construction').length;
@@ -35,7 +38,19 @@ function addProjected(state,p) {
     execute(state,p,p.tiles[0]);
   } else for(const t of p.tiles) if(!t.done) execute(state,p,t);
 }
+function projectedLayout(state) {
+  const z=state.zombie,cached=projections.get(z);
+  if(cached&&cached.revision===z.structureRevision&&cached.siegeIndex===state.siegeIndex&&cached.rampRevision===z.rampRevision) {
+    cached.next.nextId=Math.max(cached.next.nextId,state.nextId);
+    return cached.next;
+  }
+  const next=projectedState(state);
+  projections.set(z,{revision:z.structureRevision,rampRevision:z.rampRevision,siegeIndex:state.siegeIndex,next});
+  return next;
+}
 export function projectedState(state) {
+  // Public views retain fresh ids and non-layout branches, and never expose
+  // the incrementally appended placement cache to callers.
   const next=layout(state);
   for(const p of state.zombie.projects??[]) addProjected(next,p);
   return next;
@@ -47,7 +62,7 @@ function coordinates(x0,y0,x1,y1) {
   while(y!==y1) {y+=Math.sign(y1-y);out.push({x,y});}
   return out;
 }
-function makePlan(state,type,coords,options={},base=projectedState(state)) {
+function makePlan(state,type,coords,options={},base) {
   if(state.phase!=='prep') return fail('Preparation only');
   if(!Object.hasOwn(rules().work,type)||!coords?.length) return fail('Invalid project');
   const api=instant(base),tiles=[],rejected=[];
@@ -71,9 +86,11 @@ function makePlan(state,type,coords,options={},base=projectedState(state)) {
 }
 export function plan(state,type,x,y,options={}) { return planLine(state,type,x,y,x,y,options); }
 export function planLine(state,type,x0,y0,x1,y1,options={}) {
-  const result=makePlan(state,type,coordinates(x0,y0,x1,y1),options??{});
+  const base=projectedLayout(state),result=makePlan(state,type,coordinates(x0,y0,x1,y1),options??{},base);
   if(!result.ok) return result;
   const p=result.project;p.id=state.nextId++;state.zombie.projects.push(p);
+  // Ordinary placement already appended its tiles while validating the plan.
+  if(isSpan(p)) addProjected(base,p);
   return {ok:true,id:p.id,project:p,rejected:result.rejected};
 }
 function siteDistance(state,p,t) {
@@ -90,16 +107,17 @@ function siteDistance(state,p,t) {
 function readyTile(state,p,t) {
   const distance=siteDistance(state,p,t);
   if(!Number.isFinite(distance)) return fail('Site unreachable from keep');
-  const next=layout(state);
+  const next=isSpan(p)?layout(state):{...state,salvage:Number.MAX_SAFE_INTEGER};
   if(isSpan(p)) {
     next.zombie.structures=next.zombie.structures.filter(s=>s.project!==p.id);
     next.zombie.structureRevision++;
   }
-  const before=new Set(next.zombie.structures.map(s=>s.id)),check=execute(next,p,t);
+  const api=instant(next),check=isSpan(p)?api.previewBridge(...p.ends.flatMap(t=>[t.x,t.y]),p.type):
+    api.preview(t.type??p.type,t.x,t.y,isGate(p)?new Set(p.tiles.map(t=>t.y*W+t.x)):{dir:t.dir??'n'});
   if(!check.ok) return fail(isSpan(p)?`Anchors missing or invalid: ${check.reason}`:check.reason);
   const cost=isSpan(p)?check.tiles.find(tile=>tile.x===t.x&&tile.y===t.y)?.cost:check.cost;
   if(cost!==t.cost) return fail('Placement cost changed; cancel and plan again');
-  return {ok:true,distance,next,check,before,needed:t.work*(distance>rules().distantAfter?rules().distantFactor:1)};
+  return {ok:true,distance,needed:t.work*(distance>rules().distantAfter?rules().distantFactor:1)};
 }
 export function spendLabour(state,{instantComplete=false}={}) {
   if(state.phase!=='prep') return fail('Preparation only');
@@ -120,18 +138,20 @@ export function spendLabour(state,{instantComplete=false}={}) {
       const needed=Math.max(t.progress,check.needed),amount=unlimited?needed-t.progress:Math.min(needed-t.progress,Math.max(0,l.total-l.spent));
       t.progress+=amount;if(!unlimited) l.spent+=amount;
       if(t.progress+1e-9<needed) continue;
-      // Placement ran on the isolated clone using the real instant path. Copy
+      const next=layout(state);
+      if(isSpan(p)) {next.zombie.structures=next.zombie.structures.filter(s=>s.project!==p.id);next.zombie.structureRevision++;}
+      const before=new Set(next.zombie.structures.map(s=>s.id)),placed=execute(next,p,t);
+      // Placement ran quietly on the isolated clone using the instant path. Copy
       // its result without charging again; conversions retain their old cost.
-      const pieces=isSpan(p)?check.next.zombie.structures.filter(s=>s.type===p.type&&!check.before.has(s.id)&&s.x===t.x&&s.y===t.y):
-        check.next.zombie.structures.filter(s=>!check.before.has(s.id)||s.id===check.check.id);
+      const pieces=isSpan(p)?next.zombie.structures.filter(s=>s.type===p.type&&!before.has(s.id)&&s.x===t.x&&s.y===t.y):
+        next.zombie.structures.filter(s=>!before.has(s.id)||s.id===placed.id);
       if(!pieces.length) continue;
       for(const s of pieces) {
         const existing=z.structures.findIndex(old=>old.id===s.id);
         const piece={...s,project:p.id,...(isSpan(p)?{span:p.id}:{})};
         if(existing>=0) z.structures[existing]=piece;else z.structures.push(piece);
       }
-      state.nextId=Math.max(state.nextId,check.next.nextId);z.structureRevision++;z.postingRevision++;
-      for(const a of z.archers) {const moved=check.next.zombie.archers.find(other=>other.id===a.id);if(moved) Object.assign(a,moved);}
+      state.nextId=Math.max(state.nextId,next.nextId);z.structureRevision++;z.postingRevision++;
       t.done=true;t.waiting=null;
       completed=true;
       completedThisPass=true;
@@ -139,7 +159,7 @@ export function spendLabour(state,{instantComplete=false}={}) {
   }
   if(!completedThisPass||!unlimited&&l.spent>=l.total) break;
   }
-  if(completed) assignHomes(state);
+  if(completed) {invalidateProjects(state);finishConstruction(state);}
   return {ok:true,left:Math.max(0,l.total-l.spent)};
 }
 export function refreshLabour(state,{newPreparation=false}={}) {
@@ -153,16 +173,24 @@ export function approve(state,id,{schedule=true}={}) {
   if(!p||p.status!=='planned') return fail('Choose a planned project');
   const base=layout(state);
   for(const earlier of state.zombie.projects) {if(earlier===p) break;addProjected(base,earlier);}
-  const check=makePlan(state,p.type,isSpan(p)?p.ends:p.tiles,p.tiles[0],base);
+  const result=approveOnLayout(state,p,base);
+  if(result.ok&&schedule) spendLabour(state);
+  return result;
+}
+function approveOnLayout(state,p,base) {
+  const check=makePlan(state,p.type,isSpan(p)?p.ends:p.tiles,p.tiles[0],layout(base));
   if(!check.ok) return check;
   if(state.salvage<check.project.salvage) return fail('Not enough salvage');
   Object.assign(p,{tiles:check.project.tiles,salvage:check.project.salvage,status:'approved'});
-  state.salvage-=p.salvage;if(schedule) spendLabour(state);return {ok:true,cost:p.salvage};
+  state.salvage-=p.salvage;invalidateProjects(state);return {ok:true,cost:p.salvage};
 }
 export function approveAll(state) {
   if(state.phase!=='prep') return fail('Preparation only');
-  const approved=[];
-  for(const p of state.zombie.projects) if(p.status==='planned'&&approve(state,p.id,{schedule:false}).ok) approved.push(p.id);
+  const approved=[],base=layout(state);
+  for(const p of state.zombie.projects) {
+    if(p.status==='planned'&&approveOnLayout(state,p,base).ok) approved.push(p.id);
+    addProjected(base,p);
+  }
   spendLabour(state);
   return {ok:true,approved};
 }
@@ -170,7 +198,7 @@ export function cancel(state,id) {
   if(state.phase!=='prep') return fail('Preparation only');
   const p=state.zombie.projects.find(p=>p.id===id);if(!p) return fail('Choose a project');
   const refund=p.status==='approved'?p.tiles.filter(t=>!t.done).reduce((n,t)=>n+t.cost,0):0;
-  state.salvage+=refund;state.zombie.projects.splice(state.zombie.projects.indexOf(p),1);return {ok:true,refund};
+  state.salvage+=refund;state.zombie.projects.splice(state.zombie.projects.indexOf(p),1);invalidateProjects(state);return {ok:true,refund};
 }
 export function editProject(state,id,changes) {
   const p=state.zombie.projects.find(p=>p.id===id);
@@ -179,7 +207,7 @@ export function editProject(state,id,changes) {
   for(const earlier of state.zombie.projects) {if(earlier===p) break;addProjected(base,earlier);}
   const coords=changes.tiles??(isSpan(p)?p.ends:p.tiles),check=makePlan(state,p.type,coords,{...p.tiles[0],...changes},base);
   if(!check.ok) return check;
-  Object.assign(p,check.project,{name:changes.name??p.name});return {ok:true};
+  Object.assign(p,check.project,{name:changes.name??p.name});invalidateProjects(state);return {ok:true};
 }
 export function setPriority(state,id,value) {
   const p=state.zombie.projects.find(p=>p.id===id);
@@ -189,20 +217,20 @@ export function setPriority(state,id,value) {
 export function moveProject(state,id,direction) {
   const list=state.zombie.projects,i=list.findIndex(p=>p.id===id),delta=direction==='up'?-1:direction==='down'?1:0;
   if(state.phase!=='prep'||i<0||!delta) return fail('Choose up or down');
-  const j=Math.max(0,Math.min(list.length-1,i+delta));[list[i],list[j]]=[list[j],list[i]];return spendLabour(state);
+  const j=Math.max(0,Math.min(list.length-1,i+delta));[list[i],list[j]]=[list[j],list[i]];invalidateProjects(state);return spendLabour(state);
 }
 function forecastOne(state,p) {
   const pending=p.tiles.filter(t=>!t.done),checks=pending.map(t=>readyTile(state,p,t));
   const waiting=checks.find(c=>!c.ok)?.reason;
-  const workNeeded=p.tiles.reduce((n,t)=>n+(t.done?t.progress:Math.max(t.progress,readyTile(state,p,t).needed??t.work)),0);
+  let index=0;
+  const workNeeded=p.tiles.reduce((n,t)=>n+(t.done?t.progress:Math.max(t.progress,checks[index++].needed??t.work)),0);
   return {id:p.id,tilesDone:p.tiles.length-pending.length,tilesTotal:p.tiles.length,
     workDone:p.tiles.reduce((n,t)=>n+t.progress,0),workNeeded,
     status:!pending.length?'complete':p.status==='planned'?'planned':waiting?`waiting: ${waiting}`:p.tiles.some(t=>t.progress>0)?'building':'approved'};
 }
 export function constructionForecast(state) {
   const next=layout(state);next.salvage=state.salvage;next.zombie.projects=structuredClone(state.zombie.projects);next.zombie.labour={...state.zombie.labour};
-  for(const p of next.zombie.projects) if(p.status==='planned') approve(next,p.id,{schedule:false});
-  spendLabour(next);
+  approveAll(next);
   return state.zombie.projects.map(p=>({...forecastOne(state,p),finishesThisPreparation:next.zombie.projects.find(q=>q.id===p.id).tiles.every(t=>t.done)}));
 }
 function supplySummary(state) {

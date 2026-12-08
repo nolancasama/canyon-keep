@@ -89,8 +89,14 @@ function newArcher(state,node,kind='archer') {
 // Whole salvage, rounded up, so splitting a repair never makes it cheaper.
 const keepRepairCost=hp=>Math.ceil(hp/rules().keepRepair.hpPerSalvage-1e-9);
 const isDoorTile=(x,y)=>{const d=rules().keepDoor;return x===d.x&&y===d.y;};
+// Internal, non-serialised placement views do not contain live preparation work.
+export const projection = Symbol('construction projection');
 function changed(state) {
   state.zombie.structureRevision++;state.zombie.postingRevision++;
+  finishConstruction(state);
+}
+export function finishConstruction(state) {
+  if(state[projection]) return;
   supportPreparationPosts(state);
   if(state.phase==='prep') {tickGates(state,0);assignHomes(state);}
 }

@@ -1,5 +1,5 @@
 import { CONFIG } from '../../config.js';
-import { N, W, doorNodes, graph, isGate } from './graph.js';
+import { N, W, doorNodes, groundLayout, isGate } from './graph.js';
 
 const cache = new WeakMap();
 const branch = state => state.zombie ?? state;
@@ -52,7 +52,7 @@ export function logistics(state) {
   const old = cache.get(z);
   if (old && old.structureRevision === z.structureRevision && old.gateModes === gateModes) return old;
 
-  const nav = graph(state), walk = nav.walk.slice();
+  const nav = groundLayout(state), walk = nav.walk;
   for (const gate of gates) {
     const tile = tileOf(gate), mode = gate.mode ?? (gate.open ? 'open' : 'auto');
     walk[tile] = mode !== 'locked' && nav.terrain[tile] && !nav.roof[tile] && !nav.rubble[tile] ? 1 : 0;

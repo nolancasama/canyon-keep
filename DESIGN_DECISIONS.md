@@ -2549,6 +2549,9 @@ once without a per-frame route search. A collapsed shelter alone requests a
 new evacuation route. Order A v5 saves without projects/labour get defaults;
 loading existing labour never schedules construction or harvest again.
 
+Construction readiness uses instant placement previews; completion still uses the isolated instant placement path.
+Quiet projection clones append queued layouts incrementally, ground access avoids navigation edges, and completed batches refresh posts, gates and homes once.
+
 Accepted as written: salvage replaces gold (same numbers, save migration);
 food in identifiable stores; shared housing for soldiers and civilians;
 houses with walkable roofs and an integrated ladder; farms with per-tile crop

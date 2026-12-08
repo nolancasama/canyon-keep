@@ -1,6 +1,6 @@
 import { CONFIG } from '../../config.js';
 import { ZOMBIE_MAP } from '../../data/zombie/map.js';
-import { W, N, graph, stairEntry } from './graph.js';
+import { W, N, graph, groundLayout, stairEntry } from './graph.js';
 
 const E = () => CONFIG.zombie.economy;
 export const isBuilding = s => ['house','farm','granary'].includes(s?.type);
@@ -42,7 +42,7 @@ export function previewBuilding(state,type,x,y,options={}) {
   if(type==='house') {
     if(!['n','e','s','w'].includes(dir)) return fail('Choose a ladder direction');
     const corner=ladderCorner(x,y,dir);
-    if(stairEntry(graph(state),corner.y*W+corner.x,dir,CONFIG.zombie.wallHeight)===null) return fail('Ladder entrance needs clear ground outside the house');
+    if(stairEntry(groundLayout(state),corner.y*W+corner.x,dir,CONFIG.zombie.wallHeight)===null) return fail('Ladder entrance needs clear ground outside the house');
   }
   return state.salvage<cost?fail('Not enough salvage'):{ok:true,cost,dir};
 }
