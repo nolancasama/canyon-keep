@@ -1,6 +1,17 @@
 # Current State
 
 ## Status
+**Zombie Siege gate render crash fixed (2026-12-09).** `TypeError: Cannot
+destructure property 'hold' of 'ruleOf(...)'` in every battle frame. Cause:
+a gate or High Gate finished by construction left the wall it replaced on
+the same tile, and `strainMarks()` passed that wall to `pressureStatus()`.
+Fixed at the source (construction removes replaced pieces), in the renderer
+(strain marks iterate only intact, closed gates) and in saves (v5 saves with
+the leftover wall load, gate only). This is very likely the "Start Siege
+freeze" below: under the old loop the first siege frame threw and everything
+stopped. Tests: `test/zombie-gate-overlap.test.js`, plus the e2e "constructed
+gate" battle test. Both were checked to fail on the old code.
+
 **Zombie Siege sidebar tabs and frame-loop hardening (2026-12-09).** One
 sidebar with Build / Economy / Garrison tabs in both phases (DESIGN_DECISIONS
 2026-12-09). Map clicks switch tabs by context. Build tools can't stay active

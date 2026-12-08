@@ -2655,3 +2655,21 @@ Amendments **(changed)**:
   hardware Chromium (GTX 1080). Small UI fixes by Claude: buildings are named
   Farm 1 / Granary 2 rather than by internal id, "1 tile" singular, the map
   toast clears at Start Siege.
+
+## 2026-12-09 — Gate render crash: a constructed gate left its wall behind
+
+- **Root cause.** `spendLabour` runs a finished tile's placement on a cloned
+  state and copies back new pieces. A gate cut into a wall is a *replacing*
+  placement: the clone removes the wall and adds a gate with a new id. The live
+  state got the gate and kept the wall, so two pieces shared one tile. In battle
+  `strainMarks()` tested the tile map (which held the gate) and passed the wall
+  to `pressureStatus()`, which threw every frame. Saves holding both pieces
+  were rejected on load ("Invalid saved structure").
+- **Decision.** Fix it at the source: construction removes every piece the
+  clone removed. As a defence, strain marks iterate only intact, closed gates
+  and group gatehouses among those gates. `pressureStatus()` stays strict, so
+  callers must pass a gate.
+- **Save repair.** A v5 save with a wall or high wall on a gate's tile loads
+  with the gate only (the gate is the paid, intended piece). Any other shared
+  tile is still rejected. Rejected: a general de-duplication on load, which
+  would hide new bugs of this kind.

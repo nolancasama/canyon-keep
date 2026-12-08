@@ -281,6 +281,10 @@ test('battle: a constructed gate with walls, farm, house and granary keeps rende
   await startSiege(page);
   const t0 = await ui(page, () => window.__game.state.time);
   await expect.poll(() => ui(page, () => window.__game.state.time), { timeout: 10_000 }).toBeGreaterThan(t0 + 3);
+  // The frame loop now survives a thrown frame, so the battle clock alone
+  // cannot show a render failure: read the reported frame errors too.
+  expect(await page.evaluate(() => window.__frameErrors.map(e => e.message))).toEqual([]);
+  await expect(page.locator('#frame-error')).toHaveCount(0);
   expect(errors).toEqual([]);
   await pauseSiege(page);
   const [soldier] = await archerIds(page);
