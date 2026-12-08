@@ -2508,3 +2508,61 @@ screenshots.
   pinch the browser could not capture). None were app defects.
 - Still open: a real Chromebook FPS figure and touch session; human
   playtesting of discoverability (hints, alert usefulness).
+
+## 2026-12-08 — Settlement economy, blueprint construction and civilians (frozen design)
+
+The user's 43-section plan ("Settlement Economy, Blueprint Construction & UI
+Expansion"), accepted with amendments. Rules: SPEC §16.18. Implemented in
+stages: economy and buildings, then civilians and blueprints, then UI.
+
+Accepted as written: salvage replaces gold (same numbers, save migration);
+food in identifiable stores; shared housing for soldiers and civilians;
+houses with walkable roofs and an integrated ladder; farms with per-tile crop
+condition, trampling and fire; granaries whose destruction loses only their own
+food; walking-route access tiers (8/16 steps); gate semantics reused for
+civilian routes; harvest once per survived siege, guarded against replay;
+blueprints that cost nothing until approved; a labour budget from builders; a
+prioritised queue; staged implementation; debug tools; no upkeep or starvation.
+
+Amendments **(changed)**:
+- **No salvage storage cap.** Nothing in this milestone could raise it, and
+  existing saves hold well over any sensible cap. Rejected: a keep salvage cap
+  (a hard ceiling with no counterplay).
+- **Labour is spent immediately** (on approval, reprioritising and at the start
+  of each preparation), not resolved at Start Siege. Soldiers must be posted on
+  walls before the siege; end-of-prep resolution would make that impossible for
+  anything built this preparation. Priority therefore governs leftover work
+  and the next preparation's budget. Rejected: resolve-at-start (breaks
+  posting) and real-time build timers (waiting with no decisions).
+- **Garrison labour baseline (40 work per preparation)** on top of builders.
+  The plan asks for anti-softlock floors; without one a campaign whose
+  civilians all die can never build again, and siege 1 (tuned for 1500 G of
+  instant walls) needs a ring in prep 1. Soldiers stay soldiers: the baseline
+  is flat, not per soldier.
+- **No Salvage job and no Fuel resource exposed.** There are no salvage sites
+  or fuel sources yet; the plan forbids exposing unimplemented tools. The
+  resource model is an object so both can be added later.
+- **Repairs, demolition, keep repair and replant stay instant**, salvage only.
+  Putting repairs through the labour queue would make battle damage compound
+  into unbuildable new work and changes the keep-repair rule just accepted.
+- **Two logistics overlays, not four**: Logistics (supply, worker routes and
+  store links in distinct line styles) and Construction. Four separate
+  toggles crowd a panel built for 1366×768. Defense overlays unchanged.
+- **Farm access uses the delivery route only** (farm → nearest store); the
+  home → farm commute is shown but does not scale yield. One distance per
+  farm keeps the formula explainable.
+- **legacyHousing for old saves** keeps their old garrison cap reachable, so no
+  campaign loses recruit headroom when capGrowth goes away.
+- **Civilians are drawn, not simulated, in preparation**: worker walking is a
+  render-only animation over cached routes (≤40 figures). Civilians become sim
+  agents only for evacuation during a siege. Zombie AI is not changed: zombies
+  never target civilians; contact kills unsheltered ones.
+- **Houses and granaries share one HP pool across their four tiles** and
+  collapse together. Rejected: per-tile HP (a house with one tile left would
+  need rules for partial housing and partial roofs).
+- **Display names only** for the material tiers (pallet barricade, trench,
+  steel wall, concrete wall); internal types stay so pathing, saves and tests
+  are untouched.
+- Known balance risk, for playtest: the labour budget is the new bottleneck,
+  so siege 1–3 defences will be smaller than before; tune
+  `construction.garrisonLabour` and builder work rather than combat.

@@ -2472,3 +2472,175 @@ is recomputed, at those moments.
 damage and no structure lost, each pusher does 1 HP/s to its gate and masonry
 takes at least 1.2 HP/s from anyone working on it, until something gives. Without
 it a few survivors in dead ground could hold up the end of a siege for ever.
+
+### 16.18 Settlement economy, blueprints and civilians (2026-12-08)
+
+Frozen design; decisions and rejected alternatives: DESIGN_DECISIONS 2026-12-08.
+Principle: *the player can design a fortress at once, but building it takes
+salvage, people, access and time.* Every number below lives in
+`CONFIG.zombie.economy` (or `.construction`, `.civilians`) and is a starting
+balance value, not a promise.
+
+**Modules.** `src/sim/zombie/economy.js` (resources, housing, storage, harvest,
+recruitment costs), `buildings.js` (farm, house, granary placement and damage),
+`logistics.js` (walking distances, cached), `construction.js` (blueprints,
+approval, labour, queue), `civilians.js` (people, assignments, evacuation). All
+pure and deterministic like the rest of `src/sim/`.
+
+#### Resources
+- **Salvage** replaces gold everywhere in Zombie Siege (state field `salvage`;
+  `gold` no longer exists on a Zombie Siege state). Same numbers: every price,
+  refund, repair and reward that was N G is now N salvage. No storage cap.
+- **Food** is held in *stores*: the keep (capacity 60) and each granary
+  (capacity 100). Total food = the sum of the stores. Never negative.
+- **Population** = living soldiers + living civilians. **Housing** = keep 20 +
+  `legacyHousing` + each standing house's supported capacity (below). When
+  population ≥ housing nobody can be recruited or taken in; nobody is evicted,
+  starved or killed for it.
+- **Work** is a per-preparation capacity, not a stock: garrison labour 40 +
+  6 per civilian assigned to Construction. Unspent work is lost at Start Siege.
+- Fuel stays per-siege flamethrower bursts. No fuel resource, chip or tool yet.
+  No water, power, morale upkeep, ammunition industry, food upkeep or starvation.
+
+#### Starting values (new campaign)
+1500 salvage, 40 food (in the keep), 12 archers, 6 civilians (all on
+Construction, living in the keep). Prep 1 work = 40 + 36 = 76.
+
+#### Costs
+| Thing | Salvage | Food | Work |
+|---|---:|---:|---:|
+| Archer / Sniper / Flamethrower recruit | existing price | 10 / 15 / 15 | — |
+| Take in a civilian | — | 8 | — |
+| Pallet barricade (halfwall) / Trench (ditch) | 4 / 6 | — | 1 / 1 per tile |
+| Steel wall (wall) / Stairs | 10 / 15 | — | 2 / 3 |
+| Concrete wall (highwall) / High stairs | 28 / 33 | — | 4 / 5 |
+| Gate / High gate | 40 / 70 | — | 5 / 8 |
+| Flying bridge / Drawbridge (per tile) | 20 / 45 | — | 2 / 4 |
+| Scuttle connector / Charge | 30 / 70 | — | 3 / 1 |
+| House (2×2) | 35 | — | 12 |
+| Farm (2×2) | 40 | — | 6 |
+| Granary (2×2) | 50 | — | 10 |
+
+Internal type names do not change; only displayed names do. Construction sites
+more than 16 walking tiles from the keep door cost ×1.25 work.
+
+#### Buildings (2×2, on clear '.' tiles, not the keep or its door)
+Each is four structures sharing a `building` id, with one shared HP pool: damage
+to any tile lowers all four; at 0 all four collapse together.
+- **House**: deck height 2 (standard wall). Its roof is a deck and joins equal-
+  height battlements exactly as walls do. One tile carries an integrated ladder
+  (`dir`, rotatable with R) that works as the existing stair entrance. At most
+  2 soldiers posted on one roof. 160 HP, not masonry (takes ordinary
+  structure damage), wooden (burns). Breach cost as a wall. On collapse, units
+  on the roof take the existing fall damage and land on the nearest standable
+  ground tile. Never fired through or entered.
+- **Granary**: blocks ground, height 2, *no deck* (nobody stands on it). 200 HP,
+  wooden. Holds its own food. Damaged: no loss. Destroyed: its stored food is
+  lost (lossOnDestroyed 1.0). Other stores are untouched.
+- **Farm**: four walkable ground tiles; no blocking, no deck, no sight line (a
+  low obstacle like a ditch, but zombies cross it at full speed). Each tile has
+  `crop` 0–1. A living ground zombie on a farm tile removes 0.04 crop/s from
+  that tile (brute ×3). Fire: a burning zombie on a farm tile, or a flame cone
+  or burning neighbour reaching it, sets the tile burning; a burning tile goes to
+  crop 0 and can spread to its farm neighbours through the existing fire caps.
+  A farm whose four tiles are all at 0 is *destroyed*. Crop damage persists
+  until replanted: Replant costs 10 salvage × missing crop (whole farm, rounded
+  up), instant, in preparation.
+
+#### Logistics (`logistics.js`)
+Walking distance = steps on the friendly ground graph (the same gate semantics
+as soldiers: Automatic and Hold Open pass, Locked does not; blueprints and
+unfinished tiles do not exist). Sources/targets: the keep door's ground tile and
+every ground tile next to a standing granary. Results are cached by structure
+revision and gate modes; nothing is recomputed per frame.
+Access tiers: ≤8 steps 1.0, 9–16 0.75, >16 0.5, unreachable 0.
+
+#### Harvest (once per survived siege, at Continue)
+`yield = floor(baseYield 30 × meanCrop × min(1, workers/2) × access)` for every
+farm that was complete when the siege started. Access uses the farm's route to
+its nearest store. Food goes to that store, overflow to other reachable stores
+nearest first, the rest is wasted. Results show harvest and waste; preparation
+warns "Food storage full — N food will be wasted" from the projected harvest.
+Harvest happens inside Continue with the victory payout, guarded by a
+`harvested` siege index, so reloading or retrying never pays twice. A defeat
+retry restores the snapshot and harvests nothing.
+
+#### Housing supply
+A house's capacity follows its food-access tier to the keep or a granary:
+≤8 steps 4, 9–16 steps 4 (shown as "reduced supply"), >16 steps 2,
+unreachable 0. Disconnected houses house nobody new. Spending food takes it from granaries
+first (nearest to the keep first) and from the keep last.
+
+#### Civilians (`civilians.js`)
+`z.civilians = [{id, job:'construction'|'farm'|'idle', site, home}]`. The player
+assigns *numbers* (Farm A 2/2, Construction 3, Idle 1); the sim picks people.
+A person has one job. Homes are assigned automatically (nearest house with
+room, else the keep). Replenishment: "Take in survivor" (8 food, needs housing).
+- *Preparation:* workers are drawn walking between home and workplace. That is
+  a render-only animation over cached routes, capped at 40 figures; nothing
+  waits on it.
+- *Siege:* at Start Siege each civilian appears at its workplace (builders at
+  the keep door) and walks to its home on the friendly ground graph, speed 1.2.
+  On arrival it is sheltered (off the map). A civilian with no route stays put
+  and the feed warns once ("3 civilians cannot reach shelter"); preparation
+  readiness warns about it beforehand. An unsheltered civilian with a living,
+  non-neutralised zombie within 0.6 tiles for 1 s total dies. Zombie AI does not
+  change: zombies never target civilians. Sheltered civilians whose house
+  collapses come out on the nearest ground tile and walk to the keep. Deaths
+  reduce the workforce; they never cause defeat. Results list civilians lost.
+
+#### Blueprints and construction (`construction.js`)
+- In a campaign, preparation placement creates **projects**, never structures.
+  A dragged line is one project ("West wall, 14 tiles"); a building is one.
+  `z.projects = [{id, name, type, tiles:[{x,y,dir?,work,done}], priority,
+  status:'planned'|'approved', salvage}]`.
+- Planned projects are free, editable and deletable. They have no collision, no
+  deck, no path effect and no sight effect. Validity is checked against standing
+  structures plus earlier projects in queue order (the *projected layout*).
+- **Approve** (one project, or *Approve all affordable* in queue order) charges
+  the project's whole salvage. Invalid or duplicate tiles are never charged.
+- **Labour** is spent immediately: on approval, on reprioritising, and at the
+  start of every preparation (with the new budget). It goes to approved
+  projects in order (priority High > Normal > Low, then queue position), tile
+  by tile in drag order. A finished tile becomes a real structure at once
+  (no second charge; its recorded cost is its share of the project's salvage, so
+  refunds stay correct). A tile waits if its site is unreachable from the keep
+  door on the friendly graph, or if a span's anchors are not standing yet.
+- **Cancel**: planned → nothing to refund. Approved → full salvage of unbuilt
+  tiles back; work spent is lost; finished tiles stay.
+- Progress persists across sieges and in saves. Unfinished tiles are never
+  structures and are drawn faintly (or not at all) in battle.
+- Repairs, demolition, keep repair and replant stay instant and salvage-only.
+- The existing instant `build*` api remains for construction completion, the
+  debug sandbox and test fixtures; the campaign UI never calls it directly.
+
+#### Recruitment and rewards
+Recruiting needs housing room, salvage and food. The siege-based garrison cap
+(`capGrowth`) is replaced by housing; unlocks are unchanged. Victory still pays
+300 salvage + recovery (1 per corpse) with fire and blast losses as before.
+
+#### Save v5
+Adds `salvage`, food stores, `legacyHousing`, civilians, projects, building ids,
+crop values and `harvested`. Migration from v1–v4: salvage = gold; 40 food in
+the keep; 6 civilians on Construction in the keep; `legacyHousing = max(0,
+oldCap + 6 − 20)` where oldCap = 12 + 2 × survived, so no save loses recruit
+headroom. Structures, soldiers, unlocks, leadership and progress are kept.
+
+#### Debug sandbox
+Instant-complete approved construction, ignore labour, unlimited food and
+salvage, add civilians, show worker/supply/construction-access routes, damage or
+destroy a chosen farm/house/granary, test evacuation. Never saved.
+
+#### UI (extends the 2026-12-06 layout)
+HUD chips in preparation: Salvage, Food n/cap, Population n/housing, Work
+left/total; each opens a details popover. Keep HP and Siege stay. The context
+panel gets three preparation views (Blueprints, Construction, Economy) that keep
+camera and selection. Palette groups: Fortifications, Settlement (Farm, House),
+Storage (Granary), Management (Inspect, Cancel blueprint, Repair, Demolish).
+Blueprint ghosts show cost, work, validity and "finishes this prep / next prep";
+gate ghosts show the real worker-route change. A collapsible construction queue
+with priority and ↑/↓. Inspector cards for farm, house, granary and blueprint.
+Overlays: **Logistics** (supply and worker routes, store links, with line
+styles as well as colours) and **Construction** (sites, status, reachability).
+Battle: palette and queue hidden, civilian evacuation alerts, threatened farm
+and granary alerts, rate-limited.
