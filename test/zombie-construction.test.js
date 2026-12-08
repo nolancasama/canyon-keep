@@ -46,13 +46,13 @@ test('construction: bounded work completes tiles in drag order and refunds only 
 });
 
 test('construction: High beats Normal then queue order; builders alter remaining capacity',()=>{
-  const g=zombieGameAt(4);ok(g.api.assignWorkers('construction',0));assert.equal(g.z.labour.total,40);
+  const g=zombieGameAt(4);ok(g.api.assignWorkers('construction',0));assert.equal(g.z.labour.total,64);
   exhaust(g);
-  const low=ok(g.api.planLine('highwall',20,36,30,36)).project,high=project(g,'wall',34,35);
+  const low=ok(g.api.planLine('highwall',20,36,40,36)).project,high=project(g,'wall',34,35);
   ok(g.api.approveProject(low.id));ok(g.api.approveProject(high.id));ok(g.api.setPriority(high.id,'high'));
   refreshLabour(g.state,{newPreparation:true});
-  assert.equal(high.tiles[0].done,true);assert.ok(low.tiles.some(t=>!t.done));assert.equal(g.z.labour.spent,40);
-  ok(g.api.assignWorkers('construction',6));assert.equal(g.z.labour.total,76);
+  assert.equal(high.tiles[0].done,true);assert.ok(low.tiles.some(t=>!t.done));assert.equal(g.z.labour.spent,64);
+  ok(g.api.assignWorkers('construction',6));assert.equal(g.z.labour.total,100);
   assert.ok(low.tiles.every(t=>t.done));
   ok(g.api.moveProject(high.id,'up'));assert.equal(g.z.projects[0].id,high.id);
 });
@@ -117,7 +117,7 @@ test('construction: real logistics preview responds to Locked and Automatic gate
 
 test('construction: v5 Order A defaults and strict project/labour validation',()=>{
   const g=zombieGame(),legacy=JSON.parse(g.api.saveZombie());delete legacy.state.zombie.projects;delete legacy.state.zombie.labour;
-  const copy=zombieGame();ok(copy.api.loadZombie(JSON.stringify(legacy)));assert.equal(copy.z.labour.total,76);
+  const copy=zombieGame();ok(copy.api.loadZombie(JSON.stringify(legacy)));assert.equal(copy.z.labour.total,100);
   const p=project(g,'wall',30,35),saved=JSON.parse(g.api.saveZombie());
   for(const corrupt of [s=>s.zombie.projects[0].tiles[0].progress=-1,s=>s.zombie.projects[0].id=s.zombie.civilians[0].id,s=>s.zombie.labour.spent=-1,
     s=>{s.zombie.projects[0].tiles[0].cost=10000;s.zombie.projects[0].salvage=10000;}]) {

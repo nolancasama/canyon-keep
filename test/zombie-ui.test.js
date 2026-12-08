@@ -55,7 +55,7 @@ function interfaceFixture(t,siegeIndex=1){
   const storage=storageFixture(t);
   const originals=['document','window'].map(key=>[key,Object.getOwnPropertyDescriptor(globalThis,key)]);
   const elements=new Map();
-  const element=()=>({innerHTML:'',hidden:false,classList:{toggle(){}},listeners:{},addEventListener(type,fn){this.listeners[type]=fn;},querySelectorAll:()=>[],querySelector:()=>null,
+  const element=()=>({innerHTML:'',hidden:false,classList:{toggle(){}},listeners:{},addEventListener(type,fn){this.listeners[type]=fn;},querySelectorAll:()=>[],querySelector:()=>null,contains:()=>false,
     append(){},focus(){},setPointerCapture(){},getBoundingClientRect:()=>({left:24,top:36,width:640,height:400})});
   Object.defineProperty(globalThis,'document',{configurable:true,value:{getElementById(id){if(!elements.has(id))elements.set(id,element());return elements.get(id);},createElement:element,addEventListener(){}}});
   Object.defineProperty(globalThis,'window',{configurable:true,value:{addEventListener(){}}});
@@ -88,6 +88,50 @@ test('zombie UI: camera hit-testing inverts rendering after zoom, pan and overvi
   assert.deepEqual(ui.tileAt(point(50.5,20.5)),{x:50,y:20});
 });
 
+test('zombie UI: preparation resource details and views preserve camera and soldier selection',t=>{
+  const {game,ui}=interfaceFixture(t),camera={...ui.camera},id=game.state.zombie.archers[0].id;
+  ui.selectedIds=new Set([id]);
+  for(const view of ['construction','economy','blueprints']){
+    ui.action('prepView',view);
+    assert.deepEqual(ui.camera,camera);
+    assert.deepEqual([...ui.selectedIds],[id]);
+    assert.match(ui.economy.el.innerHTML,new RegExp(`data-prep-view="${view}"`));
+  }
+  for(const [resource,text] of [['salvage',/1500 salvage/],['food',/Keep: 40\/60/],['population',/Civilians: 6.*Soldiers: 12/],['work',/Builders: 6.*Garrison labour: 64/]]){
+    ui.action('resource',resource);
+    assert.equal(ui.economy.popover.hidden,false);
+    assert.match(ui.economy.popover.innerHTML,text);
+    assert.match(ui.el.resources.innerHTML,new RegExp(`data-value="${resource}"[^>]*aria-expanded="true"`));
+    ui.action('resource',resource);
+    assert.equal(ui.economy.popover.hidden,true);
+  }
+});
+
+test('zombie UI: Economy job actions, overlays and blueprint cards use the public economy API',t=>{
+  const {game,ui,event}=interfaceFixture(t),api=game.api.zombie;
+  const farm=api.place('farm',27,35);assert.equal(farm.ok,true);ui.syncData(true);
+  ui.action('prepView','economy');
+  ui.action('workers',`farm:${farm.building}:2`);
+  assert.equal(api.workerCounts().farms[0].count,2);
+  ui.action('workers','construction:keep:3');
+  assert.equal(api.workerCounts().idle,1);
+  assert.match(ui.economy.el.innerHTML,/Jobs · 1 idle/);
+  assert.match(ui.economy.el.innerHTML,/Harvest forecast/);
+  ui.action('economyOverlay','logistics');assert.equal(ui.economy.logisticsVisible,true);
+  ui.action('economyOverlay','construction');assert.equal(ui.economy.constructionVisible,true);
+  ui.action('prepView','blueprints');ui.select('house');ui.pointerDown(event(35,31));ui.pointerUp(event(35,31));
+  const project=game.state.zombie.projects[0];assert.equal(project.type,'house');
+  assert.equal(project.status,'planned');
+  ui.action('inspectProject',String(project.id));
+  assert.match(ui.el.info.innerHTML,/Blueprint.*House/);
+  assert.match(ui.el.info.innerHTML,/35 salvage.*12 work/);
+  ui.action('approveProject',String(project.id));
+  assert.equal(project.tiles.every(t=>t.done),true);
+  assert.equal(game.state.zombie.structures.filter(s=>s.type==='house').length,4);
+  ui.action('prepView','construction');
+  assert.match(ui.economy.el.innerHTML,/12\/12 work/);
+});
+
 test('zombie UI: locked tools collapse by category, and briefings reopen after reload',t=>{
   const {game,ui,event}=interfaceFixture(t),api=game.api.zombie;
   const halfWallButton=()=>ui.el.palette.innerHTML.match(/<button [^>]*data-tool="halfwall"[^>]*>.*?<\/button>/)?.[0]??'';
@@ -101,7 +145,9 @@ test('zombie UI: locked tools collapse by category, and briefings reopen after r
   assert.equal(ui.tool,'wall');
   assert.equal(ui.el.status.textContent,'Locked: Half Wall unlocks at Siege 2');
   ui.pointerDown(event(20,22));ui.pointerUp(event(20,22));
-  assert.equal(game.state.zombie.structures[0].type,'wall');
+  assert.equal(game.state.zombie.projects[0].type,'wall');
+  assert.equal(game.state.zombie.structures.length,0,'campaign placement is a blueprint');
+  assert.equal(game.state.salvage,1500,'planning is free');
 
   assert.equal(api.loadZombie(zombieSave.load()).ok,true);
   ui.update(0);
@@ -171,7 +217,7 @@ test('zombie UI: Move, Fall Back and stance keep selection, and Escape clears pe
   const key=k=>ui.keydown({key:k,code:k,target:{tagName:'CANVAS'},preventDefault(){}});
   ui.select('wall');
   assert.equal(banner.hidden,false);
-  assert.equal(banner.textContent,'Wall · drag to build · 10 salvage per tile · Esc cancels');
+  assert.match(banner.textContent,/Steel Wall.*10 salvage per tile.*Esc cancels/);
   key('Escape');
   assert.equal(banner.hidden,true);
   assert.equal(banner.textContent,'');
@@ -397,7 +443,8 @@ test('zombie UI: the renderer shows valid drag cost and the banner shows placeme
   const {renderer,context,calls}=zombieRenderProbe();
   renderer.state=game.state;
   renderer.preview(context,ui);
-  assert.ok(calls.some(c=>c.method==='fillText'&&c.args[0]==='6 tiles · 60 salvage · 2 blocked'));
+  assert.equal(ui.previewCells.filter(cell=>!cell.ok).length,2);
+  assert.match(calls.filter(c=>c.method==='fillText').map(c=>c.args[0]).join(' '),/6 valid tiles · 60 salvage · 2 blocked.*work/);
 
   ui.pointerMove(event(21,22));
   const reason=ui.api.previewLine('wall',20,22,21,22).reason;
@@ -433,6 +480,10 @@ test('zombie UI: drag previews, partial invalid tiles, refunds and autosave use 
   assert.equal(ui.previewCells.length,6);assert.equal(ui.lineCost,60);
   assert.equal(game.state.salvage,1500,'preview cannot charge');
   ui.pointerUp(event(23,24));
+  assert.equal(game.state.zombie.structures.length,0);assert.equal(game.state.salvage,1500);
+  const project=game.state.zombie.projects[0];
+  assert.equal(project.tiles.length,6);assert.equal(project.status,'planned');
+  ui.action('approveProject',String(project.id));
   assert.equal(game.state.zombie.structures.length,6);assert.equal(game.state.salvage,1440);
   assert.equal(zombieSave.valid(),true);
   const saved=createGame({stage:'zombie'});assert.equal(saved.api.zombie.loadZombie(zombieSave.load()).ok,true);
@@ -507,6 +558,7 @@ test('zombie UI: the stair tool faces the keep until R turns it, and warns about
   key('r');assert.equal(ui.stairDir,'n');assert.equal(ui.previewCells[0].ok,false,'into the next wall');
   key('r');assert.equal(ui.stairDir,'e');assert.equal(ui.previewCells[0].access.status,'isolated');assert.match(ui.statusText(),/Stair entrance: East — isolated from keep · 5 salvage/);
   ui.pointerDown(event(36,32));ui.pointerUp(event(36,32));
+  ui.action('approveProject',String(game.state.zombie.projects.at(-1).id));
   const s=game.state.zombie.structures.find(s=>s.type==='stairs');assert.equal(s.dir,'e','a deliberate outpost is allowed');
   assert.ok(ui.cutStairs.has(s.id));assert.match(ui.toast.text,/isolated from keep/);
   key('Escape');ui.selectedStructureId=s.id;ui.refresh();assert.match(ui.structureInfo(s),/East — isolated from keep/);

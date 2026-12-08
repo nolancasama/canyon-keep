@@ -2511,6 +2511,18 @@ screenshots.
 
 ## 2026-12-08 — Settlement economy, blueprint construction and civilians (frozen design)
 
+Order C UI decisions: the existing context panel owns the Blueprints,
+Construction and Economy views; the grouped palette scrolls within Blueprints.
+This keeps the battlefield at its existing battle width (77% at 1366×768)
+throughout preparation, with the same internal canvas and camera mapping.
+Switching views retains selection and camera. Resource chips open native
+keyboard-operable detail panels. Construction status uses words, progress and
+patterned ghosts in addition to colour; unfinished work remains a faint ghost
+in battle. Expensive forecasts and commute read models refresh only when their
+economic inputs change; placement quotes are cached by tile, tool and layout.
+All campaign construction, including gate upgrades, uses the planning API;
+instant placement is confined to the sandbox's explicit Instant Build toggle.
+
 The user's 43-section plan ("Settlement Economy, Blueprint Construction & UI
 Expansion"), accepted with amendments. Rules: SPEC §16.18. Implemented in
 stages: economy and buildings, then civilians and blueprints, then UI.
@@ -2571,7 +2583,7 @@ Amendments **(changed)**:
   anything built this preparation. Priority therefore governs leftover work
   and the next preparation's budget. Rejected: resolve-at-start (breaks
   posting) and real-time build timers (waiting with no decisions).
-- **Garrison labour baseline (40 work per preparation)** on top of builders.
+- **Garrison labour baseline (64 work per preparation; was 40 at freeze, see below)** on top of builders.
   The plan asks for anti-softlock floors; without one a campaign whose
   civilians all die can never build again, and siege 1 (tuned for 1500 G of
   instant walls) needs a ring in prep 1. Soldiers stay soldiers: the baseline
@@ -2603,3 +2615,14 @@ Amendments **(changed)**:
 - Known balance risk, for playtest: the labour budget is the new bottleneck,
   so siege 1–3 defences will be smaller than before; tune
   `construction.garrisonLabour` and builder work rather than combat.
+- **Controller acceptance (2026-12-08).** Garrison labour raised 40 → 64
+  (prep 1: 100 work). Headless probe (`.ai/probe-s1.mjs`, naive posting of all
+  12 archers on the ring, seeds 1–5): with 76 work a gated radius-4 ring plus two
+  stairs (exactly the budget) won 2/5 and a radius-3 ring 2/3; with 100 work a
+  radius-5 ring won 4/5. No walls loses siege 1 in ~80 s (roof overrun). Siege 1
+  stays far tighter than the old 1500 G instant build — intended, for playtest.
+  A real-mouse browser loop (draw → blueprint, Approve all, farm and house built,
+  civilians walking, siege, results with harvest/civilians lines) passed on
+  hardware Chromium (GTX 1080). Small UI fixes by Claude: buildings are named
+  Farm 1 / Granary 2 rather than by internal id, "1 tile" singular, the map
+  toast clears at Start Siege.

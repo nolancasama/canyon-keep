@@ -83,7 +83,7 @@
 .zombie-app [hidden],.zombie-app[hidden]{display:none}
 .zombie-app .zombie-hud{flex:0 0 var(--zombie-hud-height);gap:12px;margin:0;padding:0 8px;border-bottom:1px solid var(--edge)}
 .zombie-app .zombie-brand{color:var(--gold);font:24px Georgia,serif;letter-spacing:0}
-.zombie-app .resources{display:flex;align-items:center;gap:clamp(12px,1.8vw,28px);margin:0}
+.zombie-app .resources{display:flex;align-items:center;gap:clamp(8px,1.1vw,20px);margin:0}
 .zombie-app .resource{white-space:nowrap;line-height:1.1}
 .zombie-app .resource span{font-size:12px;letter-spacing:0}
 .zombie-app .resource strong{font-size:20px}
@@ -96,7 +96,7 @@
 .zombie-app .zombie-hud > button{flex:none;min-width:32px;padding:5px 7px;letter-spacing:0}
 .zombie-app #zombie-keep.damaged strong{color:var(--red)}
 .zombie-app #zombie-keep.damaged .meter i{background:var(--red)}
-.zombie-app .zombie-workspace{display:grid;flex:1;min-height:0;grid-template-columns:150px minmax(0,1fr) 290px;gap:var(--zombie-gap)}
+.zombie-app .zombie-workspace{display:grid;flex:1;min-height:0;grid-template-columns:minmax(0,1fr) 290px;gap:var(--zombie-gap)}
 .zombie-app.in-battle .zombie-workspace{grid-template-columns:minmax(0,1fr) 290px}
 .zombie-app .zombie-theater{display:grid;min-width:0;min-height:0;grid-template-rows:minmax(0,1fr) var(--zombie-status-height)}
 .zombie-app:not(.in-battle) .zombie-theater{grid-template-rows:auto var(--zombie-status-height);align-content:start}
@@ -126,7 +126,28 @@
   overflow-wrap:anywhere;
   pointer-events:none;
 }
-.zombie-app .zombie-palette{min-height:0;overflow:auto;padding:4px 3px 4px 0}
+.zombie-app .zombie-palette{min-height:0;max-height:260px;overflow:auto;padding:4px 3px 4px 0;margin-bottom:10px;border-bottom:1px solid var(--edge)}
+.zombie-app .zombie-palette .tool{width:100%;display:flex;text-align:left}
+.zombie-app .resource[data-action]{background:transparent;border:1px solid transparent;min-height:40px;padding:2px 4px;text-align:left;letter-spacing:0}
+.zombie-app .resource[data-action][aria-expanded="true"]{border-color:var(--gold)}
+.zombie-resource-details{position:absolute;z-index:20;top:62px;left:190px;width:min(370px,80vw);max-height:65vh;overflow:auto;background:#202e26;border:1px solid var(--gold);padding:12px;font-size:13px}
+.zombie-resource-details h2{text-transform:capitalize;font-size:14px}
+.economy-tabs{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:3px;position:sticky;top:-3px;z-index:2;background:var(--panel);padding-block:3px}
+.zombie-app .economy-tabs button{padding:3px;min-width:0;letter-spacing:0;font-size:12px}
+.economy-tabs [aria-pressed="true"]{border-color:var(--gold);color:var(--gold)}
+.economy-view{padding-block:6px}
+.economy-project{border:1px solid var(--edge);border-left:3px dashed #92bdcf;margin:6px 0;padding:7px}
+.economy-project.unaffordable{border-left-style:double;border-left-color:var(--red)}
+.economy-project h3{margin:0}
+.zombie-app .economy-project h3 button{margin:0;padding:2px;text-align:left;width:100%;letter-spacing:0}
+.economy-project p{margin:5px 0;font-size:12px}
+.economy-project progress{width:100%;height:8px;accent-color:#b9d38f}
+.economy-buttons,.economy-stepper{display:flex;align-items:center;gap:5px}
+.zombie-app .economy-buttons button{flex:1;padding:3px;letter-spacing:0}
+.economy-stepper{margin:4px 0 9px}
+.economy-stepper button{width:42px;margin:0}
+.economy-stepper b{min-width:36px;text-align:center}
+.blueprint-quote{border-inline-start:3px dashed #92bdcf;padding-left:7px}
 .zombie-app .zombie-tool-category + .zombie-tool-category{margin-top:12px}
 .zombie-app .zombie-tool-category h2{font-size:14px;letter-spacing:0;margin:0 0 4px;color:var(--gold)}
 .zombie-app .zombie-tool-category p{margin:4px}
@@ -293,7 +314,7 @@
 @media (max-width:1099px){
   .zombie-app{height:auto;min-height:100dvh;overflow:visible}
   .zombie-app .zombie-hud{gap:8px}
-  .zombie-app .zombie-workspace{grid-template-columns:150px minmax(0,1fr);align-items:start}
+  .zombie-app .zombie-workspace{grid-template-columns:minmax(0,1fr);align-items:start}
   .zombie-app.in-battle .zombie-workspace{grid-template-columns:minmax(0,1fr)}
   .zombie-app .zombie-sidebar{grid-column:1/-1}
   .zombie-app .zombie-context,.zombie-app .zombie-palette{max-height:var(--zombie-map-height)}

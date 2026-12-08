@@ -2497,14 +2497,14 @@ pure and deterministic like the rest of `src/sim/`.
   `legacyHousing` + each standing house's supported capacity (below). When
   population ≥ housing nobody can be recruited or taken in; nobody is evicted,
   starved or killed for it.
-- **Work** is a per-preparation capacity, not a stock: garrison labour 40 +
+- **Work** is a per-preparation capacity, not a stock: garrison labour 64 +
   6 per civilian assigned to Construction. Unspent work is lost at Start Siege.
 - Fuel stays per-siege flamethrower bursts. No fuel resource, chip or tool yet.
   No water, power, morale upkeep, ammunition industry, food upkeep or starvation.
 
 #### Starting values (new campaign)
 1500 salvage, 40 food (in the keep), 12 archers, 6 civilians (all on
-Construction, living in the keep). Prep 1 work = 40 + 36 = 76.
+Construction, living in the keep). Prep 1 work = 64 + 36 = 100.
 
 #### Costs
 | Thing | Salvage | Food | Work |

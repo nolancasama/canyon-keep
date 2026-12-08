@@ -17,11 +17,12 @@
       <h1 class="zombie-brand" aria-label="Zombie Siege" title="Zombie Siege">☠</h1>
       <div id="zombie-keep" class="resource"></div>
       <div id="zombie-resources" class="resources"></div>
+      <section id="zombie-resource-details" class="zombie-resource-details" aria-label="Resource details" hidden></section>
       <div id="zombie-phase-actions" class="zombie-phase-actions"></div>
       <button id="zombie-debug-toggle" class="quiet" data-action="debug" title="Debug [I]" aria-label="Debug" aria-controls="zombie-debug" aria-expanded="false">⚙</button>
       <button id="zombie-sound-toggle" class="quiet" data-action="mute" title="Toggle sound" aria-label="Mute sound" aria-pressed="false">♫</button>
     </header>
-    <main class="zombie-workspace"><aside id="zombie-palette" class="palette zombie-palette" aria-label="Zombie Siege tools"></aside>
+    <main class="zombie-workspace">
       <section class="theater zombie-theater" aria-label="Zombie Siege battlefield">
         <div class="canvas-wrap zombie-wrap"><canvas id="zombie-canvas" width="1280" height="800" tabindex="0" aria-label="Zombie Siege map. Click or Shift-click soldiers, or drag a selection box." ></canvas><div id="zombie-command-feed" class="zombie-command-feed" aria-label="Battle feed" aria-live="polite" hidden></div><div id="zombie-pending" role="status" hidden></div><div id="zombie-modal" class="results" hidden></div></div>
         <div class="zombie-map-status"><div id="zombie-status" class="status" role="status"></div><span id="zombie-clock"></span></div>
@@ -30,6 +31,8 @@
         <div class="zombie-context">
           <div id="zombie-alert-announcement" class="zombie-alert-announcement" role="status"></div>
           <section id="zombie-alerts" aria-label="Battlefield alerts" hidden></section>
+          <section id="zombie-economy" class="zombie-section" aria-label="Settlement preparation"></section>
+          <aside id="zombie-palette" class="palette zombie-palette" aria-label="Zombie Siege tools"></aside>
           <div id="zombie-info" class="zombie-section"></div>
           <div id="zombie-actions" class="zombie-section zombie-context-actions"></div>
           <section id="zombie-unlocks" class="zombie-unlocks" aria-label="Siege unlocks" aria-live="polite" hidden></section>

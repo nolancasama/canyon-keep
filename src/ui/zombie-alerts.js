@@ -4,10 +4,12 @@ import { pileProgress } from '../sim/zombie/combat.js';
 import { alarmList } from '../sim/zombie/command.js';
 import { encounterAt } from '../sim/zombie/encounters.js';
 import { pressureStatus } from '../sim/zombie/pressure.js';
+import { isBuilding } from '../sim/zombie/buildings.js';
 
 const directions = ['East', 'South-east', 'South', 'South-west', 'West', 'North-west', 'North', 'North-east'];
 const severityRank = { info: 0, warning: 1, critical: 2 };
 const waveNoticeSeconds = 4;
+const economyNoticeSeconds = 8;
 const tileTarget = node => ({ x: node % W, y: Math.floor(node % N / W) });
 const standing = piece => piece.hp > 0 && !piece.destroyed && !piece.rubble;
 
@@ -22,6 +24,7 @@ function structureAlerts(state, add) {
   const { structures, keep } = state.zombie;
   const intactAtStart = new Set(state.snapshot?.zombie.structures.filter(standing).map(piece => piece.id));
   for (const piece of structures) {
+    if (isBuilding(piece)) continue;
     const target = { x: piece.x, y: piece.y };
     const location = compassLocation(keep, target);
     const selection = { structureId: piece.id };
@@ -45,6 +48,35 @@ function structureAlerts(state, add) {
     if (progress >= .8) {
       const status = progress >= 1 ? 'corpse ramp climbable' : 'corpse ramp nearly climbable';
       add(`ramp:${piece.id}`, 'warning', '☠', `${location} wall: ${status}`, target, selection);
+    }
+  }
+}
+
+function economyAlerts(state, horde, add) {
+  const { structures, civilians = [], keep } = state.zombie;
+  const blocked = civilians.filter(c => c.alive !== false && !c.sheltered && c.evacuation?.blocked);
+  const lost = civilians.filter(c => c.alive === false);
+  const civilianTarget = list => Number.isFinite(list[0]?.x) ? { x: list[0].x, y: list[0].y } : { x: keep.x, y: keep.y };
+  if (blocked.length) add('economy:civilians-blocked', 'warning', '!', `${blocked.length} civilians cannot reach shelter`, civilianTarget(blocked));
+  if (lost.length) add('economy:civilians-lost', 'warning', '×', `${lost.length} civilian${lost.length === 1 ? '' : 's'} lost`, civilianTarget(lost));
+  const groups = new Map();
+  for (const piece of structures) if (['farm', 'granary'].includes(piece.type)) {
+    const key = piece.building ?? piece.id;
+    if (!groups.has(key)) groups.set(key, []);
+    groups.get(key).push(piece);
+  }
+  const started = new Set(state.snapshot?.zombie.structures.filter(standing).map(piece => piece.id));
+  for (const [id, pieces] of groups) {
+    const piece = pieces[0], target = { x: Math.min(...pieces.map(p => p.x)), y: Math.min(...pieces.map(p => p.y)), w: 2, h: 2 };
+    const location = compassLocation(keep, target), selection = { structureId: piece.id };
+    const burning = pieces.some(p => p.burning > 0);
+    if (pieces.every(p => !standing(p))) {
+      if (pieces.some(p => started.has(p.id))) add(`economy:loss:${id}`, 'warning', '×', `${location} ${piece.type} destroyed`, target, selection);
+    } else if (piece.type === 'farm') {
+      const trampled = horde.some(z => z.layer === 0 && pieces.some(p => p.x === Math.floor(z.x) && p.y === Math.floor(z.y)));
+      if (burning || trampled) add(`economy:building:${id}`, burning ? 'critical' : 'warning', burning ? '♨' : '!', `${location} farm ${burning ? 'burning' : 'being trampled'}`, target, selection);
+    } else if (burning || pieces.some(p => p.hp < p.maxHp) || horde.some(z => z.layer === 0 && z.x >= target.x - 1 && z.x <= target.x + 3 && z.y >= target.y - 1 && z.y <= target.y + 3)) {
+      add(`economy:building:${id}`, burning ? 'critical' : 'warning', burning ? '♨' : '!', `${location} granary ${burning ? 'burning — food at risk' : 'threatened — food at risk'}`, target, selection);
     }
   }
 }
@@ -117,7 +149,8 @@ function informationAlerts(state, keepTarget, add) {
 // change without re-announcing alerts which were merely outside its cutoff.
 export function deriveZombieAlerts(state, observation, previous) {
   const active = new Map();
-  if (state.phase !== 'siege') return { alerts: [], memory: { active, order: 0 } };
+  const economyNotices = new Map(previous?.economyNotices);
+  if (state.phase !== 'siege') return { alerts: [], memory: { active, order: 0, economyNotices: new Map() } };
   let order = previous?.order ?? 0;
   const add = (key, severity, icon, text, target, selection) => {
     const alert = { key, severity, icon, text, target, ...selection };
@@ -137,10 +170,16 @@ export function deriveZombieAlerts(state, observation, previous) {
   }
   structureAlerts(state, add);
   soldierAlerts(state, observation, horde, add);
+  economyAlerts(state, horde, (key, ...args) => {
+    const prior = previous?.active.get(key), last = economyNotices.get(key);
+    if (!prior && last != null && state.time - last < economyNoticeSeconds) return;
+    if (!prior || severityRank[args[0]] > severityRank[prior.alert.severity]) economyNotices.set(key, state.time);
+    add(key, ...args);
+  });
   informationAlerts(state, keepTarget, add);
 
   const alerts = [...active.values()]
     .sort((a, b) => severityRank[b.alert.severity] - severityRank[a.alert.severity] || b.order - a.order)
     .slice(0, 3).map(entry => entry.alert);
-  return { alerts, memory: { active, order } };
+  return { alerts, memory: { active, order, economyNotices } };
 }

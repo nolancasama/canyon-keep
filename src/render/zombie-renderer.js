@@ -4,6 +4,7 @@ import { drawNavigation } from './zombie-navigation.js';
 import { graph, surfaceHeight, isTall, corpseMass, rampThreshold } from '../sim/zombie/graph.js';
 import { dropOrigin, rangeOf } from '../sim/zombie/combat.js';
 import { pressureStatus } from '../sim/zombie/pressure.js';
+import { logistics, buildingAccess } from '../sim/zombie/logistics.js';
 
 export const TILE = 20;
 export const VIEW = { width: 1280, height: 800 };
@@ -13,6 +14,7 @@ const zombiePalettes = ['#b9c08f', '#a7b583', '#c7bf98', '#d8a47c', '#667348'];
 const zombiePalette = a => a.kind === 'runner' ? 3 : a.kind === 'brute' ? 4 : a.id % 3;
 const zombieScale = a => ZS * (a.kind === 'brute' ? 1.5 : 1);
 const SPANS = new Set(['bridge', 'drawbridge']);
+const SETTLEMENT = new Set(['farm', 'house', 'granary']);
 const WORLD = ZOMBIE_SIZE * TILE, N = ZOMBIE_SIZE * ZOMBIE_SIZE, TAU = Math.PI * 2;
 const hash = (x, y, seed = 0) => {
   const a = Math.sin(x * 127.1 + y * 311.7 + seed * 19.9) * 43758.5453;
@@ -64,6 +66,18 @@ export function halfWallMask(nav, x, y) {
 }
 const nodeX = n => ((n % N) % ZOMBIE_SIZE + .5) * TILE;
 const nodeY = n => (Math.floor((n % N) / ZOMBIE_SIZE) + .5) * TILE;
+const groundNeighbours = n => [n % ZOMBIE_SIZE ? n - 1 : -1, n % ZOMBIE_SIZE < ZOMBIE_SIZE - 1 ? n + 1 : -1, n - ZOMBIE_SIZE, n + ZOMBIE_SIZE].filter(t => t >= 0 && t < N);
+// A display trace of an existing distance field, never a second path search.
+const supplyTrace = (supply, store, starts) => {
+  const valid = starts.filter(n => supply.walk[n] && Number.isFinite(store?.dist[n])).sort((a, b) => store.dist[a] - store.dist[b] || a - b);
+  if (!valid.length) return null;
+  const path = [valid[0]];
+  while (store.dist[path.at(-1)] > 0) {
+    const next = groundNeighbours(path.at(-1)).find(n => supply.walk[n] && store.dist[n] === store.dist[path.at(-1)] - 1);
+    if (next === undefined) break; path.push(next);
+  }
+  return path;
+};
 const HEIGHT_PX = 4;
 const ACCESS = { connected: '#8ff0c0', isolated: '#ffb35c', blocked: '#ff8a78' };
 // Shared with selection hit tests, so figures remain selectable at every height.
@@ -129,6 +143,11 @@ export class ZombieRenderer {
     c.setTransform(cam.zoom, 0, 0, cam.zoom, -cam.x * cam.zoom, -cam.y * cam.zoom);
     c.imageSmoothingEnabled = true; c.drawImage(this.terrain, 0, 0);
     this.byTile = new Map(z.structures.map(s => [s.y * ZOMBIE_SIZE + s.x, s]));
+    this.buildings = new Map();
+    for (const s of z.structures) if (SETTLEMENT.has(s.type)) {
+      if (!this.buildings.has(s.building)) this.buildings.set(s.building, []);
+      this.buildings.get(s.building).push(s);
+    }
     const chosen = z.structures.find(s => s.id === ui.selectedStructureId);
     this.selectedSpan = SPANS.has(chosen?.type) ? chosen.span : null;
     if (state.phase === 'prep' && ui.coverageVisible && ui.coverageData) {
@@ -140,12 +159,15 @@ export class ZombieRenderer {
     this.scorches(c, z, state);
     this.keep(c, z.keep);
     this.door(c, z.keep, state.phase);
+    this.blueprints(c, state, ui);
+    this.economyOverlays(c, state, ui);
     if (state.phase === 'prep' && ui.selectedIds?.size) this.roofSlots(c, z);
     this.drawPiles(c, state, ui);
     if (state.phase === 'prep') this.entries(c, ui.observation?.entries ?? z.entries, ui.blockedEntries);
     this.selectedRanges(c, state, ui);
     this.zombies(c, z.zombies, 0);
     for (const a of z.archers) if (a.hp > 0 && a.layer !== 1&&!a.climb) this.archer(c, a, ui.selectedIds?.has(a.id), ui.hoverUnitId === a.id);
+    this.civilians(c, state, ui);
     for (const s of z.structures) if(SPANS.has(s.type)){c.save();c.translate(0,-Math.max(0,(this.nav.deckHeight[s.y*ZOMBIE_SIZE+s.x]||s.height||2)-2)*HEIGHT_PX);if(s.type==='bridge')this.bridge(c,s,ui);else this.drawbridge(c,s,ui);c.restore();}
     for (const landing of this.nav.landings ?? []) this.landing(c, {x:landing.anchor%ZOMBIE_SIZE,y:Math.floor(landing.anchor/ZOMBIE_SIZE),dir:landing.dir}, this.nav.deckHeight[landing.anchor]);
     if(state.phase==='prep'&&ui.coverageVisible&&ui.coverageData?.deckCounts)this.deckCoverage(c,ui.coverageData);
@@ -541,6 +563,7 @@ export class ZombieRenderer {
   }
 
   wall(c, s, ui) {
+    if (SETTLEMENT.has(s.type)) { this.settlement(c, s, ui); return; }
     if (s.type === 'gate' || s.type === 'highgate') { this.gate(c, s, ui); return; }
     if (s.type === 'ditch') { this.ditch(c,s,ui); return; }
     if (s.type === 'charge') { this.charge(c, s, ui); return; }
@@ -574,6 +597,164 @@ export class ZombieRenderer {
       const a = this.time * 30; circle(c, x + 10, y - 3, 3 + Math.sin(a), '#ffe9a0');
       for (let i = 0; i < 5; i++) { const angle = a + i * TAU / 5; line(c, x + 10 + Math.cos(angle) * 4, y - 3 + Math.sin(angle) * 4, x + 10 + Math.cos(angle) * 10, y - 3 + Math.sin(angle) * 10, '#ffac4e', 1.5); }
     }
+  }
+
+  settlement(c, s, ui) {
+    const pieces = this.buildings.get(s.building) ?? [s], selected = pieces.some(p => p.id === ui.selectedStructureId);
+    const x = s.x * TILE, y = s.y * TILE;
+    if (s.type === 'farm') {
+      const crop = Math.max(0, Math.min(1, s.crop ?? 1));
+      c.fillStyle = s.burning > 0 ? '#322c25' : '#67513b'; c.fillRect(x + 1, y + 1, 18, 18);
+      // Each tile keeps its own crop condition: missing stalks and flattened
+      // furrows communicate trampling independently of colour.
+      for (let row = 0; row < 4; row++) {
+        line(c, x + 3, y + 4 + row * 4, x + 17, y + 4 + row * 4, '#352f23', 1.5);
+        for (let col = 0; col < 4; col++) {
+          const px = x + 4 + col * 4, py = y + 4 + row * 4;
+          if ((row * 4 + col) / 16 < crop && !s.destroyed) {
+            line(c, px, py + 1, px, py - 2, '#c4c56d', 1.4);
+            line(c, px - 1.5, py - 1, px + 1, py - 1, '#8fa95c', 1.4);
+          } else line(c, px - 1, py, px + 2, py + 1, s.burning > 0 ? '#292721' : '#96836a', 1);
+        }
+      }
+      if (selected) { c.strokeStyle = '#ffce70'; c.lineWidth = 1.5; c.strokeRect(x + 1, y + 1, 18, 18); }
+      return;
+    }
+    // Solid settlements are a single footprint, keeping a house roof visibly
+    // continuous under soldiers drawn later by the existing archer renderer.
+    const first = pieces.reduce((a, b) => a.y < b.y || a.y === b.y && a.x < b.x ? a : b);
+    if (s !== first) return;
+    const w = TILE * 2, h = TILE * 2;
+    if (s.destroyed || s.hp <= 0) {
+      c.fillStyle = '#403d31'; c.fillRect(x + 2, y + 3, w - 4, h - 5);
+      for (let i = 0; i < 10; i++) line(c, x + 3 + i * 3, y + 7 + (i % 4) * 7, x + 11 + i * 2, y + 11 + (i % 4) * 7, '#8b7755', 2);
+      return;
+    }
+    c.fillStyle = '#15221c88'; c.fillRect(x + 3, y + 4, w, h);
+    c.fillStyle = '#715b42'; c.fillRect(x + 1, y + 1, w - 2, h - 1);
+    for (let i = 1; i < 5; i++) line(c, x + 2, y + i * 8, x + w - 2, y + i * 8, '#403b2d', 1);
+    if (s.type === 'house') {
+      c.fillStyle = '#ac9573'; c.fillRect(x + 1, y - 7, w - 2, h - 7);
+      c.strokeStyle = '#4b4938'; c.lineWidth = 2; c.strokeRect(x + 1, y - 7, w - 2, h - 7);
+      for (let i = 1; i < 5; i++) line(c, x + 2, y - 6 + i * 6, x + w - 2, y - 6 + i * 6, '#85765a');
+      const ladder = pieces.find(p => p.ladder);
+      if (ladder) {
+        const lx = ladder.x * TILE, ly = ladder.y * TILE;
+        c.save(); c.translate(lx + 10, ly + 8); c.rotate(({ n: Math.PI, e: -Math.PI / 2, s: 0, w: Math.PI / 2 })[ladder.dir] ?? 0);
+        for (const dx of [-3, 3]) line(c, dx, -5, dx, 10, '#e3cb8c', 1.8);
+        for (let i = 0; i < 5; i++) line(c, -3, -4 + i * 3, 3, -4 + i * 3, '#51432e', 1.2);
+        c.restore(); this.entranceArrow(c, lx, ly, ladder.dir, this.cutStairs?.has(ladder.id) ? '#ffb35c' : '#d5ffe9');
+      }
+    } else {
+      c.fillStyle = '#645740'; c.beginPath(); c.moveTo(x - 1, y + 6); c.lineTo(x + w / 2, y - 9); c.lineTo(x + w + 1, y + 6); c.lineTo(x + w + 1, y + h - 9); c.lineTo(x - 1, y + h - 9); c.closePath(); c.fill();
+      line(c, x + w / 2, y - 9, x + w / 2, y + h - 10, '#b2a17b', 2);
+      for (let i = 0; i < 4; i++) line(c, x + 2, y + 8 + i * 5, x + w - 2, y + 8 + i * 5, '#887758', 1);
+      const food = pieces.find(p => p.food !== undefined)?.food ?? 0, fill = Math.min(1, food / CONFIG.zombie.economy.granaryCapacity);
+      c.fillStyle = '#242e26'; c.fillRect(x + 5, y + h - 7, w - 10, 4);
+      c.fillStyle = '#d3bd6a'; c.fillRect(x + 5, y + h - 7, (w - 10) * fill, 4);
+      for (let i = 1; i < 4; i++) line(c, x + 5 + i * (w - 10) / 4, y + h - 7, x + 5 + i * (w - 10) / 4, y + h - 3, '#242e26');
+    }
+    if (s.hp < s.maxHp) { c.fillStyle = '#242e26'; c.fillRect(x + 4, y + h + 1, w - 8, 2); c.fillStyle = '#e5a479'; c.fillRect(x + 4, y + h + 1, (w - 8) * s.hp / s.maxHp, 2); }
+    if (selected) { c.strokeStyle = '#ffce70'; c.lineWidth = 2; c.strokeRect(x - 1, y - 9, w + 2, h + 12); }
+  }
+
+  blueprints(c, state, ui) {
+    c.save();
+    if (state.phase !== 'prep') c.globalAlpha = .23;
+    for (const project of state.zombie.projects ?? []) for (const tile of project.tiles) {
+      if (tile.done) continue;
+      const x = tile.x * TILE, y = tile.y * TILE, size = SETTLEMENT.has(project.type) ? TILE * 2 : TILE;
+      const partial = tile.progress > 0, approved = project.status === 'approved', color = partial ? '#f0cc84' : approved ? '#9fe3cc' : '#a7cfee';
+      c.fillStyle = partial ? '#b28d443c' : approved ? '#65bea029' : '#6eacdf1c'; c.fillRect(x + 1, y + 1, size - 2, size - 2);
+      c.strokeStyle = color; c.lineWidth = project.id === (ui.economy?.selectedProjectId ?? ui.selectedProjectId) ? 2.5 : 1.2;
+      c.setLineDash(partial ? [] : approved ? [5, 2] : [2, 3]); c.strokeRect(x + 1, y + 1, size - 2, size - 2); c.setLineDash([]);
+      c.save(); c.beginPath(); c.rect(x + 2, y + 2, size - 4, size - 4); c.clip();
+      for (let offset = -size; offset < size * 2; offset += partial ? 6 : 10) line(c, x + offset, y + size, x + offset + size, y, color + '65', 1);
+      c.restore();
+      if (partial) { c.fillStyle = color; c.fillRect(x + 2, y + size - 4, (size - 4) * Math.min(1, tile.progress / tile.work), 2); }
+      if (state.phase === 'prep') this.label(c, partial ? '\u25d0' : approved ? '\u2713' : '+', x + size / 2, y + size / 2 + 3, color, 'bold 10px system-ui');
+    }
+    c.restore();
+  }
+
+  civilian(c, x, y, id, blocked = false) {
+    const px = x * TILE, py = y * TILE, step = Math.sin(this.time * 6 + id) * 1.7;
+    circle(c, px, py + 1, 3.5, '#15221b55');
+    line(c, px - 1, py - 2, px - 2 - step, py + 2, '#222d30', 1.5);
+    line(c, px + 1, py - 2, px + 2 + step, py + 2, '#222d30', 1.5);
+    c.fillStyle = '#d2b47a'; c.fillRect(px - 2.4, py - 7, 4.8, 6);
+    circle(c, px, py - 9, 2.3, '#e2c5a2');
+    // Broad hat and ochre clothing distinguish workers from armed soldiers.
+    line(c, px - 3.8, py - 10, px + 3.8, py - 10, '#514c32', 1.8);
+    if (blocked) this.label(c, '!', px, py - 14, '#ffc78b', 'bold 9px system-ui');
+  }
+
+  civilians(c, state, ui) {
+    if (state.phase !== 'prep') {
+      for (const person of state.zombie.civilians ?? []) if (person.alive !== false && !person.sheltered && Number.isFinite(person.x) && Number.isFinite(person.y)) this.civilian(c, person.x, person.y, person.id, person.evacuation?.blocked);
+      return;
+    }
+    // Routes already carry the simulation's figure cap and cached ground
+    // graph. This ping-pong is presentation time only; workers never move sim.
+    for (const route of ui.economy?.routes ?? ui.economy?.commutes ?? []) {
+      const path = route.path; if (!path?.length) continue;
+      const length = Math.max(1, path.length - 1), phase = (this.time * 1.2 + route.id * .73) % (length * 2), at = Math.min(path.length - 1, phase <= length ? phase : length * 2 - phase);
+      const i = Math.floor(at), a = path[i], b = path[Math.min(path.length - 1, i + 1)], f = at - i;
+      this.civilian(c, a % ZOMBIE_SIZE + .5 + (b % ZOMBIE_SIZE - a % ZOMBIE_SIZE) * f, Math.floor(a / ZOMBIE_SIZE) + .5 + (Math.floor(b / ZOMBIE_SIZE) - Math.floor(a / ZOMBIE_SIZE)) * f, route.id);
+    }
+  }
+
+  economyOverlays(c, state, ui) {
+    const economy = ui.economy, debug = ui.debug?.open ? economy?.debugRoutes : null, debugView = ui.debug?.economyView?.();
+    const supplyOn = economy?.logisticsVisible || debug?.has('supply') || debugView?.supply, workersOn = economy?.logisticsVisible || debug?.has('workers') || debugView?.workers, constructionOn = economy?.constructionVisible || debug?.has('construction') || debugView?.construction;
+    const selected = state.zombie.structures.find(s => s.id === ui.selectedStructureId && SETTLEMENT.has(s.type));
+    if (!supplyOn && !workersOn && !constructionOn && !selected) return;
+    const supply = logistics(state);
+    c.save();
+    const routeLine = (path, color, dash) => {
+      if (!path?.length) return;
+      c.strokeStyle = '#172923bb'; c.lineWidth = 3; c.setLineDash(dash); c.beginPath(); path.forEach((n, i) => i ? c.lineTo(nodeX(n), nodeY(n)) : c.moveTo(nodeX(n), nodeY(n))); c.stroke();
+      c.strokeStyle = color; c.lineWidth = 1.3; c.stroke();
+    };
+    if (workersOn) for (const route of economy?.routes ?? economy?.commutes ?? []) routeLine(route.path, '#e3c78e', [1, 4]);
+    // Follow the cached supply-distance gradient, rather than running another
+    // pathfinder. Rebuild these display paths only when that cache changes.
+    if (supplyOn || selected) {
+      if (this.supplyRoutesSource !== supply) {
+        this.supplyRoutesSource = supply; this.supplyRoutes = [];
+        for (const [id, pieces] of this.buildings) {
+          const first = pieces[0]; if (first.hp <= 0 || !['farm', 'house'].includes(first.type)) continue;
+          const access = buildingAccess(state, pieces)[0]; if (!access) continue;
+          const targets = first.type === 'farm' ? pieces.map(p => p.y * ZOMBIE_SIZE + p.x) : [...new Set(pieces.flatMap(p => groundNeighbours(p.y * ZOMBIE_SIZE + p.x)))];
+          const path = supplyTrace(supply, access.store, targets); if (!path) continue;
+          this.supplyRoutes.push({ id, store: access.store.id, type: first.type, path });
+        }
+      }
+      for (const route of this.supplyRoutes) if (supplyOn || route.id === selected?.building || route.store === selected?.building) routeLine(route.path, route.type === 'farm' ? '#a4d799' : '#8fcfe5', route.type === 'farm' ? [6, 3] : []);
+    }
+    if (constructionOn) {
+      const keep = supply.stores.find(s => s.id === 'keep');
+      const pendingKey = (state.zombie.projects ?? []).map(p => `${p.id}:${p.tiles.filter(t => !t.done).map(t => `${t.x},${t.y}`).join(';')}`).join('|');
+      if (this.constructionRoutesSource !== supply || this.constructionRoutesKey !== pendingKey) {
+        this.constructionRoutesSource = supply; this.constructionRoutesKey = pendingKey; this.constructionRoutes = new Map();
+        for (const project of state.zombie.projects ?? []) for (const tile of project.tiles) if (!tile.done) {
+          const n = tile.y * ZOMBIE_SIZE + tile.x, footprint = SETTLEMENT.has(project.type) ? [n, n + 1, n + ZOMBIE_SIZE, n + ZOMBIE_SIZE + 1] : [n];
+          const targets = [...new Set(footprint.flatMap(a => [a, ...groundNeighbours(a)]))];
+          this.constructionRoutes.set(`${project.id}:${tile.x}:${tile.y}`, supplyTrace(supply, keep, targets));
+        }
+      }
+      for (const project of state.zombie.projects ?? []) {
+        const forecast = economy?.forecast?.find(f => f.id === project.id);
+        for (const tile of project.tiles) if (!tile.done) {
+          const path = this.constructionRoutes.get(`${project.id}:${tile.x}:${tile.y}`), reachable = !!path;
+          const color = reachable ? '#a2e3c6' : '#ffb088';
+          routeLine(path, color, [3, 3]);
+          c.setLineDash(reachable ? [] : [2, 2]); c.strokeStyle = color; c.lineWidth = 2; c.strokeRect(tile.x * TILE + 3, tile.y * TILE + 3, TILE - 6, TILE - 6);
+          this.label(c, reachable ? (forecast?.status?.startsWith('waiting') ? '\u2026' : '\u2713') : '!', (tile.x + .5) * TILE, tile.y * TILE - 3, color, 'bold 9px system-ui');
+        }
+      }
+    }
+    c.restore();
   }
 
   entranceArrow(c,x,y,dir,color='#d5ffe9'){
@@ -1137,6 +1318,7 @@ export class ZombieRenderer {
   }
 
   preview(c, ui) {
+    const economyPreview = this.state.phase === 'prep' && Object.hasOwn(CONFIG.zombie.construction.work, ui.tool) ? ui.economy?.previewData : null;
     for (const p of ui.previewAnchors ?? []) {
       const x = p.x * TILE, y = p.y * TILE;
       c.strokeStyle = p.ok ? '#9ff0c9' : '#ff9f8a'; c.lineWidth = 2; c.setLineDash([3, 2]);
@@ -1145,7 +1327,10 @@ export class ZombieRenderer {
     if (ui.selectedStair && !ui.previewCells?.length) this.stairEntrance(c, ui.selectedStair);
     if (!ui.previewCells?.length) return;
     if (ui.accessPlan) this.accessPath(c, ui);
-    for (const p of ui.previewCells) {
+    const cells = SETTLEMENT.has(ui.tool) && ui.previewCells.length === 1 && !ui.previewCells[0].ok
+      ? Array.from({ length: 4 }, (_, i) => ({ ...ui.previewCells[0], x: ui.previewCells[0].x + i % 2, y: ui.previewCells[0].y + Math.floor(i / 2) }))
+      : ui.previewCells;
+    for (const p of cells) {
       const x = p.x * TILE, y = p.y * TILE;
       if (p.ok && (ui.tool === 'gate' || ui.tool === 'highgate')) {
         c.save(); c.globalAlpha = .7;
@@ -1162,8 +1347,11 @@ export class ZombieRenderer {
         this.stairs(c, { x: p.x, y: p.y, dir: p.dir, type: p.type });
         this.stairEntrance(c, p.access);
         c.strokeStyle = ACCESS[p.access.status]; c.lineWidth = 2; c.strokeRect(x, y, TILE, TILE);
-        this.chip(c, ui, p.x, p.y - (p.dir === 'n' ? 1 : 0), `${p.access.message} · ${p.cost} salvage`, ACCESS[p.access.status]);
+        if (!economyPreview) this.chip(c, ui, p.x, p.y - (p.dir === 'n' ? 1 : 0), `${p.access.message} · ${p.cost} salvage`, ACCESS[p.access.status]);
         continue;
+      }
+      if (p.ok && (ui.tool === 'stairs' || ui.tool === 'highstairs')) {
+        c.save(); c.globalAlpha = .65; this.stairs(c, { ...p, type: ui.tool }); c.restore();
       }
       if (p.fallback && p.ok) {
         // A planned fallback: a green flag, not a filled destination.
@@ -1173,8 +1361,15 @@ export class ZombieRenderer {
         continue;
       }
       c.fillStyle = p.ok ? '#a7eadb66' : '#df6f6266'; c.fillRect(x + 1, y + 1, 18, 18);
-      c.strokeStyle = p.ok ? '#d9fff0' : '#ffab98'; c.lineWidth = 1.2; c.strokeRect(x + 1, y + 1, 18, 18);
-      if(p.dir)this.entranceArrow(c,x,y,p.dir,p.ok?'#d5ffe9':'#ffd1ad');
+      c.strokeStyle = p.ok ? '#d9fff0' : '#ffab98'; c.lineWidth = 1.2; c.setLineDash(p.ok ? [4, 2] : [1, 2]); c.strokeRect(x + 1, y + 1, 18, 18); c.setLineDash([]);
+      // A diagonal survey pattern marks a valid ghost, a cross marks an
+      // invalid one. Placement validity stays legible without hue cues.
+      if (p.ok) for (let i = 0; i < 3; i++) line(c, x + 3 + i * 5, y + 16, x + 7 + i * 5, y + 4, '#d9fff078', 1);
+      if (p.dir && (ui.tool === 'stairs' || ui.tool === 'highstairs')) this.entranceArrow(c,x,y,p.dir,p.ok?'#d5ffe9':'#ffd1ad');
+      if (p.dir && ui.tool === 'house') {
+        const origin = economyPreview?.project?.tiles[0] ?? ui.hover, dx = ['e', 's'].includes(p.dir) ? 1 : 0, dy = ['s', 'w'].includes(p.dir) ? 1 : 0;
+        if (origin && p.x === origin.x + dx && p.y === origin.y + dy) this.entranceArrow(c,x,y,p.dir,p.ok?'#d5ffe9':'#ffd1ad');
+      }
       if (!p.ok) { line(c, x + 5, y + 5, x + 15, y + 15, '#ffd2b7', 1.5); line(c, x + 15, y + 5, x + 5, y + 15, '#ffd2b7', 1.5); }
     }
     if (ui.bridgePlan?.landing) {
@@ -1182,10 +1377,11 @@ export class ZombieRenderer {
     }
     const bad = ui.previewCells.find(p => !p.ok);
     const build = ui.buildChip?.();
-    if (build && ui.hover) this.chip(c, ui, ui.hover.x, ui.hover.y, build, bad ? ACCESS.blocked : ACCESS.connected);
+    if (economyPreview?.text && ui.hover) this.chip(c, ui, ui.hover.x, ui.hover.y, economyPreview.text, bad || economyPreview.reachable === false ? ACCESS.blocked : ACCESS.connected);
+    else if (build && ui.hover) this.chip(c, ui, ui.hover.x, ui.hover.y, build, bad ? ACCESS.blocked : ACCESS.connected);
     else if (SPANS.has(ui.tool) && ui.bridgePlan && ui.hover) this.chip(c,ui,ui.hover.x,ui.hover.y,`${ui.bridgePlan.cost} salvage${ui.bridgePlan.landing?' · internal stair included':''}`,ui.bridgePlan.ok?ACCESS.connected:ACCESS.blocked);
     // Deployment and stairs say beside the pointer what will happen, or why not.
-    if (ui.hover && this.state.phase === 'prep' && (ui.groupPlan || bad && ui.tool === 'stairs')) {
+    if (ui.hover && this.state.phase === 'prep' && !economyPreview && (ui.groupPlan || bad && ui.tool === 'stairs')) {
       const text = bad ? bad.reason : ui.accessPlan?.ok ? ui.surfaceName(ui.accessPlan) : null;
       if (text) this.chip(c, ui, ui.hover.x, ui.hover.y, text, bad ? ACCESS.blocked : ACCESS.connected);
     }
@@ -1229,10 +1425,24 @@ export class ZombieRenderer {
     // Sized for a 1280-wide canvas shown at about two thirds scale.
     const k = 1.35 / ui.camera.zoom, cam = ui.camera;
     c.font = `600 ${11 * k}px system-ui`;
-    const w = c.measureText(text).width + 14 * k, left = cam.x + 4 * k, right = cam.x + VIEW.width / cam.zoom - w - 4 * k;
-    const x = Math.max(left, Math.min(right, (tx + .5) * TILE - w / 2)), y = Math.max(cam.y + 4 * k, ty * TILE - 14 - 19 * k);
-    c.fillStyle = '#15241fee'; c.fillRect(x, y, w, 19 * k); c.strokeStyle = color; c.lineWidth = k; c.strokeRect(x, y, w, 19 * k);
-    this.label(c, text, x + w / 2, y + 13.5 * k, '#f3f0dc', `600 ${11 * k}px system-ui`);
+    const max = Math.min(VIEW.width / cam.zoom - 22 * k, 640 * k), key = `${k}:${text}`;
+    this.chipLayouts ??= new Map();
+    let layout = this.chipLayouts.get(key);
+    if (!layout) {
+      const rows = []; let row = '';
+      for (const word of String(text).split(/\s+/)) {
+        const next = row ? `${row} ${word}` : word;
+        if (row && c.measureText(next).width > max) { rows.push(row); row = word; } else row = next;
+      }
+      if (row) rows.push(row);
+      layout = { rows, width: Math.min(max, Math.max(0, ...rows.map(row => c.measureText(row).width))) + 14 * k };
+      if (this.chipLayouts.size >= 48) this.chipLayouts.clear();
+      this.chipLayouts.set(key, layout);
+    }
+    const w = layout.width, h = (layout.rows.length * 15 + 4) * k, left = cam.x + 4 * k, right = cam.x + VIEW.width / cam.zoom - w - 4 * k;
+    const x = Math.max(left, Math.min(right, (tx + .5) * TILE - w / 2)), y = Math.max(cam.y + 4 * k, ty * TILE - 14 - h);
+    c.fillStyle = '#15241fee'; c.fillRect(x, y, w, h); c.strokeStyle = color; c.lineWidth = k; c.strokeRect(x, y, w, h);
+    for (const [i, row] of layout.rows.entries()) this.label(c, row, x + w / 2, y + (13.5 + i * 15) * k, '#f3f0dc', `600 ${11 * k}px system-ui`);
   }
 
   label(c, text, x, y, color, font) { c.fillStyle = color; c.font = font; c.textAlign = 'center'; c.fillText(text, x, y); c.textAlign = 'left'; }

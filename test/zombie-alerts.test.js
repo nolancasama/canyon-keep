@@ -174,3 +174,47 @@ test('zombie alerts: severity precedes recency, the strip caps at three, and upd
   const escalated = derive(g, result.memory);
   assert.deepEqual(escalated.alerts.map(a => a.key), [`gate:${gate.id}`, 'keep-health', `routing:soldier:${archer.id}`]);
 });
+
+test('zombie alerts: civilian warnings aggregate deaths and blocked routes without repeated announcements', () => {
+  const g = zombieGame();
+  quietSiege(g);
+  const [a, b, c] = g.z.civilians;
+  Object.assign(a, { x: 25.5, y: 25.5, sheltered: false, evacuation: { blocked: true } });
+  b.alive = false;
+  const before = structuredClone(g.state), first = derive(g);
+  assert.equal(alertFor(first, 'economy:civilians-blocked').text, '1 civilians cannot reach shelter');
+  assert.equal(alertFor(first, 'economy:civilians-lost').text, '1 civilian lost');
+  assert.deepEqual(g.state, before, 'alerts never change civilian simulation state');
+  c.alive = false;
+  const second = derive(g, first.memory);
+  assert.equal(alertFor(second, 'economy:civilians-lost').text, '2 civilians lost');
+  assert.equal(second.memory.active.get('economy:civilians-lost').order, first.memory.active.get('economy:civilians-lost').order);
+  a.evacuation.blocked = false;
+  const clear = derive(g, second.memory);
+  a.evacuation.blocked = true; g.state.time = 1;
+  const throttled = derive(g, clear.memory);
+  assert.equal(alertFor(throttled, 'economy:civilians-blocked'), undefined);
+  g.state.time = 8;
+  assert.ok(alertFor(derive(g, throttled.memory), 'economy:civilians-blocked'));
+});
+
+test('zombie alerts: farms and granaries report one building alert with escalation and destruction targets', () => {
+  const g = zombieGame(), farm = place(g, 'farm', 20, 20), granary = place(g, 'granary', 24, 20);
+  quietSiege(g);
+  zombie(g, 20, 20);
+  const first = derive(g), farmKey = `economy:building:${farm.building}`, granaryKey = `economy:building:${granary.building}`;
+  assert.match(alertFor(first, farmKey).text, /farm being trampled/);
+  assert.equal(alertFor(first, farmKey).structureId, farm.id);
+  assert.equal(alertFor(first, granaryKey), undefined);
+  farm.burning = 2; granary.hp--;
+  const burning = derive(g, first.memory);
+  assert.match(alertFor(burning, farmKey).text, /farm burning/);
+  assert.equal(alertFor(burning, farmKey).severity, 'critical');
+  assert.ok(burning.memory.active.get(farmKey).order > first.memory.active.get(farmKey).order);
+  assert.match(alertFor(burning, granaryKey).text, /granary threatened/);
+  for (const piece of g.z.structures.filter(p => p.building === granary.building)) Object.assign(piece, { hp: 0, destroyed: true });
+  const destroyed = derive(g, burning.memory);
+  assert.match(alertFor(destroyed, `economy:loss:${granary.building}`).text, /granary destroyed/);
+  assert.equal(alertFor(destroyed, `loss:${granary.id}`), undefined, 'buildings are never mislabeled as wall sections');
+  assert.equal([...destroyed.memory.active.keys()].filter(key => key === `economy:loss:${granary.building}`).length, 1);
+});

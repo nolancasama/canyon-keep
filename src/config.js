@@ -301,7 +301,7 @@ CONFIG.zombie = {
     legacyCap:12, legacyGrowth:2, debugHousing:1000,
   },
   construction: {
-    garrisonLabour:40, civilianLabour:6, distantAfter:16, distantFactor:1.25,
+    garrisonLabour:64, civilianLabour:6, distantAfter:16, distantFactor:1.25,
     work:{halfwall:1,ditch:1,wall:2,stairs:3,highwall:4,highstairs:5,gate:5,highgate:8,bridge:2,drawbridge:4,connector:3,charge:1,house:12,farm:6,granary:10},
   },
   civilians: { speed:1.2, contactRadius:.6, contactSeconds:1, commuteCap:40 },

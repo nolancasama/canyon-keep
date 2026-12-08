@@ -1,6 +1,28 @@
 # Current State
 
 ## Status
+**Zombie Siege settlement economy, blueprints and civilians (2026-12-08).**
+The user's 43-section plan, accepted with amendments (DESIGN_DECISIONS
+2026-12-08; rules SPEC §16.18). Gold is now salvage (same numbers). There are food
+stores (keep 60, granary 100) and shared housing (keep 20 + houses 4 each, by food
+access) in place of capGrowth. 2×2 farms track per-tile crop, trampling and fire.
+Houses have walkable roofs (2 posts), a ladder and collapse with fall damage.
+Granaries lose only their own food. Harvest happens once per survived siege at
+Continue and is guarded against reload or retry. Civilians take jobs by number,
+evacuate at Start Siege and die to zombie contact (zombie AI unchanged).
+Preparation placement creates free blueprints; Approve charges salvage. Labour
+(garrison 64 + 6 per builder) is spent immediately in priority/queue order, and
+unfinished work carries over. HUD has Salvage/Food/Population/Work chips. There
+are Blueprints/Construction/Economy views, building inspectors, Logistics and
+Construction overlays, and debug economy tools. Save v5 migrates v1–v4 and
+grants `legacyHousing`. New modules: `src/sim/zombie/{economy,buildings,
+logistics,construction,civilians}.js`, `src/ui/zombie-economy-panel.js`.
+Implemented by Codex in orders A, B (plus two performance passes) and C. Claude
+reviewed the work, made small UI text fixes and raised garrison labour 40 → 64
+after a siege-1 probe. `npm run test:zombie` 384/384; `npm run e2e` 19/19 on
+hardware Chromium (GTX 1080). A real-mouse loop was checked. Not human-playtested;
+no Chromebook figure.
+
 **Zombie Siege UI/UX redesign (2026-12-06).** The user's 19-section plan,
 accepted with amendments (DESIGN_DECISIONS 2026-12-06, redesign entry and
 slice notes). Compact HUD with a phase-action slot (Start Siege + readiness,
@@ -766,6 +788,17 @@ No browser suites, controller acceptance checks or screenshots were run/produced
 UI layout at 1366×768 and final aesthetics remain for controller/Claude review.
 
 ## Known Issues / Next Steps
+- **Settlement economy (2026-12-08) needs a human playtest.** Siege 1 with
+  labour: no walls loses in about 80 s; a gated radius-5 ring (100 work) won 4/5
+  headless seeds with naive posting. Is that too tight against the old 1500 G
+  instant build? Tune `construction.garrisonLabour` / `civilianLabour`, not
+  combat. Also open: is a salvage surplus piling up (labour, not salvage, is now
+  the bottleneck)? Are farm yield 30 and the 8/16-step access tiers felt? Are
+  civilians (small figures) legible?
+- Economy limits: zombies damage houses and granaries only when those lie on
+  their breach route (no targeting change); repairs and replanting are instant;
+  there are no salvage sites or fuel resource; the farm commute is shown but does
+  not scale yield.
 - **Zombie Siege campaign (2026-12-03) needs a human playtest.** Open
   questions: are the 10 authored encounters fair for a castle built only with
   the tools unlocked so far (no headless balance sweep was run across sieges
