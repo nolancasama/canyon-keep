@@ -41,7 +41,7 @@ function put(g, type, x, y) {
 }
 
 export function buildDefence(kind, seed = 777) {
-  const g = zombieGameAt(kind === 'corridor' ? 7 : kind === 'salient' ? 6 : 1, seed), start = g.state.gold;
+  const g = zombieGameAt(kind === 'corridor' ? 7 : kind === 'salient' ? 6 : 1, seed), start = g.state.salvage;
   // Compare defence geometry with soldiers holding their assigned firing posts.
   g.api.stance(g.z.archers.map(a => a.id), 'hold');
   const posts = DEFENCES[kind](g);
@@ -49,7 +49,7 @@ export function buildDefence(kind, seed = 777) {
     const r = g.api.post(g.z.archers[i].id, p.x, p.y, p.layer);
     if (!r.ok) throw new Error(`${kind} post ${p.x},${p.y}: ${r.reason}`);
   });
-  return { g, spent: start - g.state.gold };
+  return { g, spent: start - g.state.salvage };
 }
 
 // Siege 1 density at a controlled horde size and approach so plans face the

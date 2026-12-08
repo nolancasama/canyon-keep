@@ -10,6 +10,7 @@ const roster = g => g.z.archers.map(({ id, x, y, layer, hp, maxHp, post }) => ({
 function legacySave(g) {
   const saved = JSON.parse(g.api.saveZombie());
   saved.version = 1;
+  saved.state.gold = saved.state.salvage; delete saved.state.salvage;
   for (const s of saved.state.zombie.structures) if (s.type === 'stairs') delete s.dir;
   return JSON.stringify(saved);
 }
@@ -19,23 +20,23 @@ test('zombie elevation: integrated stairs preserve wall identity and HP fraction
   assert.equal(g.api.place('stairs', 20, 20, { dir: 's' }).ok, false, 'stairs require an existing wall');
   const wall = place(g, 'wall', 20, 20), id = wall.id;
   wall.hp = wall.maxHp * .4;
-  const gold = g.state.gold;
+  const salvage = g.state.salvage;
   assert.equal(g.api.preview('stairs', 20, 20, { dir: 's' }).cost, R.prices.stairs - R.prices.wall);
-  assert.equal(g.state.gold, gold, 'preview is read-only');
+  assert.equal(g.state.salvage, salvage, 'preview is read-only');
   const converted = g.api.place('stairs', 20, 20, { dir: 's' });
   assert.equal(converted.ok, true);
   assert.equal(converted.id, id);
   assert.equal(g.z.structures.length, 1);
   assert.equal(wall.type, 'stairs'); assert.equal(wall.dir, 's');
   assert.equal(wall.hp / wall.maxHp, .4);
-  assert.equal(gold - g.state.gold, R.prices.stairs - R.prices.wall);
-  const beforeRotate = g.state.gold;
+  assert.equal(salvage - g.state.salvage, R.prices.stairs - R.prices.wall);
+  const beforeRotate = g.state.salvage;
   assert.equal(g.api.setStairDir(id, 'e').ok, true);
-  assert.equal(wall.dir, 'e'); assert.equal(g.state.gold, beforeRotate, 'rotation is free');
+  assert.equal(wall.dir, 'e'); assert.equal(g.state.salvage, beforeRotate, 'rotation is free');
   const restored = g.api.unstair(20, 20);
   assert.equal(restored.ok, true);
   assert.equal(restored.refund, (R.prices.stairs - R.prices.wall) * .4);
-  assert.equal(g.state.gold, beforeRotate + restored.refund);
+  assert.equal(g.state.salvage, beforeRotate + restored.refund);
   assert.equal(wall.type, 'wall'); assert.equal(wall.id, id);
   assert.equal(wall.hp / wall.maxHp, .4); assert.equal(wall.dir, undefined);
 });
@@ -61,13 +62,13 @@ test('zombie elevation: a directional stair has only its inward entrance, and ca
   assert.ok(until(g, () => captured.layer === 0, 3), 'descent completes');
 });
 
-test('zombie elevation: invalid stair entrances refuse conversion and rotation without spending gold', () => {
+test('zombie elevation: invalid stair entrances refuse conversion and rotation without spending salvage', () => {
   const g = zombieGame();
   const wall = place(g, 'wall', 20, 20); place(g, 'wall', 20, 19);
-  const gold = g.state.gold;
+  const salvage = g.state.salvage;
   const blocked = g.api.place('stairs', 20, 20, { dir: 'n' });
   assert.equal(blocked.ok, false); assert.match(blocked.reason, /ground|lower/);
-  assert.equal(wall.type, 'wall'); assert.equal(g.state.gold, gold);
+  assert.equal(wall.type, 'wall'); assert.equal(g.state.salvage, salvage);
   assert.equal(g.api.place('stairs', 20, 20, { dir: 'up' }).ok, false);
   assert.equal(g.api.place('stairs', 20, 20, { dir: 's' }).ok, true);
   assert.equal(g.api.setStairDir(wall.id, 'n').ok, false);
@@ -79,16 +80,16 @@ test('zombie elevation: invalid stair entrances refuse conversion and rotation w
 test('zombie elevation: high walls build by line and upgrade in place at the difference while preserving HP fraction', () => {
   const g = zombieGameAt(4);
   const wall = place(g, 'wall', 20, 20); wall.hp = wall.maxHp / 2;
-  const gold = g.state.gold, id = wall.id;
+  const salvage = g.state.salvage, id = wall.id;
   const upgraded = g.api.place('highwall', 20, 20);
   assert.equal(upgraded.ok, true); assert.equal(upgraded.cost, R.prices.highwall - R.prices.wall);
-  assert.equal(gold - g.state.gold, upgraded.cost);
+  assert.equal(salvage - g.state.salvage, upgraded.cost);
   assert.equal(wall.id, id); assert.equal(wall.maxHp, 270); assert.equal(wall.hp, 135);
   assert.equal(graph(g.state).deckHeight[tile(20, 20)], 3);
-  const stairGold = g.state.gold;
+  const stairSalvage = g.state.salvage;
   assert.equal(g.api.place('stairs', 20, 20, { dir: 's' }).ok, true);
   assert.equal(wall.type, 'highstairs'); assert.equal(wall.hp, 135);
-  assert.equal(stairGold - g.state.gold, R.prices.highstairs - R.prices.highwall);
+  assert.equal(stairSalvage - g.state.salvage, R.prices.highstairs - R.prices.highwall);
   assert.equal(g.api.unstair(20, 20).refund, (R.prices.highstairs - R.prices.highwall) / 2);
   const built = line(g, 'highwall', 24, 20, 26, 20);
   assert.equal(built.cost, 3 * R.prices.highwall);
@@ -116,13 +117,13 @@ test('zombie elevation: unequal adjacent decks stay separate until a high stair 
 test('zombie elevation: drawbridges refuse unequal anchors, and equal high bridge anchors carry high decks', () => {
   const g = zombieGameAt(7);
   place(g, 'wall', 20, 20); place(g, 'highwall', 24, 20);
-  const gold = g.state.gold;
+  const salvage = g.state.salvage;
   for (const type of ['drawbridge']) {
     const plan = g.api.previewBridge(20, 20, 24, 20, type);
     assert.equal(plan.ok, false); assert.match(plan.reason, /height/);
     assert.equal(g.api.placeBridge(20, 20, 24, 20, type).ok, false);
   }
-  assert.equal(g.state.gold, gold);
+  assert.equal(g.state.salvage, salvage);
   assert.equal(g.api.place('highwall', 20, 20).ok, true);
   assert.equal(g.api.placeBridge(20, 20, 24, 20).ok, true);
   const nav = graph(g.state);
@@ -163,18 +164,18 @@ test('zombie elevation migration: v1 stairs prefer a side with a ground route to
   for (const [x, y] of [[20, 20], [22, 20], [21, 19]]) place(g, 'wall', x, y);
   assert.equal(route(g.state, node(21, 20), node(31, 33)), null, 'north side is an isolated ground pocket');
   assert.ok(route(g.state, node(22, 21), node(31, 33)), 'east entrance has a ground route to the keep');
-  g.state.gold = 410;
+  g.state.salvage = 410;
   const expectedRoster = roster(g), expectedPieces = g.z.structures.map(s => ({ id: s.id, type: s.type, x: s.x, y: s.y, hp: s.hp }));
   const copy = zombieGame();
   assert.equal(copy.api.loadZombie(legacySave(g)).ok, true);
-  assert.equal(copy.state.gold, 410);
+  assert.equal(copy.state.salvage, 410);
   assert.deepEqual(roster(copy), expectedRoster);
   assert.deepEqual(copy.z.structures.map(s => ({ id: s.id, type: s.type, x: s.x, y: s.y, hp: s.hp })), expectedPieces);
   assert.equal(copy.z.structures.find(s => s.type === 'stairs').dir, 'e');
-  assert.equal(JSON.parse(copy.api.saveZombie()).version, 4);
+  assert.equal(JSON.parse(copy.api.saveZombie()).version, 5);
 });
 
-test('zombie elevation migration: v1 stairs use an isolated walkable side, or revert and refund 5 G when fully enclosed', () => {
+test('zombie elevation migration: v1 stairs use an isolated walkable side, or revert and refund 5 salvage when fully enclosed', () => {
   const g = zombieGame();
   const stair = place(g, 'stairs', 21, 21, { dir: 'n' });
   const archer = g.z.archers[0];
@@ -183,12 +184,12 @@ test('zombie elevation migration: v1 stairs use an isolated walkable side, or re
   const isolated = zombieGame();
   assert.equal(isolated.api.loadZombie(legacySave(g)).ok, true);
   assert.equal(isolated.z.structures.find(s => s.id === stair.id).dir, 'n', 'walkable side is retained even without a ground route');
-  place(g, 'wall', 21, 20); g.state.gold = 410;
+  place(g, 'wall', 21, 20); g.state.salvage = 410;
   const expectedRoster = roster(g), copy = zombieGame();
   assert.equal(copy.api.loadZombie(legacySave(g)).ok, true);
   const restored = copy.z.structures.find(s => s.id === stair.id);
   assert.equal(restored.type, 'wall'); assert.equal(restored.dir, undefined);
-  assert.equal(copy.state.gold, 415); assert.deepEqual(roster(copy), expectedRoster);
+  assert.equal(copy.state.salvage, 415); assert.deepEqual(roster(copy), expectedRoster);
   assert.equal(copy.z.structures.length, g.z.structures.length, 'the castle is preserved');
 });
 

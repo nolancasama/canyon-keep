@@ -106,6 +106,7 @@ test('progression: all later pieces refuse early previews and construction witho
 function legacySave(g, siegeIndex) {
   const save = JSON.parse(g.api.saveZombie());
   save.version = 3;
+  save.state.gold = save.state.salvage; delete save.state.salvage;
   save.state.siegeIndex = siegeIndex;
   const z = save.state.zombie;
   z.survived = siegeIndex - 1;
@@ -164,7 +165,7 @@ test('progression: a v3 castle migrated into siege 2 retains early access to exi
   assert.deepEqual(g.z.leadership, { xp: 150, rank: 'Sergeant', rewarded: 1 });
   assert.equal(g.z.seenUnlocks, 1);
   assert.ok(g.z.archers.every(a => a.kind === 'archer'));
-  assert.equal(JSON.parse(g.api.saveZombie()).version, 4);
+  assert.equal(JSON.parse(g.api.saveZombie()).version, 5);
   assert.deepEqual(g.z.structures, original.z.structures);
 
   assert.equal(g.api.repair(high.x, high.y).ok, true);
@@ -271,7 +272,7 @@ test('progression: campaign completion on siege 10 retains the castle and garris
   assert.equal(g.state.siegeIndex, 11);
   assert.equal(g.z.structures.includes(wall), true);
   assert.deepEqual(g.z.archers.map(a => a.id), roster);
-  assert.equal(g.state.gold, r.treasuryAfter);
+  assert.equal(g.state.salvage, r.salvageAfter);
   assert.deepEqual(g.z.leadership, { xp: 1390, rank: 'Commander', rewarded: 10 });
   quietSiege(g);
   assert.equal(win(g).campaignComplete, false);

@@ -1,5 +1,6 @@
 import { CONFIG } from '../../config.js';
 import { COMMAND_SLOTS, UNLOCKS } from '../../data/zombie/progression.js';
+import { housing } from './economy.js';
 
 const lastSiege = COMMAND_SLOTS.length;
 
@@ -21,12 +22,9 @@ export function commandSlots(state) {
   return COMMAND_SLOTS[(allUnlocked(state) ? lastSiege : Math.min(state.siegeIndex, lastSiege)) - 1];
 }
 
-// The cap grows with each siege survived. All Unlocks grants at least the final
-// siege's cap: Siege 1's starting garrison already fills its own, which would
-// leave no room to recruit a specialist.
+// Soldiers and civilians share housing; sandbox unlocks retain generous room.
 export function garrisonCap(state) {
-  const { startingArchers, capGrowth } = CONFIG.zombie, { survived } = state.zombie;
-  return startingArchers + capGrowth * (allUnlocked(state) ? Math.max(survived, lastSiege - 1) : survived);
+  return allUnlocked(state) ? Math.max(housing(state),CONFIG.zombie.economy.debugHousing) : housing(state);
 }
 
 export function unlocksAt(siege) {

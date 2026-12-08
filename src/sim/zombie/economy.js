@@ -1,0 +1,98 @@
+import { CONFIG } from '../../config.js';
+import { buildings, buildingPieces, standing } from './buildings.js';
+import { logistics, buildingAccess } from './logistics.js';
+import { doorNodes } from './graph.js';
+
+const E=()=>CONFIG.zombie.economy;
+export const population=state=>state.zombie.archers.filter(a=>a.hp>0).length+state.zombie.civilians.filter(c=>c.alive!==false).length;
+export function housing(state) {
+  return E().keepHousing+state.zombie.legacyHousing+buildings(state,'house').filter(standing).reduce((n,s)=>n+(buildingAccess(state,buildingPieces(state,s))[0]?.access.housing??0),0);
+}
+export function foodStores(state) {
+  return logistics(state).stores.map(store=>({...store,
+    holder:store.id==='keep'?state.zombie.keep:state.zombie.structures.find(s=>s.building===store.id&&s.food!==undefined),
+    capacity:store.id==='keep'?E().keepCapacity:E().granaryCapacity}));
+}
+export const totalFood=state=>foodStores(state).reduce((n,s)=>n+s.holder.food,0);
+export function spendFood(state,amount) {
+  if(!Number.isFinite(amount)||amount<0) return false;
+  if(state.zombie.debug?.unlimitedSalvage) return true;
+  const stores=foodStores(state);
+  if(stores.reduce((n,s)=>n+s.holder.food,0)<amount) return false;
+  stores.sort((a,b)=>(a.id==='keep')-(b.id==='keep')||a.dist[doorNodes().ground]-b.dist[doorNodes().ground]||a.id-b.id);
+  for(const s of stores) {const used=Math.min(amount,s.holder.food);s.holder.food-=used;amount-=used;}
+  return true;
+}
+export function recruitmentCheck(state,count,kind,salvageCost,cap=housing(state)) {
+  if(population(state)+count>cap) return {ok:false,reason:'Housing capacity reached'};
+  if(state.salvage<salvageCost) return {ok:false,reason:'Not enough salvage'};
+  const food=count*E().foodCosts[kind];
+  if(!state.zombie.debug?.unlimitedSalvage&&totalFood(state)<food) return {ok:false,reason:'Not enough food'};
+  return {ok:true,food};
+}
+// Projection uses virtual store balances and never changes crop, stores or guards.
+export function projectedHarvest(state) {
+  const stores=foodStores(state),balances=new Map(stores.map(s=>[s.id,s.holder.food]));
+  const complete=s=>standing(s)&&s.complete!==false&&!s.blueprint;
+  const eligible=state.phase==='prep'?null:new Set(state.snapshot?.zombie.structures.filter(s=>s.type==='farm'&&complete(s)).map(s=>s.building)??[]);
+  let harvest=0,waste=0;
+  const farms=[];
+  for(const farm of buildings(state,'farm')) {
+    if(!complete(farm)||eligible&&!eligible.has(farm.building)) continue;
+    const pieces=buildingPieces(state,farm),routes=buildingAccess(state,pieces);
+    const workers=state.zombie.civilians.filter(c=>c.alive!==false&&c.job==='farm'&&c.site===farm.building).length;
+    const crop=pieces.reduce((sum,s)=>sum+s.crop,0)/pieces.length;
+    const yieldFood=Math.floor(E().baseYield*crop*Math.min(1,workers/E().workersPerFarm)*(routes[0]?.access.factor??0));
+    let left=yieldFood;
+    for(const {store} of routes) {
+      const entry=stores.find(s=>s.id===store.id),room=entry.capacity-balances.get(store.id),put=Math.min(room,left);
+      balances.set(store.id,balances.get(store.id)+put);left-=put;
+    }
+    harvest+=yieldFood;waste+=left;farms.push({building:farm.building,harvest:yieldFood,waste:left});
+  }
+  return {harvest,waste,stored:harvest-waste,farms,stores:[...balances].map(([id,food])=>({id,food}))};
+}
+export function harvest(state) {
+  if(state.phase!=='victory'||state.zombie.harvested>=state.siegeIndex) return {harvest:0,waste:0,stored:0};
+  const result=projectedHarvest(state);
+  for(const store of result.stores) foodStores(state).find(s=>s.id===store.id).holder.food=store.food;
+  state.zombie.harvested=state.siegeIndex;
+  return result;
+}
+export function initializeEconomy(state,{legacy=false}={}) {
+  const z=state.zombie;
+  z.keep.food=E().startingFood;
+  z.legacyHousing=legacy?Math.max(0,E().legacyCap+E().legacyGrowth*z.survived+E().startingCivilians-E().keepHousing):0;
+  z.harvested=z.survived;
+  z.civilians=Array.from({length:E().startingCivilians},()=>({id:state.nextId++,job:'construction',site:'keep',home:'keep'}));
+}
+export function validateEconomy(state,ids) {
+  const z=state.zombie,integer=n=>Number.isSafeInteger(n)&&n>=0;
+  if(!Number.isFinite(z.keep.food)||z.keep.food<0||z.keep.food>E().keepCapacity||!integer(z.legacyHousing)||
+    !integer(z.harvested)||z.harvested>z.survived||!Array.isArray(z.civilians)) throw new Error('Invalid settlement economy');
+  const groups=new Map();
+  for(const s of z.structures) if(!['house','farm','granary'].includes(s.type)&&s.building!==undefined) throw new Error('Invalid building identifier');
+  for(const s of z.structures) if(['house','farm','granary'].includes(s.type)) {
+    if(!integer(s.building)||s.building===0||ids.has(s.building)||typeof s.destroyed!=='boolean'||s.destroyed!==(s.hp===0)||s.rubble) throw new Error('Invalid building');
+    const group=groups.get(s.building)??[];group.push(s);groups.set(s.building,group);
+  }
+  for(const [id,pieces] of groups) {
+    if(pieces.length!==4||pieces.some(s=>s.type!==pieces[0].type||s.hp!==pieces[0].hp||s.destroyed!==pieces[0].destroyed)||
+      Math.max(...pieces.map(s=>s.x))-Math.min(...pieces.map(s=>s.x))!==1||Math.max(...pieces.map(s=>s.y))-Math.min(...pieces.map(s=>s.y))!==1) throw new Error('Invalid building footprint');
+    if(pieces[0].type==='farm'&&pieces.some(s=>!Number.isFinite(s.crop)||s.crop<0||s.crop>1)||
+      pieces[0].type==='granary'&&(pieces.filter(s=>s.food!==undefined).length!==1||pieces.some(s=>s.food!==undefined&&(!Number.isFinite(s.food)||s.food<0||s.food>E().granaryCapacity||s.destroyed&&s.food!==0)))||
+      pieces[0].type==='house'&&(pieces.filter(s=>s.ladder===true).length!==1||pieces.some(s=>typeof s.ladder!=='boolean'||s.ladder&&!['n','e','s','w'].includes(s.dir)))) throw new Error('Invalid building contents');
+    if(pieces[0].type==='farm'&&pieces.every(s=>s.crop===0)!==pieces[0].destroyed) throw new Error('Invalid farm condition');
+    if(pieces[0].type==='house') {
+      const ladder=pieces.find(s=>s.ladder),step={n:[0,-1],e:[1,0],s:[0,1],w:[-1,0]}[ladder.dir];
+      if(pieces.some(s=>s.x===ladder.x+step[0]&&s.y===ladder.y+step[1])) throw new Error('Invalid house ladder');
+    }
+    ids.add(id);
+  }
+  for(const c of z.civilians) {
+    if(!integer(c.id)||c.id===0||ids.has(c.id)||!['construction','farm','idle'].includes(c.job)||
+      !(c.home==='keep'||groups.get(c.home)?.[0].type==='house')||
+      !(c.site===null||c.site==='keep'||groups.get(c.site)?.[0].type==='farm')||c.alive!==undefined&&typeof c.alive!=='boolean') throw new Error('Invalid civilian');
+    ids.add(c.id);
+  }
+}

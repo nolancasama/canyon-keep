@@ -14,7 +14,7 @@ const ok = r => { assert.equal(r.ok, true, r.reason); return r; };
 const still = (g, x, y, o = {}) => zombie(g, x, y, { speed: 0, ...o });
 const mass = g => g.z.corpses.reduce((s, v) => s + v, 0);
 function squad(siege, kind, x = 20, y = 20) {
-  const g = zombieGameAt(siege); g.state.gold = 10000;
+  const g = zombieGameAt(siege); g.state.salvage = 10000;
   const r = ok(g.api.recruit(1, kind)), unit = g.z.archers.find(a => a.id === r.ids[0]);
   ok(g.api.post(unit.id, x, y, 0));
   ok(g.api.stance([unit.id], 'hold')); // Isolate weapon geometry from withdrawal.
@@ -25,20 +25,20 @@ const battle = g => { quietSiege(g); still(g, 1, 1, { hp: 1e9, maxHp: 1e9 }); };
 const withConfig = (patch, fn) => { const saved = { ...F }; Object.assign(F, patch); try { return fn(); } finally { Object.assign(F, saved); } };
 
 test('specialists unlock on schedule, cost their price and share the roster cap', () => {
-  const four = zombieGameAt(4); four.state.gold = 1e4;
+  const four = zombieGameAt(4); four.state.salvage = 1e4;
   assert.equal(four.api.recruit(1, 'sniper').locked, true);
-  const five = zombieGameAt(5); five.state.gold = 1e4;
-  const gold = five.state.gold; ok(five.api.recruit(1, 'sniper'));
-  assert.equal(gold - five.state.gold, R.sniper.cost);
+  const five = zombieGameAt(5); five.state.salvage = 1e4;
+  const salvage = five.state.salvage; ok(five.api.recruit(1, 'sniper'));
+  assert.equal(salvage - five.state.salvage, R.sniper.cost);
   assert.equal(five.api.recruit(1, 'flamer').locked, true);
-  const eight = zombieGameAt(8); eight.state.gold = 1e4;
-  const before = eight.state.gold; const r = ok(eight.api.recruit(1, 'flamer'));
-  assert.equal(before - eight.state.gold, R.flamer.cost);
+  const eight = zombieGameAt(8); eight.state.salvage = 1e4;
+  const before = eight.state.salvage; const r = ok(eight.api.recruit(1, 'flamer'));
+  assert.equal(before - eight.state.salvage, R.flamer.cost);
   const unit = eight.z.archers.find(a => a.id === r.ids[0]);
   assert.equal(unit.kind, 'flamer'); assert.equal(unit.maxHp, R.flamer.hp); assert.equal(unit.fuel, R.flamer.bursts);
   const cap = eight.api.observations().archerCap;
-  while (eight.z.archers.length < cap) ok(eight.api.recruit(1, 'archer'));
-  assert.match(eight.api.recruit(1, 'sniper').reason, /cap/);
+  while (eight.z.archers.length + eight.z.civilians.length < cap) ok(eight.api.recruit(1, 'archer'));
+  assert.match(eight.api.recruit(1, 'sniper').reason, /housing/i);
   assert.equal(eight.api.recruit(1, 'dragoon').ok, false);
 });
 
@@ -60,13 +60,13 @@ test('sniper: long range, heavy single shots, slow, limited rounds, no shot in m
 });
 
 test('sniper: elevation adds range; masonry blocks; dead ground applies', () => {
-  const g = zombieGameAt(5); g.state.gold = 1e4;
+  const g = zombieGameAt(5); g.state.salvage = 1e4;
   line(g, 'highwall', 19, 30, 24, 30); place(g, 'stairs', 19, 30);
   const r = ok(g.api.recruit(1, 'sniper')), unit = g.z.archers.find(a => a.id === r.ids[0]);
   ok(g.api.post(unit.id, 22, 30, 1));
   assert.equal(g.api.shotAt(unit.id, 22, 30 - R.sniper.range - R.elevatedRange), 'ok');
   assert.equal(g.api.shotAt(unit.id, 22, 31), 'blind', 'dead ground at the foot of its own wall');
-  const h = zombieGameAt(5); h.state.gold = 1e4;
+  const h = zombieGameAt(5); h.state.salvage = 1e4;
   line(h, 'highwall', 15, 18, 25, 18);
   const s = ok(h.api.recruit(1, 'sniper')), sniper = h.z.archers.find(a => a.id === s.ids[0]);
   ok(h.api.post(sniper.id, 20, 20, 0));
@@ -173,7 +173,7 @@ test('a Keep Distance flamer fires at the wall foot when zombies have no route u
 
 test('flamethrower friendly fire: one friend in the cone is burned, two make it hold fire', () => {
   const { g, unit } = squad(8, 'flamer');
-  g.state.gold = 1e4; g.state.phase = 'prep';
+  g.state.salvage = 1e4; g.state.phase = 'prep';
   const ids = ok(g.api.recruit(2, 'archer')).ids, [a, b] = ids.map(id => g.z.archers.find(u => u.id === id));
   ok(g.api.post(a.id, 21, 20, 0)); ok(g.api.post(b.id, 22, 20, 0));
   g.z.archers = [unit, a, b];
@@ -287,7 +287,8 @@ test('burning zombies stagger inside their tile, then press on', () => {
 });
 
 test('screams are rare, one at a time, unsettling but never an instant rout', () => {
-  const g = zombieGameAt(8); g.state.gold = 1e4;
+  const g = zombieGameAt(8); g.state.salvage = 1e4;
+  g.z.archers = []; // Only the four recruited soldiers participate in this scenario.
   const ids = ok(g.api.recruit(4, 'archer')).ids;
   ids.forEach((id, i) => ok(g.api.post(id, 20 + i, 20, 0)));
   g.z.archers = g.z.archers.filter(a => ids.includes(a.id));
@@ -310,7 +311,7 @@ test('screams are rare, one at a time, unsettling but never an instant rout', ()
   g.api.step(1);
   assert.ok(g.z.archers.every(u => u.moraleState !== 'routing'), 'a couple of screams do not rout the line');
   // A screaming zombie doesn't attack.
-  const h = zombieGameAt(8); h.state.gold = 1e4;
+  const h = zombieGameAt(8); h.state.salvage = 1e4;
   const s = ok(h.api.recruit(1, 'archer')).ids[0], archer = h.z.archers.find(u => u.id === s);
   ok(h.api.post(s, 20, 20, 0)); h.z.archers = [archer]; battle(h); archer.cooldown = 1e9;
   const biter = still(h, 20, 20, { hp: 1e9, maxHp: 1e9 }); biter.x += .3;
@@ -402,7 +403,8 @@ test('fireIn orders react to fire in a zone; saves hold no fire and refill speci
 
 test('900 zombies with four flamethrowers burning stays within 1.5× the no-fire tick', () => {
   const measure = fire => {
-    const g = zombieGameAt(8, 5); g.state.gold = 1e5;
+    const g = zombieGameAt(8, 5); g.state.salvage = 1e5;
+    g.z.archers = []; g.z.keep.food = 60;
     const ids = fire ? ok(g.api.recruit(4, 'flamer')).ids : [];
     ids.forEach((id, i) => ok(g.api.post(id, 26 + i * 4, 22, 0)));
     g.z.archers = g.z.archers.filter(a => ids.includes(a.id));

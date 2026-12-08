@@ -1,6 +1,7 @@
 import { CONFIG } from '../../config.js';
 import { random } from '../rng.js';
 import { W, N, graph, invalidate, nodeOf, pileHeight, rampThreshold } from './graph.js';
+import { burnFarmTile, damageBuilding } from './buildings.js';
 
 // Fire (SPEC §16.12): burning zombies, contact spread, wooden pieces, corpse
 // piles and the rare scream of a burning zombie that seems, for a moment, to
@@ -12,6 +13,17 @@ const fireOf = state => state.zombie.fire ??= { clock: 0, lastScream: -Infinity,
 export const burning = zombie => (zombie.burning ?? 0) > 0;
 export const burnFactor = zombie => 1 - F().massLoss * Math.min(1, (zombie.burnSeconds ?? 0) / F().seconds);
 export const pieceBurning = s => (s.burning ?? 0) > 0 && !s.destroyed && s.hp > 0;
+
+// All ways of lighting a piece share the same cap. A crop tile is lost as
+// soon as it catches; its remaining fire can spread to neighbouring crops.
+export function ignitePiece(state, s, count = null) {
+  const f = F();
+  if (!f.combustible.includes(s.type) || s.destroyed || s.hp <= 0 || pieceBurning(s)) return false;
+  if ((count ?? state.zombie.structures.filter(pieceBurning).length) >= f.maxBurningPieces) return false;
+  s.burning = f.pieceSeconds; s.burnedFor = 0; s.spread = false;
+  if (s.type === 'farm') burnFarmTile(state, s);
+  return true;
+}
 
 export function resetFire(state) {
   state.zombie.fire = { clock: 0, lastScream: -Infinity, screaming: null, burned: 0, events: [] };
@@ -99,7 +111,9 @@ export function tickFire(state, dt, damageZombie, destroyPiece) {
   for (const s of z.structures) if (pieceBurning(s)) {
     any = true;
     s.burning -= dt; s.burnedFor = (s.burnedFor ?? 0) + dt;
-    s.hp = Math.max(0, s.hp - f.pieceDps * dt);
+    if (s.type === 'farm') burnFarmTile(state, s);
+    else if (s.building != null) damageBuilding(state, s, f.pieceDps * dt);
+    else s.hp = Math.max(0, s.hp - f.pieceDps * dt);
     if (s.hp <= 1e-9) { s.burning = 0; destroyPiece(state, s); }
     else if (s.burning <= 1e-9) s.burning = 0;
   }
@@ -146,9 +160,7 @@ function spread(state, step) {
     if (!f.combustible.includes(s.type) || s.destroyed || s.hp <= 0) continue;
     const t = s.y * W + s.x, near = tiles.has(t) || [[1, 0], [-1, 0], [0, 1], [0, -1]].some(([dx, dy]) => s.x + dx >= 0 && s.y + dy >= 0 && s.x + dx < W && s.y + dy < W && tiles.has(t + dy * W + dx));
     s.exposure = near ? (s.exposure ?? 0) + step : 0;
-    if (!pieceBurning(s) && s.exposure >= f.pieceIgnite - 1e-9 && burningPieces < f.maxBurningPieces) {
-      s.burning = f.pieceSeconds; s.burnedFor = 0; s.spread = false; burningPieces++;
-    }
+    if (s.exposure >= f.pieceIgnite - 1e-9 && ignitePiece(state, s, burningPieces)) burningPieces++;
   }
   // Wood to wood, once per fire, never across stone (only touching wood).
   for (const s of z.structures) {
@@ -156,7 +168,7 @@ function spread(state, step) {
     s.spread = true;
     for (const o of z.structures) {
       if (o === s || pieceBurning(o) || !f.combustible.includes(o.type) || o.destroyed || o.hp <= 0 || Math.abs(o.x - s.x) + Math.abs(o.y - s.y) !== 1) continue;
-      if (burningPieces < f.maxBurningPieces && random(state.rng) < f.pieceSpreadChance) { o.burning = f.pieceSeconds; o.burnedFor = 0; o.spread = false; burningPieces++; }
+      if (burningPieces < f.maxBurningPieces && random(state.rng) < f.pieceSpreadChance && ignitePiece(state, o, burningPieces)) burningPieces++;
     }
   }
   // Corpse piles under burning bodies lose mass; a ramp burned below its

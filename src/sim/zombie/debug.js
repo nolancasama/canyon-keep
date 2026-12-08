@@ -9,10 +9,10 @@ const FULL_PURSE = 999999;
 const MAX_SIEGE = 999;
 const fail = reason => ({ ok: false, reason });
 
-// Unlimited Gold refills the treasury around every api call instead of
-// special-casing each purchase. The real purse waits in `debug.gold`.
+// Unlimited Salvage refills the treasury around every api call instead of
+// special-casing each purchase. The real purse waits in `debug.salvage`.
 export function keepPurseFull(state) {
-  if (state.zombie?.debug?.unlimitedGold) state.gold = FULL_PURSE;
+  if (state.zombie?.debug?.unlimitedSalvage) state.salvage = FULL_PURSE;
 }
 
 /** The preparation this battle began from, keeping the sandbox's current switches. */
@@ -21,7 +21,7 @@ export function restorePreparation(state) {
   if (debug) {
     next.zombie.debug = { ...debug };
     // The switch may have changed since the snapshot's treasury was recorded.
-    if (!debug.unlimitedGold && next.gold === FULL_PURSE) next.gold = debug.gold;
+    if (!debug.unlimitedSalvage && next.salvage === FULL_PURSE) next.salvage = debug.salvage;
   }
   return next;
 }
@@ -39,7 +39,7 @@ export function debugApi({ getState, setState, returnToTitle, run, prepareEncoun
   return {
     debugStatus() {
       const debug = getState().zombie?.debug;
-      return debug ? { active: true, unlockAll: debug.unlockAll, unlimitedGold: debug.unlimitedGold, seed: debug.seed } : { active: false };
+      return debug ? { active: true, unlockAll: debug.unlockAll, unlimitedSalvage: debug.unlimitedSalvage, seed: debug.seed } : { active: false };
     },
     // From the title: an empty field. From a campaign: a copy of its castle, as
     // it stood in preparation.
@@ -48,7 +48,7 @@ export function debugApi({ getState, setState, returnToTitle, run, prepareEncoun
       if (!fromTitle && origin.stageId !== 'zombie') return fail('No Zombie Siege');
       if (origin.zombie?.debug) return fail('Already in the debug sandbox');
       const next = fromTitle ? create(CONFIG.seed) : structuredClone(origin.phase === 'prep' ? origin : origin.snapshot);
-      next.zombie.debug = { unlockAll: true, unlimitedGold: true, gold: next.gold, seed: 0 };
+      next.zombie.debug = { unlockAll: true, unlimitedSalvage: true, salvage: next.salvage, seed: 0 };
       reseed(next, next.zombie.encounterSeed);
       keepPurseFull(next);
       parked = fromTitle ? null : origin;
@@ -62,12 +62,12 @@ export function debugApi({ getState, setState, returnToTitle, run, prepareEncoun
     }),
     debugSet: sandbox((state, key, on) => {
       const { debug } = state.zombie;
-      if (!['unlockAll', 'unlimitedGold'].includes(key) || typeof on !== 'boolean') return fail('Unknown debug option');
+      if (!['unlockAll', 'unlimitedSalvage'].includes(key) || typeof on !== 'boolean') return fail('Unknown debug option');
       if (debug[key] === on) return { ok: true };
       debug[key] = on;
-      if (key === 'unlimitedGold') {
-        if (on) debug.gold = state.gold;
-        else state.gold = debug.gold;
+      if (key === 'unlimitedSalvage') {
+        if (on) debug.salvage = state.salvage;
+        else state.salvage = debug.salvage;
       }
       return { ok: true };
     }),
@@ -99,7 +99,7 @@ export function debugApi({ getState, setState, returnToTitle, run, prepareEncoun
     debugReset: sandbox(state => {
       const { debug } = state.zombie, next = create(debug.seed);
       next.siegeIndex = state.siegeIndex; next.zombie.survived = state.siegeIndex - 1;
-      next.zombie.debug = { ...debug, gold: next.gold };
+      next.zombie.debug = { ...debug, salvage: next.salvage };
       prepareEncounter(next);
       setState(next);
       return { ok: true };

@@ -120,7 +120,7 @@ test('ditches: preparation demolition refunds full price and forbidden occupied 
   const g = zombieGameAt(3);
   assert.equal(g.api.place('ditch', R.keepDoor.x, R.keepDoor.y).ok, false);
   place(g, 'wall', 25, 19); assert.equal(g.api.place('ditch', 25, 19).ok, false);
-  const gold = g.state.gold; place(g, 'ditch', 25, 20);
+  const salvage = g.state.salvage; place(g, 'ditch', 25, 20);
   assert.equal(g.api.demolish(25, 20).refund, R.prices.ditch);
-  assert.equal(g.state.gold, gold);
+  assert.equal(g.state.salvage, salvage);
 });

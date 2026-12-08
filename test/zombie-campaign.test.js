@@ -27,8 +27,8 @@ test('campaign: ten sieges on one castle, rewards once, unlocks on time, then en
     for (const key of unlocksAt(siege + 1)) if (key === 'sniper' || key === 'flamethrower')
       assert.equal(g.api.recruit(1, key === 'sniper' ? 'sniper' : 'flamer').locked, true, `${key} before ${siege + 1}`);
     if (siege === 2) ok(g.api.addOrder(group, { cond: { type: 'zoneEntered', zone: 'north', count: 1 }, action: { type: 'stance', stance: 'distance' } }));
-    if (siege === 5) { g.state.gold += 500; ok(g.api.recruit(1, 'sniper')); }
-    if (siege === 8) { g.state.gold += 500; ok(g.api.recruit(1, 'flamer')); }
+    if (siege === 5) { g.state.salvage += 500; ok(g.api.recruit(1, 'sniper')); }
+    if (siege === 8) { g.state.salvage += 500; ok(g.api.recruit(1, 'flamer')); }
     ok(g.api.startSiege());
     const total = g.z.totalZombies;
     assert.equal(total, R.encounters[siege - 1].waves.reduce((n, w) => n + w.size, 0));
@@ -43,11 +43,11 @@ test('campaign: ten sieges on one castle, rewards once, unlocks on time, then en
     const r = g.api.results();
     assert.equal(r.campaignComplete, siege === 10);
     assert.ok(r.xpEarned >= R.leadership.victoryXp);
-    const before = g.state.gold;
+    const before = g.state.salvage;
     ok(g.api.continue());
     xp += r.xpEarned;
     assert.equal(g.z.leadership.xp, xp);
-    assert.equal(g.state.gold, before + r.payout, 'paid exactly once');
+    assert.equal(g.state.salvage, before + r.salvagePayout, 'paid exactly once');
     assert.equal(g.api.continue().ok, false, 'Continue cannot pay twice');
     // The castle, the group and its plan persist; damage is kept until repaired.
     assert.ok(wallIds.every(id => g.z.structures.some(s => s.id === id)));

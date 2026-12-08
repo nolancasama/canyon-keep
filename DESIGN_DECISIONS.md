@@ -2515,6 +2515,16 @@ The user's 43-section plan ("Settlement Economy, Blueprint Construction & UI
 Expansion"), accepted with amendments. Rules: SPEC §16.18. Implemented in
 stages: economy and buildings, then civilians and blueprints, then UI.
 
+Order A implementation details: supply distance is the minimum ground-step
+distance to any farm tile or solid building perimeter tile; the keep wins
+equal store-distance ties, then granaries use building-id order. A building
+takes the largest tile hit from one blast once, preserving its shared HP pool.
+House ladders rotate among exterior corners, so every entrance direction stays
+outside the footprint. Shared building prices are divided equally among the
+four pieces for existing HP-scaled repairs/refunds. Farm HP is a shared binary
+standing/destroyed pool; crop condition alone governs trampling and fire loss.
+These details do not add labour, blueprint or civilian movement behavior.
+
 Accepted as written: salvage replaces gold (same numbers, save migration);
 food in identifiable stores; shared housing for soldiers and civilians;
 houses with walkable roofs and an integrated ladder; farms with per-tile crop

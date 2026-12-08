@@ -19,10 +19,10 @@ function armed(g, x, y, config = {}) {
   return charge;
 }
 
-test('charges: placement is preparation-only on open ground, costs 70 G and blocks nothing', () => {
-  const g = zombieGameAt(6), gold = g.state.gold;
+test('charges: placement is preparation-only on open ground, costs 70 salvage and blocks nothing', () => {
+  const g = zombieGameAt(6), salvage = g.state.salvage;
   const charge = armed(g, 50, 50);
-  assert.equal(g.state.gold, gold - 70);
+  assert.equal(g.state.salvage, salvage - 70);
   assert.deepEqual([charge.mode, charge.threshold, charge.state], ['proximity', C.defaultThreshold, 'armed']);
   const nav = graph(g.state);
   assert.equal(nav.walk[tile(50, 50)], 1, 'zombies and archers walk over it');

@@ -21,8 +21,8 @@ function castle(g, type = 'drawbridge') {
 }
 
 test('drawbridge: built like a flying bridge but dearer and shorter, lowered when built, saved with its state', () => {
-  const g = zombieGameAt(7), gold = g.state.gold, span = castle(g);
-  assert.equal(span.length, 3); assert.equal(span.reduce((sum, s) => sum + s.cost, 0), 3 * R.prices.drawbridge); assert.ok(gold > g.state.gold);
+  const g = zombieGameAt(7), salvage = g.state.salvage, span = castle(g);
+  assert.equal(span.length, 3); assert.equal(span.reduce((sum, s) => sum + s.cost, 0), 3 * R.prices.drawbridge); assert.ok(salvage > g.state.salvage);
   assert.ok(R.prices.drawbridge > R.prices.bridge);
   assert.ok(span.every(s => s.raised === false && s.hp === R.pieceHp.drawbridge));
   assert.equal(g.api.previewLine('drawbridge', 30, 20, 30, 20).ok, false);

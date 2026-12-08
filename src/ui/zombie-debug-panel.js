@@ -59,7 +59,7 @@ export class DebugPanel {
     switch (action) {
       case 'enter': ui.save(); result = api.debugEnter(); message = 'Debug sandbox: nothing here is saved'; break;
       case 'exit': result = api.debugExit(); message = 'Back to your campaign'; break;
-      case 'unlockAll': case 'unlimitedGold': result = api.debugSet(action, !status[action]); break;
+      case 'unlockAll': case 'unlimitedSalvage': result = api.debugSet(action, !status[action]); break;
       case 'siege': result = api.debugSiege(Number(value)); message = `Testing Siege ${value}`; break;
       case 'setSeed': { const text = this.root.querySelector('[data-debug="seed"]')?.value.trim() ?? ''; result = api.debugSeed(/^\d+$/.test(text) ? Number(text) : NaN); message = `Seed ${text}`; break; }
       case 'restoreSeed': result = api.debugSeed(); message = 'Seed restored: the next battle starts from it'; break;
@@ -88,7 +88,7 @@ export class DebugPanel {
       .map(i => `<option value="${i}" ${i === s.siegeIndex ? 'selected' : ''}>${i > lastSiege ? `Endless · Siege ${i}` : SIEGE_UNLOCKS[i].title}</option>`).join('');
     this.set(this.el.controls, (status.active
       ? `<p class="debug-note">Sandbox: your campaign is set aside and nothing here is saved.</p>${button('exit', 'Exit Debug Mode', 'class="debug-exit"')}
-        <div class="debug-pair">${toggle('unlockAll', 'All Unlocks')}${toggle('unlimitedGold', 'Unlimited Gold')}</div>
+        <div class="debug-pair">${toggle('unlockAll', 'All Unlocks')}${toggle('unlimitedSalvage', 'Unlimited Salvage')}</div>
         <label>Siege<select data-debug="siege">${sieges}</select></label>
         <label>Seed<input data-debug="seed" inputmode="numeric" maxlength="10" value="${status.seed}"></label>
         <div class="debug-pair">${button('setSeed', 'Set seed')}${button('restoreSeed', 'Restore seed', 'title="Rewind the random generator to this seed"')}</div>

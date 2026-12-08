@@ -1162,7 +1162,7 @@ export class ZombieRenderer {
         this.stairs(c, { x: p.x, y: p.y, dir: p.dir, type: p.type });
         this.stairEntrance(c, p.access);
         c.strokeStyle = ACCESS[p.access.status]; c.lineWidth = 2; c.strokeRect(x, y, TILE, TILE);
-        this.chip(c, ui, p.x, p.y - (p.dir === 'n' ? 1 : 0), `${p.access.message} · ${p.cost} G`, ACCESS[p.access.status]);
+        this.chip(c, ui, p.x, p.y - (p.dir === 'n' ? 1 : 0), `${p.access.message} · ${p.cost} salvage`, ACCESS[p.access.status]);
         continue;
       }
       if (p.fallback && p.ok) {
@@ -1183,7 +1183,7 @@ export class ZombieRenderer {
     const bad = ui.previewCells.find(p => !p.ok);
     const build = ui.buildChip?.();
     if (build && ui.hover) this.chip(c, ui, ui.hover.x, ui.hover.y, build, bad ? ACCESS.blocked : ACCESS.connected);
-    else if (SPANS.has(ui.tool) && ui.bridgePlan && ui.hover) this.chip(c,ui,ui.hover.x,ui.hover.y,`${ui.bridgePlan.cost} G${ui.bridgePlan.landing?' · internal stair included':''}`,ui.bridgePlan.ok?ACCESS.connected:ACCESS.blocked);
+    else if (SPANS.has(ui.tool) && ui.bridgePlan && ui.hover) this.chip(c,ui,ui.hover.x,ui.hover.y,`${ui.bridgePlan.cost} salvage${ui.bridgePlan.landing?' · internal stair included':''}`,ui.bridgePlan.ok?ACCESS.connected:ACCESS.blocked);
     // Deployment and stairs say beside the pointer what will happen, or why not.
     if (ui.hover && this.state.phase === 'prep' && (ui.groupPlan || bad && ui.tool === 'stairs')) {
       const text = bad ? bad.reason : ui.accessPlan?.ok ? ui.surfaceName(ui.accessPlan) : null;

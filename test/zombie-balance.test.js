@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { zombieGame, place, quietSiege, zombie } from './zombie-helpers.js';
 
-// Both plans buy forty wall-family pieces, including two stairs: 410 G.
+// Both plans buy forty wall-family pieces, including two stairs: 410 salvage.
 // The ring has a two-tile north entrance. The salient's two separated arms
 // project north along the same open approach. All twelve archers face the
 // announced threat in either plan, so geometry supplies the extra firing time.
@@ -24,7 +24,7 @@ function defence(kind) {
     const k=i%6,left=i<6,x=kind==='ring'?(left?Math.max(25,29-k):Math.min(36,32+k)):(left?28:34),y=kind==='ring'?(k===5?27:26):10+k;
     const posted=g.api.post(g.z.archers[i].id,x,y,1);assert.equal(posted.ok,true,`${kind} (${x},${y}): ${posted.reason}`);
   }
-  assert.equal(g.state.gold,1090);
+  assert.equal(g.state.salvage,1090);
   quietSiege(g);
   // A compact opening wave deliberately exceeds one volley's capacity. The
   // very thin default 60-second trickle would let both plans kill everyone,
@@ -36,14 +36,14 @@ function defence(kind) {
   return g;
 }
 
-test('zombie: a salient kills more than an equal-gold plain ring before the keep is touched',()=>{
+test('zombie: a salient kills more than an equal-salvage plain ring before the keep is touched',()=>{
   const run=kind=>{
     const g=defence(kind),hp=g.z.keep.hp;
     while(g.state.phase==='siege'&&g.z.keep.hp===hp&&g.state.time<90) g.api.step(.25);
     assert.ok(g.z.keep.hp<hp||g.state.phase==='victory',`${kind} reaches a meaningful stopping point`);
-    return {gold:g.state.gold,killed:g.z.killed,time:g.state.time};
+    return {salvage:g.state.salvage,killed:g.z.killed,time:g.state.time};
   };
   const ring=run('ring'),salient=run('salient');
-  assert.equal(salient.gold,ring.gold,'identical construction spend');
+  assert.equal(salient.salvage,ring.salvage,'identical construction spend');
   assert.ok(salient.killed>ring.killed,`salient ${salient.killed} kills vs ring ${ring.killed} before first keep damage`);
 });

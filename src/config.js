@@ -290,7 +290,20 @@ for (const type of ['shop', 'warehouse', 'workshop', 'barn']) CONFIG.structures[
 
 // Zombie Siege has independent balance and no Castle/Frontier resources.
 CONFIG.zombie = {
-  startingGold: 1500, startingArchers: 12,
+  startingSalvage: 1500, startingArchers: 12,
+  economy: {
+    startingFood: 40, startingCivilians: 6, keepHousing: 20, keepCapacity: 60, granaryCapacity: 100,
+    prices: {house:35, farm:40, granary:50}, hp: {house:160, farm:1, granary:200},
+    foodCosts: {archer:10, sniper:15, flamer:15, survivor:8},
+    baseYield:30, workersPerFarm:2, roofCapacity:2, replantCost:10,
+    tramplePerSecond:.04, bruteTrample:3, lossOnDestroyed:1,
+    access:[{max:8,factor:1,housing:4},{max:16,factor:.75,housing:4},{max:Infinity,factor:.5,housing:2}],
+    legacyCap:12, legacyGrowth:2, debugHousing:1000,
+  },
+  construction: {
+    garrisonLabour:40, civilianLabour:6, distantAfter:16, distantFactor:1.25,
+    work:{halfwall:1,ditch:1,wall:2,stairs:3,highwall:4,highstairs:5,gate:5,highgate:8,bridge:2,drawbridge:4,connector:3,charge:1,house:12,farm:6,granary:10},
+  },
   keepHp: 2200, keepDamageFactor: 0.5, keepHeight: 3.5,
   wallHeight: 2, highWallHeight: 3, halfWallHeight: 0.55, wallHp: 150,
   prices: { wall: 10, stairs: 15, highwall: 28, highstairs: 33, halfwall: 4, ditch: 6, connector: 30, gate: 40, highgate: 70, bridge: 20, drawbridge: 45, charge: 70 },
@@ -306,7 +319,7 @@ CONFIG.zombie = {
   charge: {
     blastRadius: 2.5, detectRadius: 2.5, minThreshold: 5, maxThreshold: 30, defaultThreshold: 12, confirmSeconds: 0.3,
     unitDamage: 150, structureDamage: 220, pileStrip: 0.6, massCentre: 0.15, massEdge: 0.5, knockback: 0.35,
-    resistance: { wall: 1, stairs: 1, gate: 1, highgate: 0.8, connector: 1, halfwall: 1, highwall: 0.65, highstairs: 0.65, bridge: 1.3, drawbridge: 1.3 },
+    resistance: { wall: 1, stairs: 1, gate: 1, highgate: 0.8, connector: 1, halfwall: 1, highwall: 0.65, highstairs: 0.65, bridge: 1.3, drawbridge: 1.3, house:1, granary:1, farm:1 },
   },
   // Integrated stairs have one entrance and a fixed traversal time for both
   // factions. Ditches fill before bodies contribute to a ramp (SPEC §16.7).
@@ -394,7 +407,7 @@ CONFIG.zombie = {
   fire: {
     seconds: 6, dps: 8, immuneSeconds: 4, staggerChance: .35, staggerSeconds: 1.5, staggerSpeed: .6,
     spreadEvery: .5, spreadChance: .25, spreadRadius: .5, maxBurning: 150,
-    combustible: ['gate', 'highgate', 'bridge', 'drawbridge'], pieceIgnite: 1, pieceSeconds: 8, pieceDps: 6,
+    combustible: ['gate', 'highgate', 'bridge', 'drawbridge', 'house', 'granary', 'farm'], pieceIgnite: 1, pieceSeconds: 8, pieceDps: 6,
     pieceSpreadAfter: 4, pieceSpreadChance: .3, maxBurningPieces: 12,
     massLoss: .5, pileBurn: .015,
     screamChance: .03, screamCooldown: 6, screamSeconds: 2.5,
@@ -457,12 +470,12 @@ CONFIG.zombie = {
     ] },
   ],
   // No kill bounty: after a victory the garrison recovers the remains, one
-  // gold per whole corpse-equivalent (recoveryGold), on top of victoryGold.
-  victoryGold: 300, recoveryGold: 1, recruitCost: 60, capGrowth: 2,
+  // Salvage per whole corpse-equivalent, on top of the victory reward.
+  victorySalvage: 300, recoverySalvage: 1, recruitCost: 60,
   roofOverrun: 8, repairRate: 0.5,
-  // Keep repair (SPEC §16.15): preparation only, 1 gold per hpPerGold HP,
-  // rounded up to whole gold. `step` is the fixed partial repair on offer.
-  keepRepair: { hpPerGold: 5, step: 100 },
+  // Keep repair (SPEC §16.15): preparation only, 1 salvage per hpPerSalvage HP,
+  // rounded up to whole salvage. `step` is the fixed partial repair on offer.
+  keepRepair: { hpPerSalvage: 5, step: 100 },
   // Debug diagnostics (SPEC §16.16): display thresholds the sim never reads.
   // A tile is congested from crowdTile zombies; a zombie is stuck after
   // stuckSeconds without progress while neither fighting nor breaking anything.

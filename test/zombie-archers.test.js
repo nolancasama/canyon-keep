@@ -115,12 +115,13 @@ test('keep door: saves keep the door state; old saves gain a door and refund a p
   const text = g.api.saveZombie(), copy = createGame({ stage: 'zombie' });
   assert.equal(copy.api.zombie.loadZombie(text).ok, true);
   assert.equal(copy.state.zombie.keep.door.hp, 120);
-  const old = JSON.parse(text); delete old.state.zombie.keep.door; old.state.gold = 500;
+  const old = JSON.parse(text); old.version = 1; delete old.state.zombie.keep.door;
+  old.state.gold = 500; delete old.state.salvage;
   old.state.zombie.structures.push({ id: old.state.nextId++, type: 'wall', x: R.keepDoor.x, y: R.keepDoor.y, hp: 75, maxHp: 150, cost: 10, destroyed: false, rubble: false });
   const legacy = createGame({ stage: 'zombie' });
   assert.equal(legacy.api.zombie.loadZombie(JSON.stringify(old)).ok, true);
   assert.equal(legacy.state.zombie.keep.door.hp, R.doorHp);
-  assert.equal(legacy.state.zombie.structures.length, 0); assert.equal(legacy.state.gold, 505);
+  assert.equal(legacy.state.zombie.structures.length, 0); assert.equal(legacy.state.salvage, 505);
   const bad = JSON.parse(text); bad.state.zombie.keep.door.hp = -1;
   assert.equal(createGame({ stage: 'zombie' }).api.zombie.loadZombie(JSON.stringify(bad)).ok, false);
 });

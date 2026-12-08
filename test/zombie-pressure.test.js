@@ -11,7 +11,7 @@ const R = CONFIG.zombie;
 // A wall right across the approach with one gatehouse in it. A wave that never
 // comes keeps the siege "still due", so the stalemate rule stays out of it.
 function barrier({ type = 'gate', width = 1, due = true } = {}) {
-  const g = zombieGameAt(8, 5); g.state.gold = 1e6;
+  const g = zombieGameAt(8, 5); g.state.salvage = 1e6;
   line(g, type === 'highgate' ? 'highwall' : 'wall', 0, 20, 63, 20);
   line(g, type, 30, 20, 29 + width, 20);
   const gates = g.z.structures.filter(s => s.type === type);
@@ -122,7 +122,7 @@ test('gate pressure: one battle warning per crisis, with its location', () => {
 
 // Sealed in a cell, a zombie has nothing but masonry to work on.
 function cell(kind, count, type = 'wall') {
-  const g = zombieGameAt(8, 5); g.state.gold = 1e6; g.z.archers = [];
+  const g = zombieGameAt(8, 5); g.state.salvage = 1e6; g.z.archers = [];
   for (const [x, y] of [[19, 19], [20, 19], [21, 19], [19, 20], [21, 20], [19, 21], [20, 21], [21, 21]]) place(g, type, x, y);
   g.z.phase = 'siege'; g.state.phase = 'siege'; g.state.snapshot = structuredClone(g.state); g.z.schedule = [{ t: 1e9 }]; g.z.totalZombies = 1e6;
   for (let i = 0; i < count; i++) zombie(g, 20, 20, { kind });
@@ -154,7 +154,7 @@ test('stalemate: the last survivors under a held gate end the siege; waves still
 
 test('routing: open ways round beat gates, gates beat masonry, high walls come last', () => {
   const crosses = (g, from) => { const f = flow(g.state); const hit = []; for (let n = from; n >= 0 && f.dist[n] > 0; n = f.next[n]) if (graph(g.state).walls[n % N] && n < N) hit.push(graph(g.state).walls[n].type); return hit; };
-  const g = zombieGameAt(8, 5); g.state.gold = 1e6;
+  const g = zombieGameAt(8, 5); g.state.salvage = 1e6;
   line(g, 'wall', 0, 20, 63, 20); line(g, 'gate', 8, 20, 8, 20);
   assert.deepEqual(crosses(g, tile(30, 10)), ['gate'], 'a gate 22 tiles away beats the wall in front');
   g.api.demolish(60, 20);
@@ -165,7 +165,7 @@ test('routing: open ways round beat gates, gates beat masonry, high walls come l
 });
 
 test('routing: a crowd too small for its gate leaves for another and does not flip-flop', () => {
-  const g = zombieGameAt(8, 5); g.state.gold = 1e6;
+  const g = zombieGameAt(8, 5); g.state.salvage = 1e6;
   line(g, 'wall', 0, 20, 63, 20); line(g, 'gate', 24, 20, 24, 20); line(g, 'gate', 38, 20, 38, 20);
   const gates = g.z.structures.filter(s => s.type === 'gate');
   g.z.archers = []; quietSiege(g); g.z.keep.hp = g.z.keep.maxHp = 1e9; g.z.schedule = [{ t: 1e9 }];

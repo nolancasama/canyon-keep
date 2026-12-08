@@ -113,7 +113,7 @@ for (const dir of Object.keys(DIRS)) test(`stairs facing ${dir}: climb and desce
 
 // A sealed yard round the keep with a closed gate in its south face.
 function ring() {
-  const g = zombieGame(); g.state.gold = 5000;
+  const g = zombieGame(); g.state.salvage = 5000;
   line(g, 'wall', 26, 26, 36, 26); line(g, 'wall', 36, 27, 36, 38); line(g, 'wall', 35, 38, 26, 38); line(g, 'wall', 26, 37, 26, 27);
   return g;
 }
@@ -162,7 +162,7 @@ test('deployment B: a north-south wall with an east stair takes singles and a dr
 });
 
 test('deployment C: a high inner wall is reached through its stairs only, and the missing one is named', () => {
-  const g = zombieGameAt(4); g.state.gold = 5000;
+  const g = zombieGameAt(4); g.state.salvage = 5000;
   line(g, 'wall', 22, 37, 29, 37); line(g, 'highwall', 24, 36, 27, 36); place(g, 'stairs', 22, 37, { dir: 's' });
   const [a, b] = g.z.archers;
   assert.equal(g.api.post(a.id, 28, 37, 1).ok, true);
@@ -190,7 +190,7 @@ test('deployment D: an isolated wall says why, and works once a route is opened'
 });
 
 test('deployment: gatehouse, connector, spans and roof accept archers; raised, ruined and half walls do not', () => {
-  const g = zombieGameAt(7); g.state.gold = 5000;
+  const g = zombieGameAt(7); g.state.salvage = 5000;
   line(g, 'wall', 20, 20, 23, 20); place(g, 'stairs', 20, 20, { dir: 's' }); place(g, 'gate', 22, 20); g.api.demolish(21, 20); place(g, 'connector', 21, 20);
   line(g, 'wall', 27, 20, 28, 20); line(g, 'drawbridge', 23, 20, 27, 20); line(g, 'wall', 32, 20, 33, 20); line(g, 'bridge', 28, 20, 32, 20);
   const [a, b] = g.z.archers, can = (x, y) => g.api.post(a.id, x, y, 1);
@@ -205,6 +205,7 @@ test('deployment: gatehouse, connector, spans and roof accept archers; raised, r
 test('deployment E: legacy stairs are migrated to a connected side and take archers', () => {
   const g = ring(); place(g, 'stairs', 28, 38, { dir: 's' });
   const saved = JSON.parse(g.api.saveZombie()); saved.version = 1; for (const s of saved.state.zombie.structures) delete s.dir;
+  saved.state.gold = saved.state.salvage; delete saved.state.salvage;
   const copy = zombieGame(); assert.equal(copy.api.loadZombie(JSON.stringify(saved)).ok, true);
   const s = piece(copy, 28, 38); assert.equal(s.dir, 'n', 'inside the sealed yard'); assert.equal(copy.api.stairAccess(s.id).status, 'connected');
   assert.equal(copy.api.post(copy.z.archers[0].id, 33, 38, 1).ok, true);
@@ -228,7 +229,7 @@ test('navigation cache: the keep search runs once per castle, not per preview', 
 
 for (const dir of Object.keys(DIRS)) test(`stairs facing ${dir}: the battlement is refused when only the far side is open ground`, () => {
   // Every side but the entrance and its opposite is walled; the entrance is boxed in.
-  const g = zombieGame(), [dx, dy] = DIRS[dir], x = 20, y = 20, ex = x + dx, ey = y + dy; g.state.gold = 5000;
+  const g = zombieGame(), [dx, dy] = DIRS[dir], x = 20, y = 20, ex = x + dx, ey = y + dy; g.state.salvage = 5000;
   place(g, 'stairs', x, y, { dir });
   for (const [bx, by] of Object.values(DIRS)) if (ex + bx !== x || ey + by !== y) place(g, 'wall', ex + bx, ey + by);
   const r = g.api.post(g.z.archers[0].id, x, y, 1); assert.equal(r.ok, false);

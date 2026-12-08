@@ -16,9 +16,9 @@ export const isGate = s => s?.type === 'gate' || s?.type === 'highgate';
 // (units may still get off); raised or being lowered, there is nothing there.
 const drawbridgeDown = s => s.type !== 'drawbridge' || !s.raised && s.motion?.to !== 'lowered';
 // Explosive charges sit on open ground too: no blocking, no deck, no sight line.
-const lowObstacle = s => s?.type === 'halfwall' || s?.type === 'ditch' || s?.type === 'charge';
+const lowObstacle = s => s?.type === 'halfwall' || s?.type === 'ditch' || s?.type === 'charge' || s?.type === 'farm';
 export const blocksGround = s => !!s && alive(s) && !isSpan(s) && !lowObstacle(s) && !(isGate(s) && s.open);
-export const carriesDeck = s => !!s && alive(s) && !lowObstacle(s) && drawbridgeDown(s);
+export const carriesDeck = s => !!s && alive(s) && !lowObstacle(s) && s.type !== 'granary' && drawbridgeDown(s);
 // A drawbridge being raised: its deck can be left but not entered.
 export const unstableDeck = s => !!s && s.type === 'drawbridge' && alive(s) && s.motion?.to === 'raised';
 // Tall pieces stop sight lines and gather corpse piles; a span is a thin
@@ -191,7 +191,7 @@ export function graph(state) {
     if (structure.rubble) rubble[tile] = 1;
     if (blocksGround(structure)) walls[tile] = structure;
     if (carriesDeck(structure)) { decks[tile] = structure; deckHeight[tile] = pieceHeight(structure); }
-    if (isTall(structure)) tall[tile] = 1;
+    if (isTall(structure)) { tall[tile] = 1; deckHeight[tile] = pieceHeight(structure); }
     if (alive(structure) && structure.type === 'halfwall') halfwalls[tile] = structure;
     if (alive(structure) && structure.type === 'ditch') ditches[tile] = structure;
   }
@@ -257,7 +257,7 @@ export function graph(state) {
       else if (byKeep) timed(N + tile, other, CONFIG.zombie.keepJoinSeconds, 'keep-join', false);
     }
     const s = walls[tile];
-    if (s.type === 'stairs' || s.type === 'highstairs') {
+    if (s.type === 'stairs' || s.type === 'highstairs' || s.type === 'house' && s.ladder) {
       const entry = stairEntry({ walk, deckHeight }, tile, s.dir, deckHeight[tile]);
       if (entry !== null) timed(entry, N + tile, CONFIG.zombie.stairClimbSeconds, 'stair');
     }

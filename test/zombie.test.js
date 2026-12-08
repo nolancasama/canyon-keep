@@ -20,7 +20,7 @@ test('zombie: handcrafted map, fixed keep and seeded standalone state',()=>{
   const edges=new Set(map.spawns.map(p=>p.x===0?'W':p.x===63?'E':p.y===0?'N':'S'));
   assert.deepEqual([...edges].sort(),['E','N','S','W']);
   assert.deepEqual(a.state,b.state,'same seed gives identical state');
-  assert.equal(a.state.gold,1500);
+  assert.equal(a.state.salvage,1500);
   assert.equal(a.z.archers.length,12);
   assert.equal(a.z.keep.w,3);assert.equal(a.z.keep.h,3);
   assert.equal(a.z.keep.maxHp,2200);
@@ -36,14 +36,14 @@ test('zombie: handcrafted map, fixed keep and seeded standalone state',()=>{
 });
 
 test('zombie: preview, drag lines, proportional demolition refunds and between-siege repairs',()=>{
-  const g=zombieGame(),gold=g.state.gold;
+  const g=zombieGame(),salvage=g.state.salvage;
   assert.equal(g.api.price('wall'),10);assert.equal(g.api.price('stairs'),15);assert.equal(g.api.price('connector'),30);
-  assert.equal(g.api.price('house'),null);
+  assert.equal(g.api.price('house'),35);
   const preview=g.api.previewLine('wall',23,24,27,24);
   assert.equal(preview.ok,true);assert.equal(preview.tiles.length,5);assert.equal(preview.cost,50);
-  assert.equal(g.state.gold,gold,'previews do not spend');
+  assert.equal(g.state.salvage,salvage,'previews do not spend');
   line(g,'wall',23,24,27,24);
-  assert.equal(g.state.gold,gold-50);
+  assert.equal(g.state.salvage,salvage-50);
   const wall=g.z.structures.find(s=>s.x===25&&s.y===24);
   wall.hp=wall.maxHp/2;
   assert.equal(g.api.repairPrice(25,24),2.5);
@@ -52,18 +52,18 @@ test('zombie: preview, drag lines, proportional demolition refunds and between-s
   wall.hp=wall.maxHp/2;
   const refund=g.api.demolish(25,24);
   assert.equal(refund.ok,true);assert.equal(refund.refund,5);
-  assert.equal(g.state.gold,gold-50-2.5+5);
+  assert.equal(g.state.salvage,salvage-50-2.5+5);
   const ruin=g.z.structures.find(s=>s.x===24&&s.y===24);
   ruin.hp=0;ruin.destroyed=true;g.z.structureRevision++;
   assert.equal(g.api.repairPrice(24,24),10);
   assert.equal(g.api.repair(24,24).ok,true);
   assert.equal(ruin.destroyed,false);assert.equal(ruin.hp,ruin.maxHp);
   quietSiege(g);
-  const before=g.state.gold;
+  const before=g.state.salvage;
   for(const result of [g.api.place('wall',24,26),g.api.demolish(23,24),g.api.repair(23,24)]) {
     assert.equal(result.ok,false);assert.equal(typeof result.reason,'string');
   }
-  assert.equal(g.state.gold,before,'battle construction/refunds are refused');
+  assert.equal(g.state.salvage,before,'battle construction/refunds are refused');
 });
 
 test('zombie: Start Siege refuses a sealed ring but accepts every entry through an opening',()=>{
@@ -146,9 +146,9 @@ test('zombie: text saves preserve prep exactly and defeat retry restores the exa
   assert.ok(loaded.z.corpses instanceof Float32Array);
   const before=loaded.api.saveZombie();
   assert.equal(loaded.api.loadZombie('{bad json').ok,false);
-  const invalid=JSON.parse(saved);invalid.state.gold=-1;
+  const invalid=JSON.parse(saved);invalid.state.salvage=-1;
   assert.equal(loaded.api.loadZombie(JSON.stringify(invalid)).ok,false);
-  invalid.state.gold=100;invalid.state.zombie.keep.x++;
+  invalid.state.salvage=100;invalid.state.zombie.keep.x++;
   assert.equal(loaded.api.loadZombie(JSON.stringify(invalid)).ok,false);
   assert.equal(loaded.api.saveZombie(),before,'invalid saves are atomic');
   assert.equal(loaded.api.startSiege().ok,true);
@@ -156,34 +156,34 @@ test('zombie: text saves preserve prep exactly and defeat retry restores the exa
   loaded.z.keep.hp=0;loaded.api.step(1/60);
   assert.equal(loaded.state.phase,'defeat');
   assert.equal(loaded.api.retry().ok,true);
-  assert.equal(loaded.api.saveZombie(),saved,'retry restores gold, RNG, roster, posts, structures and damage');
+  assert.equal(loaded.api.saveZombie(),saved,'retry restores salvage, RNG, roster, posts, structures and damage');
 });
 
-test('zombie: kills pay no gold, victory pays its reward plus corpse recovery once, authored encounters change entries and replacements grow with survival',()=>{
+test('zombie: kills pay no salvage, victory pays its reward plus corpse recovery once, authored encounters change entries and replacements grow with survival',()=>{
   const g=zombieGame();
   const wall=place(g,'wall',25,27);wall.hp=70;
   quietSiege(g);
-  const enemy=zombie(g,1,1);const gold=g.state.gold;
+  const enemy=zombie(g,1,1);const salvage=g.state.salvage;
   damageZombie(g.state,enemy,100);
-  assert.equal(g.state.gold,gold,'no kill bounty');assert.equal(g.z.killed,1);
+  assert.equal(g.state.salvage,salvage,'no kill bounty');assert.equal(g.z.killed,1);
   g.z.corpses[tile(20,20)]=9;
   g.z.archers[0].hp=0;
   g.api.step(1/60);
-  assert.equal(g.state.phase,'victory');assert.equal(g.state.gold,gold);
-  const results=g.api.results();assert.ok(results);assert.equal(results.recoveryGold,10,'9 laid + 1 killed corpse-equivalents');assert.equal(results.victoryGold,300);assert.equal(results.payout,310);
-  const paid=g.state.gold;g.api.step(1);assert.equal(g.state.gold,paid,'payout occurs once');
+  assert.equal(g.state.phase,'victory');assert.equal(g.state.salvage,salvage);
+  const results=g.api.results();assert.ok(results);assert.equal(results.recoverySalvage,10,'9 laid + 1 killed corpse-equivalents');assert.equal(results.victorySalvage,300);assert.equal(results.salvagePayout,310);
+  const paid=g.state.salvage;g.api.step(1);assert.equal(g.state.salvage,paid,'payout occurs once');
   assert.equal(g.api.continue().ok,true);
-  assert.equal(g.state.gold,gold+310,'Continue collects the victory payout once');
+  assert.equal(g.state.salvage,salvage+310,'Continue collects the victory payout once');
   assert.equal(g.api.continue().ok,false);
   assert.equal(g.state.phase,'prep');assert.equal(g.state.siegeIndex,2);
   assert.equal(g.z.totalZombies,250);assert.equal(g.z.entries.length,2);
   assert.equal(g.z.structures.find(s=>s.id===wall.id).hp,70);
   assert.equal(g.z.corpses.reduce((sum,n)=>sum+n,0),0,'corpses are burned');
-  assert.equal(g.api.observations().archerCap,14);
-  const beforeRecruit=g.state.gold;
-  assert.equal(g.api.recruit(1).ok,true);assert.equal(g.state.gold,beforeRecruit-60);
+  assert.equal(g.api.observations().archerCap,20,'shared keep housing does not grow with sieges');
+  const beforeRecruit=g.state.salvage;
+  assert.equal(g.api.recruit(1).ok,true);assert.equal(g.state.salvage,beforeRecruit-60);
   assert.ok(g.z.archers.filter(a=>a.hp>0).length<=14);
-  while(g.z.archers.filter(a=>a.hp>0).length<14&&g.state.gold>=60) assert.equal(g.api.recruit().ok,true);
+  while(g.z.archers.filter(a=>a.hp>0).length<14&&g.state.salvage>=60) assert.equal(g.api.recruit().ok,true);
   assert.equal(g.api.recruit().ok,false,'cap or funds rejects replacement');
   assert.equal(hordeSize(1),180);assert.equal(hordeSize(3),330);assert.equal(hordeSize(20),900);
   assert.equal(announcedEntries(3).length,3);

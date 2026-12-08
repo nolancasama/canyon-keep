@@ -136,11 +136,11 @@ test('zombie pointer: Space pans while a clicked tool button still has the focus
 test('zombie pointer: right-click and Escape cancel destinations before selection and never issue orders',t=>{
   const {ui,z,key,event,tile}=fixture(t),a=z.archers[0];ui.action('start');assert.equal(ui.state.phase,'siege');
   ui.selectedIds=new Set([a.id]);ui.action('move');assert.equal(ui.movePending,true);
-  const before=JSON.stringify({gold:ui.state.gold,archers:z.archers,structures:z.structures});
+  const before=JSON.stringify({salvage:ui.state.salvage,archers:z.archers,structures:z.structures});
   ui.pointerDown(event(tile(30,40),{button:2}));assert.equal(ui.movePending,false);assert.equal(ui.selectedIds.size,1);
   ui.action('move');key('Escape');assert.equal(ui.movePending,false);assert.equal(ui.selectedIds.size,1);
   key('Escape');assert.equal(ui.selectedIds.size,0);
-  assert.equal(JSON.stringify({gold:ui.state.gold,archers:z.archers,structures:z.structures}),before);
+  assert.equal(JSON.stringify({salvage:ui.state.salvage,archers:z.archers,structures:z.structures}),before);
 });
 
 test('zombie camera: preparation stays at working zoom with distant entries and outposts, and V returns to it',t=>{
@@ -201,7 +201,7 @@ test('zombie gate controls: modes, keys, live status and preparation autosave us
 test('zombie High Gate: locked palette, upgrades and high battlement body picking',t=>{
   const f=fixture(t,4),{ui,z,api,place,body,click,isolate}=f;place('highwall',29,40);place('highwall',31,40);const gate=place('gate',30,40);
   ui.selectedStructureId=gate.id;ui.refresh();const preview=api.preview('highgate',30,40);assert.equal(preview.ok,true,preview.reason);
-  assert.match(ui.structureInfo(gate),new RegExp(`Upgrade to High Gate · ${preview.cost} G`));
+  assert.match(ui.structureInfo(gate),new RegExp(`Upgrade to High Gate · ${preview.cost} salvage`));
   ui.action('gateMode','open');const originalId=gate.id;ui.action('upgradeGate');assert.equal(gate.type,'highgate');assert.equal(gate.id,originalId);assert.equal(gate.mode,'open');assert.match(ui.structureInfo(gate),/<h2>High Gate · South<\/h2>/);
   const a=z.archers[0];isolate(a,30,40,1);ui.select('select');ui.selectedIds.clear();ui.camera.zoom=1.5;ui.centerOn(gate);click(body(a));assert.deepEqual([...ui.selectedIds],[a.id]);
   const locked=fixture(t,1);

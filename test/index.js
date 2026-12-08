@@ -50,6 +50,7 @@ import './zombie-obstacles.test.js';
 import './zombie-access.test.js';
 import './zombie-charges.test.js';
 import './zombie-economy.test.js';
+import './zombie-settlement.test.js';
 import './zombie-progression.test.js';
 import './zombie-command.test.js';
 import './zombie-command-engine.test.js';

@@ -171,7 +171,7 @@ test('zombie UI: Move, Fall Back and stance keep selection, and Escape clears pe
   const key=k=>ui.keydown({key:k,code:k,target:{tagName:'CANVAS'},preventDefault(){}});
   ui.select('wall');
   assert.equal(banner.hidden,false);
-  assert.equal(banner.textContent,'Wall · drag to build · 10 G per tile · Esc cancels');
+  assert.equal(banner.textContent,'Wall · drag to build · 10 salvage per tile · Esc cancels');
   key('Escape');
   assert.equal(banner.hidden,true);
   assert.equal(banner.textContent,'');
@@ -392,12 +392,12 @@ test('zombie UI: the renderer shows valid drag cost and the banner shows placeme
   place({api:ui.api,z},'wall',20,22);
   place({api:ui.api,z},'wall',21,22);
   ui.select('wall');
-  assert.match(ui.el.info.innerHTML,/10 G per tile.*1480 G available/);
+  assert.match(ui.el.info.innerHTML,/10 salvage per tile.*1480 salvage available/);
   ui.pointerDown(event(20,22));ui.pointerMove(event(27,22));
   const {renderer,context,calls}=zombieRenderProbe();
   renderer.state=game.state;
   renderer.preview(context,ui);
-  assert.ok(calls.some(c=>c.method==='fillText'&&c.args[0]==='6 tiles · 60 G · 2 blocked'));
+  assert.ok(calls.some(c=>c.method==='fillText'&&c.args[0]==='6 tiles · 60 salvage · 2 blocked'));
 
   ui.pointerMove(event(21,22));
   const reason=ui.api.previewLine('wall',20,22,21,22).reason;
@@ -431,15 +431,15 @@ test('zombie UI: drag previews, partial invalid tiles, refunds and autosave use 
   const {game,ui,event}=interfaceFixture(t),api=game.api.zombie;
   ui.select('wall');ui.pointerDown(event(20,22));ui.pointerMove(event(23,24));
   assert.equal(ui.previewCells.length,6);assert.equal(ui.lineCost,60);
-  assert.equal(game.state.gold,1500,'preview cannot charge');
+  assert.equal(game.state.salvage,1500,'preview cannot charge');
   ui.pointerUp(event(23,24));
-  assert.equal(game.state.zombie.structures.length,6);assert.equal(game.state.gold,1440);
+  assert.equal(game.state.zombie.structures.length,6);assert.equal(game.state.salvage,1440);
   assert.equal(zombieSave.valid(),true);
   const saved=createGame({stage:'zombie'});assert.equal(saved.api.zombie.loadZombie(zombieSave.load()).ok,true);
   assert.equal(saved.state.zombie.structures.length,6);
   ui.hover={x:20,y:22};ui.preview();assert.equal(ui.previewCells[0].ok,false);
-  ui.select('demolish');ui.preview();assert.match(ui.statusText(),/refund 10 G/);
-  ui.pointerDown(event(20,22));ui.pointerUp(event(20,22));assert.equal(game.state.gold,1450);
+  ui.select('demolish');ui.preview();assert.match(ui.statusText(),/refund 10 salvage/);
+  ui.pointerDown(event(20,22));ui.pointerUp(event(20,22));assert.equal(game.state.salvage,1450);
   let coverageCalls=0;const coverage=api.coverage;api.coverage=()=>{coverageCalls++;return coverage();};
   ui.syncData(true);const cached=ui.coverageData;
   for(let i=0;i<30;i++)ui.update(1/60);
@@ -501,11 +501,11 @@ test('zombie UI: a free wall top beside a posted archer takes the next one, with
 
 test('zombie UI: the stair tool faces the keep until R turns it, and warns about isolated entrances',t=>{
   const {game,ui,event}=interfaceFixture(t),api=game.api.zombie,key=k=>ui.keydown({key:k,code:'',target:{tagName:'CANVAS'},preventDefault(){}});
-  game.state.gold=5000;for(const l of [[26,26,36,26],[36,27,36,38],[35,38,26,38],[26,37,26,27]])api.placeLine('wall',...l);
+  game.state.salvage=5000;for(const l of [[26,26,36,26],[36,27,36,38],[35,38,26,38],[26,37,26,27]])api.placeLine('wall',...l);
   ui.select('stairs');
   for(const [x,y,dir] of [[30,38,'n'],[30,26,'s'],[26,32,'e'],[36,32,'w']]){ui.pointerMove(event(x,y));assert.equal(ui.stairDir,dir);assert.equal(ui.previewCells[0].access.status,'connected');}
   key('r');assert.equal(ui.stairDir,'n');assert.equal(ui.previewCells[0].ok,false,'into the next wall');
-  key('r');assert.equal(ui.stairDir,'e');assert.equal(ui.previewCells[0].access.status,'isolated');assert.match(ui.statusText(),/Stair entrance: East — isolated from keep · 5 G/);
+  key('r');assert.equal(ui.stairDir,'e');assert.equal(ui.previewCells[0].access.status,'isolated');assert.match(ui.statusText(),/Stair entrance: East — isolated from keep · 5 salvage/);
   ui.pointerDown(event(36,32));ui.pointerUp(event(36,32));
   const s=game.state.zombie.structures.find(s=>s.type==='stairs');assert.equal(s.dir,'e','a deliberate outpost is allowed');
   assert.ok(ui.cutStairs.has(s.id));assert.match(ui.toast.text,/isolated from keep/);
@@ -555,7 +555,7 @@ test('zombie UI: box selection spans heights; a drag deploys a group; a battle c
 
 test('zombie UI: right-click and Escape cancel only the unfinished action; panning is middle or Space drag',t=>{
   const {game,ui,event}=interfaceFixture(t,7),api=game.api.zombie;
-  const snapshot=()=>JSON.stringify({gold:game.state.gold,structures:game.state.zombie.structures,archers:game.state.zombie.archers.map(a=>[a.x,a.y,a.layer,a.route])});
+  const snapshot=()=>JSON.stringify({salvage:game.state.salvage,structures:game.state.zombie.structures,archers:game.state.zombie.archers.map(a=>[a.x,a.y,a.layer,a.route])});
   // Cancel a wall drag: nothing is built or charged, the preview disappears.
   ui.select('wall');ui.pointerDown(event(20,22));ui.pointerMove(event(24,22));
   assert.equal(ui.previewCells.length,5);const before=snapshot();

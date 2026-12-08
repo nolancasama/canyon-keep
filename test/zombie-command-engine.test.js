@@ -261,6 +261,7 @@ test('groups, fallback plans, zones, alarms and orders survive a save; older sav
   assert.ok(copy.state.zombie.archers.filter(u => [a.id, b.id].includes(u.id)).every(u => u.priorityKind === 'brute'));
   const legacy = JSON.parse(g.api.saveZombie());
   legacy.version = 3; delete legacy.state.zombie.groups; delete legacy.state.zombie.zones; delete legacy.state.zombie.alarms;
+  legacy.state.gold = legacy.state.salvage; delete legacy.state.salvage;
   delete legacy.state.zombie.leadership; delete legacy.state.zombie.seenUnlocks; delete legacy.state.zombie.encounterSeed;
   for (const u of legacy.state.zombie.archers) delete u.priorityKind;
   const old = createGame({ stage: 'zombie' });

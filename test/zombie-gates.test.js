@@ -14,7 +14,7 @@ const gateNode = node(31, 38);
 // The only ground entrance to the keep yard is the gate. Routes cannot take
 // an unnoticed detour around its ends; the gate also satisfies readiness.
 function yard(type = 'gate', siege = 4) {
-  const g = zombieGameAt(siege); g.state.gold = 10000;
+  const g = zombieGameAt(siege); g.state.salvage = 10000;
   const wall = type === 'highgate' ? 'highwall' : 'wall';
   line(g, wall, 26, 26, 36, 26); line(g, wall, 36, 27, 36, 38);
   line(g, wall, 35, 38, 26, 38); line(g, wall, 26, 37, 26, 27);
@@ -263,18 +263,18 @@ test('high gate 1-2: locked before Siege 4 and available with the frozen balance
 });
 
 test('high gate 3: needs opposite carried high decks, accepts high-wall replacement and planned multi-tile strokes', () => {
-  const g = zombieGameAt(4); g.state.gold = 5000;
+  const g = zombieGameAt(4); g.state.salvage = 5000;
   assert.match(g.api.preview('highgate', 20, 20).reason, /high|height 3/i);
   place(g, 'wall', 19, 20); place(g, 'wall', 21, 20); assert.equal(g.api.preview('highgate', 20, 20).ok, false);
   place(g, 'highwall', 29, 20); place(g, 'highwall', 33, 20);
   const preview = g.api.previewLine('highgate', 30, 20, 32, 20); assert.ok(preview.tiles.every(t => t.ok));
   assert.ok(g.api.placeLine('highgate', 30, 20, 32, 20).tiles.every(t => t.ok));
-  line(g, 'highwall', 39, 20, 41, 20); const gold = g.state.gold; place(g, 'highgate', 40, 20);
-  assert.equal(gold - g.state.gold, R.prices.highgate - R.prices.highwall);
+  line(g, 'highwall', 39, 20, 41, 20); const salvage = g.state.salvage; place(g, 'highgate', 40, 20);
+  assert.equal(salvage - g.state.salvage, R.prices.highgate - R.prices.highwall);
 });
 
 test('high gate 4 and 10: joins high decks at height 3, never joins standard battlements or creates a height transition', () => {
-  const g = zombieGameAt(4); g.state.gold = 5000;
+  const g = zombieGameAt(4); g.state.salvage = 5000;
   place(g, 'highstairs', 18, 20, { dir: 's' }); place(g, 'highwall', 19, 20); place(g, 'highwall', 21, 20);
   const gate = place(g, 'highgate', 20, 20); place(g, 'wall', 20, 19);
   assert.equal(pieceHeight(gate), 3); assert.equal(rampThreshold(graph(g.state), tile(20, 20)), R.rampAtHigh);
@@ -305,7 +305,7 @@ test('high gate 8: damage, repair, demolition and destruction use standard gate 
 });
 
 test('high gate 8: charges apply its 0.8 resistance and contact fire burns it through the usual destruction path', () => {
-  const g = zombieGameAt(8); g.state.gold = 5000;
+  const g = zombieGameAt(8); g.state.salvage = 5000;
   place(g, 'highwall', 19, 20); place(g, 'highwall', 21, 20); const gate = place(g, 'highgate', 20, 20);
   const charge = place(g, 'charge', 20, 21); ok(g.api.configureCharge(charge.id, { mode: 'manual' })); battle(g, []);
   ok(g.api.detonateCharge(charge.id));
@@ -322,13 +322,13 @@ test('high gate 9: upgrading preserves id, mode, open and proportional HP, charg
   const g = zombieGameAt(4); place(g, 'wall', 19, 20); place(g, 'wall', 21, 20);
   const gate = place(g, 'gate', 20, 20); gate.hp = gate.maxHp / 2; ok(g.api.setGateMode(gate.id, 'open'));
   place(g, 'highwall', 19, 20); place(g, 'highwall', 21, 20);
-  const gold = g.state.gold, id = gate.id; const upgraded = place(g, 'highgate', 20, 20);
+  const salvage = g.state.salvage, id = gate.id; const upgraded = place(g, 'highgate', 20, 20);
   assert.equal(upgraded.id, id); assert.equal(upgraded.mode, 'open'); assert.equal(upgraded.open, true);
-  assert.equal(upgraded.hp, R.pieceHp.highgate / 2); assert.equal(gold - g.state.gold, R.prices.highgate - R.prices.gate);
+  assert.equal(upgraded.hp, R.pieceHp.highgate / 2); assert.equal(salvage - g.state.salvage, R.prices.highgate - R.prices.gate);
 });
 
 test('high gate 9: an anchored span refuses a gate upgrade with the high-wall conversion reason', () => {
-  const g = zombieGameAt(7); g.state.gold = 5000;
+  const g = zombieGameAt(7); g.state.salvage = 5000;
   line(g, 'wall', 18, 20, 20, 20); const gate = place(g, 'gate', 19, 20); place(g, 'wall', 19, 24);
   ok(g.api.placeBridge(19, 20, 19, 24));
   const refused = g.api.preview('highgate', 19, 20); assert.equal(refused.ok, false); assert.match(refused.reason, /[Aa]nchor|span|bridge/);

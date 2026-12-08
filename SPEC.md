@@ -2620,6 +2620,20 @@ Recruiting needs housing room, salvage and food. The siege-based garrison cap
 300 salvage + recovery (1 per corpse) with fire and blast losses as before.
 
 #### Save v5
+Order A field/API details: keep food is `z.keep.food`; one (northwest) granary
+tile owns its `food` store, identified by `building`. `z.harvested` records the
+last harvested siege. Instant placement uses `place(type,x,y,{dir})` with the
+northwest footprint origin; `setStairDir(ladderId,dir)` rotates a house ladder,
+moving it to the clockwise exterior corner (N/NW, E/NE, S/SE, W/SW).
+`replant(x,y)` accepts any farm tile; `takeInSurvivor()` adds one idle civilian.
+Farm workers are civilians with `job:'farm', site:buildingId`; assignment UI
+and civilian movement remain later orders. `projectedHarvest(state)` returns
+`{harvest,waste,stored,farms,stores}` without mutation; results expose `harvest`
+and `waste`, and Continue returns those totals after storing the food.
+Salvage result fields are `victorySalvage`, `recoverySalvage`, `salvagePayout`
+and `salvageAfter`. Food stores and civilians use the existing `nextId` sequence
+for building/person identifiers.
+
 Adds `salvage`, food stores, `legacyHousing`, civilians, projects, building ids,
 crop values and `harvested`. Migration from v1–v4: salvage = gold; 40 food in
 the keep; 6 civilians on Construction in the keep; `legacyHousing = max(0,

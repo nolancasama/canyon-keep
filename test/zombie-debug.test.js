@@ -43,17 +43,17 @@ test('debug: high gates, stairs, bridges, obstacles, connectors and charges buil
   for (const type of ['highwall', 'highgate', 'highstairs', 'bridge', 'drawbridge', 'halfwall', 'ditch', 'connector', 'charge']) assert.ok(types.has(type), type);
 });
 
-test('debug: the switches work on their own, and Unlimited Gold keeps the real purse', () => {
-  const g = sandbox(), start = CONFIG.zombie.startingGold;
-  assert.ok(g.state.gold > 1e5);
-  line(g, 'highwall', 10, 20, 40, 20); assert.ok(g.state.gold > 1e5);
-  g.api.debugSet('unlimitedGold', false); assert.equal(g.state.gold, start);
-  place(g, 'wall', 10, 10); assert.equal(g.state.gold, start - 10);
+test('debug: the switches work on their own, and Unlimited Salvage keeps the real purse', () => {
+  const g = sandbox(), start = CONFIG.zombie.startingSalvage;
+  assert.ok(g.state.salvage > 1e5);
+  line(g, 'highwall', 10, 20, 40, 20); assert.ok(g.state.salvage > 1e5);
+  g.api.debugSet('unlimitedSalvage', false); assert.equal(g.state.salvage, start);
+  place(g, 'wall', 10, 10); assert.equal(g.state.salvage, start - 10);
   g.api.debugSet('unlockAll', false);
   assert.equal(g.api.preview('highwall', 12, 10).locked, true); assert.equal(g.api.commandSlots(), 0);
   // Switched off mid-battle, a restart must not bring the full purse back.
-  g.api.debugSet('unlimitedGold', true); g.api.startSiege(); g.api.debugSet('unlimitedGold', false);
-  g.api.debugRestart(); assert.equal(g.state.gold, start - 10);
+  g.api.debugSet('unlimitedSalvage', true); g.api.startSiege(); g.api.debugSet('unlimitedSalvage', false);
+  g.api.debugRestart(); assert.equal(g.state.salvage, start - 10);
 });
 
 test('debug: the campaign is set aside untouched, and a sandbox can never be saved', () => {
@@ -200,23 +200,23 @@ test('diagnostics: the overlay is the live graph: costs, stairs, ramps, crowds',
 
 // ---------- Keep repair ----------
 
-test('keep repair: 1 gold per 5 HP, partial or full, rounded up and never above the maximum', () => {
-  const g = zombieGame(), { keep } = g.z; let gold = g.state.gold;
-  assert.equal(g.api.repairKeep().ok, false, 'undamaged'); assert.equal(g.state.gold, gold);
+test('keep repair: 1 salvage per 5 HP, partial or full, rounded up and never above the maximum', () => {
+  const g = zombieGame(), { keep } = g.z; let salvage = g.state.salvage;
+  assert.equal(g.api.repairKeep().ok, false, 'undamaged'); assert.equal(g.state.salvage, salvage);
   keep.hp = keep.maxHp - 1000;
   const q = g.api.keepRepair(); assert.deepEqual([q.missing, q.full.cost, q.step.hp, q.step.cost], [1000, 200, 100, 20]);
-  assert.deepEqual([g.api.repairKeep(100).cost, g.state.gold, keep.hp], [20, gold -= 20, keep.maxHp - 900]);
-  assert.deepEqual([g.api.repairKeep(500).cost, g.state.gold, keep.hp], [100, gold -= 100, keep.maxHp - 400]);
+  assert.deepEqual([g.api.repairKeep(100).cost, g.state.salvage, keep.hp], [20, salvage -= 20, keep.maxHp - 900]);
+  assert.deepEqual([g.api.repairKeep(500).cost, g.state.salvage, keep.hp], [100, salvage -= 100, keep.maxHp - 400]);
   keep.hp = keep.maxHp - 61.3;
-  assert.deepEqual([g.api.repairKeep(100).cost, g.state.gold, keep.hp], [13, gold -= 13, keep.maxHp]);
+  assert.deepEqual([g.api.repairKeep(100).cost, g.state.salvage, keep.hp], [13, salvage -= 13, keep.maxHp]);
   for (const bad of [0, -5, NaN, '100']) { keep.hp = 100; assert.equal(g.api.repairKeep(bad).ok, false); assert.equal(keep.hp, 100); }
 });
 
 test('keep repair: a short treasury is refused the full price but can be spent on part of it', () => {
-  const g = zombieGame(), { keep } = g.z; keep.hp = keep.maxHp - 1000; g.state.gold = 37.5;
+  const g = zombieGame(), { keep } = g.z; keep.hp = keep.maxHp - 1000; g.state.salvage = 37.5;
   const q = g.api.keepRepair(); assert.equal(q.full.affordable, false); assert.deepEqual(q.budget, { hp: 185, cost: 37, affordable: true });
-  assert.equal(g.api.repairKeep().ok, false); assert.equal(g.state.gold, 37.5);
-  assert.equal(g.api.repairKeep(q.budget.hp).ok, true); assert.deepEqual([g.state.gold, keep.hp], [.5, keep.maxHp - 815]);
+  assert.equal(g.api.repairKeep().ok, false); assert.equal(g.state.salvage, 37.5);
+  assert.equal(g.api.repairKeep(q.budget.hp).ok, true); assert.deepEqual([g.state.salvage, keep.hp], [.5, keep.maxHp - 815]);
   assert.equal(g.api.keepRepair().budget.affordable, false);
 });
 
@@ -225,8 +225,8 @@ test('keep repair: preparation only; damage and repairs carry through saves and 
   keep.hp = 1000; keep.door.hp = 100; g.api.repairKeep(200);
   assert.deepEqual([keep.hp, keep.door.hp, g.z.structures[0].hp], [1200, 100, 50], 'only the keep itself');
   const loaded = zombieGame(); assert.equal(loaded.api.loadZombie(g.api.saveZombie()).ok, true); assert.equal(loaded.z.keep.hp, 1200);
-  g.api.startSiege(); const gold = g.state.gold;
-  assert.equal(g.api.repairKeep(100).reason, 'Preparation only'); assert.equal(g.api.keepRepair().available, false); assert.deepEqual([g.state.gold, keep.hp], [gold, 1200]);
+  g.api.startSiege(); const salvage = g.state.salvage;
+  assert.equal(g.api.repairKeep(100).reason, 'Preparation only'); assert.equal(g.api.keepRepair().available, false); assert.deepEqual([g.state.salvage, keep.hp], [salvage, 1200]);
   win(g); assert.equal(g.api.repairKeep(100).ok, false);
   g.api.continue(); assert.equal(g.z.keep.hp, 1200, 'victory repairs nothing'); assert.equal(g.z.keep.door.hp, g.z.keep.door.maxHp);
 });

@@ -17,9 +17,9 @@ function ring(g, x0, y0, x1, y1, gaps = new Set()) {
   }
 }
 
-test('zombie balance: revised horde, toughness and a 1500 G new-campaign treasury', () => {
+test('zombie balance: revised horde, toughness and a 1500 salvage new-campaign treasury', () => {
   const g = zombieGame();
-  assert.equal(g.state.gold, 1500);
+  assert.equal(g.state.salvage, 1500);
   assert.equal(R.kinds.shambler.hp, 36); assert.equal(R.archerDamage, 12, 'three arrows per ordinary zombie');
   assert.equal(Math.ceil(R.kinds.shambler.hp / R.archerDamage), 3);
   assert.equal(R.zombieSpeed, 1.35); assert.equal(SIEGES[0].count, 180);
@@ -33,12 +33,12 @@ test('zombie gates: placed between walls, cut into wall lines, closed by default
   const g = zombieGame();
   assert.match(g.api.place('gate', 20, 20).reason, /between two wall/);
   place(g, 'wall', 19, 20); place(g, 'wall', 21, 20);
-  const gold = g.state.gold, gate = place(g, 'gate', 20, 20);
-  assert.equal(gold - g.state.gold, R.prices.gate); assert.equal(gate.open, false); assert.equal(gate.maxHp, R.pieceHp.gate);
+  const salvage = g.state.salvage, gate = place(g, 'gate', 20, 20);
+  assert.equal(salvage - g.state.salvage, R.prices.gate); assert.equal(gate.open, false); assert.equal(gate.maxHp, R.pieceHp.gate);
   // A gate converts an intact plain wall for its price minus the wall's refund.
   line(g, 'wall', 22, 20, 25, 20);
-  const before = g.state.gold; place(g, 'gate', 23, 20);
-  assert.equal(before - g.state.gold, R.prices.gate - R.prices.wall);
+  const before = g.state.salvage; place(g, 'gate', 23, 20);
+  assert.equal(before - g.state.salvage, R.prices.gate - R.prices.wall);
   assert.equal(g.z.structures.filter(s => s.x === 23 && s.y === 20).length, 1);
   // A two-tile gate is one stroke between its walls.
   place(g, 'wall', 40, 10); place(g, 'wall', 43, 10);
@@ -107,8 +107,8 @@ test('zombie bridges: straight, anchored, open-ground spans with prices, reasons
   assert.equal(plan.groundClear, true); assert.ok(plan.anchors.every(a => a.ok));
   // Dragging over the open tiles finds the anchors one tile beyond.
   assert.deepEqual(g.api.previewBridge(21, 12, 24, 12).tiles.map(t => t.x), [21, 22, 23, 24]);
-  const gold = g.state.gold, built = g.api.placeBridge(20, 12, 25, 12);
-  assert.equal(built.ok, true); assert.equal(gold - g.state.gold, 80);
+  const salvage = g.state.salvage, built = g.api.placeBridge(20, 12, 25, 12);
+  assert.equal(built.ok, true); assert.equal(salvage - g.state.salvage, 80);
   const nav = graph(g.state);
   for (let x = 21; x <= 24; x++) {
     assert.equal(nav.walk[tile(x, 12)], 1, 'ground beneath stays open');
@@ -289,12 +289,13 @@ test('zombie saves: gates and bridges round-trip, and an old-format save keeps i
   assert.equal(copy.api.zombie.loadZombie(text).ok, true);
   assert.deepEqual(copy.state.zombie.structures, g.z.structures);
   assert.equal(copy.state.zombie.structures.find(s => s.type === 'gate').open, true);
-  // A save from before this revision: 1000 G start, walls only.
+  // A save from before this revision: 1000 salvage start, walls only.
   const old = JSON.parse(text);
-  old.state.gold = 640; old.state.zombie.structures = old.state.zombie.structures.filter(s => s.type === 'wall');
+  old.version = 1; old.state.gold = 640; delete old.state.salvage;
+  old.state.zombie.structures = old.state.zombie.structures.filter(s => s.type === 'wall');
   const legacy = createGame({ stage: 'zombie' });
   assert.equal(legacy.api.zombie.loadZombie(JSON.stringify(old)).ok, true);
-  assert.equal(legacy.state.gold, 640, 'existing treasuries are never reset');
+  assert.equal(legacy.state.salvage, 640, 'existing treasuries are never reset');
   const bad = JSON.parse(text); bad.state.zombie.structures.find(s => s.type === 'gate').open = 'yes';
   assert.equal(createGame({ stage: 'zombie' }).api.zombie.loadZombie(JSON.stringify(bad)).ok, false);
 });

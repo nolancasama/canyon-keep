@@ -45,7 +45,7 @@ test('bridge landings: equal decks keep their price, height and ordinary edges',
 
 test('bridge landings: previews, reverse drags and high anchor kinds share one geometry and whole price', () => {
   for (const type of ['highwall', 'highstairs', 'highgate']) {
-    const { g, high } = anchors('wall', type), gold = g.state.gold;
+    const { g, high } = anchors('wall', type), salvage = g.state.salvage;
     const forward = g.api.previewBridge(20, 20, 24, 20), reverse = g.api.previewBridge(24, 20, 20, 20);
     const landing = { x: 24, y: 20, dir: 'w', cost: R.bridgeLandingCost };
     assert.equal(forward.ok, true, forward.reason);
@@ -54,10 +54,10 @@ test('bridge landings: previews, reverse drags and high anchor kinds share one g
     assert.equal(forward.cost, 3 * R.prices.bridge + R.bridgeLandingCost);
     assert.equal(reverse.cost, forward.cost);
     assert.deepEqual(g.api.previewLine('bridge', 20, 20, 24, 20).landing, landing);
-    assert.equal(g.state.gold, gold, 'previews do not spend');
+    assert.equal(g.state.salvage, salvage, 'previews do not spend');
     const before = { type: high.type, hp: high.hp, maxHp: high.maxHp };
     const built = g.api.placeBridge(24, 20, 20, 20);
-    assert.deepEqual(built.landing, landing); assert.equal(gold - g.state.gold, forward.cost);
+    assert.deepEqual(built.landing, landing); assert.equal(salvage - g.state.salvage, forward.cost);
     const nav = graph(g.state);
     assert.deepEqual(nav.landings, [{ span: built.span, bridge: tile(23, 20), anchor: tile(24, 20), dir: 'w' }]);
     for (const p of spanPieces(g)) assert.equal(nav.deckHeight[tile(p.x, p.y)], 2);
@@ -137,18 +137,18 @@ test('bridge landings: span or anchor loss cancels a unit midway without changin
 test('bridge landings: exact prices cover affordability, weighted repair, rebuilding and demolition', () => {
   const { g } = anchors();
   const total = 3 * R.prices.bridge + R.bridgeLandingCost;
-  g.state.gold = total - 1;
-  assert.match(g.api.previewBridge(20, 20, 24, 20).reason, /gold/i);
+  g.state.salvage = total - 1;
+  assert.match(g.api.previewBridge(20, 20, 24, 20).reason, /salvage/i);
   assert.equal(g.api.placeBridge(20, 20, 24, 20).ok, false); assert.equal(spanPieces(g).length, 0);
-  g.state.gold = 1000;
+  g.state.salvage = 1000;
   assert.equal(g.api.placeBridge(20, 20, 24, 20).ok, true);
   const pieces = spanPieces(g), end = pieces.find(p => p.x === 23);
   assert.equal(pieces.reduce((sum, p) => sum + p.cost, 0), total);
   assert.equal(end.cost, R.prices.bridge + R.bridgeLandingCost);
   end.hp = end.maxHp / 2;
-  const repair = end.cost * R.repairRate / 2, before = g.state.gold;
+  const repair = end.cost * R.repairRate / 2, before = g.state.salvage;
   assert.equal(g.api.repairPrice(22, 20), repair); assert.equal(g.api.repair(22, 20).cost, repair);
-  assert.equal(before - g.state.gold, repair);
+  assert.equal(before - g.state.salvage, repair);
   destroyPiece(g.state, pieces[0]);
   assert.equal(g.api.repairPrice(22, 20), total); assert.equal(g.api.repair(22, 20).cost, total);
   assert.equal(graph(g.state).landings.length, 1);
@@ -161,16 +161,16 @@ test('bridge landings: fallen spans refuse missing, incompatible or unpaid rebui
   for (const change of ['missing', 'both-high', 'swapped']) {
     const { g, low, high } = mixed(), pieces = spanPieces(g);
     destroyPiece(g.state, low);
-    const gold = g.state.gold;
-    assert.equal(g.api.repair(22, 20).ok, false); assert.equal(g.state.gold, gold);
+    const salvage = g.state.salvage;
+    assert.equal(g.api.repair(22, 20).ok, false); assert.equal(g.state.salvage, salvage);
     if (change === 'missing') continue;
     assert.equal(g.api.repair(20, 20).ok, true);
     low.type = 'highwall';
     if (change === 'swapped') high.type = 'wall';
     invalidate(g.state);
-    const before = g.state.gold, result = g.api.repair(22, 20);
+    const before = g.state.salvage, result = g.api.repair(22, 20);
     assert.equal(result.ok, false); assert.match(result.reason, /height|landing/i);
-    assert.equal(g.state.gold, before); assert.ok(pieces.every(p => p.destroyed));
+    assert.equal(g.state.salvage, before); assert.ok(pieces.every(p => p.destroyed));
   }
 });
 
@@ -191,7 +191,7 @@ test('bridge landings: an unrelated high wall alongside the span never acquires 
 });
 
 test('bridge landings: mixed drawbridges and anchor differences beyond one are refused clearly', () => {
-  const { g } = anchors(), gold = g.state.gold;
+  const { g } = anchors(), salvage = g.state.salvage;
   assert.match(g.api.previewBridge(20, 20, 24, 20, 'drawbridge').reason, /height/i);
   assert.equal(g.api.placeBridge(20, 20, 24, 20, 'drawbridge').ok, false);
   const old = R.highWallHeight;
@@ -200,5 +200,5 @@ test('bridge landings: mixed drawbridges and anchor differences beyond one are r
     assert.match(g.api.previewBridge(20, 20, 24, 20).reason, /height|level/i);
     assert.equal(g.api.placeBridge(20, 20, 24, 20).ok, false);
   } finally { R.highWallHeight = old; }
-  assert.equal(g.state.gold, gold); assert.equal(spanPieces(g).length, 0);
+  assert.equal(g.state.salvage, salvage); assert.equal(spanPieces(g).length, 0);
 });

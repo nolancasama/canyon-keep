@@ -6,7 +6,8 @@ import { updateMorale, deathShock, fireFactor, danger } from './morale.js';
 import { updateStance, withdrawing } from './stance.js';
 import { clearPressure, masonryDps, tickGatePressure, tickStalemate } from './pressure.js';
 import { zombieHpMultiplier } from './encounters.js';
-import { burnFactor, ignite, stagger, tickFire } from './fire.js';
+import { burnFactor, ignite, ignitePiece, stagger, tickFire } from './fire.js';
+import { collapseBuilding, damageBuilding, trampleFarms } from './buildings.js';
 
 const directions = [[1, 0], [0, 1], [-1, 0], [0, -1]];
 const rules = () => CONFIG.zombie;
@@ -297,7 +298,7 @@ export function pileProgress(state, x, y) {
 
 // A death is processed exactly once: the first blow that takes hp to 0
 // deposits the kind's intact mass (or the blast's reduced mass) in
-// corpse-equivalents and counts the kill. Gold is recovered on victory.
+// corpse-equivalents and counts the kill. Salvage is recovered on victory.
 export function damageZombie(state, zombie, damage, mass = kindOf(zombie).corpseMass) {
   if (!alive(zombie)) return false;
   zombie.hp = Math.max(0, zombie.hp - damage);
@@ -324,7 +325,18 @@ function damageArcher(state, archer, damage, shock = 1) {
 // else goes through destroyWall. Used by fire.
 export function destroyPiece(state, s) {
   if (s.destroyed) return;
-  if (isSpan(s)) {
+  if (s.building != null) {
+    const fallen = collapseBuilding(state, s);
+    if (s.type === 'house') {
+      const tiles = new Set(fallen);
+      for (const unit of [...state.zombie.archers, ...state.zombie.zombies]) if (unit.layer === 0 && unit.climb?.to >= N && tiles.has(unit.climb.to % N)) {
+        unit._moveTo = null; unit.climb = null; unit.route = null;
+      }
+      deckGone(state, fallen);
+    }
+    else { state.zombie.structureRevision++; invalidate(state); }
+    collapseUnsupported(state);
+  } else if (isSpan(s)) {
     const span = spanPieces(state, s), fallen = span.filter(p => !p.destroyed && (p.type === 'bridge' || !p.raised && p.motion?.to !== 'lowered')).map(p => p.y * W + p.x);
     for (const p of span) { p.hp = 0; p.destroyed = true; delete p.motion; p.burning = 0; }
     deckGone(state, fallen);
@@ -379,6 +391,7 @@ function fireFlamer(state, archer, dt) {
     for (const friend of z.archers) if (friend !== archer && alive(friend) && !hits.has(-friend.id) && inCone(state, archer, friend, archer.aim)) {
       hits.add(-friend.id); friend.morale = Math.max(0, (friend.morale ?? 100) - r.friendlyFear); damageArcher(state, friend, r.friendlyDamage, rules().fire.fireDeathShock);
     }
+    for (const s of z.structures) if (s.type === 'farm' && !s.destroyed && s.hp > 0 && inCone(state, archer, { x: s.x + .5, y: s.y + .5, layer: 0 }, archer.aim)) ignitePiece(state, s);
     if (archer.burst <= 1e-9) { archer.burst = 0; archer.burstHits = null; archer.burstFrom = null; }
     return;
   }
@@ -679,7 +692,7 @@ export function detonateCharge(state, charge) {
   // 3. Structures. The keep, its door and ditches are immune; other charges
   //    go off next tick. Destruction uses the ordinary paths, so decks drop
   //    their units, spans fall and navigation is rebuilt.
-  const fallenSpans = new Set();
+  const fallenSpans = new Set(), buildingDamage = new Map();
   for (const s of [...z.structures]) {
     if (s.destroyed || s.rubble || s.hp <= 0) continue;
     const f = falloff(s.x + .5, s.y + .5);
@@ -687,11 +700,17 @@ export function detonateCharge(state, charge) {
     if (s.type === 'charge') { s.chain = true; continue; }
     const resistance = c.resistance[s.type];
     if (!resistance) continue;
+    if (s.building != null) {
+      const damage = c.structureDamage * f * resistance, old = buildingDamage.get(s.building);
+      if (!old || damage > old.damage) buildingDamage.set(s.building, { s, damage });
+      continue;
+    }
     s.hp = Math.max(0, s.hp - c.structureDamage * f * resistance);
     if (s.hp > 1e-9) continue;
     if (isSpan(s)) fallenSpans.add(s);
     else destroyWall(state, s);
   }
+  for (const { s, damage } of buildingDamage.values()) if (!s.destroyed && damageBuilding(state, s, damage) <= 1e-9) destroyPiece(state, s);
   for (const s of fallenSpans) {
     if (s.destroyed) continue;
     const span = spanPieces(state, s), fallen = span.filter(p => !p.destroyed && (p.type === 'bridge' || !p.raised && p.motion?.to !== 'lowered')).map(p => p.y * W + p.x);
@@ -866,8 +885,12 @@ function tickArchers(state, dt) {
 }
 
 function bash(state, wall, damage) {
-  wall.hp = Math.max(0, wall.hp - damage);
-  if (wall.hp <= 1e-9) destroyWall(state, wall);
+  if (wall.building != null) damageBuilding(state, wall, damage);
+  else wall.hp = Math.max(0, wall.hp - damage);
+  if (wall.hp <= 1e-9) {
+    if (wall.building != null) destroyPiece(state, wall);
+    else destroyWall(state, wall);
+  }
 }
 
 // Gates answer only to the crowd's pressure (SPEC §16.17); masonry wears away
@@ -876,7 +899,8 @@ function strike(state, zombie, wall, act, next, dt) {
   const gate = isGate(wall);
   note(zombie, gate ? 'push' : act, next, wall.id);
   zombie._push = zombie.layer === 0 && zombie._via === 'keep';
-  if (!gate) bash(state, wall, masonryDps(state, zombie) * dt);
+  if (!gate) bash(state, wall, (wall.type === 'house' || wall.type === 'granary'
+    ? rules().wallDps * kindOf(zombie).wallDpsMultiplier : masonryDps(state, zombie)) * dt);
 }
 
 function antiIdleWall(state, zombie, field) {
@@ -1112,6 +1136,7 @@ export function stepCombat(state, dt) {
   tickGates(state, dt);
   tickArchers(state, dt);
   for (const zombie of state.zombie.zombies) tickZombie(state, zombie, dt);
+  trampleFarms(state, dt);
   tickFire(state, dt, damageZombie, destroyPiece);
   // After every death of the tick, so the fallen no longer push.
   tickStalemate(state);
