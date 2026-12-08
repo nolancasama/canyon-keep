@@ -20,24 +20,25 @@ for (const viewport of VIEWPORTS) {
   });
 }
 
-test('capture the three economy preparation views and civilian evacuation', async ({ page }, testInfo) => {
+test('capture sidebar tabs in preparation and Garrison in battle', async ({ page }, testInfo) => {
   await page.setViewportSize({ width: 1366, height: 768 });
   await startZombie(page, { pieces: [['farm', 27, 35], ['house', 35, 31], ['granary', 35, 35]] });
   const farm = await page.evaluate(() => window.__game.state.zombie.structures.find(s => s.type === 'farm').building);
-  await page.locator('[data-action="prepView"][data-value="economy"]').click();
+  await page.locator('[data-action="sideTab"][data-value="economy"]').click();
   await page.locator(`[data-action="workers"][data-value="farm:${farm}:1"]`).click();
   await page.locator(`[data-action="workers"][data-value="farm:${farm}:2"]`).click();
-  await page.locator('[data-action="prepView"][data-value="blueprints"]').click();
+  await page.locator('[data-action="sideTab"][data-value="build"]').click();
   await page.locator('#zombie-palette [data-tool="wall"]').click();
   await clickTile(page, 27, 32);
-  for (const view of ['blueprints', 'construction', 'economy']) {
-    const tab = page.locator(`[data-action="prepView"][data-value="${view}"]`);
+  for (const view of ['build', 'economy', 'garrison']) {
+    const tab = page.locator(`[data-action="sideTab"][data-value="${view}"]`);
     await tab.click();
     await expect(tab).toHaveAttribute('aria-pressed', 'true');
-    await page.screenshot({ path: testInfo.outputPath(`zombie-economy-${view}-1366x768.png`) });
+    await page.screenshot({ path: testInfo.outputPath(`zombie-prep-${view}-1366x768.png`) });
   }
   await startSiege(page);
   await pauseSiege(page);
-  await expect.poll(() => page.evaluate(() => window.__game.state.zombie.civilians.filter(c => !c.sheltered && c.evacuation?.path?.length > 1).length)).toBeGreaterThan(0);
-  await page.screenshot({ path: testInfo.outputPath('zombie-economy-evacuation-1366x768.png') });
+  await expect(page.locator('[data-action="sideTab"][data-value="garrison"]'),
+    'HARNESS_PRECONDITION_FAILED: battle Garrison tab is active').toHaveAttribute('aria-pressed', 'true');
+  await page.screenshot({ path: testInfo.outputPath('zombie-battle-garrison-1366x768.png') });
 });

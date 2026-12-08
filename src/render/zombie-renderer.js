@@ -161,10 +161,11 @@ export class ZombieRenderer {
     this.door(c, z.keep, state.phase);
     this.blueprints(c, state, ui);
     this.economyOverlays(c, state, ui);
-    if (state.phase === 'prep' && ui.selectedIds?.size) this.roofSlots(c, z);
+    const garrisonOverlay = ui.sideTab === 'garrison' || ui.coverageVisible;
+    if (garrisonOverlay && state.phase === 'prep' && ui.selectedIds?.size) this.roofSlots(c, z);
     this.drawPiles(c, state, ui);
     if (state.phase === 'prep') this.entries(c, ui.observation?.entries ?? z.entries, ui.blockedEntries);
-    this.selectedRanges(c, state, ui);
+    if (garrisonOverlay) this.selectedRanges(c, state, ui);
     this.zombies(c, z.zombies, 0);
     for (const a of z.archers) if (a.hp > 0 && a.layer !== 1&&!a.climb) this.archer(c, a, ui.selectedIds?.has(a.id), ui.hoverUnitId === a.id);
     this.civilians(c, state, ui);
@@ -173,8 +174,10 @@ export class ZombieRenderer {
     if(state.phase==='prep'&&ui.coverageVisible&&ui.coverageData?.deckCounts)this.deckCoverage(c,ui.coverageData);
     this.zombies(c, z.zombies, 1);
     for (const a of z.archers) if (a.hp > 0 && (a.layer === 1||a.climb)) this.archer(c, a, ui.selectedIds?.has(a.id), ui.hoverUnitId === a.id);
-    this.fallbacks(c, state, ui);
-    this.commandOverlay(c, ui);
+    if (garrisonOverlay) {
+      this.fallbacks(c, state, ui);
+      this.commandOverlay(c, ui);
+    }
     this.fire(c, state);
     this.arrows(c, state);
     this.blasts(c, z, state);
@@ -184,7 +187,7 @@ export class ZombieRenderer {
     if (ui.keepSelected) { c.strokeStyle = '#ffe4a0'; c.lineWidth = 2; c.strokeRect(z.keep.x * TILE - 2, z.keep.y * TILE - 4, z.keep.w * TILE + 4, z.keep.h * TILE + 5); }
     this.preview(c, ui);
     this.chargeRadii(c, z, ui);
-    this.orderMarks(c, ui);
+    if (garrisonOverlay) this.orderMarks(c, ui);
     if (ui.hover) {
       c.strokeStyle = '#f8edbf8a'; c.lineWidth = 1 / cam.zoom;
       c.strokeRect(ui.hover.x * TILE + .5, ui.hover.y * TILE + .5, TILE - 1, TILE - 1);
@@ -1325,6 +1328,9 @@ export class ZombieRenderer {
       c.strokeRect(x - 1.5, y - 1.5, TILE + 3, TILE + 3); c.setLineDash([]);
     }
     if (ui.selectedStair && !ui.previewCells?.length) this.stairEntrance(c, ui.selectedStair);
+    // Posting and fallback previews are garrison overlays, while construction
+    // previews remain visible in Build.
+    if (ui.groupPlan && ui.sideTab !== 'garrison' && !ui.coverageVisible) return;
     if (!ui.previewCells?.length) return;
     if (ui.accessPlan) this.accessPath(c, ui);
     const cells = SETTLEMENT.has(ui.tool) && ui.previewCells.length === 1 && !ui.previewCells[0].ok

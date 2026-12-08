@@ -10,10 +10,113 @@ const camera = page => ui(page, () => { const c = window.__zombieUi.camera; retu
 const banner = page => page.locator('#zombie-pending');
 const roster = (page, id) => page.locator(`#zombie-side [data-action="archer"][data-value="${id}"]`);
 const archerIds = page => ui(page, () => window.__game.state.zombie.archers.filter(a => a.hp > 0).map(a => a.id));
-const prepView = (page, name) => page.locator(`[data-action="prepView"][data-value="${name}"]`);
+const sideTab = (page, name) => page.locator(`[data-action="sideTab"][data-value="${name}"]`);
 const resource = (page, name) => page.locator(`[data-action="resource"][data-value="${name}"]`);
 const projects = page => ui(page, () => structuredClone(window.__game.state.zombie.projects));
 const projectRow = (page, id) => page.locator(`#zombie-economy [data-project="${id}"]`);
+async function clickSoldier(page, id) {
+  const point = await page.evaluate(async id => {
+    const { soldierGeometry, VIEW } = await import('/src/render/zombie-renderer.js');
+    const unit = window.__game.state.zombie.archers.find(a => a.id === id && a.hp > 0);
+    if (!unit) return null;
+    const g = soldierGeometry(window.__game.state, unit), c = window.__zombieUi.camera;
+    const canvas = document.getElementById('zombie-canvas'), r = canvas.getBoundingClientRect();
+    return { x: r.left + (g.centerX - c.x) * c.zoom * r.width / VIEW.width,
+      y: r.top + (g.centerY - c.y) * c.zoom * r.height / VIEW.height };
+  }, id);
+  expect(point, 'HARNESS_PRECONDITION_FAILED: living soldier exists').not.toBeNull();
+  await page.mouse.click(point.x, point.y);
+}
+
+test.afterEach(async ({ page }) => {
+  if (await page.evaluate(() => !!window.__game)) {
+    expect(await page.evaluate(() => window.__frameErrors)).toEqual([]);
+  }
+});
+
+test('tabs retain selection and exit build tools before map selection', async ({ page }) => {
+  await startZombie(page);
+  const [id] = await archerIds(page);
+  expect(id, 'HARNESS_PRECONDITION_FAILED: a living soldier exists').toBeDefined();
+  await page.locator('#zombie-palette [data-tool="wall"]').click();
+  await sideTab(page, 'garrison').click();
+  await clickSoldier(page, id);
+  await expect.poll(() => selected(page)).toEqual([id]);
+  expect(await ui(page, () => window.__zombieUi.tool)).toBe('select');
+  expect(await projects(page)).toHaveLength(0);
+  for (const tab of ['economy', 'build']) {
+    await sideTab(page, tab).click();
+    expect(await selected(page)).toEqual([id]);
+    await clickSoldier(page, id);
+    await expect(sideTab(page, 'garrison')).toHaveAttribute('aria-pressed', 'true');
+    await expect.poll(() => selected(page)).toEqual([id]);
+  }
+  await sideTab(page, 'economy').click();
+  await sideTab(page, 'garrison').click();
+  expect(await selected(page)).toEqual([id]);
+  await page.evaluate(() => { window.__zombieUi.camera.x -= 200; window.__zombieUi.clamp(); });
+  const before = await camera(page);
+  await roster(page, id).dblclick();
+  await expect.poll(() => camera(page)).not.toEqual(before);
+});
+
+test('start preserves selection and camera while battle advances and map selection works', async ({ page }) => {
+  await startZombie(page);
+  const [id] = await archerIds(page);
+  await clickSoldier(page, id);
+  await expect.poll(() => selected(page)).toEqual([id]);
+  const before = await camera(page);
+  await startSiege(page);
+  await expect(sideTab(page, 'garrison')).toHaveAttribute('aria-pressed', 'true');
+  expect(await selected(page)).toEqual([id]);
+  expect(await camera(page)).toEqual(before);
+  const time = await ui(page, () => window.__game.state.time);
+  await expect.poll(() => ui(page, () => window.__game.state.time), { timeout: 5000 }).toBeGreaterThan(time + 1);
+  await clickSoldier(page, id);
+  await expect.poll(() => selected(page)).toEqual([id]);
+});
+
+test('building and tactical structure clicks choose their contextual tabs', async ({ page }) => {
+  await startZombie(page, { pieces: [['farm', 27, 35], ['wall', 30, 26], ['wall', 31, 26], ['wall', 32, 26], ['gate', 31, 26]] });
+  await clickTile(page, 27, 35);
+  await expect(sideTab(page, 'economy')).toHaveAttribute('aria-pressed', 'true');
+  await expect(page.locator('#zombie-info')).toContainText(/farm/i);
+  await clickTile(page, 30, 26);
+  await expect(sideTab(page, 'build')).toHaveAttribute('aria-pressed', 'true');
+  await startSiege(page);
+  await pauseSiege(page);
+  await clickTile(page, 31, 26);
+  await expect(sideTab(page, 'garrison')).toHaveAttribute('aria-pressed', 'true');
+  await page.locator('#zombie-info [data-action="gateMode"][data-value="open"]').click();
+  await expect.poll(() => ui(page, () => window.__game.state.zombie.structures.find(s => s.type === 'gate').mode)).toBe('open');
+});
+
+test('preparation posting: a roster pick arms Post in Garrison, leaving Garrison drops it, a map click posts', async ({ page }) => {
+  await startZombie(page);
+  const [id] = await archerIds(page);
+  await sideTab(page, 'garrison').click();
+  await roster(page, id).click();
+  await expect.poll(() => ui(page, () => window.__zombieUi.tool)).toBe('post');
+  await sideTab(page, 'economy').click();
+  await expect.poll(() => ui(page, () => window.__zombieUi.tool)).toBe('select');
+  expect(await selected(page)).toEqual([id]);
+  await sideTab(page, 'garrison').click();
+  await roster(page, id).click();
+  await expect.poll(() => ui(page, () => window.__zombieUi.tool)).toBe('post');
+  await clickTile(page, 33, 36);
+  await expect.poll(() => ui(page, id => { const p = window.__game.state.zombie.archers.find(a => a.id === id).post; return [Math.floor(p.x), Math.floor(p.y)]; }, id)).toEqual([33, 36]);
+  await expect(sideTab(page, 'garrison')).toHaveAttribute('aria-pressed', 'true');
+});
+
+test('a build gesture does not context switch during a drag', async ({ page }) => {
+  await startZombie(page);
+  await page.locator('#zombie-palette [data-tool="wall"]').click();
+  await dragTiles(page, [24, 27], [28, 27], async () => {
+    await expect(sideTab(page, 'build')).toHaveAttribute('aria-pressed', 'true');
+    expect(await ui(page, () => window.__zombieUi.tool)).toBe('wall');
+  });
+  await expect.poll(async () => (await projects(page)).length).toBe(1);
+});
 
 test('preparation: a wall drag plans for free, approval charges salvage and completes reachable tiles', async ({ page }) => {
   await startZombie(page);
@@ -31,10 +134,12 @@ test('preparation: a wall drag plans for free, approval charges salvage and comp
   await page.locator(`[data-action="approveProject"][data-value="${project.id}"]`).first().click();
   await expect.poll(() => ui(page, () => window.__game.state.salvage)).toBe(before.salvage - 50);
   await expect.poll(() => ui(page, () => window.__game.state.zombie.structures.length)).toBe(before.count + 5);
-  await prepView(page, 'construction').click();
+  await sideTab(page, 'build').click();
+  const queue = page.locator('#zombie-economy details.economy-queue');
+  if (!(await queue.evaluate(el => el.open))) await queue.locator('summary').click();
   await expect(projectRow(page, project.id)).toContainText(/10.*10/);
   await expect(projectRow(page, project.id)).toContainText(/complete|finishes this preparation/i);
-  await prepView(page, 'blueprints').click();
+  await sideTab(page, 'build').click();
   await page.locator('#zombie-palette [data-tool="wall"]').click();
   await clickTile(page, 31, 31);
   await expect(banner(page)).toContainText(/keep is permanent/i);
@@ -52,16 +157,16 @@ test('construction: priority and queue order persist, unfinished work warns, can
   const [first, second] = await projects(page);
   expect(first.tiles).toHaveLength(24);
   expect(second.tiles).toHaveLength(24);
-  await prepView(page, 'construction').click();
+  await sideTab(page, 'build').click();
   await page.locator(`#zombie-economy [data-project-priority="${second.id}"]`).selectOption('high');
   await expect.poll(async () => (await projects(page)).find(p => p.id === second.id).priority).toBe('high');
   await page.locator(`#zombie-economy [data-action="moveProject"][data-value="${second.id}:up"]`).click();
   await expect.poll(async () => (await projects(page)).map(p => p.id)).toEqual([second.id, first.id]);
   await page.locator(`#zombie-economy [data-action="moveProject"][data-value="${second.id}:down"]`).click();
   await expect.poll(async () => (await projects(page)).map(p => p.id)).toEqual([first.id, second.id]);
-  await prepView(page, 'blueprints').click();
+  await sideTab(page, 'build').click();
   await page.locator('[data-action="approveAll"]').click();
-  await prepView(page, 'construction').click();
+  await sideTab(page, 'build').click();
   await expect(projectRow(page, first.id)).toContainText(/unfinished at siege/i);
   await expect(page.locator('#zombie-phase-actions')).toContainText(/unfinished/i);
   const pending = (await projects(page)).find(p => p.id === first.id);
@@ -89,9 +194,10 @@ test('settlement: farm, house and granary plans, Economy worker steppers, view p
   await expect.poll(() => ui(page, () => window.__game.state.zombie.structures.filter(s => s.building != null).length)).toBe(12);
   await page.locator('#zombie-palette [data-tool="select"]').click();
   const [soldier] = await archerIds(page);
+  await sideTab(page, 'garrison').click();
   await roster(page, soldier).click();
   const cam = await camera(page);
-  await prepView(page, 'economy').click();
+  await sideTab(page, 'economy').click();
   expect(await camera(page)).toEqual(cam);
   expect(await selected(page)).toEqual([soldier]);
   const farm = await ui(page, () => window.__game.state.zombie.structures.find(s => s.type === 'farm').building);
@@ -106,7 +212,7 @@ test('settlement: farm, house and granary plans, Economy worker steppers, view p
   await expect(overlay).toHaveAttribute('aria-pressed', 'true');
   await overlay.click();
   await expect(overlay).toHaveAttribute('aria-pressed', 'false');
-  await prepView(page, 'blueprints').click();
+  await sideTab(page, 'build').click();
   expect(await camera(page)).toEqual(cam);
   expect(await selected(page)).toEqual([soldier]);
   await page.locator('#zombie-palette [data-tool="farm"]').click();
@@ -163,7 +269,7 @@ test('battle: the rail is hidden, the map widens and the camera does not jump', 
   await startSiege(page);
   await expect(page.locator('#zombie-palette')).toBeHidden();
   const width = await canvas(page).evaluate(el => el.getBoundingClientRect().width / innerWidth);
-  expect(width).toBeGreaterThanOrEqual(.72);
+  expect(width).toBeGreaterThanOrEqual(.77);
   expect(await camera(page)).toEqual(prepCamera);
   await expect(page.locator('#zombie-phase-actions').getByRole('button', { name: /^Pause/ })).toBeVisible();
   await page.locator('#zombie-phase-actions [data-action="speed"][data-value="2"]').click();
@@ -216,6 +322,7 @@ test('selection and orders: roster, Shift, box, Move keeps the selection, Escape
 
 test('groups and orders: a group row selects and focuses; an order is built with a wall pick; picks cancel cleanly', async ({ page }) => {
   await startZombie(page, { siegeIndex: 4, pieces: [...Array.from({ length: 9 }, (_, i) => ['wall', 27 + i, 26])] });
+  await sideTab(page, 'garrison').click();
   const [a, b, c] = await archerIds(page);
   await roster(page, a).click(); await roster(page, b).click({ modifiers: ['Shift'] }); await roster(page, c).click({ modifiers: ['Shift'] });
   await page.locator('[data-cmd="newGroup"]').click();
@@ -267,6 +374,7 @@ test('groups and orders: a group row selects and focuses; an order is built with
 
 test('orders can be edited while the battle is paused', async ({ page }) => {
   await startZombie(page, { siegeIndex: 4 });
+  await sideTab(page, 'garrison').click();
   const [a] = await archerIds(page);
   await roster(page, a).click();
   await page.locator('[data-cmd="newGroup"]').click();

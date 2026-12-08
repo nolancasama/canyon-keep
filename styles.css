@@ -164,6 +164,10 @@
 .zombie-unlock-heading button{padding:3px 8px}
 .zombie-app .zombie-sidebar{position:relative;min-width:0;min-height:0;font-size:13px}
 .zombie-app .zombie-context{height:100%;overflow:auto;padding:3px}
+.zombie-app #zombie-tab-content [hidden]{display:none}
+.zombie-app .zombie-filters{display:flex;flex-wrap:wrap;gap:4px;margin:6px 0}
+.zombie-app .zombie-filters button{width:auto;margin:0;padding:4px}
+.zombie-app .zombie-filters [aria-pressed="true"]{border-color:var(--gold);background:#4a5135}
 .zombie-section{border:1px solid #465246;background:#192625;padding:12px;margin-bottom:10px;border-radius:3px}
 .zombie-section:empty{display:none}.zombie-section h2,.zombie-section h3{margin:0 0 9px;color:#d8c68b;font:600 11px system-ui;letter-spacing:1.2px;text-transform:uppercase}
 .zombie-section p{margin:6px 0;color:#b8c6b6}.zombie-section button{width:100%;margin-top:6px;padding:8px;font-size:11px}

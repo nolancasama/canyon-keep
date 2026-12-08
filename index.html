@@ -31,18 +31,24 @@
         <div class="zombie-context">
           <div id="zombie-alert-announcement" class="zombie-alert-announcement" role="status"></div>
           <section id="zombie-alerts" aria-label="Battlefield alerts" hidden></section>
-          <section id="zombie-economy" class="zombie-section" aria-label="Settlement preparation"></section>
+          <nav id="zombie-side-tabs" class="economy-tabs" aria-label="Sidebar">
+            <button data-action="sideTab" data-value="build" aria-pressed="true">Build</button><button data-action="sideTab" data-value="economy" aria-pressed="false">Economy</button><button data-action="sideTab" data-value="garrison" aria-pressed="false">Garrison</button>
+          </nav>
+          <div id="zombie-tab-content">
           <aside id="zombie-palette" class="palette zombie-palette" aria-label="Zombie Siege tools"></aside>
           <div id="zombie-info" class="zombie-section"></div>
+          <section id="zombie-economy" class="zombie-section" aria-label="Settlement preparation"></section>
+          <details id="zombie-entries" class="zombie-section"><summary>Announced entries</summary><div id="zombie-entries-content"></div></details>
           <div id="zombie-actions" class="zombie-section zombie-context-actions"></div>
           <section id="zombie-unlocks" class="zombie-unlocks" aria-label="Siege unlocks" aria-live="polite" hidden></section>
           <div id="zombie-side"></div>
-          <section class="zombie-section zombie-group-roster" aria-labelledby="zombie-groups-title">
+          <section id="zombie-recruitment" class="zombie-section"></section>
+          <section id="zombie-group-section" class="zombie-section zombie-group-roster" aria-labelledby="zombie-groups-title">
             <h2 id="zombie-groups-title">Command groups</h2>
             <div id="zombie-groups"></div>
             <div id="zombie-group-create"></div>
           </section>
-          <section id="zombie-command" class="zombie-section zombie-command" aria-labelledby="zombie-command-title">
+          <details id="zombie-advanced" class="zombie-section"><summary>Advanced commands</summary><section id="zombie-command" class="zombie-command" aria-labelledby="zombie-command-title">
             <div class="zombie-command-heading"><h2 id="zombie-command-title">Command [O]</h2><button id="zombie-command-toggle" type="button" class="quiet" data-cmd="toggle" aria-expanded="false" aria-controls="zombie-command-content">Open</button></div>
             <div id="zombie-command-content" hidden>
             <nav id="zombie-command-tabs" class="zombie-command-tools" aria-label="Command settings"></nav>
@@ -56,7 +62,8 @@
             <p id="zombie-command-notice" role="status"></p>
             <div id="zombie-command-status"></div>
             </div>
-          </section>
+          </section></details>
+          </div>
           <details class="zombie-section zombie-controls">
             <summary>Controls</summary>
             <dl>

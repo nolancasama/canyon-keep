@@ -1,6 +1,17 @@
 # Current State
 
 ## Status
+**Zombie Siege sidebar tabs and frame-loop hardening (2026-12-09).** One
+sidebar with Build / Economy / Garrison tabs in both phases (DESIGN_DECISIONS
+2026-12-09). Map clicks switch tabs by context. Build tools can't stay active
+outside Build; Post is Garrison-only. The selection survives tab switches and
+Start Siege, which opens Garrison. Recruitment is in Garrison. The reported
+Start Siege freeze was not reproduced; the frame loop now survives exceptions
+and shows them (`#frame-error`, `window.__frameErrors`); every e2e test
+asserts none occurred. `npm run test:zombie` 385/385; `npm run e2e` 24/24 on
+hardware Chromium (Apple A18 Pro). Not human-playtested. If the freeze recurs,
+the banner text is the evidence to collect.
+
 **Zombie Siege settlement economy, blueprints and civilians (2026-12-08).**
 The user's 43-section plan, accepted with amendments (DESIGN_DECISIONS
 2026-12-08; rules SPEC §16.18). Gold is now salvage (same numbers). There are food
@@ -13,7 +24,7 @@ evacuate at Start Siege and die to zombie contact (zombie AI unchanged).
 Preparation placement creates free blueprints; Approve charges salvage. Labour
 (garrison 64 + 6 per builder) is spent immediately in priority/queue order, and
 unfinished work carries over. HUD has Salvage/Food/Population/Work chips. There
-are Blueprints/Construction/Economy views, building inspectors, Logistics and
+are Build/Economy/Garrison sidebar tabs in both phases, building inspectors, Logistics and
 Construction overlays, and debug economy tools. Save v5 migrates v1–v4 and
 grants `legacyHousing`. New modules: `src/sim/zombie/{economy,buildings,
 logistics,construction,civilians}.js`, `src/ui/zombie-economy-panel.js`.
@@ -26,7 +37,7 @@ no Chromebook figure.
 **Zombie Siege UI/UX redesign (2026-12-06).** The user's 19-section plan,
 accepted with amendments (DESIGN_DECISIONS 2026-12-06, redesign entry and
 slice notes). Compact HUD with a phase-action slot (Start Siege + readiness,
-or Pause and speed). The construction rail exists only in preparation. Battle
+or Pause and speed). The Build palette exists only in preparation. Battle
 map 77% of the width at 1366x768 (was 62%). There is a context panel: alerts
 (src/ui/zombie-alerts.js), a soldier card with a command grid and two-state
 stance, inspection and tool cards, group rows, IF/THEN order cards with map

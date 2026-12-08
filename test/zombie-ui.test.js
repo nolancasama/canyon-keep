@@ -4,9 +4,19 @@ import { createGame } from '../src/sim/campaign.js';
 import { CONFIG } from '../src/config.js';
 import { zombieSave } from '../src/ui/zombie-save.js';
 import { ZombieInterface } from '../src/ui/zombie-interface.js';
+import { preparationEconomyKey } from '../src/ui/zombie-economy-panel.js';
 import { ZombieRenderer, VIEW, TILE } from '../src/render/zombie-renderer.js';
 import { graph } from '../src/sim/zombie/graph.js';
 import { place, zombieGameAt } from './zombie-helpers.js';
+
+test('zombie economy preparation key ignores civilian movement but tracks assignments',()=>{
+  const state=createGame({stage:'zombie',seed:42}).state,civilian=state.zombie.civilians[0];
+  const initial=preparationEconomyKey(state);
+  civilian.x=14.5;civilian.y=18.5;civilian.layer=1;civilian.sheltered=true;civilian.contactSeconds=.5;
+  assert.equal(preparationEconomyKey(state),initial);
+  civilian.job='idle';
+  assert.notEqual(preparationEconomyKey(state),initial);
+});
 
 function storageFixture(t){
   const original=Object.getOwnPropertyDescriptor(globalThis,'localStorage');
@@ -91,11 +101,11 @@ test('zombie UI: camera hit-testing inverts rendering after zoom, pan and overvi
 test('zombie UI: preparation resource details and views preserve camera and soldier selection',t=>{
   const {game,ui}=interfaceFixture(t),camera={...ui.camera},id=game.state.zombie.archers[0].id;
   ui.selectedIds=new Set([id]);
-  for(const view of ['construction','economy','blueprints']){
-    ui.action('prepView',view);
+  for(const view of ['economy','build']){
+    ui.action('sideTab',view);
     assert.deepEqual(ui.camera,camera);
     assert.deepEqual([...ui.selectedIds],[id]);
-    assert.match(ui.economy.el.innerHTML,new RegExp(`data-prep-view="${view}"`));
+    assert.match(ui.economy.el.innerHTML,new RegExp(`data-side-view="${view}"`));
   }
   for(const [resource,text] of [['salvage',/1500 salvage/],['food',/Keep: 40\/60/],['population',/Civilians: 6.*Soldiers: 12/],['work',/Builders: 6.*Garrison labour: 64/]]){
     ui.action('resource',resource);
@@ -110,7 +120,7 @@ test('zombie UI: preparation resource details and views preserve camera and sold
 test('zombie UI: Economy job actions, overlays and blueprint cards use the public economy API',t=>{
   const {game,ui,event}=interfaceFixture(t),api=game.api.zombie;
   const farm=api.place('farm',27,35);assert.equal(farm.ok,true);ui.syncData(true);
-  ui.action('prepView','economy');
+  ui.action('sideTab','economy');
   ui.action('workers',`farm:${farm.building}:2`);
   assert.equal(api.workerCounts().farms[0].count,2);
   ui.action('workers','construction:keep:3');
@@ -119,7 +129,7 @@ test('zombie UI: Economy job actions, overlays and blueprint cards use the publi
   assert.match(ui.economy.el.innerHTML,/Harvest forecast/);
   ui.action('economyOverlay','logistics');assert.equal(ui.economy.logisticsVisible,true);
   ui.action('economyOverlay','construction');assert.equal(ui.economy.constructionVisible,true);
-  ui.action('prepView','blueprints');ui.select('house');ui.pointerDown(event(35,31));ui.pointerUp(event(35,31));
+  ui.action('sideTab','build');ui.select('house');ui.pointerDown(event(35,31));ui.pointerUp(event(35,31));
   const project=game.state.zombie.projects[0];assert.equal(project.type,'house');
   assert.equal(project.status,'planned');
   ui.action('inspectProject',String(project.id));
@@ -128,7 +138,7 @@ test('zombie UI: Economy job actions, overlays and blueprint cards use the publi
   ui.action('approveProject',String(project.id));
   assert.equal(project.tiles.every(t=>t.done),true);
   assert.equal(game.state.zombie.structures.filter(s=>s.type==='house').length,4);
-  ui.action('prepView','construction');
+  ui.action('sideTab','build');
   assert.match(ui.economy.el.innerHTML,/12\/12 work/);
 });
 
@@ -504,7 +514,7 @@ test('zombie UI: elevated posts, shift selection, refused battle orders, detonat
   const archer=game.state.zombie.archers[0];
   ui.action('archer',archer.id);ui.inspect(point(28.5,31.5));
   assert.equal(archer.layer,1);assert.equal(archer.x,28.5);
-  assert.equal(ui.selectedIds.size,0,'a successful post clears the selection');ui.action('archer',archer.id);
+  assert.equal(ui.selectedIds.size,1,'a successful post keeps the selection');ui.action('archer',archer.id);
   ui.inspect(point(27.5,31.5));assert.equal(archer.x,27.5,'a selected archer can post onto a connector');
   ui.action('start');assert.equal(game.state.phase,'siege');
   ui.action('archer',archer.id);
@@ -538,7 +548,7 @@ test('zombie UI: a free wall top beside a posted archer takes the next one, with
       ui.action('archer',archers[i].id);ui.pointerMove(event(24,33-i));
       assert.equal(ui.previewCells[0].ok,true);assert.ok(ui.accessPlan.path.length>1);assert.deepEqual(ui.accessPlan.stairs,[game.state.zombie.structures.find(s=>s.type==='stairs').id]);
       assert.match(ui.statusText(),/Battlement, height 2 · reached from the keep by 1 staircase/);
-      click(24,33-i);assert.equal(archers[i].layer,1,`archer ${i} at zoom ${zoom}`);assert.equal(Math.floor(archers[i].y),33-i);assert.equal(ui.selectedIds.size,0);
+      click(24,33-i);assert.equal(archers[i].layer,1,`archer ${i} at zoom ${zoom}`);assert.equal(Math.floor(archers[i].y),33-i);assert.equal(ui.selectedIds.size,1);
     }
   }
   // Shift-click in the roster gathers a group; an unreachable wall refuses it whole.
@@ -667,7 +677,7 @@ test('zombie UI: Set Fallback keeps the selection; posting keeps its Shift behav
   // Preparation posting still accepts Shift to keep the selection.
   ui.selectedIds=new Set([a.id]);ui.pointerDown(event(30,40,{shiftKey:true}));ui.pointerUp(event(30,40,{shiftKey:true}));
   assert.equal(a.x,30.5);assert.deepEqual([...ui.selectedIds],[a.id],'Shift keeps it');
-  ui.pointerDown(event(31,40));ui.pointerUp(event(31,40));assert.equal(a.x,31.5);assert.equal(ui.selectedIds.size,0,'cleared');
+  ui.pointerDown(event(31,40));ui.pointerUp(event(31,40));assert.equal(a.x,31.5);assert.equal(ui.selectedIds.size,1,'selection persists');
   assert.ok(ui.orderMarks?.cells.length,'the destination is still marked');
   // An invalid order keeps the selection and explains.
   ui.selectedIds=new Set([a.id]);ui.pointerDown(event(31,31));ui.pointerUp(event(31,31));

@@ -2509,10 +2509,39 @@ screenshots.
 - Still open: a real Chromebook FPS figure and touch session; human
   playtesting of discoverability (hints, alert usefulness).
 
+## 2026-12-09 — Zombie Siege sidebar tabs
+
+Build, Economy and Garrison share one sidebar in preparation and battle.
+Soldier selections switch to Garrison; civilian buildings switch to Economy;
+structures and projects switch to Build in preparation and to Garrison in battle
+for tactical inspection. Context switches do not interrupt an active build
+gesture or move the camera. Leaving Build cancels the active tool and its
+preview, preserving planned and approved blueprints and soldier selection.
+Soldiers remain visible and selected outlines remain visible on every tab;
+garrison overlays are scoped to Garrison unless Coverage is enabled. Hiding
+soldiers per tab and a separate battle-only sidebar layout were rejected.
+
+Post (placing soldiers in preparation) is the Garrison's one tool: a roster
+pick or a recruit in preparation arms it, and leaving Garrison drops it. Every
+other tool exists only while Build shows (`toolAllowed` in zombie-interface.js,
+re-checked every frame). Recruitment moved from the palette to Garrison.
+
+Start Siege freeze report (same day): not reproduced in 17 browser scenarios
+(tool active at Start, mid-drag Enter, selected buildings, inspected blueprint,
+open popover, overlays, legacy v4 save, sandbox, continued siege, siege 6),
+36 headless full sieges (1–9), the live Pages build, or under 6× CPU throttle
+(51 fps). The real hazard found: `main.js` scheduled the next frame only at
+the end of `frame()`, so any thrown UI or render error stopped the game for
+good with no message. The loop now always reschedules. Each distinct error is
+logged once and shown in a dismissible banner (`window.__frameErrors`). A
+simulation error pauses the battle rather than re-running a half-applied tick.
+Rejected: swallowing errors silently. The economy panel no longer recomputes
+preparation forecasts in battle (civilian positions are out of its key).
+
 ## 2026-12-08 — Settlement economy, blueprint construction and civilians (frozen design)
 
-Order C UI decisions: the existing context panel owns the Blueprints,
-Construction and Economy views; the grouped palette scrolls within Blueprints.
+Order C UI decisions originally placed Blueprints, Construction and Economy
+views in the context panel; the 2026-12-09 sidebar decision supersedes that layout.
 This keeps the battlefield at its existing battle width (77% at 1366×768)
 throughout preparation, with the same internal canvas and camera mapping.
 Switching views retains selection and camera. Resource chips open native

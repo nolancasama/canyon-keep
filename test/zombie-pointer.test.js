@@ -98,7 +98,7 @@ test('zombie pointer: selected soldiers can still post to a free adjacent wall t
   ui.selectedIds=new Set([b.id]);const p=tile(24,28);p.y-=8*ui.camera.zoom;
   assert.equal(ui.archerAt(p)?.id,a.id,'precondition: an occupied neighbour contributes only its outer ring');
   assert.equal(ui.pointerIntent(p).kind,'destination');assert.equal(ui.pointerIntent(p).valid,true);
-  click(p);assert.equal(b.x,24.5);assert.equal(b.y,28.5);assert.equal(b.layer,1);assert.equal(ui.selectedIds.size,0);
+  click(p);assert.equal(b.x,24.5);assert.equal(b.y,28.5);assert.equal(b.layer,1);assert.equal(ui.selectedIds.size,1);
 });
 
 test('zombie pointer: construction, repair, demolish and destinations ignore soldiers',t=>{
