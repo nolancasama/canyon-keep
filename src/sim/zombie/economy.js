@@ -16,7 +16,7 @@ export function foodStores(state) {
 export const totalFood=state=>foodStores(state).reduce((n,s)=>n+s.holder.food,0);
 export function spendFood(state,amount) {
   if(!Number.isFinite(amount)||amount<0) return false;
-  if(state.zombie.debug?.unlimitedSalvage) return true;
+  if(state.zombie.debug?.unlimitedFood??state.zombie.debug?.unlimitedSalvage) return true;
   const stores=foodStores(state);
   if(stores.reduce((n,s)=>n+s.holder.food,0)<amount) return false;
   stores.sort((a,b)=>(a.id==='keep')-(b.id==='keep')||a.dist[doorNodes().ground]-b.dist[doorNodes().ground]||a.id-b.id);
@@ -27,7 +27,7 @@ export function recruitmentCheck(state,count,kind,salvageCost,cap=housing(state)
   if(population(state)+count>cap) return {ok:false,reason:'Housing capacity reached'};
   if(state.salvage<salvageCost) return {ok:false,reason:'Not enough salvage'};
   const food=count*E().foodCosts[kind];
-  if(!state.zombie.debug?.unlimitedSalvage&&totalFood(state)<food) return {ok:false,reason:'Not enough food'};
+  if(!(state.zombie.debug?.unlimitedFood??state.zombie.debug?.unlimitedSalvage)&&totalFood(state)<food) return {ok:false,reason:'Not enough food'};
   return {ok:true,food};
 }
 // Projection uses virtual store balances and never changes crop, stores or guards.

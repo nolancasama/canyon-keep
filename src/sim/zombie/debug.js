@@ -1,5 +1,10 @@
 import { CONFIG } from '../../config.js';
 import { createRng } from '../rng.js';
+import { foodStores } from './economy.js';
+import { isBuilding, standing, damageBuilding } from './buildings.js';
+import { destroyPiece } from './combat.js';
+import { assignHomes, startEvacuation } from './civilians.js';
+import { spendLabour, refreshLabour } from './construction.js';
 
 // Debug sandbox (SPEC §16.16). A sandbox is an ordinary Zombie Siege state that
 // carries `zombie.debug`; the campaign state it was opened from is parked,
@@ -13,15 +18,25 @@ const fail = reason => ({ ok: false, reason });
 // special-casing each purchase. The real purse waits in `debug.salvage`.
 export function keepPurseFull(state) {
   if (state.zombie?.debug?.unlimitedSalvage) state.salvage = FULL_PURSE;
+  if (state.zombie?.debug?.unlimitedFood ?? state.zombie?.debug?.unlimitedSalvage) {
+    for (const store of foodStores(state)) store.holder.food = store.capacity;
+  }
+}
+
+const rememberFood = state => foodStores(state).map(store => ({ id: store.id, food: store.holder.food }));
+function restoreFood(state, food) {
+  for (const store of foodStores(state)) store.holder.food = food?.find(saved => saved.id === store.id)?.food ?? 0;
 }
 
 /** The preparation this battle began from, keeping the sandbox's current switches. */
 export function restorePreparation(state) {
   const next = structuredClone(state.snapshot), { debug } = state.zombie;
   if (debug) {
+    const foodWasUnlimited = next.zombie.debug?.unlimitedFood ?? next.zombie.debug?.unlimitedSalvage;
     next.zombie.debug = { ...debug };
     // The switch may have changed since the snapshot's treasury was recorded.
     if (!debug.unlimitedSalvage && next.salvage === FULL_PURSE) next.salvage = debug.salvage;
+    if (!debug.unlimitedFood && foodWasUnlimited) restoreFood(next, debug.food);
   }
   return next;
 }
@@ -36,10 +51,21 @@ export function debugApi({ getState, setState, returnToTitle, run, prepareEncoun
     state.rng = createRng(seed);
     prepareEncounter(state);
   };
+  const chosenBuilding = (state, id) => state.zombie.structures.find(s => isBuilding(s) && (s.building === id || s.id === id));
+  const damage = (state, id, amount) => {
+    const piece = chosenBuilding(state, id);
+    if (!piece || !standing(piece)) return fail('Choose a standing farm, house or granary');
+    if (!Number.isFinite(amount) || amount <= 0) return fail('Choose positive damage');
+    if (damageBuilding(state, piece, amount) <= 0) destroyPiece(state, piece);
+    changed(state);
+    if (state.phase === 'prep') assignHomes(state);
+    return { ok: true, building: piece.building, hp: piece.hp, destroyed: piece.destroyed };
+  };
   return {
     debugStatus() {
       const debug = getState().zombie?.debug;
-      return debug ? { active: true, unlockAll: debug.unlockAll, unlimitedSalvage: debug.unlimitedSalvage, seed: debug.seed } : { active: false };
+      return debug ? { active: true, unlockAll: debug.unlockAll, unlimitedSalvage: debug.unlimitedSalvage,
+        unlimitedFood: debug.unlimitedFood, ignoreLabour: debug.ignoreLabour, seed: debug.seed } : { active: false };
     },
     // From the title: an empty field. From a campaign: a copy of its castle, as
     // it stood in preparation.
@@ -48,7 +74,8 @@ export function debugApi({ getState, setState, returnToTitle, run, prepareEncoun
       if (!fromTitle && origin.stageId !== 'zombie') return fail('No Zombie Siege');
       if (origin.zombie?.debug) return fail('Already in the debug sandbox');
       const next = fromTitle ? create(CONFIG.seed) : structuredClone(origin.phase === 'prep' ? origin : origin.snapshot);
-      next.zombie.debug = { unlockAll: true, unlimitedSalvage: true, salvage: next.salvage, seed: 0 };
+      next.zombie.debug = { unlockAll: true, unlimitedSalvage: true, unlimitedFood: true, ignoreLabour: false,
+        salvage: next.salvage, food: rememberFood(next), seed: 0 };
       reseed(next, next.zombie.encounterSeed);
       keepPurseFull(next);
       parked = fromTitle ? null : origin;
@@ -62,14 +89,51 @@ export function debugApi({ getState, setState, returnToTitle, run, prepareEncoun
     }),
     debugSet: sandbox((state, key, on) => {
       const { debug } = state.zombie;
-      if (!['unlockAll', 'unlimitedSalvage'].includes(key) || typeof on !== 'boolean') return fail('Unknown debug option');
+      if (!['unlockAll', 'unlimitedSalvage', 'unlimitedFood', 'ignoreLabour'].includes(key) || typeof on !== 'boolean') return fail('Unknown debug option');
+      if (key === 'unlimitedFood') debug.foodExplicit = true;
       if (debug[key] === on) return { ok: true };
       debug[key] = on;
       if (key === 'unlimitedSalvage') {
         if (on) debug.salvage = state.salvage;
         else state.salvage = debug.salvage;
+        // Preserve the original combined switch until food is set separately.
+        if (!debug.foodExplicit) {
+          debug.unlimitedFood = on;
+          if (on) debug.food = rememberFood(state); else restoreFood(state, debug.food);
+        }
       }
+      if (key === 'unlimitedFood') {
+        if (on) debug.food = rememberFood(state); else restoreFood(state, debug.food);
+      }
+      if (key === 'ignoreLabour' && on && state.phase === 'prep') { spendLabour(state); changed(state); }
       return { ok: true };
+    }),
+    debugCompleteConstruction: sandbox(state => {
+      const result = spendLabour(state, { instantComplete: true });
+      if (result.ok) { changed(state); assignHomes(state); }
+      return result;
+    }),
+    debugAddCivilians: sandbox((state, count = 1, job = 'idle') => {
+      if (state.phase !== 'prep') return fail('Preparation only');
+      if (!Number.isSafeInteger(count) || count < 1 || count > CONFIG.zombie.economy.debugHousing) return fail('Choose a positive civilian count');
+      if (!['construction', 'idle'].includes(job)) return fail('Choose Construction or Idle');
+      const ids = [];
+      for (let i = 0; i < count; i++) {
+        const id = state.nextId++; ids.push(id);
+        state.zombie.civilians.push({ id, job, site: job === 'construction' ? 'keep' : null, home: 'keep' });
+      }
+      assignHomes(state); refreshLabour(state); changed(state);
+      return { ok: true, ids };
+    }),
+    debugDamageBuilding: sandbox(damage),
+    debugDestroyBuilding: sandbox((state, id) => {
+      const piece = chosenBuilding(state, id);
+      return piece ? damage(state, id, piece.hp) : fail('Choose a standing farm, house or granary');
+    }),
+    debugEvacuate: sandbox(state => {
+      if (!['prep', 'siege'].includes(state.phase)) return fail('Preparation or battle only');
+      const forecast = startEvacuation(state);
+      return { ok: true, ...forecast };
     }),
     // Only the encounter changes; the sandbox castle stays.
     debugSiege: sandbox((state, index) => {
@@ -99,7 +163,7 @@ export function debugApi({ getState, setState, returnToTitle, run, prepareEncoun
     debugReset: sandbox(state => {
       const { debug } = state.zombie, next = create(debug.seed);
       next.siegeIndex = state.siegeIndex; next.zombie.survived = state.siegeIndex - 1;
-      next.zombie.debug = { ...debug, salvage: next.salvage };
+      next.zombie.debug = { ...debug, salvage: next.salvage, food: rememberFood(next) };
       prepareEncounter(next);
       setState(next);
       return { ok: true };

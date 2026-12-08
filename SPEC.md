@@ -2620,6 +2620,41 @@ Recruiting needs housing room, salvage and food. The siege-based garrison cap
 300 salvage + recovery (1 per corpse) with fire and blast losses as before.
 
 #### Save v5
+Order B API/fields: `plan(type,x,y,{dir,name})`, `planLine(type,x0,y0,x1,y1)`
+and `planBridge(x0,y0,x1,y1,type)` create free projects. Campaign placement
+consumers must use these; the existing UI remains on legacy instant `place*`
+until Order C. Explicit instant aliases are `build`, `buildLine`, `buildBridge`.
+`approveProject(id)`, `approveAllAffordable()`, `cancelProject(id)`,
+`editProject(id,{tiles,dir,name})`, `rotateProject(id,dir)`,
+`setPriority(id,'high'|'normal'|'low')`, `moveProject(id,'up'|'down')` manage
+the queue. Edits/rotation apply only to planned projects. Buildings are one
+atomic construction unit representing their entire 2x2 footprint, preserving
+the shared building invariants; line/span units complete in drag order.
+Each project tile stores `cost`, base `work`, spent `progress`, and `done`;
+`z.labour={preparation,total,spent}` preserves the preparation budget. Changing
+builders changes total capacity without resetting spent work, including when
+spent exceeds the reduced total. Completion retains conversion investment in
+the existing structure cost. If a later layout change alters a paid tile's
+placement price, it waits for cancellation and replanning. Waiting units spend
+no work. Approval revalidates
+against earlier queued projects; invalid units are excluded from its price.
+`projectedState()` returns an isolated placement view and
+`logisticsPreview(candidate)` returns `{ok,before,after}` arrays of
+`{building,type,steps,factor,housing}` (candidate may specify gate `id,mode`).
+`constructionForecast()` returns tiles/work done and needed, derived status,
+and `finishesThisPreparation` using remaining work in priority order.
+`assignWorkers(job,count,site)` sets an exact site count, retaining current
+workers then preferring idle civilians and lower ids. `workerCounts()`,
+`commuteRoutes()` and `evacuationForecast()` are pure read helpers. Home ties
+use building id; farm workplaces use the northwest tile, builders the keep
+door, idle civilians their home perimeter. Evacuation-only position, contact
+and route fields are excluded from saves. Missing Order B fields in v5 saves
+default to an empty queue and a fresh budget; existing budgets never resolve
+again on load. Sandbox tools: `debugCompleteConstruction()`,
+`debugSet('ignoreLabour'|'unlimitedFood',boolean)`,
+`debugAddCivilians(count,job)`, `debugDamageBuilding(id,damage)`,
+`debugDestroyBuilding(id)` and `debugEvacuate()`.
+
 Order A field/API details: keep food is `z.keep.food`; one (northwest) granary
 tile owns its `food` store, identified by `building`. `z.harvested` records the
 last harvested siege. Instant placement uses `place(type,x,y,{dir})` with the

@@ -304,6 +304,7 @@ CONFIG.zombie = {
     garrisonLabour:40, civilianLabour:6, distantAfter:16, distantFactor:1.25,
     work:{halfwall:1,ditch:1,wall:2,stairs:3,highwall:4,highstairs:5,gate:5,highgate:8,bridge:2,drawbridge:4,connector:3,charge:1,house:12,farm:6,granary:10},
   },
+  civilians: { speed:1.2, contactRadius:.6, contactSeconds:1, commuteCap:40 },
   keepHp: 2200, keepDamageFactor: 0.5, keepHeight: 3.5,
   wallHeight: 2, highWallHeight: 3, halfWallHeight: 0.55, wallHp: 150,
   prices: { wall: 10, stairs: 15, highwall: 28, highstairs: 33, halfwall: 4, ditch: 6, connector: 30, gate: 40, highgate: 70, bridge: 20, drawbridge: 45, charge: 70 },

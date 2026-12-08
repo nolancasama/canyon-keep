@@ -18,6 +18,8 @@ import { commandApi, loadCommand } from './command.js';
 import { stepOrders, warnGates, resetOrders, noteManual, soundAlarm, groupFallBack } from './orders.js';
 import { isBuilding, buildingPieces, buildings, previewBuilding, placeBuilding, rotateHouseLadder, replant } from './buildings.js';
 import { initializeEconomy, validateEconomy, recruitmentCheck, spendFood, harvest, projectedHarvest } from './economy.js';
+import { initializeConstruction, validateConstruction, plan, planLine, approve, approveAll, cancel, editProject, setPriority, moveProject, projectedState, logisticsPreview, constructionForecast, refreshLabour } from './construction.js';
+import { assignWorkers, assignHomes, workerCounts, commuteRoutes, evacuationForecast, startEvacuation, stepCivilians, resetCivilians, validateCivilians, civilianRecords } from './civilians.js';
 
 const rules = () => CONFIG.zombie;
 const fail = reason => ({ok:false, reason});
@@ -65,6 +67,7 @@ export function createZombieState(seed=CONFIG.seed) {
   const base=keepBaseNodes(state);
   for(let i=0;i<rules().startingArchers;i++) state.zombie.archers.push(newArcher(state,base[i%base.length]));
   initializeEconomy(state);
+  initializeConstruction(state);
   return state;
 }
 // Soldier kinds share one model (SPEC §16.12); only HP, price and weapon differ.
@@ -89,7 +92,7 @@ const isDoorTile=(x,y)=>{const d=rules().keepDoor;return x===d.x&&y===d.y;};
 function changed(state) {
   state.zombie.structureRevision++;state.zombie.postingRevision++;
   supportPreparationPosts(state);
-  if(state.phase==='prep') tickGates(state,0);
+  if(state.phase==='prep') {tickGates(state,0);assignHomes(state);}
 }
 function supportPreparationPosts(state) {
   // Preparation construction is instantaneous; leave displaced defenders on
@@ -109,6 +112,7 @@ function supported(g,n) {return n>=0&&n<2*N&&(n<N?!!g.walk[n]:!!(g.decks[n-N]||g
 export function serializeZombie(state) {
   if(state.stageId!=='zombie'||state.phase!=='prep'||state.zombie.debug) return null;
   return JSON.stringify({version:5,state},function(key,value) {
+    if(this===state.zombie&&key==='civilians') return civilianRecords(state);
     return isGate(this)&&(key==='motion'||key.startsWith('_gate'))?undefined:value;
   });
 }
@@ -180,11 +184,11 @@ export function deserializeZombie(text) {
     ids.add(a.id);a.route=null;delete a.climb;resetMorale(a);
   }
   for(const a of z.archers) if(a.priorityKind!==undefined&&!Object.hasOwn(rules().kinds,a.priorityKind)) throw new Error('Invalid saved archer');
-  if(saved.version===5) validateEconomy(state,ids);
+  if(saved.version===5) {validateEconomy(state,ids);validateCivilians(state);validateConstruction(state,ids);}
   // Command groups, zones and custom alarms (SPEC §16.11); older saves have none.
   loadZones(state,z.zones!==undefined,ids);loadCommand(state,ids);
   if([...ids].some(id=>id>=state.nextId)) throw new Error('Invalid saved identifier');
-  if(saved.version<5) {initializeEconomy(state,{legacy:true});validateEconomy(state,ids);}
+  if(saved.version<5) {initializeEconomy(state,{legacy:true});validateEconomy(state,ids);initializeConstruction(state);}
   if(!z.corpses||Object.keys(z.corpses).length!==N||Object.values(z.corpses).some(v=>v!==0)) throw new Error('Preparation corpses must be burned');
   z.corpses=new Float32Array(N);z.zombies=[];z.schedule=[];z.spawnIndex=0;z.spawned=0;
   z.corpseLost=0;z.archerMass=0;z.blasts=[];delete z.bountySalvage;delete z.bountyGold;
@@ -220,6 +224,7 @@ export function stepZombie(state,dt=rules().dt) {
   const z=state.zombie;
   while(z.spawnIndex<z.schedule.length&&z.schedule[z.spawnIndex].t<=state.time) spawnZombie(state,z.schedule[z.spawnIndex++]);
   stepCombat(state,dt);
+  stepCivilians(state,dt);
   warnGates(state);
   stepOrders(state,ORDER_ACTIONS);
   const roof=new Set(keepRoofNodes(state));
@@ -256,6 +261,7 @@ function finish(state,result,reason) {
   const gathered=won?projectedHarvest(state):{harvest:0,waste:0};
   state.results={result,reason,siegeIndex:state.siegeIndex,killed:z.killed,neutralised:z.zombies.filter(a=>a.hp>0&&a.neutralised).length,
     harvest:gathered.harvest,waste:gathered.waste,
+    civiliansLost:state.snapshot.zombie.civilians.length-z.civilians.filter(c=>c.alive!==false).length,
     recoveryMass,corpseLost:z.corpseLost??0,corpseBurned:z.fire?.burned??0,recoverySalvage,victorySalvage,salvagePayout,
     archersAlive,archersLost:garrison-archersAlive,ordersCompleted,xpEarned,rank,promoted:rank!==z.leadership.rank,
     campaignComplete:campaignComplete(state),
@@ -525,7 +531,7 @@ export function zombieApi(getState,setState,returnToTitle) {
       if(!prep(state)) return fail('Preparation only');
       const check=recruitmentCheck(state,1,'survivor',0,garrisonCap(state));if(!check.ok) return check;
       spendFood(state,check.food);const id=state.nextId++;
-      state.zombie.civilians.push({id,job:'idle',site:null,home:'keep'});return {ok:true,id,food:check.food};
+      state.zombie.civilians.push({id,job:'idle',site:null,home:'keep'});assignHomes(state);return {ok:true,id,food:check.food};
     }),
     replant:run((state,x,y)=>{const result=replant(state,at(state,x,y));if(result.ok) changed(state);return result;}),
     projectedHarvest:run(state=>projectedHarvest(state)),
@@ -585,11 +591,14 @@ export function zombieApi(getState,setState,returnToTitle) {
       // Preparation posts move instantly when their surface disappears. The
       // same rule clears a passage that must close at the siege boundary.
       supportPreparationPosts(state);
+      assignHomes(state);
       state.snapshot=structuredClone(state);state.phase='siege';state.time=0;state.tick=0;state.speed=1;
       const z=state.zombie;z.killed=0;z.corpseLost=0;z.archerMass=0;z.blasts=[];delete z.bountySalvage;z.spawned=0;
       for(const s of z.structures) if(s.type==='charge') {s.state='armed';s.detected=0;s.triggerTime=0;delete s.chain;}z.spawnIndex=0;z.keepReached=false;z.zombies=[];
       for(const a of z.archers) resetMorale(a);
       resetOrders(state);resetZones(state);resetFire(state);
+      z.labour.spent=z.labour.total;
+      startEvacuation(state);
       for(const a of z.archers) supply(a);
       const encounter=encounterAt(state.siegeIndex,z.encounterSeed);
       z.totalZombies=encounter.count;
@@ -629,6 +638,8 @@ export function zombieApi(getState,setState,returnToTitle) {
       delete z.command;resetZones(state);resetFire(state);delete z.fire;
       for(const a of z.archers) supply(a);
       z.schedule=[];z.spawnIndex=0;z.spawned=0;prepareEncounter(state);
+      resetCivilians(state);
+      refreshLabour(state,{newPreparation:true});
       delete state.snapshot;delete state.results;changed(state);return {ok:true,harvest:gathered.harvest,waste:gathered.waste};
     }),
     retry:run(state=>{
@@ -650,6 +661,17 @@ export function zombieApi(getState,setState,returnToTitle) {
       groupFallBack:(state,group)=>groupFallBack(state,group,ORDER_ACTIONS),
     }),
   };
+  // Order C switches campaign placement from legacy place* to plan*.
+  // build* stays instant for fixtures, sandbox and construction completion.
+  api.build=api.place;api.buildLine=api.placeLine;api.buildBridge=api.placeBridge;
+  Object.assign(api,{
+    plan:run(plan),planLine:run(planLine),planBridge:run((state,x0,y0,x1,y1,type='bridge')=>planLine(state,type,x0,y0,x1,y1)),
+    approveProject:run(approve),approveAllAffordable:run(approveAll),cancelProject:run(cancel),editProject:run(editProject),
+    rotateProject:run((state,id,dir)=>editProject(state,id,{dir})),setPriority:run(setPriority),moveProject:run(moveProject),
+    projectedState:run(projectedState),logisticsPreview:run(logisticsPreview),constructionForecast:run(constructionForecast),
+    assignWorkers:run((state,job,count,site=null)=>{const result=assignWorkers(state,job,count,site);if(result.ok) {refreshLabour(state);changed(state);}return result;}),
+    workerCounts:run(workerCounts),commuteRoutes:run(commuteRoutes),evacuationForecast:run(evacuationForecast),
+  });
   function line(state,type,x0,y0,x1,y1,preview) {
     const locked=prep(state)&&lockedTool(state,type);
     if(locked) return {...locked,tiles:[],cost:0};

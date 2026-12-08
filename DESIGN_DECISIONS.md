@@ -2525,6 +2525,30 @@ four pieces for existing HP-scaled repairs/refunds. Farm HP is a shared binary
 standing/destroyed pool; crop condition alone governs trampling and fire loss.
 These details do not add labour, blueprint or civilian movement behavior.
 
+Order B implementation details: settlement buildings complete as one atomic
+construction unit for the whole 2x2 footprint, preserving Order A's shared HP,
+food owner and ladder invariants. Ordinary lines and spans complete by tile in
+drag order. The explicit `plan*` campaign API coexists with instant `build*`
+aliases and legacy `place*` calls until the Order C UI switches callers.
+Placement validation and completion run through the existing instant path on
+an isolated layout; unfinished units never enter physical structures. Approved
+tiles retain their individual paid salvage shares for cancellation. Conversions
+retain the earlier structure investment for demolition refunds. Approved
+conversion tiles wait if later demolition or rebuilding changes their placement
+price; cancellation returns the original unbuilt paid share. Labour tracks
+total and spent separately, so moving workers away and back cannot mint work;
+spent may exceed a reduced total. Approve All charges in queue order before
+spending work by priority. Buildings use perimeter construction access, and
+solid tile sites can be worked from adjacent reachable ground.
+Civilian assignments retain existing workers then prefer idle people and lower
+ids. Home distance ties use building id. Farms spawn workers on the northwest
+tile; idle civilians begin at their home's perimeter. Ground routes are cached
+outside save state; contact exposure accumulates across interrupted contact.
+If a gate blocks an evacuation route mid-siege, the civilian stops and warns
+once without a per-frame route search. A collapsed shelter alone requests a
+new evacuation route. Order A v5 saves without projects/labour get defaults;
+loading existing labour never schedules construction or harvest again.
+
 Accepted as written: salvage replaces gold (same numbers, save migration);
 food in identifiable stores; shared housing for soldiers and civilians;
 houses with walkable roofs and an integrated ladder; farms with per-tile crop
