@@ -59,6 +59,7 @@ import './zombie-command-engine.test.js';
 import './zombie-specialists.test.js';
 import './zombie-campaign.test.js';
 import './zombie-gates.test.js';
+import './zombie-gate-overlap.test.js';
 import './zombie-pointer.test.js';
 import './zombie-debug.test.js';
 import './zombie-pressure.test.js';

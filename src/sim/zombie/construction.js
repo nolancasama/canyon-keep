@@ -146,6 +146,10 @@ export function spendLabour(state,{instantComplete=false}={}) {
       const pieces=isSpan(p)?next.zombie.structures.filter(s=>s.type===p.type&&!before.has(s.id)&&s.x===t.x&&s.y===t.y):
         next.zombie.structures.filter(s=>!before.has(s.id)||s.id===placed.id);
       if(!pieces.length) continue;
+      // A replacing placement (a gate cut into a wall) removes the old piece
+      // on the clone: remove it here too, or two pieces share the tile.
+      const kept=new Set(next.zombie.structures.map(s=>s.id)),gone=new Set([...before].filter(id=>!kept.has(id)));
+      if(gone.size) z.structures=z.structures.filter(s=>!gone.has(s.id));
       for(const s of pieces) {
         const existing=z.structures.findIndex(old=>old.id===s.id);
         const piece={...s,project:p.id,...(isSpan(p)?{span:p.id}:{})};

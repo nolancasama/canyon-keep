@@ -345,8 +345,12 @@ export class ZombieRenderer {
   // Over everyone, on the keep's side of the gate, where the crowd is not.
   // One mark per gatehouse, on its first leaf.
   strainMarks(c, z) {
-    const gate = (x, y) => { const s = this.byTile.get(y * ZOMBIE_SIZE + x); return (s?.type === 'gate' || s?.type === 'highgate') && !s.open && !s.destroyed; };
-    for (const s of z.structures) if (gate(s.x, s.y) && !gate(s.x - 1, s.y) && !gate(s.x, s.y - 1)) {
+    // Only the gate itself is tested: never whatever else the tile map holds
+    // there, so nothing but an intact, closed gate reaches pressureStatus.
+    const closedGate = s => (s?.type === 'gate' || s?.type === 'highgate') && !s.open && !s.destroyed && s.hp > 0;
+    const leaves = new Map();
+    for (const s of z.structures) if (closedGate(s)) leaves.set(s.y * ZOMBIE_SIZE + s.x, s);
+    for (const s of leaves.values()) if (!leaves.has(s.y * ZOMBIE_SIZE + s.x - 1) && !leaves.has((s.y - 1) * ZOMBIE_SIZE + s.x)) {
       const stage = ['holding', 'building', 'straining', 'critical'].indexOf(pressureStatus(s).stage);
       if (stage <= 0) continue;
       const h = this.gateAxis(s) === 'h', dx = h ? 0 : Math.sign(z.keep.x + z.keep.w / 2 - s.x) || 1, dy = h ? Math.sign(z.keep.y + z.keep.h / 2 - s.y) || 1 : 0;

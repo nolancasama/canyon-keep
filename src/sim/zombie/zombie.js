@@ -159,6 +159,12 @@ export function deserializeZombie(text) {
   const door=z.keep.door;
   if(!door||door.maxHp!==rules().doorHp||!Number.isFinite(door.hp)||door.hp<0||door.hp>door.maxHp) throw new Error('Invalid keep door');
   delete door.nextEntry;
+  // v5 saves could keep the wall a constructed gate replaced, on the gate's
+  // own tile. Drop that leftover wall; any other shared tile stays invalid.
+  if(saved.version===5) {
+    const gateTiles=new Set(z.structures.filter(isGate).map(s=>s.y*W+s.x));
+    z.structures=z.structures.filter(s=>!(['wall','highwall'].includes(s.type)&&gateTiles.has(s.y*W+s.x)));
+  }
   const occupied=new Set(),ids=new Set();
   for(const s of z.structures) {
     if(!(Object.hasOwn(rules().prices,s.type)||isBuilding(s))||!validTile(s.x,s.y)||ZOMBIE_MAP.map[s.y][s.x]!=='.'||isDoorTile(s.x,s.y)||

@@ -263,6 +263,35 @@ test('gate ghost describes the real route and efficiency change through a wall l
   await expect(page.locator('#zombie-info')).toContainText(/creates another entrance/i);
 });
 
+// Regression: a gate finished by construction left its wall on the same tile
+// and the battle's gate strain marks threw every frame (pressureStatus on a wall).
+test('battle: a constructed gate with walls, farm, house and granary keeps rendering and soldiers take orders', async ({ page }) => {
+  const errors = [];
+  page.on('pageerror', error => errors.push(error.message));
+  await startZombie(page, { pieces: Array.from({ length: 13 }, (_, i) => ['wall', 25 + i, 36]) });
+  for (const [tool, x, y] of [['gate', 31, 36], ['farm', 27, 40], ['house', 34, 40], ['granary', 30, 40]]) {
+    await page.locator(`#zombie-palette [data-tool="${tool}"]`).click();
+    await clickTile(page, x, y);
+  }
+  expect((await projects(page)).map(p => p.type)).toEqual(['gate', 'farm', 'house', 'granary']);
+  await page.locator('[data-action="approveAll"]').click();
+  await expect.poll(() => ui(page, () => window.__game.state.zombie.projects.every(p => p.tiles.every(t => t.done)))).toBe(true);
+  const onGate = await ui(page, () => window.__game.state.zombie.structures.filter(s => s.x === 31 && s.y === 36).map(s => s.type));
+  expect(onGate).toEqual(['gate']);
+  await startSiege(page);
+  const t0 = await ui(page, () => window.__game.state.time);
+  await expect.poll(() => ui(page, () => window.__game.state.time), { timeout: 10_000 }).toBeGreaterThan(t0 + 3);
+  expect(errors).toEqual([]);
+  await pauseSiege(page);
+  const [soldier] = await archerIds(page);
+  await roster(page, soldier).click();
+  expect(await selected(page)).toEqual([soldier]);
+  await page.keyboard.press('e');
+  await clickTile(page, 31, 38);
+  await expect.poll(() => ui(page, id => window.__game.state.zombie.archers.find(x => x.id === id).route?.length ?? 0, soldier)).toBeGreaterThan(0);
+  expect(errors).toEqual([]);
+});
+
 test('battle: the rail is hidden, the map widens and the camera does not jump', async ({ page }) => {
   await startZombie(page);
   const prepCamera = await camera(page);
