@@ -18,28 +18,59 @@ const zombieCanvas=document.getElementById('zombie-canvas');
 const zombieUi=new ZombieInterface(game,zombieCanvas,audio),zombieRenderer=new ZombieRenderer(zombieCanvas);
 window.__castleUi=castleUi; // read-only harness surface: camera and tile hit-testing
 window.__zombieUi=zombieUi;
+
+// A thrown frame must never stop the loop for good (the game would look
+// frozen with no message). Each distinct error is logged once with its stack
+// and shown in a dismissible banner; window.__frameErrors keeps them for
+// harnesses. A simulation error pauses the battle instead of re-running a
+// half-applied tick every frame; UI and rendering errors let play continue.
+const frameErrors=window.__frameErrors=[];
+function reportFrameError(where,error){
+  const message=`${where}: ${error?.message??error}`,known=frameErrors.find(e=>e.message===message);
+  if(known){known.count++;return;}
+  frameErrors.push({message,where,stack:String(error?.stack??error),count:1,time:Date.now()});
+  console.error(`[Canyon Keep] ${where} error`,error);
+  let banner=document.getElementById('frame-error');
+  if(!banner){
+    banner=document.createElement('div');banner.id='frame-error';banner.className='frame-error';banner.setAttribute('role','alert');
+    banner.addEventListener('click',e=>{if(e.target.closest('[data-dismiss]'))banner.hidden=true;});
+    document.body.append(banner);
+  }
+  const paused=where==='simulation'?' The battle is paused.':'';
+  banner.innerHTML=`<strong>Something went wrong (${where}).</strong> ${String(error?.message??error).replace(/[&<>]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;'}[c]))}.${paused} The game is still running; details are in the browser console. <button data-dismiss>Dismiss</button>`;
+  banner.hidden=false;
+}
+
 let previous=performance.now(),accumulator=0;
 function frame(now){
-  const elapsed=Math.min(.1,Math.max(0,(now-previous)/1000));previous=now;accumulator=Math.min(accumulator+elapsed,SIM_DT*6);
-  if(game.state.stageId!=='zombie'&&!game.state.scoutReport)game.api.advancePrep(elapsed);
-  // Castle settlement clock: runs in preparation unless a report or card is open.
-  const econ=game.state.castle?.economy;
-  if(econ&&game.state.phase==='prep'&&!game.state.scoutReport&&!castleUi.modalOpen&&econ.speed>0)game.api.stepSettlement(elapsed*econ.speed);
-  while(accumulator>=SIM_DT){
-    const state=game.state;
-    if(state.phase==='siege'&&state.speed>0)for(let i=0;i<state.speed&&game.state.phase==='siege';i++)game.api.tick();
-    accumulator-=SIM_DT;
-  }
-  // Castle Builder has its own screen, camera and controls; other modes are untouched.
-  if(game.state.stageId==='zombie'&&game.state.phase!=='title'){
-    castleUi.update(elapsed,castleRenderer.effects);zombieUi.update(elapsed);
-    document.getElementById('classic-app').hidden=true;
-    zombieRenderer.draw(game.state,zombieUi,elapsed);
-  }else{
-    zombieUi.update(elapsed);
-    if(game.state.castle&&game.state.phase!=='title'){castleRenderer.draw(game.state,castleUi,elapsed);castleUi.update(elapsed,castleRenderer.effects);}
-    else{castleUi.update(elapsed,castleRenderer.effects);renderer.draw(game.state,ui,elapsed);ui.update(elapsed,renderer.effects);}
-  }
   requestAnimationFrame(frame);
+  const elapsed=Math.min(.1,Math.max(0,(now-previous)/1000));previous=now;accumulator=Math.min(accumulator+elapsed,SIM_DT*6);
+  try{
+    if(game.state.stageId!=='zombie'&&!game.state.scoutReport)game.api.advancePrep(elapsed);
+    // Castle settlement clock: runs in preparation unless a report or card is open.
+    const econ=game.state.castle?.economy;
+    if(econ&&game.state.phase==='prep'&&!game.state.scoutReport&&!castleUi.modalOpen&&econ.speed>0)game.api.stepSettlement(elapsed*econ.speed);
+    while(accumulator>=SIM_DT){
+      const state=game.state;
+      if(state.phase==='siege'&&state.speed>0)for(let i=0;i<state.speed&&game.state.phase==='siege';i++)game.api.tick();
+      accumulator-=SIM_DT;
+    }
+  }catch(error){
+    accumulator=0;
+    if(game.state.phase==='siege')game.state.speed=0;
+    reportFrameError('simulation',error);
+  }
+  try{
+    // Castle Builder has its own screen, camera and controls; other modes are untouched.
+    if(game.state.stageId==='zombie'&&game.state.phase!=='title'){
+      castleUi.update(elapsed,castleRenderer.effects);zombieUi.update(elapsed);
+      document.getElementById('classic-app').hidden=true;
+      zombieRenderer.draw(game.state,zombieUi,elapsed);
+    }else{
+      zombieUi.update(elapsed);
+      if(game.state.castle&&game.state.phase!=='title'){castleRenderer.draw(game.state,castleUi,elapsed);castleUi.update(elapsed,castleRenderer.effects);}
+      else{castleUi.update(elapsed,castleRenderer.effects);renderer.draw(game.state,ui,elapsed);ui.update(elapsed,renderer.effects);}
+    }
+  }catch(error){reportFrameError('interface',error);}
 }
 requestAnimationFrame(frame);

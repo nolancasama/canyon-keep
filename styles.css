@@ -332,3 +332,8 @@
   .zombie-app .zombie-tool-category .tool{min-width:100px}
   .zombie-app .zombie-sidebar{order:3}
 }
+
+/* Frame-loop error banner (src/main.js): visible, dismissible, never blocks the map. */
+.frame-error{position:fixed;left:50%;bottom:12px;transform:translateX(-50%);z-index:1000;max-width:min(720px,calc(100vw - 24px));padding:10px 14px;border:1px solid #c0503c;border-radius:6px;background:#2a1412;color:#f3d6cf;font:13px/1.4 system-ui,sans-serif;box-shadow:0 4px 18px rgba(0,0,0,.45)}
+.frame-error[hidden]{display:none}
+.frame-error button{margin-left:8px}
