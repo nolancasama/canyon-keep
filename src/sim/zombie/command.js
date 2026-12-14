@@ -361,7 +361,7 @@ export function loadCommand(state, ids) {
     if (!Number.isSafeInteger(a?.id) || ids.has(a.id) || !validCommandName(a.name)) throw new Error('Invalid custom alarm');
     ids.add(a.id);
   }
-  const members = new Set(), archers = new Set(z.archers.map(a => a.id));
+  const members = new Set(), archers = new Set([...z.archers, ...(z.reserve ?? [])].map(a => a.id));
   for (const g of z.groups) {
     if (!Number.isSafeInteger(g?.id) || ids.has(g.id) || !validCommandName(g.name) || !Array.isArray(g.members) ||
       !Array.isArray(g.fallbacks) || g.fallbacks.length > rules.maxFallbacks || !Array.isArray(g.orders) ||

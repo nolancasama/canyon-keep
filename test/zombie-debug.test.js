@@ -112,7 +112,7 @@ test('debug: one seed always gives the same battle; restart and reset return to 
   win(g); g.api.continue(); g.api.debugSiege(6); g.api.debugSeed(4242); g.z.archers.length = 0;
   assert.equal(g.api.debugStatus().seed, 4242);
   g.api.debugReset();
-  assert.deepEqual([g.state.phase, g.state.siegeIndex, g.z.structures.length, g.z.archers.length, g.state.rng.seed], ['prep', 6, 0, 12, 4242]);
+  assert.deepEqual([g.state.phase, g.state.siegeIndex, g.z.structures.length, g.z.archers.length, g.z.reserve.length, g.state.rng.seed], ['prep', 6, 0, 0, 12, 4242]);
   assert.equal(g.api.debugStatus().unlockAll, true);
   for (const bad of [-1, 1.5, NaN, 2 ** 32]) assert.equal(g.api.debugSeed(bad).ok, false);
 });

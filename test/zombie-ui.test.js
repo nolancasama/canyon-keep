@@ -858,6 +858,7 @@ test('zombie renderer: entry arrows merge, omit visible entries, and clear finis
 
 test('zombie renderer: delayed hover tooltip reports the soldier without mutating or issuing an order',()=>{
   const {renderer,context,calls}=zombieRenderProbe(),game=createGame({stage:'zombie',seed:42}),state=game.state;
+  assert.equal(game.api.zombie.deploy([state.zombie.reserve[0].id],31,33).ok,true);
   renderer.nav=graph(state);
   const a=state.zombie.archers[0];state.zombie.groups=[{id:1,name:'North Watch',members:[a.id]}];
   const before=structuredClone(state.zombie),ui={hoverUnitId:a.id,hoverElapsed:.34,camera:{x:200,y:300,zoom:1.5}};

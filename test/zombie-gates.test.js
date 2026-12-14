@@ -73,6 +73,7 @@ test('a group sent just inside an automatic gate spreads inside, never out throu
 
 for (const kind of ['archer', 'sniper', 'flamer']) test(`automatic gate navigation 3: ${kind} requests only its next step, waits visibly and crosses physically`, () => {
   const { g, gate, a } = yard(); a.kind = kind;
+  g.z.archers = [a];
   ok(g.api.post(a.id, 31, 35)); battle(g, [a]);
   ok(g.api.move([a.id], 31, 40));
   g.api.step(dt); assert.equal(g.api.gateStatus(gate.id).motion, null, 'two steps away does not request opening');

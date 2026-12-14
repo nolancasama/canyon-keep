@@ -318,7 +318,8 @@ export function stepOrders(state, actions) {
   if (!c || state.phase !== 'siege') return;
   // Casualties leave their groups at once.
   for (const g of z.groups ?? []) if (g.members.length) {
-    const kept = g.members.filter(id => z.archers.some(a => a.id === id && alive(a)));
+    const kept = g.members.filter(id => z.archers.some(a => a.id === id && alive(a)) ||
+      (z.reserve ?? []).some(a => a.id === id && alive(a)));
     if (kept.length !== g.members.length) g.members = kept;
   }
   if (state.time + 1e-9 < c.nextEval) return;

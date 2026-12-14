@@ -67,7 +67,7 @@ test('settlement: shared housing blocks recruitment and survivors without evicti
   const soldiers = g.z.archers.map(a => [a.id, a.hp]);
   const text = g.api.saveZombie(), copy = zombieGame();
   ok(copy.api.loadZombie(text));
-  assert.equal(copy.z.archers.length + copy.z.civilians.length, 21);
+  assert.equal(copy.z.archers.length + copy.z.reserve.length + copy.z.civilians.length, 21);
   assert.deepEqual(copy.z.archers.map(a => [a.id, a.hp]), soldiers);
   assert.ok(copy.z.civilians.every(c => c.alive !== false));
   assert.equal(copy.api.takeInSurvivor().ok, false);

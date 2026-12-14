@@ -2,7 +2,7 @@ import { CONFIG } from '../../config.js';
 import { ZOMBIE_MAP } from '../../data/zombie/map.js';
 import { CAMPAIGN_UNLOCK_KEYS } from '../../data/zombie/progression.js';
 import { createRng } from '../rng.js';
-import { W, N, nodeOf, centerOf, graph, friendlyGraph, canStand, route, flow, groundReadiness, keepBaseNodes, keepRoofNodes, carriesDeck, blocksGround, pileHeight, doorNodes, doorSecure, levelNeighbours, sectionNeighbours, sectionNodes, isSpan, isGate, pieceHeight, ditchDepth, stairEntry, fromKeep } from './graph.js';
+import { W, N, nodeOf, centerOf, graph, friendlyGraph, canStand, route, flow, groundReadiness, keepBaseNodes, keepRoofNodes, carriesDeck, blocksGround, pileHeight, doorNodes, doorSecure, levelNeighbours, sectionNeighbours, sectionNodes, isSpan, isGate, pieceHeight, ditchDepth, stairEntry } from './graph.js';
 import { GATE_MODES, setGateMode, gateStatus, settleGates, tickGates } from './gates.js';
 import { accessReport, stairStatus, missingSurface } from './access.js';
 import { resetFire } from './fire.js';
@@ -60,12 +60,11 @@ function prepareEncounter(state) {
 export function createZombieState(seed=CONFIG.seed) {
   const keep={...ZOMBIE_MAP.keep,hp:rules().keepHp,maxHp:rules().keepHp,door:{hp:rules().doorHp,maxHp:rules().doorHp}};
   const state={stageId:'zombie',phase:'prep',siegeIndex:1,salvage:rules().startingSalvage,time:0,tick:0,speed:1,rng:createRng(seed),nextId:1,
-    zombie:{keep,structures:[],archers:[],zombies:[],corpses:new Float32Array(N),structureRevision:0,rampRevision:0,postingRevision:0,
+    zombie:{keep,structures:[],archers:[],reserve:[],zombies:[],corpses:new Float32Array(N),structureRevision:0,rampRevision:0,postingRevision:0,
       survived:0,spawned:0,spawnIndex:0,killed:0,corpseLost:0,archerMass:0,blasts:[],schedule:[],keepReached:false,
       encounterSeed:seed>>>0,seenUnlocks:0,leadership:{xp:0,rank:rankForXp(0),rewarded:0},groups:[],zones:[],alarms:[]}};
   prepareEncounter(state);
-  const base=keepBaseNodes(state);
-  for(let i=0;i<rules().startingArchers;i++) state.zombie.archers.push(newArcher(state,base[i%base.length]));
+  for(let i=0;i<rules().startingArchers;i++) state.zombie.reserve.push(newArcher(state));
   initializeEconomy(state);
   initializeConstruction(state);
   return state;
@@ -81,10 +80,12 @@ function supply(a) {
   if(a.kind==='flamer') a.fuel=rules().flamer.bursts; else delete a.fuel;
   delete a.burst;delete a.burstHits;delete a.burstFrom;delete a.aim;delete a.blocked;delete a.lastShot;delete a.screamCalm;
 }
-function newArcher(state,node,kind='archer') {
-  const p=centerOf(node),hp=maxHpOf(kind);
-  const a={id:state.nextId++, kind, ...p,hp,maxHp:hp,post:{...p},stance:'distance',route:null,cooldown:0};
-  supply(a);resetMorale(a);return a;
+function newArcher(state,kind='archer') {
+  const hp=maxHpOf(kind);
+  const a={id:state.nextId++, kind,hp,maxHp:hp,stance:'distance',cooldown:0};
+  supply(a);resetMorale(a);
+  for(const key of ['ordered','lastStand','withdrawing','withdrawKind']) delete a[key];
+  return a;
 }
 // Whole salvage, rounded up, so splitting a repair never makes it cheaper.
 const keepRepairCost=hp=>Math.ceil(hp/rules().keepRepair.hpPerSalvage-1e-9);
@@ -114,10 +115,27 @@ function supportPreparationPosts(state) {
   }
 }
 function supported(g,n) {return n>=0&&n<2*N&&(n<N?!!g.walk[n]:!!(g.decks[n-N]||g.roof[n-N]));}
+function moveToReserve(state,a) {
+  const z=state.zombie;
+  z.archers=z.archers.filter(s=>s!==a);
+  for(const key of ['x','y','node','layer','post','fallback','route','routeRevision','climb','_moveTo','ordered','lastStand','withdrawing','withdrawKind']) delete a[key];
+  z.reserve.push(a);
+}
+function reserveInvalidPosts(state) {
+  const z=state.zombie,g=graph(state),occupied=new Set(),houses=new Map();let roof=0;
+  for(const a of [...z.archers]) {
+    const n=nodeOf(a.post),house=n>=N?at(state,n%W,Math.floor(n%N/W)):null;
+    const count=house?.type==='house'?(houses.get(house.building)??0):0;
+    if(!supported(g,n)||occupied.has(n)||isRoof(state,n)&&roof>=rules().roofCapacity||house?.type==='house'&&count>=rules().economy.roofCapacity) {moveToReserve(state,a);continue;}
+    occupied.add(n);if(isRoof(state,n)) roof++;
+    if(house?.type==='house') houses.set(house.building,count+1);
+    Object.assign(a,centerOf(n));a.node=n;
+  }
+}
 
 export function serializeZombie(state) {
   if(state.stageId!=='zombie'||state.phase!=='prep'||state.zombie.debug) return null;
-  return JSON.stringify({version:5,state},function(key,value) {
+  return JSON.stringify({version:6,state},function(key,value) {
     if(this===state.zombie&&key==='civilians') return civilianRecords(state);
     return isGate(this)&&(key==='motion'||key.startsWith('_gate'))?undefined:value;
   });
@@ -126,8 +144,10 @@ export function serializeZombie(state) {
 // JSON's typed-array object representation is accepted only with exactly N cells.
 export function deserializeZombie(text) {
   const saved=JSON.parse(text), state=saved?.state;
-  if(![1,2,3,4,5].includes(saved?.version)||state?.stageId!=='zombie'||state.phase!=='prep'||!state.zombie) throw new Error('Invalid Zombie Siege save');
+  if(![1,2,3,4,5,6].includes(saved?.version)||state?.stageId!=='zombie'||state.phase!=='prep'||!state.zombie) throw new Error('Invalid Zombie Siege save');
   const z=state.zombie,k=ZOMBIE_MAP.keep;
+  if(saved.version<6) z.reserve=[];
+  if(!Array.isArray(z.reserve)) throw new Error('Invalid reserve');
   if(saved.version<5) {state.salvage=state.gold;delete state.gold;}
   else if(Object.hasOwn(state,'gold')) throw new Error('Invalid Zombie Siege resources');
   delete z.debug;
@@ -196,7 +216,13 @@ export function deserializeZombie(text) {
     ids.add(a.id);a.route=null;delete a.climb;resetMorale(a);
   }
   for(const a of z.archers) if(a.priorityKind!==undefined&&!Object.hasOwn(rules().kinds,a.priorityKind)) throw new Error('Invalid saved archer');
-  if(saved.version===5) {validateEconomy(state,ids);validateCivilians(state);validateConstruction(state,ids);}
+  for(const a of z.reserve) {
+    if(!Number.isSafeInteger(a.id)||a.id<1||ids.has(a.id)||!SOLDIER_KINDS.includes(a.kind)||!Number.isFinite(a.hp)||a.hp<=0||a.maxHp!==maxHpOf(a.kind)||a.hp>a.maxHp||
+      ['x','y','node','layer','post','fallback','route','routeRevision','climb','_moveTo','ordered','lastStand','withdrawing','withdrawKind'].some(key=>Object.hasOwn(a,key))||
+      a.stance!==undefined&&!STANCES.includes(a.stance)||a.targetMode!==undefined&&!sniperModes().includes(a.targetMode)) throw new Error('Invalid reserve soldier');
+    ids.add(a.id);
+  }
+  if(saved.version>=5) {validateEconomy(state,ids);validateCivilians(state);validateConstruction(state,ids);}
   // Command groups, zones and custom alarms (SPEC §16.11); older saves have none.
   loadZones(state,z.zones!==undefined,ids);loadCommand(state,ids);
   if([...ids].some(id=>id>=state.nextId)) throw new Error('Invalid saved identifier');
@@ -275,7 +301,7 @@ function finish(state,result,reason) {
     harvest:gathered.harvest,waste:gathered.waste,
     civiliansLost:state.snapshot.zombie.civilians.length-z.civilians.filter(c=>c.alive!==false).length,
     recoveryMass,corpseLost:z.corpseLost??0,corpseBurned:z.fire?.burned??0,recoverySalvage,victorySalvage,salvagePayout,
-    archersAlive,archersLost:garrison-archersAlive,ordersCompleted,xpEarned,rank,promoted:rank!==z.leadership.rank,
+    archersAlive,archersLost:garrison-archersAlive,reserveCount:z.reserve.filter(alive).length,ordersCompleted,xpEarned,rank,promoted:rank!==z.leadership.rank,
     campaignComplete:campaignComplete(state),
     defenceDamage,keepHp:z.keep.hp,keepDamage:state.snapshot.zombie.keep.hp-z.keep.hp,duration:state.time,
     salvageAfter:state.salvage+salvagePayout};
@@ -470,6 +496,14 @@ export function zombieApi(getState,setState,returnToTitle) {
     // assignments are validated before any archer moves.
     previewGroup:run((state,ids,x0,y0,x1=x0,y1=y0,layer=0)=>group(state,ids,x0,y0,x1,y1,layer,true)),
     postGroup:run((state,ids,x0,y0,x1=x0,y1=y0,layer=0)=>group(state,ids,x0,y0,x1,y1,layer,false)),
+    previewDeploy:run((state,ids,x0,y0,x1=x0,y1=y0,layer=0)=>deploy(state,ids,x0,y0,x1,y1,layer,true)),
+    deploy:run((state,ids,x0,y0,x1=x0,y1=y0,layer=0)=>deploy(state,ids,x0,y0,x1,y1,layer,false)),
+    returnToReserve:run((state,ids)=>{
+      if(!prep(state)) return fail('Preparation only');
+      const soldiers=living(state,ids);if(!soldiers) return fail('Choose living soldiers');
+      for(const a of soldiers) moveToReserve(state,a);
+      state.zombie.postingRevision++;tickGates(state,0);return {ok:true,ids:[...ids]};
+    }),
     // Battle move: the group spreads over free positions around the clicked
     // tile, keeping its formation where it can. Archers that cannot get
     // there stay put and are listed in `refused` with the reason.
@@ -534,9 +568,8 @@ export function zombieApi(getState,setState,returnToTitle) {
       if(!Number.isSafeInteger(count)||count<1) return fail('Invalid recruit count');
       const z=state.zombie,cap=garrisonCap(state);
       const cost=count*recruitCostOf(kind),check=recruitmentCheck(state,count,kind,cost,cap);if(!check.ok) return check;
-      const base=keepBaseNodes(state).filter(n=>canStand(graph(state),n)&&fromKeep(state,n));if(!base.length) return fail('Keep access is blocked');
       spendFood(state,check.food);state.salvage-=cost;const ids=[];
-      for(let i=0;i<count;i++) {const a=newArcher(state,base[0],kind);z.archers.push(a);ids.push(a.id);}
+      for(let i=0;i<count;i++) {const a=newArcher(state,kind);z.reserve.push(a);ids.push(a.id);}
       z.postingRevision++;return {ok:true,ids,cost,food:check.food};
     }),
     takeInSurvivor:run(state=>{
@@ -647,6 +680,7 @@ export function zombieApi(getState,setState,returnToTitle) {
       const before=new Map(state.snapshot.zombie.archers.map(a=>[a.id,a.fallback]));
       for(const a of z.archers) {a.route=null;a.cooldown=0;delete a.climb;resetMorale(a);
         if(before.has(a.id)) {if(before.get(a.id)) a.fallback=before.get(a.id);else delete a.fallback;}}
+      reserveInvalidPosts(state);
       delete z.command;resetZones(state);resetFire(state);delete z.fire;
       for(const a of z.archers) supply(a);
       z.schedule=[];z.spawnIndex=0;z.spawned=0;prepareEncounter(state);
@@ -982,6 +1016,31 @@ function postCheck(state,id,x,y,layer) {
   const access=accessReport(state,target);if(!access.ok) return {...fail(access.reason),access};
   if(state.zombie.archers.some(a=>a.id!==id&&alive(a)&&nodeOf(a)===target)) return fail('Another archer is posted there');
   return {ok:true,node:target,access};
+}
+function deploy(state,ids,x0,y0,x1,y1,layer,preview) {
+  const rejected=reason=>({ok:false,reason,deployed:[],remaining:Array.isArray(ids)?[...ids]:[],cells:[]});
+  if(state.phase!=='prep') return rejected('Preparation only');
+  if(!Array.isArray(ids)||!ids.length||new Set(ids).size!==ids.length||!ids.every(id=>state.zombie.reserve.some(a=>a.id===id&&alive(a)))) return rejected('Choose reserve soldiers');
+  const start=destination(state,x0,y0,layer),end=destination(state,x1,y1,layer);
+  if(start===null||end===null) return rejected(start===null?missingSurface(state,x0,y0,layer):missingSurface(state,x1,y1,layer));
+  const access=accessReport(state,start);if(!access.ok) return rejected(access.reason);
+  const g=friendlyGraph(graph(state)),line=start===end?null:levelPath(g,start,end);
+  if(start!==end&&!line) return rejected(layer===1&&g.deckHeight[start-N]!==g.deckHeight[end-N]?'These walls have different heights: deploy to each separately':'Drag along one connected walkway or open ground');
+  const nodes=spread(state,start,ids.length,[],line),cells=nodes.map(n=>({...centerOf(n),node:n}));
+  if(!nodes.length) return rejected('No free position there');
+  const deployed=ids.slice(0,nodes.length),remaining=ids.slice(nodes.length);
+  if(!preview) {
+    for(let i=0;i<deployed.length;i++) {
+      const a=state.zombie.reserve.find(a=>a.id===deployed[i]),node=nodes[i];
+      state.zombie.reserve=state.zombie.reserve.filter(s=>s!==a);state.zombie.archers.push(a);
+      Object.assign(a,centerOf(node));a.node=node;a.post={x:a.x,y:a.y,layer:a.layer};a.route=null;
+      a.ordered=false;a.lastStand=false;a.withdrawing=false;
+      const group=state.zombie.groups.find(g=>g.members.includes(a.id));
+      if(group?.priorityKind) a.priorityKind=group.priorityKind;else delete a.priorityKind;
+    }
+    state.zombie.postingRevision++;tickGates(state,0);
+  }
+  return {ok:true,deployed,remaining,cells};
 }
 function group(state,ids,x0,y0,x1,y1,layer,preview) {
   if(state.phase!=='prep') return fail('Preparation only');

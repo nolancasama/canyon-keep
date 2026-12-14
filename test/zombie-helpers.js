@@ -5,6 +5,12 @@ import { encounterAt } from '../src/sim/zombie/encounters.js';
 
 export function zombieGame(seed=123) {
   const game=createGame({stage:'zombie',seed});
+  const api=game.api.zombie, reserve=game.state.zombie.reserve;
+  if(reserve?.length) {
+    const result=api.deploy(reserve.map(a=>a.id),31,33);
+    assert.equal(result.ok,true,result.reason);
+    assert.equal(result.remaining.length,0,'starting garrison deploys');
+  }
   return {game,api:game.api.zombie,get state(){return game.state;},get z(){return game.state.zombie;}};
 }
 

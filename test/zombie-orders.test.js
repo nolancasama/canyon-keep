@@ -32,7 +32,7 @@ test('stances: Keep Distance is the default, the stance API sets or toggles it, 
   assert.equal(g.api.stance([a.id], 'charge').ok, false);
   assert.equal(g.api.stance([a.id], 'distance').ok, true);
   g.z.archers.pop(); // make room under the cap
-  assert.equal(g.api.recruit().ok, true); assert.equal(g.z.archers.at(-1).stance, 'distance', 'recruits keep distance');
+  assert.equal(g.api.recruit().ok, true); assert.equal(g.z.reserve.at(-1).stance, 'distance', 'recruits keep distance');
   const copy = createGame({ stage: 'zombie' }).api.zombie;
   assert.equal(copy.loadZombie(g.api.saveZombie()).ok, true);
   // An old save, from before stances, with the opt-in Hold flag on one archer.
@@ -72,6 +72,7 @@ test('stances: every recruit defaults to distance; explicit stances survive save
   g.z.archers.pop(); // Leave shared housing room for all three soldier kinds.
   const recruits = ['archer', 'sniper', 'flamer'].map(kind => {
     const r = g.api.recruit(1, kind); assert.equal(r.ok, true);
+    assert.equal(g.api.deploy(r.ids, 31, 33).ok, true);
     const a = g.z.archers.find(a => a.id === r.ids[0]);
     assert.equal(a.stance, 'distance', kind);
     assert.equal(g.api.stance([a.id], 'hold').ok, true);

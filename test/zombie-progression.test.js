@@ -61,7 +61,7 @@ test('progression: siege 1 builds and recruits with its starting tools', () => {
   g.z.archers.pop();
   const result = g.api.recruit();
   assert.equal(result.ok, true);
-  assert.equal(g.z.archers.find(a => a.id === result.ids[0]).kind, 'archer');
+  assert.equal(g.z.reserve.find(a => a.id === result.ids[0]).kind, 'archer');
   assert.equal(g.api.setGate(g.z.structures.find(s => s.type === 'gate').id).ok, true);
 });
 
@@ -165,7 +165,7 @@ test('progression: a v3 castle migrated into siege 2 retains early access to exi
   assert.deepEqual(g.z.leadership, { xp: 150, rank: 'Sergeant', rewarded: 1 });
   assert.equal(g.z.seenUnlocks, 1);
   assert.ok(g.z.archers.every(a => a.kind === 'archer'));
-  assert.equal(JSON.parse(g.api.saveZombie()).version, 5);
+  assert.equal(JSON.parse(g.api.saveZombie()).version, 6);
   assert.deepEqual(g.z.structures, original.z.structures);
 
   assert.equal(g.api.repair(high.x, high.y).ok, true);

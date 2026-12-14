@@ -61,7 +61,7 @@ test('campaign: ten sieges on one castle, rewards once, unlocks on time, then en
   }
   assert.equal(g.state.siegeIndex, 11);
   assert.equal(g.z.leadership.rank, 'Commander');
-  assert.ok(g.z.archers.some(a => a.kind === 'sniper') && g.z.archers.some(a => a.kind === 'flamer'));
+  assert.ok(g.z.reserve.some(a => a.kind === 'sniper') && g.z.reserve.some(a => a.kind === 'flamer'));
   ok(g.api.startSiege());
   assert.ok(g.z.totalZombies <= R.maxHorde);
   assert.equal(g.api.commandSlots(), 5);

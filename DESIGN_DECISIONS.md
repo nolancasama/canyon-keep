@@ -2673,3 +2673,16 @@ Amendments **(changed)**:
   with the gate only (the gate is the paid, intended piece). Any other shared
   tile is still rejected. Rejected: a general de-duplication on load, which
   would hide new bugs of this kind.
+
+## 2026-12-15 — Zombie Siege garrison reserve and deployment
+
+- Store reserve soldiers in a separate `zombie.reserve` array. Rejected a flag
+  on `zombie.archers`: every combat loop would need auditing to exclude them.
+- Deployment fills valid free positions partially, in selection order, leaving
+  any soldiers who do not fit in reserve.
+- Survival XP counts deployed soldiers only, so holding soldiers in reserve
+  does not inflate the award.
+- A surviving soldier whose post becomes invalid returns to reserve rather
+  than being repositioned after a siege.
+- Save version 6 stores the reserve; migration keeps legacy garrisons
+  deployed exactly as saved.

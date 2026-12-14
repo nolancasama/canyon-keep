@@ -4,7 +4,7 @@ import { logistics, buildingAccess } from './logistics.js';
 import { doorNodes } from './graph.js';
 
 const E=()=>CONFIG.zombie.economy;
-export const population=state=>state.zombie.archers.filter(a=>a.hp>0).length+state.zombie.civilians.filter(c=>c.alive!==false).length;
+export const population=state=>state.zombie.archers.filter(a=>a.hp>0).length+state.zombie.reserve.filter(a=>a.hp>0).length+state.zombie.civilians.filter(c=>c.alive!==false).length;
 export function housing(state) {
   return E().keepHousing+state.zombie.legacyHousing+buildings(state,'house').filter(standing).reduce((n,s)=>n+(buildingAccess(state,buildingPieces(state,s))[0]?.access.housing??0),0);
 }

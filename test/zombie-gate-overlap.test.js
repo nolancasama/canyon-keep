@@ -30,7 +30,8 @@ test('gate overlap: a save already holding the leftover wall loads with the gate
   const p=ok(g.api.plan('gate',31,36)).project;ok(g.api.approveProject(p.id));
   // Recreate the bad save the old completion path wrote: wall first, gate after.
   g.z.structures.unshift({id:g.state.nextId++,type:'wall',x:31,y:36,hp:wallHp(g),maxHp:wallHp(g),cost:10,destroyed:false,rubble:false});
-  const copy=zombieGame(9);ok(copy.api.loadZombie(g.api.saveZombie()));
+  const legacy=JSON.parse(g.api.saveZombie()); legacy.version=5; delete legacy.state.zombie.reserve;
+  const copy=zombieGame(9);ok(copy.api.loadZombie(JSON.stringify(legacy)));
   assert.deepEqual(atTile(copy,31,36).map(s=>s.type),['gate']);
 });
 function wallHp(g){return g.z.structures.find(s=>s.type==='wall').maxHp;}

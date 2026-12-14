@@ -97,6 +97,7 @@ test('a keep-edge sniper uses the opening at normal damage and cooldown', () => 
   const g = zombieGameAt(5);
   const recruited = g.api.recruit(1, 'sniper');
   assert.equal(recruited.ok, true, recruited.reason);
+  assert.equal(g.api.deploy(recruited.ids, 31, 30, 31, 30, 1).ok, true);
   const sniper = g.z.archers.find(a => a.id === recruited.ids[0]);
   assert.equal(g.api.post(sniper.id, 31, 30, 1).ok, true);
   g.z.archers = [sniper];

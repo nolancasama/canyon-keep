@@ -1,0 +1,81 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { createGame } from '../src/sim/campaign.js';
+import { CONFIG } from '../src/config.js';
+import { population, housing } from '../src/sim/zombie/economy.js';
+import { place, line, zombie } from './zombie-helpers.js';
+
+const fresh = () => {
+  const game = createGame({stage:'zombie', seed:123});
+  return {game, api:game.api.zombie, get state(){return game.state;}, get z(){return game.state.zombie;}};
+};
+const ok = r => { assert.equal(r.ok,true,r.reason); return r; };
+const ids = g => g.z.reserve.map(a=>a.id);
+const win = g => { g.z.schedule=[]; g.z.spawnIndex=0; g.z.totalZombies=g.z.spawned; for(const u of g.z.zombies) u.hp=0; g.api.step(.1); assert.equal(g.state.phase,'victory'); };
+
+test('reserve: campaign and fresh sandbox start with twelve unlocated soldiers', () => {
+  const g=fresh();
+  assert.equal(g.z.reserve.length,CONFIG.zombie.startingArchers); assert.equal(g.z.archers.length,0);
+  for(const a of g.z.reserve) for(const key of ['x','y','node','layer','post','route','fallback','climb','_moveTo']) assert.equal(Object.hasOwn(a,key),false,key);
+  ok(g.api.debugEnter()); ok(g.api.debugReset());
+  assert.equal(g.z.reserve.length,12); assert.equal(g.z.archers.length,0);
+});
+
+test('reserve: recruitment pays normally and population is independent of deployment', () => {
+  const g=fresh(), pop=population(g.state), salvage=g.state.salvage, food=g.z.keep.food;
+  const r=ok(g.api.recruit(2));
+  assert.equal(r.cost,2*CONFIG.zombie.recruitCost); assert.equal(g.state.salvage,salvage-r.cost);
+  assert.equal(g.z.keep.food,food-r.food); assert.equal(population(g.state),pop+2);
+  assert.ok(r.ids.every(id=>g.z.reserve.some(a=>a.id===id)));
+  assert.equal(population(g.state),housing(g.state)); assert.match(g.api.recruit().reason,/housing/i);
+  ok(g.api.deploy(r.ids,31,33)); assert.equal(population(g.state),pop+2);
+});
+
+test('reserve: preview is pure, click deploys in selection order and return preserves identity', () => {
+  const g=fresh(), selected=ids(g).slice(0,3), before=structuredClone(g.state);
+  const p=ok(g.api.previewDeploy(selected,31,33)); assert.deepEqual(g.state,before);
+  const r=ok(g.api.deploy(selected,31,33)); assert.deepEqual(r,p); assert.deepEqual(r.deployed,selected);
+  assert.equal(new Set(r.cells.map(c=>c.node)).size,3);
+  const a=g.z.archers.find(u=>u.id===selected[0]); a.hp--; a.xp=7;
+  const pop=population(g.state), persistent=[a.id,a.hp,a.kind,a.xp];
+  ok(g.api.returnToReserve([a.id])); const returned=g.z.reserve.find(u=>u.id===a.id);
+  assert.deepEqual([returned.id,returned.hp,returned.kind,returned.xp],persistent); assert.equal(population(g.state),pop);
+  for(const key of ['x','y','node','layer','post','route','fallback','climb','_moveTo']) assert.equal(Object.hasOwn(returned,key),false,key);
+  assert.equal(g.api.deploy([99999],31,33).reason,'Choose reserve soldiers');
+  assert.equal(g.api.deploy([returned.id],-1,-1).ok,false);
+});
+
+test('reserve: wall drag spreads, skips occupied cells and deploys a partial fit', () => {
+  const g=fresh(); place(g,'stairs',25,24); line(g,'wall',26,24,30,24);
+  const selected=ids(g); const first=ok(g.api.deploy([selected[0]],28,24,28,24,1));
+  const result=ok(g.api.deploy(selected.slice(1,8),26,24,30,24,1));
+  assert.ok(result.deployed.length>0); assert.ok(result.remaining.length>0);
+  assert.ok(result.cells.every(c=>c.node!==first.cells[0].node));
+  assert.deepEqual(result.deployed,selected.slice(1,1+result.deployed.length));
+  assert.ok(result.remaining.every(id=>g.z.reserve.some(a=>a.id===id)));
+});
+
+test('reserve: siege forbids transfers, leaves reserves inert and counts deployed soldiers in results', () => {
+  const g=fresh(), selected=ids(g), deployed=selected[0]; ok(g.api.deploy([deployed],31,33));
+  const reserve=structuredClone(g.z.reserve); ok(g.api.startSiege());
+  assert.equal(g.api.deploy([selected[1]],31,33).reason,'Preparation only');
+  assert.equal(g.api.returnToReserve([deployed]).reason,'Preparation only');
+  const enemy=zombie(g,30,33,{speed:0,hp:1e9,maxHp:1e9}); g.api.step(1); enemy.hp=0;
+  assert.deepEqual(g.z.reserve,reserve); win(g);
+  const result=g.api.results(); assert.equal(result.archersAlive,1); assert.equal(result.reserveCount,11);
+  assert.equal(g.api.returnToReserve([deployed]).reason,'Preparation only');
+  ok(g.api.continue()); assert.equal(g.z.archers[0].id,deployed); assert.deepEqual(g.z.reserve,reserve);
+});
+
+test('reserve: retry restores both rosters; v6 round trips and v5 keeps posted soldiers deployed', () => {
+  const g=fresh(); ok(g.api.deploy(ids(g).slice(0,2),31,33));
+  const before=structuredClone({archers:g.z.archers,reserve:g.z.reserve});
+  const text=g.api.saveZombie(), copy=fresh(); assert.equal(JSON.parse(text).version,6); ok(copy.api.loadZombie(text));
+  assert.deepEqual(copy.z.archers,before.archers); assert.deepEqual(copy.z.reserve,before.reserve);
+  ok(g.api.startSiege()); g.z.keep.hp=0; g.api.step(.1); assert.equal(g.state.phase,'defeat'); ok(g.api.retry());
+  assert.deepEqual(g.z.archers,before.archers); assert.deepEqual(g.z.reserve,before.reserve);
+  const old=JSON.parse(text); old.version=5; delete old.state.zombie.reserve;
+  ok(copy.api.loadZombie(JSON.stringify(old))); assert.equal(copy.z.reserve.length,0);
+  assert.deepEqual(copy.z.archers.map(a=>a.id),before.archers.map(a=>a.id));
+  const all=[...copy.z.archers,...copy.z.civilians].map(a=>a.id); assert.equal(new Set(all).size,all.length);
+});

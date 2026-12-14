@@ -256,6 +256,7 @@ test('morale: a group under attack does not all break together; the routed flee 
 
 test('morale: with nowhere else safe, a panicking archer flees across the ground into the keep and up its stair', () => {
   const g = zombieGame(), a = g.z.archers[0];
+  g.z.archers = [a];
   g.api.stance([a.id], 'hold');
   assert.equal(g.api.post(a.id, 31, 35).ok, true); g.z.archers = [a]; quietSiege(g); keepAlive(g);
   a.morale = 30; a.cooldown = 1e9;

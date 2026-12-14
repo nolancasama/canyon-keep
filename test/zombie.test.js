@@ -182,8 +182,8 @@ test('zombie: kills pay no salvage, victory pays its reward plus corpse recovery
   assert.equal(g.api.observations().archerCap,20,'shared keep housing does not grow with sieges');
   const beforeRecruit=g.state.salvage;
   assert.equal(g.api.recruit(1).ok,true);assert.equal(g.state.salvage,beforeRecruit-60);
-  assert.ok(g.z.archers.filter(a=>a.hp>0).length<=14);
-  while(g.z.archers.filter(a=>a.hp>0).length<14&&g.state.salvage>=60) assert.equal(g.api.recruit().ok,true);
+  assert.ok([...g.z.archers,...g.z.reserve].filter(a=>a.hp>0).length<=14);
+  while([...g.z.archers,...g.z.reserve].filter(a=>a.hp>0).length<14&&g.state.salvage>=60) assert.equal(g.api.recruit().ok,true);
   assert.equal(g.api.recruit().ok,false,'cap or funds rejects replacement');
   assert.equal(hordeSize(1),180);assert.equal(hordeSize(3),330);assert.equal(hordeSize(20),900);
   assert.equal(announcedEntries(3).length,3);

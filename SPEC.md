@@ -1080,7 +1080,7 @@ river. At least eight spawn entries spread over all four edges, and room for
 three concentric rings.
 
 **Start.** 1500 G for a new campaign (raised from 1000 on 2026-11-29;
-existing saves keep their treasury) and 12 archers, all in or beside the keep. Arrows are
+existing saves keep their treasury) and 12 archers in the keep reserve (§16.19). Arrows are
 unlimited. There are no other resources. Every number is configurable.
 
 **Construction (preparation only).**
@@ -1504,8 +1504,8 @@ and result objects are defensive copies. No API method touches storage or DOM.
   when `on` is omitted. `rally(ids)` (battle) returns
   `{ok:true,rallied,refused}`, or a failure when every archer was rallied
   in the last 20 s.
-  `recruit(count=1)` is preparation-only and returns `{ok:true,ids,cost}`;
-  invalid counts, insufficient gold, blocked keep access or exceeding the
+  `recruit(count=1,kind)` is preparation-only and returns `{ok:true,ids,cost,food}`;
+  invalid counts, insufficient resources or exceeding the
   surviving-siege roster cap are refused.
 - `detonate(id)` returns `{ok:true}` only for an intact, unfused connector in
   battle. Observe the piece's `fuse` countdown for the spark; after the fuse
@@ -1562,14 +1562,14 @@ and result objects are defensive copies. No API method touches storage or DOM.
   `results()` returns `null` before a result or a copy of
   `{result:'victory'|'defeat',reason:null|'keep_destroyed'|'refuge_overrun',
   siegeIndex,killed,neutralised,recoveryMass,corpseLost,recoveryGold,
-  victoryGold,payout,archersAlive,archersLost,defenceDamage,keepHp,keepDamage,
+  victoryGold,payout,archersAlive,archersLost,reserveCount,defenceDamage,keepHp,keepDamage,
   duration,treasuryAfter}` (§16.8). `payout` = victoryGold + recoveryGold, both 0
   after a defeat; it is collected once by Continue; `treasuryAfter` includes it.
 
 Observable state: outer fields are `stageId:'zombie'`,
 `phase:'prep'|'siege'|'victory'|'defeat'`, `siegeIndex`, `gold`, `time` (siege
 seconds), `tick`, `speed`, `rng`, `nextId`, optional `snapshot` and `results`.
-`state.zombie` contains `keep:{x,y,w,h,hp,maxHp,door:{hp,maxHp,nextEntry?}}`, `structures`, `archers`,
+`state.zombie` contains `keep:{x,y,w,h,hp,maxHp,door:{hp,maxHp,nextEntry?}}`, `structures`, `archers`, `reserve`,
 `zombies`, `corpses`, `entries`, `survived`, `totalZombies`, `spawned`,
 `spawnIndex`, `schedule` (timed entry records), `killed`, `corpseLost`,
 `archerMass`, `blasts` (`[{id,x,y,radius,t}]`, this siege's detonations),
@@ -1906,7 +1906,8 @@ with archers selected (Inspect or Soldier post) previews it (`previewPost`,
 and walkways, the stairs used, and the surface's height. A refusal names the
 cause and marks the piece to change: a stair facing away, a locked gate, a
 raised drawbridge, a missing standard/high transition, no staircase, a full
-roof, an occupied or ruined tile. Group refusals move nobody. Battle Move
+roof, an occupied or ruined tile. Existing post-group refusals move nobody;
+reserve deployment allows a partial fit (§16.19). Battle Move
 shows the route from the first archer's position. Shift-click in the roster
 adds or removes an archer.
 
@@ -1976,8 +1977,8 @@ darker. All kinds render in batches. Clean kills add mass through the
 existing pile system. Recovery counts each dead zombie's deposited remains
 and each still-living neutralised zombie's intact mass once.
 
-**Leadership.** On victory, XP is 100 + round(60 × survivors / starting
-garrison) + 30 if the keep has at least 75% HP + 15 per distinct completed
+**Leadership.** On victory, XP is 100 + round(60 × deployed survivors / deployed
+garrison at siege start) + 30 if the keep has at least 75% HP + 15 per distinct completed
 order, capped at 45 from orders. An empty starting garrison contributes
 zero survival XP. The current per-siege completed order count is zero.
 Results show the award and projected rank, including promotion. Continue
@@ -2128,8 +2129,9 @@ Design: DESIGN_DECISIONS 2026-12-03 (campaign frozen design, and the order 3
 notes) and 2026-12-06 (downward fire). Values in `CONFIG.zombie.sniper`,
 `.flamer` and `.fire`.
 
-**One soldier model.** Archers, snipers and flamethrowers are all entries in
-`state.zombie.archers` with `kind: 'archer'|'sniper'|'flamer'`. Selection,
+**One soldier model.** Archers, snipers and flamethrowers are entries in
+`state.zombie.archers` when deployed and `state.zombie.reserve` otherwise,
+with `kind: 'archer'|'sniper'|'flamer'`. Selection,
 groups, stances, fallbacks, morale, routes, roof capacity, death and saves are
 shared; only HP, price and weapon differ. `recruit(count, kind)` charges 60 /
 120 / 150 G against the one roster cap; snipers unlock at Siege 5
@@ -2503,7 +2505,7 @@ pure and deterministic like the rest of `src/sim/`.
   No water, power, morale upkeep, ammunition industry, food upkeep or starvation.
 
 #### Starting values (new campaign)
-1500 salvage, 40 food (in the keep), 12 archers, 6 civilians (all on
+1500 salvage, 40 food (in the keep), 12 reserve archers, 6 civilians (all on
 Construction, living in the keep). Prep 1 work = 64 + 36 = 100.
 
 #### Costs
@@ -2618,6 +2620,7 @@ room, else the keep). Replenishment: "Take in survivor" (8 food, needs housing).
 Recruiting needs housing room, salvage and food. The siege-based garrison cap
 (`capGrowth`) is replaced by housing; unlocks are unchanged. Victory still pays
 300 salvage + recovery (1 per corpse) with fire and blast losses as before.
+Recruits enter the keep reserve and do not need an open route from the keep.
 
 #### Save v5
 Order B API/fields: `plan(type,x,y,{dir,name})`, `planLine(type,x0,y0,x1,y1)`
@@ -2693,3 +2696,38 @@ Overlays: **Logistics** (supply and worker routes, store links, with line
 styles as well as colours) and **Construction** (sites, status, reachability).
 Battle: palette and queue hidden, civilian evacuation alerts, threatened farm
 and granary alerts, rate-limited.
+
+### 16.19 Garrison reserve and deployment (2026-12-15)
+
+The starting garrison and recruits enter `state.zombie.reserve`, separate from
+the deployed `state.zombie.archers`. Reserve soldiers retain their identity,
+health, kind, stance, targeting, morale, XP and other persistent attributes,
+but have no battlefield location, post, route, fallback or movement state.
+Population and housing count living soldiers in both arrays and living
+civilians. Reserves cannot fight, be targeted or damaged, provide coverage,
+occupy roofs, affect battlefield morale or refuge, or prevent keep defeat.
+Groups retain reserve members, but field orders and alarms skip them.
+
+During preparation `previewDeploy(ids,x0,y0,x1=x0,y1=y0,layer=0)` and
+`deploy` with the same arguments place selected reserve soldiers using the
+same accessible ground, wall, tower, roof and bridge rules as posting. A click
+uses nearest free positions on the chosen level; a drag spreads positions along
+the walkway. Deployment fills as many valid free positions as possible in
+selection order and leaves the rest in reserve. Preview makes no mutation.
+The result reports deployed and remaining IDs, cells and any invalid positions;
+when none fit it fails with a reason. Every selected ID must be in reserve.
+Deployment costs no salvage, food or labour. `returnToReserve(ids)` removes
+living deployed soldiers from location-dependent assignments and clears their
+location state while preserving group membership and persistent attributes.
+Both actions are preparation-only.
+
+Sieges may start with reserves. Victory XP and results count only soldiers
+deployed at siege start and their deployed survivors; results also report
+`reserveCount`. Continue preserves surviving posts and reserves, returning any
+soldier whose post is no longer valid to reserve. Retry restores both arrays
+from the pre-siege snapshot.
+
+Save version 6 stores both arrays. Reserve IDs must be unique across soldiers
+and civilians, below `nextId`, and have valid kind and health without location
+fields. Versions 1–5 migrate with an empty reserve and retain their saved
+archers deployed in place.
