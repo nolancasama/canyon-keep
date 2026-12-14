@@ -14,11 +14,11 @@ export const precondition = (actual, description) => expect(actual, `HARNESS_PRE
 export const pollPrecondition = (read, description) =>
   expect.poll(read, { message: `HARNESS_PRECONDITION_FAILED: ${description}` });
 
-export async function startZombie(page, { siegeIndex = 1, pieces = [], posts = [] } = {}) {
+export async function startZombie(page, { siegeIndex = 1, pieces = [], posts = [], deploy = true } = {}) {
   await page.goto('/');
   await page.waitForFunction(() => window.__game && window.__zombieUi, null, { timeout: 10_000 })
     .catch(error => { throw new Error('HARNESS_PRECONDITION_FAILED: the game did not initialize', { cause: error }); });
-  const fixture = await page.evaluate(async ({ siegeIndex, pieces, posts }) => {
+  const fixture = await page.evaluate(async ({ siegeIndex, pieces, posts, deploy }) => {
     const { encounterAt } = await import('/src/sim/zombie/encounters.js');
     const game = window.__game;
     if (!game.api.selectStage('zombie')) return 'selectStage did not start Zombie Siege';
@@ -33,6 +33,17 @@ export async function startZombie(page, { siegeIndex = 1, pieces = [], posts = [
       const result = game.api.zombie.place(type, x, y);
       if (!result.ok) return `could not place ${type} at ${x},${y}: ${result.reason}`;
     }
+    if (deploy) {
+      const ids = z.reserve.map(a => a.id), k = z.keep;
+      const result = game.api.zombie.deploy(ids, k.x, k.y, k.x, k.y, 1);
+      if (!result.ok || result.remaining.length) {
+        const remaining = result.remaining ?? ids;
+        for (const id of remaining) {
+          const ground = game.api.zombie.deploy([id], k.x, k.y + k.h, k.x, k.y + k.h, 0);
+          if (!ground.ok) return `could not deploy soldier ${id}: ${ground.reason}`;
+        }
+      }
+    }
     for (const [index, x, y, layer = 0] of posts) {
       const archer = z.archers[index];
       if (!archer) return `missing soldier at roster index ${index}`;
@@ -40,7 +51,7 @@ export async function startZombie(page, { siegeIndex = 1, pieces = [], posts = [
       if (!result.ok) return `could not post soldier ${archer.id} at ${x},${y}: ${result.reason}`;
     }
     return null;
-  }, { siegeIndex, pieces, posts });
+  }, { siegeIndex, pieces, posts, deploy });
   precondition(fixture, 'Zombie Siege fixture setup').toBeNull();
   await pollPrecondition(() => readState(page, () => {
     const { __game: game, __zombieUi: ui } = window;

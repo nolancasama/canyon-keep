@@ -179,6 +179,7 @@
 .zombie-legend span{display:inline-block;padding:2px 9px;margin-right:4px;border:1px solid #c3e1cd66;color:#eef9e8}.zombie-legend .coverage-0{background:#37483b}.zombie-legend .coverage-1{background:#246879}.zombie-legend .coverage-2{background:#2b908b}.zombie-legend .coverage-3{background:#acf0d7;color:#19382c}
 .zombie-roster small{display:block;font-size:12px}.zombie-app .zombie-context-actions .danger{color:#ffc09c;border-color:#bc795b}
 .zombie-roster{display:grid;grid-template-columns:repeat(4,1fr);gap:4px}.zombie-roster button{margin:0;padding:5px 2px}.zombie-roster button.active,.zombie-order-buttons .active{border-color:#e6d28c;background:#4a5135}
+.zombie-reserves{grid-template-columns:repeat(2,minmax(0,1fr));max-height:160px;overflow-y:auto}.zombie-reserves span{font-size:12px;padding:4px}
 .zombie-debug{border-color:#b98a3e;background:#241f17;margin-bottom:0}.zombie-debug[hidden]{display:none}
 .zombie-debug button,.zombie-section.zombie-debug .zombie-command-heading button{width:auto;margin:0;padding:5px 6px;font-size:10px}
 .zombie-debug button[aria-pressed="true"]{border-color:var(--gold);background:#4a5135}

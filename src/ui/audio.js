@@ -9,6 +9,7 @@ export class Audio {
     if(e.type==='zombieAlarm'){this.tone(392,.42,'triangle',.075,294);setTimeout(()=>this.tone(523,.46,'triangle',.052,392),180);return;}
     const now=this.context.currentTime;if(now-(this.last[e.type]??-10)<.065)return;this.last[e.type]=now;
     if(e.type==='sensorFire'){this.tone(520,.09,'triangle',.025,960);return;}
+    if(e.type==='reserveDeploy'){this.tone(440,.12,'triangle',.025,590);return;}
     if(e.type==='launcherFire'){this.noise(.09,.045,1800);this.tone(240,.12,'triangle',.055,65);this.tone(1300,.06,'sine',.025,420);return;}
     if(e.type==='wallRaise'||e.type==='wallLower'){this.noise(.35,.045,650);this.tone(e.type==='wallRaise'?100:170,.35,'sawtooth',.018,e.type==='wallRaise'?170:65);return;}
     if(e.type==='wallSkip'){this.tone(220,.15,'triangle',.025,150);return;}

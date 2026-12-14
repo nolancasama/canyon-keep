@@ -34,6 +34,76 @@ test.afterEach(async ({ page }) => {
   }
 });
 
+test('reserve deployment, cancellation, return and siege confirmation', async ({ page }) => {
+  await startZombie(page, { deploy: false });
+  const counts = () => ui(page, () => ({ reserve: window.__game.state.zombie.reserve.length, deployed: window.__game.state.zombie.archers.length }));
+  expect(await counts()).toEqual({ reserve: 12, deployed: 0 });
+  await sideTab(page, 'garrison').click();
+  await expect(page.locator('#zombie-side')).toContainText('Deployed 0 · Reserve 12');
+  expect(await counts()).toEqual({ reserve: 12, deployed: 0 });
+  const reserve = page.locator('[data-action="reserve"]');
+  await reserve.first().click();
+  await clickTile(page, 33, 36);
+  await expect.poll(counts).toEqual({ reserve: 11, deployed: 1 });
+  await reserve.nth(0).click();
+  await reserve.nth(1).click({ modifiers: ['Shift'] });
+  await clickTile(page, 34, 36);
+  await expect.poll(counts).toEqual({ reserve: 9, deployed: 3 });
+  await page.locator('[data-action="reserveAll"]').click();
+  await page.keyboard.press('Escape');
+  expect(await counts()).toEqual({ reserve: 9, deployed: 3 });
+  await page.locator('[data-action="reserveAll"]').click();
+  await dragTiles(page, [30, 30], [32, 30]);
+  await expect.poll(() => ui(page, () => window.__game.state.zombie.archers.length)).toBeGreaterThan(3);
+  await expect.poll(() => ui(page, () => window.__zombieUi.reserveSelection.size)).toBeGreaterThan(0);
+  const [id] = await archerIds(page);
+  await roster(page, id).click();
+  const before = await counts();
+  await page.locator('[data-action="returnReserve"]').click();
+  await expect.poll(counts).toEqual({ reserve: before.reserve + 1, deployed: before.deployed - 1 });
+  const start = action(page, 'start');
+  await expect(start, 'HARNESS_PRECONDITION_FAILED: Start Siege is enabled').toBeEnabled();
+  await start.click();
+  await expect(page.locator('#zombie-modal')).toContainText(/undeployed soldiers?\. Start the siege anyway\?/);
+  await action(page, 'continueDeployment').click();
+  await expect(sideTab(page, 'garrison')).toHaveAttribute('aria-pressed', 'true');
+  await expect.poll(() => ui(page, () => window.__zombieUi.reserveSelection.size)).toBeGreaterThan(0);
+  await start.click();
+  await action(page, 'confirmStart').click();
+  await expect.poll(() => phase(page)).toBe('siege');
+  await expect(page.locator('#zombie-side')).toContainText('In the keep (noncombatant)');
+});
+
+test('reserve recruitment and invalid deployment leave soldiers in the keep', async ({ page }) => {
+  await startZombie(page, { deploy: false, pieces: [['wall', 24, 24]] });
+  await sideTab(page, 'garrison').click();
+  const recruit = page.locator('#zombie-recruitment [data-action="recruit"]').first();
+  await expect(recruit, 'HARNESS_PRECONDITION_FAILED: recruitment is available').toBeEnabled();
+  await recruit.click();
+  await expect.poll(() => ui(page, () => window.__game.state.zombie.reserve.length)).toBe(13);
+  await expect.poll(() => ui(page, () => window.__zombieUi.reserveSelection.size)).toBe(1);
+  const point = await tilePoint(page, 24, 24);
+  await page.mouse.move(point.x, point.y);
+  await expect.poll(() => ui(page, () => window.__zombieUi.previewCells.some(c => !c.ok))).toBe(true);
+  await expect(banner(page)).not.toBeEmpty();
+  await page.mouse.click(point.x, point.y);
+  expect(await ui(page, () => window.__game.state.zombie.archers.length)).toBe(0);
+  expect(await ui(page, () => window.__game.state.zombie.reserve.length)).toBe(13);
+});
+
+test('reserve wall drag leaves a partial selection in reserve', async ({ page }) => {
+  await startZombie(page, { deploy: false, pieces: [['wall', 25, 24], ['stairs', 25, 24], ['wall', 26, 24], ['wall', 27, 24], ['wall', 28, 24], ['wall', 29, 24], ['wall', 30, 24]] });
+  await sideTab(page, 'garrison').click();
+  await page.locator('[data-action="reserveAll"]').click();
+  await dragTiles(page, [26, 24], [30, 24], async () => {
+    await expect.poll(() => ui(page, () => window.__zombieUi.groupPlan?.reserve && window.__zombieUi.groupPlan.ok)).toBe(true);
+  });
+  await expect.poll(() => ui(page, () => window.__game.state.zombie.archers.length)).toBeGreaterThan(0);
+  const remaining = await ui(page, () => window.__game.state.zombie.reserve.length);
+  expect(remaining).toBeGreaterThan(0);
+  expect(await ui(page, () => window.__zombieUi.reserveSelection.size)).toBe(remaining);
+});
+
 test('tabs retain selection and exit build tools before map selection', async ({ page }) => {
   await startZombie(page);
   const [id] = await archerIds(page);

@@ -166,7 +166,7 @@ export class CommandPanel {
         const id = Number(value), group = api.groups().find(x => x.id === id);
         if (!group) return;
         this.groupId = id; this.draft = null; this.pick = null;
-        ui.selectedIds = new Set(group.members); ui.selectedStructureId = null;
+        ui.reserveSelection.clear(); ui.selectedIds = new Set(group.members.filter(id => this.state.zombie.archers.some(a => a.id === id && a.hp > 0))); ui.selectedStructureId = null;
         ui.movePending = false; ui.fallbackPending = false;
         ui.tool = this.state.phase === 'prep' ? 'post' : 'select';
         ui.preview(); ui.refresh(); return;

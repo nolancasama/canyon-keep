@@ -1342,6 +1342,10 @@ export class ZombieRenderer {
       : ui.previewCells;
     for (const p of cells) {
       const x = p.x * TILE, y = p.y * TILE;
+      // A translucent copy of the soldier who will stand here.
+      if (p.reserve && p.ok && p.unit) {
+        c.save(); c.globalAlpha = .5 + .12 * Math.sin(this.time * 5); this.archer(c, p.unit, false); c.restore();
+      }
       if (p.ok && (ui.tool === 'gate' || ui.tool === 'highgate')) {
         c.save(); c.globalAlpha = .7;
         this.gate(c, {id:-1,type:ui.tool,x:p.x,y:p.y,hp:1,maxHp:1,open:false,mode:'auto'}, ui);
@@ -1392,7 +1396,8 @@ export class ZombieRenderer {
     else if (SPANS.has(ui.tool) && ui.bridgePlan && ui.hover) this.chip(c,ui,ui.hover.x,ui.hover.y,`${ui.bridgePlan.cost} salvage${ui.bridgePlan.landing?' · internal stair included':''}`,ui.bridgePlan.ok?ACCESS.connected:ACCESS.blocked);
     // Deployment and stairs say beside the pointer what will happen, or why not.
     if (ui.hover && this.state.phase === 'prep' && !economyPreview && (ui.groupPlan || bad && ui.tool === 'stairs')) {
-      const text = bad ? bad.reason : ui.accessPlan?.ok ? ui.surfaceName(ui.accessPlan) : null;
+      const plan=ui.groupPlan, count=plan?.cells?.length??0, total=ui.reserveSelection?.size??0;
+      const text = bad ? bad.reason : plan?.reserve ? (count===total?`Deploy ${count}`:`Room for ${count} of ${total}`) : ui.accessPlan?.ok ? ui.surfaceName(ui.accessPlan) : null;
       if (text) this.chip(c, ui, ui.hover.x, ui.hover.y, text, bad ? ACCESS.blocked : ACCESS.connected);
     }
   }

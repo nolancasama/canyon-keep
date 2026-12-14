@@ -1,6 +1,8 @@
 # Current State
 
 ## Status
+**Zombie Siege reserve and deployment (2026-12-15).** Starting soldiers and recruits remain in reserve until deployed during preparation. The Garrison roster supports selection, map placement, return to reserve, and a warning before starting with soldiers undeployed; reserves remain noncombatants during battle. Drag previews draw translucent copies of the soldiers who will stand on each position, with a "Deploy N" / "Room for N of M" chip. Sim: `state.zombie.reserve` (separate from `archers`), `api.previewDeploy/deploy/returnToReserve`, save v6 (v1–v5 keep their garrison deployed). Survival XP counts deployed soldiers only; posts invalidated by a siege send the soldier to reserve at Continue. Implemented by Codex (sim, then UI); Claude fixed an e2e fixture and replaced the placeholder preview glyph with the real soldier sprite. `npm run test:zombie` 397/397; `npm run e2e` 28/28 on hardware Chromium (GTX 1080, D3D11); screenshots checked at 1366×768. Not human-playtested.
+
 **Zombie Siege gate render crash fixed (2026-12-09).** `TypeError: Cannot
 destructure property 'hold' of 'ruleOf(...)'` in every battle frame. Cause:
 a gate or High Gate finished by construction left the wall it replaced on

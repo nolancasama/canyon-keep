@@ -2676,6 +2676,8 @@ Amendments **(changed)**:
 
 ## 2026-12-15 — Zombie Siege garrison reserve and deployment
 
+- Start Siege uses an in-page confirmation when living soldiers remain in reserve; continuing deployment selects all reserves. Reserve and deployed selections are mutually exclusive, and recruiting selects the new reserve soldier for deployment.
+
 - Store reserve soldiers in a separate `zombie.reserve` array. Rejected a flag
   on `zombie.archers`: every combat loop would need auditing to exclude them.
 - Deployment fills valid free positions partially, in selection order, leaving
