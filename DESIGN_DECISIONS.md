@@ -2904,3 +2904,65 @@ same-preparation repair records carry over.
   HP-scaled value. A damaged wall keeps its damage percentage instead.
 - *No high connector on open ground*: the plan only made standard ones
   buildable there. Build a high wall first, then convert it.
+
+## 2026-12-16 — Progressive trenches, crossing congestion and Repair All categories
+
+The user's 10-section plan, accepted with amendments (rules SPEC §16.22).
+Implemented by Claude directly (the user said no router).
+
+**Decided.**
+- *Trench penalties scale with remaining depth, read in fill quarters.* The
+  quarter buckets already drove path costs and match the plan's 0/25/50/75/100%
+  table exactly. Navigation therefore rebuilds only when a quarter changes.
+  Rejected: continuous fill in path costs, which would rebuild the graph on
+  every death.
+- *A delay is added to the walk, not instead of it.* The old timed entry
+  (0.6 s) replaced walking the tile (0.74 s), so entering a trench was faster
+  than open ground. Scaling that model by depth would have made a ¾-full
+  trench faster to cross than the plain. Empty trenches now hold about 2 s
+  longer per crossing than before; that is the plan's table taken literally.
+  Rejected: `max(walk, delay)`, which erases the penalty at low fill.
+- *Depth differences between trench tiles are climbed or dropped.* This is how
+  "movement between trench tiles accounts for their fill levels" works: deep →
+  shallow is a partial ditch-out, the reverse a partial ditch-in, and the total
+  climb out of any route equals the deepest depth.
+- *Diagnosis before fixing congestion.* The probe (`test/zombie-trench-probe.js`)
+  found no indefinite trench stall on the old code. What looked stuck was full
+  trenches keeping their penalties, plus the horde funnelling into the one
+  cheapest column, because steering only spread over exactly equal costs.
+- *Congestion fix: a trench-only congestion field.* Crowded trench tiles get an
+  extra cost in a copy of the shared field, refreshed once a second. Steering
+  also allows a slightly longer step, but only one strictly nearer the keep.
+  Without trenches nothing changes, which keeps open-ground crowd behaviour
+  and its tests. Rejected: purely local lateral sidesteps (they need backward
+  steps and oscillate), and a global crowd-cost field (it changes every
+  approach, not just trench crossings).
+- *Soldiers finish a transition under way.* Replanning on a fill revision used
+  to drop a half-done climb when the new route left by another edge. Zombies
+  already kept theirs.
+- *Repair All: three categories as inline toggle chips, all on by default.* The
+  plan asked for categories "before confirming". Construction is instant and
+  undoable (2026-12-16), so the chips sit under the button and the button runs
+  the chosen set. Rejected: a confirmation modal.
+- *Rebuild and restore reuse individual Repair.* Same validation, same price,
+  same `repair` record. Identity, orientation, height, span and anchors live on
+  the piece, so restoring flags is enough: nothing is recreated and nothing can
+  be duplicated. Evaluation treats chosen items as already standing, so a
+  bridge sees anchors rebuilt earlier in the same pass. Spans sort after
+  anchors in their tier.
+- *Per-category prices are "this category alone".* That is the number the
+  player weighs when deciding to exclude a category. The combined total comes
+  from the joint plan, so a bridge that needs a scuttled anchor only counts
+  when Scuttled is on.
+
+**Noted, not changed.**
+- `continue` recovers (clears) every corpse between sieges, so in normal play
+  Repair All never meets a corpse. The plan's corpse-preservation rules hold
+  (repair never touches `corpses`) and are tested, but they bite only in the
+  debug sandbox. Making corpses persist between sieges would change the
+  corpse-recovery economy; the plan said to keep intentional corpse removal.
+  This needs a decision from the user if the "physical history" principle
+  should span sieges.
+- On this PC (Node 24), `npm test` (a directory argument) skipped ten zombie
+  test files that pass under `npm run test:zombie`. The cause has not been
+  investigated.

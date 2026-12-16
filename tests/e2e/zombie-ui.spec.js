@@ -243,7 +243,7 @@ test('repair all: price, hover highlight, partial repair, one undo', async ({ pa
   const quote = await ui(page, () => window.__game.api.zombie.repairAllQuote());
   expect(quote.count).toBe(4);
   await expect(repairAll).toContainText(`Repair All · ${Math.ceil(quote.cost - 1e-9)} salvage`);
-  await expect(repairAll).toContainText('4 damaged structures');
+  await expect(repairAll).toContainText('4 structures');
   await repairAll.hover();
   await expect.poll(() => ui(page, () => window.__zombieUi.repairHighlight?.tiles.length)).toBe(3);
   // Short of salvage: the button becomes Repair What I Can.
@@ -263,6 +263,61 @@ test('repair all: price, hover highlight, partial repair, one undo', async ({ pa
   await expect(undo).toContainText(/Undo: Repair \d Structures?/);
   await undo.click();
   await expect.poll(() => ui(page, () => window.__game.state.zombie.structures.filter(s => s.hp < s.maxHp).length)).toBeGreaterThan(0);
+});
+
+test('repair all: categories show counts and prices, can be excluded, and rebuild ruins in one undo', async ({ page }) => {
+  await startZombie(page);
+  await page.locator('#zombie-palette [data-tool="wall"]').click();
+  await dragTiles(page, [24, 27], [28, 27]);
+  await page.keyboard.press('Escape');
+  // Test setup: one damaged wall, one ruin and a corpse heap, as a siege leaves them.
+  await page.evaluate(() => {
+    const z = window.__game.state.zombie, [a, b] = z.structures.filter(s => s.type === 'wall');
+    a.hp = a.maxHp / 2; Object.assign(b, { hp: 0, destroyed: true });
+    z.corpses[28 * 64 + 25] = 9; z.structureRevision++;
+  });
+  const cats = page.locator('#zombie-palette [data-action="repairCategory"]');
+  await expect(cats).toHaveCount(3);
+  await expect(cats.nth(0)).toContainText('Damaged');
+  await expect(cats.nth(0)).toHaveAttribute('title', /Repair damaged structures/);
+  await expect(cats.nth(1)).toContainText('Ruins');
+  await expect(cats.nth(1)).toHaveAttribute('title', /Rebuild destroyed structures/);
+  await expect(cats.nth(2)).toContainText('Scuttled');
+  await expect(cats.nth(2)).toHaveAttribute('title', /Restore scuttled connectors/);
+  await expect(cats.nth(1)).toHaveAttribute('aria-pressed', 'true');
+  await expect(cats.nth(1)).toContainText('1 · 10');
+  const repairAll = page.locator('#zombie-palette [data-action="repairAll"]');
+  await expect(repairAll).toContainText('2 structures');
+  await page.screenshot({ path: test.info().outputPath('repair-categories.png') });
+  await cats.nth(1).click();
+  await expect(cats.nth(1)).toHaveAttribute('aria-pressed', 'false');
+  await expect(repairAll).toContainText('1 structure');
+  await cats.nth(1).click();
+  await repairAll.click();
+  await expect.poll(() => ui(page, () => window.__zombieUi.message)).toMatch(/^1 repaired, 1 rebuilt · \d+ salvage spent\.$/);
+  expect(await ui(page, () => window.__game.state.zombie.structures.every(s => !s.destroyed && s.hp === s.maxHp))).toBe(true);
+  expect(await ui(page, () => window.__game.state.zombie.corpses[28 * 64 + 25])).toBe(9);
+  await page.locator('[data-action="undo"]').click();
+  await expect.poll(() => ui(page, () => window.__game.state.zombie.structures.filter(s => s.destroyed).length)).toBe(1);
+});
+
+test('trenches: depth shrinks as they fill and inspection shows mass, fill and penalties', async ({ page }) => {
+  const xs = [24, 25, 26, 27, 28, 29];
+  await startZombie(page, { siegeIndex: 6, pieces: xs.map(x => ['ditch', x, 26]) });
+  // Test setup: bodies at 0, 25, 50, 75, 100 and 140% of capacity.
+  await page.evaluate(xs => {
+    const z = window.__game.state.zombie;
+    xs.forEach((x, i) => { z.corpses[26 * 64 + x] = [0, 2.5, 5, 7.5, 10, 14][i]; });
+    z.rampRevision++;
+  }, xs);
+  await page.evaluate(() => { const ui = window.__zombieUi; ui.camera.zoom = 2.2; ui.camera.x = 26.5 * 20 - 1280 / 4.4; ui.camera.y = 26.5 * 20 - 800 / 4.4; ui.clamp(); });
+  await clickTile(page, 26, 26);
+  await expect(page.locator('#zombie-info')).toContainText('Corpse mass 5 / 10 · fill 50%');
+  await expect(page.locator('#zombie-info')).toContainText('entry +0.30 s · exit +1.10 s · inside 80% speed');
+  await page.screenshot({ path: test.info().outputPath('trench-fill.png') });
+  await clickTile(page, 29, 26);
+  await expect(page.locator('#zombie-info')).toContainText('4 heaped above');
+  await expect(page.locator('#zombie-info')).toContainText('Filled level: crossed like open ground');
 });
 
 test('personnel: convert and dismiss ask first and update the roster and population', async ({ page }) => {

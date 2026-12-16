@@ -779,10 +779,26 @@ export class ZombieRenderer {
   }
 
   ditch(c,s,ui){
-    const x=s.x*TILE,y=s.y*TILE,mass=corpseMass(this.state.zombie.corpses,s.y*ZOMBIE_SIZE+s.x),fill=Math.min(1,mass/CONFIG.zombie.ditchFillMass);
-    c.fillStyle='#403d2a';c.fillRect(x,y,TILE,TILE);c.fillStyle='#171e19';c.fillRect(x+2,y+2,16,16);
-    c.fillStyle='#686045';c.fillRect(x+2,y+2,2,16);c.fillStyle='#2b3022';c.fillRect(x+4,y+4,14,14);
-    if(fill){c.fillStyle=`rgba(133,121,81,${.25+fill*.65})`;c.fillRect(x+4,y+4+(1-fill)*12,13,fill*12);}
+    // Depth reads from the shadowed back wall and the dark floor: both shrink
+    // as bodies settle in, until a full trench is a level, filled seam.
+    const x=s.x*TILE,y=s.y*TILE,mass=corpseMass(this.state.zombie.corpses,s.y*ZOMBIE_SIZE+s.x),fill=Math.min(1,mass/CONFIG.zombie.ditchFillMass),depth=1-fill;
+    const mix=(a,b,t)=>`rgb(${a.map((v,i)=>Math.round(v+(b[i]-v)*t)).join(',')})`;
+    c.fillStyle='#403d2a';c.fillRect(x,y,TILE,TILE);
+    c.fillStyle=mix([23,30,25],[74,68,47],fill);c.fillRect(x+2,y+2,16,16);
+    if(depth>0){
+      const wall=2+depth*9;
+      c.fillStyle=mix([12,16,13],[56,52,36],fill);c.fillRect(x+2,y+2,16,wall);
+      c.fillStyle='#686045';c.fillRect(x+2,y+2,2,16);c.fillRect(x+2,y+2,16,1.5);
+      c.fillStyle='rgba(0,0,0,.25)';c.fillRect(x+16,y+2+wall,2,16-wall);
+    }
+    if(fill){
+      // Bodies settle from the floor up, as lumps rather than a flat sheet.
+      const top=y+18-fill*14;
+      c.fillStyle=`rgba(118,104,70,${.45+fill*.45})`;c.fillRect(x+3,top,14,y+18-top);
+      c.fillStyle='rgba(158,140,96,.55)';
+      for(let i=0;i<Math.ceil(fill*5);i++){const bx=x+4+(i*7%11),by=top+1+(i*5%Math.max(1,y+16-top));c.fillRect(bx,by,4,2);}
+    }
+    if(fill>=1){c.strokeStyle='rgba(30,26,16,.55)';c.lineWidth=1;c.strokeRect(x+2.5,y+2.5,15,15);}
     if(s.id===ui.selectedStructureId){c.strokeStyle='#ffce70';c.lineWidth=2;c.strokeRect(x+.5,y+.5,19,19);}
   }
 
@@ -1003,7 +1019,19 @@ export class ZombieRenderer {
     const order = [];
     for (let n = 0; n < N; n++) if (counts[n]) order.push(n);
     // Painter's order: higher rows first so southern heaps overlap northern ones.
-    for (const n of order) {const ditch=this.byTile.get(n)?.type==='ditch';if(ditch){c.save();c.beginPath();c.rect((n%ZOMBIE_SIZE)*TILE+2,Math.floor(n/ZOMBIE_SIZE)*TILE+2,TILE-4,TILE-4);c.clip();}this.pile(c,n,counts[n],heights?.[n]??counts[n]);if(ditch)c.restore();}
+    // A trench holds its first ditchFillMass bodies below ground (clipped to
+    // the pit); only the excess heaps up above the filled trench.
+    const capacity = CONFIG.zombie.ditchFillMass;
+    for (const n of order) {
+      const ditch=this.byTile.get(n)?.type==='ditch';
+      if(!ditch){this.pile(c,n,counts[n],heights?.[n]??counts[n]);continue;}
+      // Only the filled depth shows bodies; the empty part above stays a dark pit.
+      const fill=Math.min(1,counts[n]/capacity),pit=TILE-4;
+      c.save();c.beginPath();c.rect((n%ZOMBIE_SIZE)*TILE+2,Math.floor(n/ZOMBIE_SIZE)*TILE+2+pit*(1-fill),pit,pit*fill);c.clip();
+      this.pile(c,n,Math.min(counts[n],capacity),0);c.restore();
+      const excess=counts[n]-capacity;
+      if(excess>0) this.pile(c,n,excess,heights?.[n]??excess);
+    }
   }
 
   /**

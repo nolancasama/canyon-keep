@@ -74,19 +74,27 @@ test('repair all: repairing then demolishing returns no more than demolishing da
   assert.ok(salvage - r.cost + d.refund <= salvage + quoted + 1, 'no gain beyond rounding');
 });
 
-test('repair all: ruins, farms and undamaged pieces are not charged or rebuilt', () => {
+test('repair all: with Rebuild off, ruins stay; farms and undamaged pieces are never charged', () => {
   const g = castle();
   place(g, 'farm', 40, 35);
   for (const p of g.z.structures.filter(s => s.type === 'farm')) p.crop = 0;
   const ruin = pieceAt(g, 31, 35); ruin.hp = 0; ruin.destroyed = true;
   damage(g, 30, 35, .5);
-  const q = g.api.repairAllQuote();
+  const categories = { destroyed: false };
+  const q = g.api.repairAllQuote({ categories });
   assert.equal(q.count, 1);
-  ok(g.api.repairAll());
+  assert.equal(q.categories.destroyed.count, 1, 'the excluded category is still priced');
+  assert.equal(q.categories.destroyed.enabled, false);
+  ok(g.api.repairAll({ categories }));
   assert.equal(pieceAt(g, 31, 35).destroyed, true, 'ruin remains');
   assert.ok(g.z.structures.filter(s => s.type === 'farm').every(p => p.crop === 0), 'crops not replanted');
-  assert.equal(g.api.repairAllQuote().count, 0);
-  assert.match(g.api.repairAll().reason, /Nothing/);
+  assert.equal(g.api.repairAllQuote({ categories }).count, 0);
+  assert.match(g.api.repairAll({ categories }).reason, /Nothing/);
+  // By default the ruin is part of Repair All.
+  assert.equal(g.api.repairAllQuote().count, 1);
+  ok(g.api.repairAll());
+  assert.equal(pieceAt(g, 31, 35).destroyed, false, 'rebuilt');
+  assert.ok(g.z.structures.filter(s => s.type === 'farm').every(p => p.crop === 0), 'crops still not replanted');
 });
 
 test('repair all: short of salvage it refuses, and Repair What I Can follows priority without going negative', () => {

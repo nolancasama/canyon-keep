@@ -114,18 +114,41 @@ export const isDoorEdge = (from, to) => {
   const d = doorNodes();
   return from === d.ground && to === d.roof || from === d.roof && to === d.ground;
 };
-export const edgeCost = (edge, speed = CONFIG.zombie.zombieSpeed) => (edge.seconds != null ? edge.seconds * speed : edge.cost) + (edge.gateWaitSeconds ?? 0) * speed;
+// A timed edge with `walk` also walks its step: its time is the delay plus
+// `walk` tiles at the unit's own speed (trench transitions, SPEC §16.7).
+export const edgeCost = (edge, speed = CONFIG.zombie.zombieSpeed) => (edge.seconds != null ? edge.seconds * speed + (edge.walk ?? 0) : edge.cost) + (edge.gateWaitSeconds ?? 0) * speed;
+
+/** Remaining trench depth as navigation sees it: 1 empty .. 0 full, in fill quarters. */
+export const trenchDepth = (g, tile) => g.ditches[tile] ? 1 - ditchFillBucket(g.corpses, tile) / CONFIG.zombie.ditchFillBuckets : 0;
+/** Walking speed factor inside a trench of the given remaining depth (60% empty, 100% full). */
+export const trenchSpeed = depth => 1 - (1 - CONFIG.zombie.ditchSpeed) * depth;
+/** What a trench holding `mass` bodies costs to cross, as movement applies it (fill in quarters). */
+export function trenchStatus(mass) {
+  const z = CONFIG.zombie, quarters = Math.min(z.ditchFillBuckets, Math.floor(mass / z.ditchFillMass * z.ditchFillBuckets));
+  const depth = 1 - quarters / z.ditchFillBuckets;
+  return { mass, fill: Math.min(1, mass / z.ditchFillMass), excess: Math.max(0, mass - z.ditchFillMass), depth,
+    entry: z.ditchInSeconds * depth, exit: z.ditchOutSeconds * depth, speed: trenchSpeed(depth) };
+}
+export const trenchIsTransition = edge => edge?.transition === 'ditch-in' || edge?.transition === 'ditch-out';
 
 // Shared physical/friendly ground rules: adding a gate passage must not
-// bypass the vault or ditch at its entrance or exit.
+// bypass the vault or ditch at its entrance or exit. Trench penalties scale
+// with remaining depth: entry with the destination's, exit with the source's,
+// and a step between trench tiles climbs or drops their depth difference.
+// Half a step is walked in each tile at that tile's trench speed. A full
+// trench is ordinary ground: no transition, no slowdown.
 function groundEdge(g, tile, other) {
-  const fraction = g.ditches[tile] ? 1 - ditchFillBucket(g.corpses, tile) / CONFIG.zombie.ditchFillBuckets : 0;
+  const from = trenchDepth(g, tile), to = trenchDepth(g, other), walk = 0.5 / trenchSpeed(from) + 0.5 / trenchSpeed(to);
   const timed = (seconds, transition) => ({ cost: seconds * CONFIG.zombie.zombieSpeed, seconds, climb: true, transition });
-  if (g.ditches[tile] && g.ditches[other]) return { cost: 1 / CONFIG.zombie.ditchSpeed };
+  const trench = (seconds, transition) => seconds > 1e-9 ? { cost: seconds * CONFIG.zombie.zombieSpeed + walk, seconds, walk, climb: true, transition } : { cost: walk };
   if (g.halfwalls[tile] && g.halfwalls[other]) return { cost: 1 / CONFIG.zombie.halfWallSpeed };
-  if (g.halfwalls[other]) return timed(CONFIG.zombie.vaultSeconds + CONFIG.zombie.ditchOutSeconds * fraction, 'vault');
-  if (g.ditches[other]) return timed(CONFIG.zombie.ditchInSeconds, 'ditch-in');
-  if (fraction > 0) return timed(CONFIG.zombie.ditchOutSeconds * fraction, 'ditch-out');
+  if (g.halfwalls[other]) return timed(CONFIG.zombie.vaultSeconds + CONFIG.zombie.ditchOutSeconds * from, 'vault');
+  if (g.ditches[tile] && g.ditches[other]) {
+    if (from > to) return trench(CONFIG.zombie.ditchOutSeconds * (from - to), 'ditch-out');
+    return trench(CONFIG.zombie.ditchInSeconds * (to - from), 'ditch-in');
+  }
+  if (g.ditches[other]) return trench(CONFIG.zombie.ditchInSeconds * to, 'ditch-in');
+  if (g.ditches[tile]) return trench(CONFIG.zombie.ditchOutSeconds * from, 'ditch-out');
   return { cost: 1 };
 }
 
@@ -421,6 +444,21 @@ export function flow(state) {
   }
   const incoming = Array.from({ length: N * 2 }, () => []);
   for (let node = 0; node < adj.length; node++) for (const edge of adj[node]) incoming[edge.node].push({ node, cost: edge.cost });
+  g.flow = { ...solveField(state, incoming), graph: g, adj, incoming };
+  return g.flow;
+}
+
+/**
+ * The horde's field with an extra cost for entering congested nodes
+ * (`penalty[node]`, walking-equivalent tiles). Trench crossings use it so a
+ * crowded crossing sends followers to the next one (SPEC §16.7).
+ */
+export function congestedFlow(state, penalty) {
+  const field = flow(state);
+  return { ...solveField(state, field.incoming, penalty), graph: field.graph, adj: field.adj };
+}
+
+function solveField(state, incoming, penalty = null) {
   const dist = new Float64Array(N * 2).fill(Infinity), next = new Int32Array(N * 2).fill(-1), goal = new Int32Array(N * 2).fill(-1), heap = [];
   for (const base of keepBaseNodes(state)) { dist[base] = 0; goal[base] = base; heapPush(heap, [0, base]); }
   // Equally short ways on are common on a grid. Taking whichever the heap
@@ -431,8 +469,9 @@ export function flow(state) {
   while (heap.length) {
     const [distance, node] = heapPop(heap);
     if (distance !== dist[node]) continue;
+    const entry = penalty ? penalty[node] : 0;
     for (const edge of incoming[node]) {
-      const candidate = distance + edge.cost;
+      const candidate = distance + edge.cost + entry;
       if (candidate > dist[edge.node] + 1e-9) continue;
       if (candidate > dist[edge.node] - 1e-9) {
         if (next[edge.node] >= 0 && offLine(node) < offLine(next[edge.node]) - 1e-9) { next[edge.node] = node; goal[edge.node] = goal[node]; }
@@ -441,8 +480,7 @@ export function flow(state) {
       dist[edge.node] = candidate; next[edge.node] = node; goal[edge.node] = goal[node]; heapPush(heap, [candidate, edge.node]);
     }
   }
-  g.flow = { dist, next, graph: g, adj };
-  return g.flow;
+  return { dist, next };
 }
 
 export function groundReadiness(state, entries) {

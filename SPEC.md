@@ -1786,9 +1786,11 @@ navigation. Readiness treats it as passable.
 
 **Ditches.** 6 G per tile on open buildable ground, excluding keep, door,
 entry tiles and other pieces; line dragging is supported. Ditches cannot
-be damaged; preparation demolition refunds their full price. Entering
-takes 0.6 s; movement within connected ditch tiles costs 1/0.6 of an open
-step; exiting takes 2.2 s times remaining depth fraction. Depth is
+be damaged; preparation demolition refunds their full price. Every trench
+penalty scales with remaining depth (superseded 2026-12-16, §16.22): entry
+delay `ditchInSeconds × depth` of the destination, exit delay
+`ditchOutSeconds × depth` of the source, inside speed
+`1 − (1 − ditchSpeed) × depth`; a full trench is ordinary ground. Depth is
 `1*max(0,1-corpses/10)`. Deaths inside stay there; bodies never roll into
 or out of trenches. Only bodies beyond 10 contribute to pile/ramp height.
 Path costs use fill bucketed to quarters, with `rampRevision` changing only
@@ -2749,6 +2751,9 @@ with an empty reserve and retain their saved archers deployed in place.
 
 ### 16.20 Dismissal, conversion and Repair All (2026-12-16)
 
+(Repair All gained categories, ruins and scuttled connectors on 2026-12-16:
+see §16.22, which supersedes the eligibility, result and UI text below.)
+
 **Personnel.** `dismiss(ids)` and `convertToCivilian(ids)` take living soldiers,
 deployed or in reserve. They work only in preparation, every ID must be
 unique and living, and they return `{ok,ids,count,kinds,civilians}`. Both
@@ -2860,3 +2865,127 @@ corpse ramps against the intact walls beside it (rampAt / rampAtHigh), so a
 scuttle buys time and does not seal the line for good.
 
 Saves: no format change (still v7); `highconnector` is a known piece type.
+
+### 16.22 Progressive trenches, crossing congestion and Repair All categories (2026-12-16)
+
+**Trench movement.** Capacity stays `ditchFillMass` (10) per tile; standard,
+runner and brute corpse masses are unchanged. Navigation reads fill in
+quarters (`ditchFillBuckets`), so a trench's remaining depth is 1, ¾, ½, ¼ or 0
+and its penalties follow the table below. Every value comes from
+`ditchInSeconds`, `ditchOutSeconds` and `ditchSpeed`:
+
+| Fill | Entry delay | Exit delay | Speed inside |
+|---|---:|---:|---:|
+| 0% | 0.60 s | 2.20 s | 60% |
+| 25% | 0.45 s | 1.65 s | 70% |
+| 50% | 0.30 s | 1.10 s | 80% |
+| 75% | 0.15 s | 0.55 s | 90% |
+| 100% | 0 | 0 | 100% |
+
+A delay is added to walking the step, never instead of it: a timed trench
+edge carries `seconds` (the delay) and `walk` (half a step in each tile at
+that tile's trench speed), and a unit's transition lasts the delay plus
+`walk` tiles at its own speed. A trench is therefore never quicker than open
+ground. (Before this, the 0.6 s entry replaced the walk and was quicker than
+walking a tile; empty trenches now hold a little longer than they did.)
+Between two trench tiles, the deeper-to-shallower step is a `ditch-out` of the
+depth difference and the reverse a `ditch-in`; equal depths are a plain walk.
+Ground → deep tile → shallower tile → ground therefore climbs out the full
+depth in total. A full trench has no transition at all. A vault out of a
+trench still adds the exit delay of the source. Ramps and piles count only
+bodies beyond capacity, as before. Zombies and soldiers use the same edges.
+
+**Committed transitions.** A transition under way always finishes, even when
+fill or a ramp revises the graph mid-climb. Zombies already kept their climb.
+A soldier replanning on a revision now plans from the transition's
+destination instead of dropping a half-done climb.
+
+**Crossing congestion.** Investigation (headless `test/zombie-trench-probe.js`,
+nine layouts, with and without archers): no zombie stalled indefinitely in a
+trench, before or after the change; the longest stall beside a trench was
+2–4.5 s. Two things made kill zones look stuck. Full trenches kept their
+0.6 s entry and 60% speed. Steering only spread zombies over exactly
+equal-cost tiles, so as one column filled and got cheaper, the whole horde
+funnelled into it (up to 88% of crossings in one column). Long stalls in the
+probe were the queue at the keep (`crowdFull`), not the trenches.
+
+Fixes, inside the shared flow-field architecture:
+- Where trenches exist, steering follows a congestion copy of the horde field
+  (`congestedFlow`), refreshed every `trenchCrowdSeconds` (1 s). Each trench
+  tile costs `trenchCrowdCost` (0.6) per body beyond `trenchCrowdCalm` (3).
+  Its load is its own crowd plus half of the crowd on non-trench neighbours.
+  A jammed crossing sheds followers to the next viable one, and they come
+  back once it clears. Without trenches the shared field is used unchanged.
+- Steering may take a step up to `steerSlack` (1.5) tiles longer than the
+  field's own way, weighed at `steerDetour` (1) body per extra tile against the
+  crowd. It must be strictly nearer the keep, so nobody walks back and forth.
+- Trench transitions count as ground steps for steering, sidestepping and the
+  `crowdFull` hold, so trench tiles do not stack without limit.
+
+Busiest-crossing share in the probe: single line 0.57 → 0.45, parallel lines
+0.58 → 0.55, ring 0.62 → 0.41, full trenches 0.38 → 0.29. No re-entries.
+Nothing is teleported, walls are not passable, and corpses are not removed.
+
+**Visuals.** The pit shows its depth as a shadowed back wall and a dark floor
+that shrink as it fills. Bodies inside are drawn only in the filled depth.
+A full trench is a level, filled seam. Bodies beyond capacity heap above it
+as an ordinary pile. Inspection shows corpse mass, fill %, bodies heaped above,
+depth, and the entry, exit and inside-speed penalties in force (or "Filled
+level: crossed like open ground"). Climb animations interpolate the actual
+depths.
+
+**Repair All categories.** `repairAllQuote({categories})` and
+`repairAll({partial,categories})` take `categories = {damaged, destroyed,
+scuttled}`. Each is on unless it is `false`.
+- *damaged*: the keep and standing structures below full health;
+- *destroyed*: structures with a piece at zero (ruins), rebuilt in place;
+- *scuttled*: detonated connectors (rubble), standard or high.
+
+Demolished pieces are no longer in the structure list, so they are never
+recreated. Farms (Replant), charges, food, crops, ammunition and soldiers are
+not restored.
+
+Candidates are ordered by tier (keep; defences; access; housing; other), then
+spans after the other structures in their tier, then piece ID. Evaluation
+walks them as if each chosen one were already restored, so a bridge sees the
+anchors rebuilt before it. The pieces are then put back exactly, and the
+chosen ones restored for real. Each item uses the individual Repair's
+validation and price: a ruin costs its rebuild price, and a bridge still
+needs both anchors standing at its stored height. An item that fails
+validation or does not fit the budget is skipped with a reason, and
+evaluation continues. Rebuilding keeps the piece's identity: ID, type,
+height, `dir`, span and anchors, building, and its `invest` ledger. It
+writes the same `repair` record as an individual rebuild, so age-based and
+condition-based refunds hold. Restoring clears `fuse`, `destroyed` and
+`rubble` and gives full HP. Connector IDs are kept, so conditional detonate
+orders work again. `changed()` recalculates navigation, ramps and posts.
+Displaced soldiers move to the nearest ground, as with any construction.
+
+Quote: `{available, salvage, count, cost, affordable, partial:{count,cost},
+categories:{damaged|destroyed|scuttled:{count,cost,enabled,blocked}},
+pieces, tiles (with category), keep, keepIncluded, structures, skipped}`.
+Each category's count and price is what it would do alone, and it is shown
+even when excluded. The full plan, partial plan and skip list follow the
+enabled categories.
+
+Result: `{count, total, cost, complete, label, repaired, byCategory:{damaged,
+destroyed,scuttled}, skipped}`. The label is "Repair/Rebuild/Restore N
+Structures"; mixed categories say "Repair". One `repair` transaction: undo
+restores health, ruin and rubble flags, fuses, records, keep HP and the exact
+salvage, and recalculates navigation. Redo replays it when it is still valid.
+
+Corpses are never touched by repair or rebuilding. Note that `continue`
+already recovers (clears) all corpses between sieges, which is intentional
+and unchanged, so in normal play Repair All runs on an empty field. A wall
+rebuilt beside a heap (debug sandbox, or future persistence) is immediately
+climbable if the heap reaches its ramp threshold.
+
+UI: under the Repair tool, the Repair All button shows the combined price,
+the structure count and the salvage in hand ("Repair What I Can · …, all
+needs N, you have M" when short). Below it are three toggle chips (Damaged /
+Ruins / Scuttled, `aria-pressed`), each with its count and price; all start
+on, and the full wording is in the tooltip. A note counts ruins that cannot
+be rebuilt yet (anchors down). The notice reports per category ("1 repaired,
+2 rebuilt, 1 restored · 63 salvage spent.") and anything waiting for anchors.
+
+Saves: no format change (still v7).

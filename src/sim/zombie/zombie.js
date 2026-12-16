@@ -125,35 +125,68 @@ function restorePieces(state,pieces,prices) {
 // Repair All priority (SPEC §16.20): keep, defences, access, settlement, other.
 const REPAIR_TIERS={wall:2,highwall:2,halfwall:2,ditch:2,gate:2,highgate:2,connector:2,highconnector:2,
   stairs:3,highstairs:3,bridge:3,drawbridge:3,house:4,granary:4};
-function repairAllPlan(state) {
+// Three categories (SPEC §16.20): damaged (standing, below full health, and
+// the keep), destroyed (ruins: any piece at zero) and scuttled (connectors
+// the player detonated, left as rubble). Demolished pieces are gone from the
+// list, so they are never recreated; farms (Replant) and charges are skipped.
+export const REPAIR_CATEGORIES=['damaged','destroyed','scuttled'];
+const ruined=p=>p.destroyed||p.rubble||p.hp<=0;
+function repairCategory(pieces) {
+  if(pieces.some(p=>p.rubble&&isConnector(p))) return 'scuttled';
+  if(pieces.some(ruined)) return 'destroyed';
+  return pieces.some(p=>p.hp<p.maxHp)?'damaged':null;
+}
+function repairCandidates(state) {
   const z=state.zombie,plan=[],seen=new Set();
   const missing=z.keep.maxHp-z.keep.hp;
-  if(missing>0) plan.push({keep:true,tier:1,id:0,hp:missing,cost:keepRepairCost(missing)});
+  if(missing>0) plan.push({keep:true,category:'damaged',tier:1,rank:0,id:0,hp:missing,cost:keepRepairCost(missing)});
   for(const s of z.structures) {
     if(s.type==='charge'||s.type==='farm') continue;
     const key=isBuilding(s)?`b${s.building}`:isSpan(s)?`s${s.type}:${s.span}`:`p${s.id}`;
     if(seen.has(key)) continue;seen.add(key);
-    const check=repairCheck(state,s);if(!check.ok) continue;
-    // Ruins stay a deliberate rebuild; only standing, damaged structures count.
-    if(check.pieces.some(p=>p.destroyed||p.rubble||p.hp<=0)||!check.pieces.some(p=>p.hp<p.maxHp)) continue;
-    const first=check.pieces.reduce((a,b)=>a.id<b.id?a:b);
-    plan.push({tier:REPAIR_TIERS[s.type]??5,id:first.id,type:s.type,x:first.x,y:first.y,pieces:check.pieces,prices:check.prices,cost:check.cost});
+    const pieces=structurePieces(state,s),category=repairCategory(pieces);
+    if(!category) continue;
+    const first=pieces.reduce((a,b)=>a.id<b.id?a:b);
+    // Spans rest on anchors, so they come after everything else in their tier.
+    plan.push({category,tier:REPAIR_TIERS[s.type]??5,rank:isSpan(s)?1:0,id:first.id,type:s.type,x:first.x,y:first.y,piece:s});
   }
-  return plan.sort((a,b)=>a.tier-b.tier||a.id-b.id);
+  return plan.sort((a,b)=>a.tier-b.tier||a.rank-b.rank||a.id-b.id);
 }
-// Whole structures in priority order; a later, cheaper one still fits when an
-// earlier one does not. The keep alone takes a partial repair (whole salvage).
-function affordableRepairs(plan,salvage) {
-  const chosen=[];let left=salvage;
-  for(const item of plan) {
-    if(item.cost<=left+1e-9) {chosen.push(item);left-=item.cost;continue;}
+const categoryFilter=categories=>{
+  const on=new Set(REPAIR_CATEGORIES.filter(c=>categories?.[c]!==false));
+  return item=>on.has(item.category);
+};
+// Walks the candidates in priority order, as if each chosen one were already
+// restored, so a bridge sees the anchors rebuilt before it. With a budget,
+// whole structures that fit are taken in order (a later, cheaper one still
+// fits when an earlier one does not) and the keep alone may be part-repaired.
+// Pieces are put back exactly as they were before it returns.
+function evaluateRepairs(state,{categories,budget=Infinity}={}) {
+  const keepOn=categoryFilter(categories),chosen=[],skipped=[],saved=new Map();
+  let left=budget;
+  for(const item of repairCandidates(state).filter(keepOn)) {
     if(item.keep) {
+      if(item.cost<=left+1e-9) {chosen.push(item);left-=item.cost;continue;}
       const hp=Math.floor(Math.max(0,left))*rules().keepRepair.hpPerSalvage;
-      if(hp>0) {const cost=keepRepairCost(hp);chosen.push({...item,hp,cost});left-=cost;}
+      if(hp>0) {const cost=keepRepairCost(hp);chosen.push({...item,hp,cost,full:item.cost});left-=cost;}
+      else skipped.push({keep:true,category:item.category,cost:item.cost,reason:'Not enough salvage'});
+      continue;
+    }
+    const check=repairCheck(state,item.piece);
+    const entry={category:item.category,type:item.type,x:item.x,y:item.y,id:item.id,tier:item.tier};
+    if(!check.ok) {skipped.push({...entry,reason:check.reason});continue;}
+    if(check.cost>left+1e-9) {skipped.push({...entry,cost:check.cost,reason:'Not enough salvage'});continue;}
+    left-=check.cost;
+    chosen.push({...entry,pieces:check.pieces,prices:check.prices,cost:check.cost});
+    for(const p of check.pieces) {
+      if(!saved.has(p)) saved.set(p,{hp:p.hp,destroyed:p.destroyed,rubble:p.rubble});
+      p.hp=p.maxHp;p.destroyed=false;p.rubble=false;
     }
   }
-  return chosen;
+  for(const [p,v] of saved) Object.assign(p,v);
+  return {chosen,skipped};
 }
+const sumCost=items=>items.reduce((sum,item)=>sum+item.cost,0);
 function changed(state) {
   state.zombie.structureRevision++;state.zombie.postingRevision++;
   supportPreparationPosts(state);
@@ -569,39 +602,54 @@ export function zombieApi(getState,setState,returnToTitle) {
       restorePieces(state,pieces,prices);
       return {ok:true,cost};
     }),
-    // Repair All (SPEC §16.20). The quote lists every damaged, standing
-    // structure once, in repair priority, with the full price and what the
-    // treasury covers. Ruins, farms (crops are Replant) and charges are left out.
-    repairAllQuote:run(state=>{
-      const plan=repairAllPlan(state),partial=affordableRepairs(plan,state.salvage),covered=new Set(partial.map(item=>item.id));
-      const summary=items=>({count:items.length,cost:items.reduce((sum,item)=>sum+item.cost,0)});
-      return {ok:true,available:prep(state),...summary(plan),affordable:partial.length===plan.length&&plan.length>0,
-        partial:summary(partial),pieces:plan.flatMap(item=>(item.pieces??[]).map(p=>p.id)),keep:plan.some(item=>item.keep),
-        keepIncluded:partial.some(item=>item.keep),
-        tiles:plan.flatMap(item=>(item.pieces??[]).map(p=>({x:p.x,y:p.y,included:covered.has(item.id)}))),
-        structures:plan.map(({keep,type,x,y,cost,hp})=>keep?{keep:true,cost,hp}:{type,x,y,cost})};
+    // Repair All (SPEC §16.20). `categories` ({damaged, destroyed, scuttled},
+    // each on unless false) picks what is included. The quote gives every
+    // category's own count and price (as if it alone were chosen), the
+    // combined plan with its price, what the treasury covers, and what would
+    // be skipped and why (anchors not standing, not enough salvage).
+    repairAllQuote:run((state,{categories}={})=>{
+      const full=evaluateRepairs(state,{categories}),partial=evaluateRepairs(state,{categories,budget:state.salvage});
+      const covered=new Set(partial.chosen.map(item=>item.id));
+      const summary=items=>({count:items.length,cost:sumCost(items)});
+      const each=Object.fromEntries(REPAIR_CATEGORIES.map(c=>{
+        const alone=evaluateRepairs(state,{categories:Object.fromEntries(REPAIR_CATEGORIES.map(o=>[o,o===c]))});
+        return [c,{...summary(alone.chosen),enabled:categories?.[c]!==false,blocked:alone.skipped.length}];
+      }));
+      const plan=full.chosen;
+      return {ok:true,available:prep(state),salvage:state.salvage,...summary(plan),categories:each,
+        affordable:plan.length>0&&partial.chosen.length===plan.length&&!partial.chosen.some(item=>item.full),
+        partial:summary(partial.chosen),pieces:plan.flatMap(item=>(item.pieces??[]).map(p=>p.id)),keep:plan.some(item=>item.keep),
+        keepIncluded:partial.chosen.some(item=>item.keep),
+        tiles:plan.flatMap(item=>(item.pieces??[]).map(p=>({x:p.x,y:p.y,included:covered.has(item.id),category:item.category}))),
+        structures:plan.map(({keep,type,x,y,cost,hp,category})=>keep?{keep:true,cost,hp,category}:{type,x,y,cost,category}),
+        skipped:full.skipped.map(({keep,type,x,y,category,reason})=>keep?{keep:true,category,reason}:{type,x,y,category,reason})};
     }),
-    // One transaction. Without `partial` it refuses unless everything is
-    // affordable; with it, it repairs what the treasury covers in priority order.
-    repairAll:construct('repair',(state,record,{partial=false}={})=>{
+    // One transaction. Without `partial` it refuses unless the whole plan is
+    // affordable; with it, it takes what the treasury covers in priority order,
+    // skipping what does not fit or whose anchors are not standing.
+    repairAll:construct('repair',(state,record,{partial=false,categories}={})=>{
       if(!prep(state)) return fail('Preparation only');
-      const plan=repairAllPlan(state);
+      const plan=evaluateRepairs(state,{categories}).chosen;
       if(!plan.length) return fail('Nothing to repair');
-      const chosen=affordableRepairs(plan,state.salvage);
-      if(!partial&&chosen.length<plan.length) return {...fail('Not enough salvage'),count:plan.length,cost:plan.reduce((sum,item)=>sum+item.cost,0)};
+      const {chosen,skipped}=evaluateRepairs(state,{categories,budget:state.salvage});
+      const cost=sumCost(chosen);
+      if(!partial&&(chosen.length<plan.length||chosen.some(item=>item.full))) return {...fail('Not enough salvage'),count:plan.length,cost:sumCost(plan),salvage:state.salvage};
       if(!chosen.length) return {...fail('Not enough salvage'),count:0,total:plan.length};
+      if(cost>state.salvage+1e-9) return fail('Not enough salvage');
       const pieces=chosen.flatMap(item=>item.pieces??[]);
       if(pieces.length) record(pieces,pieces);
-      let cost=0;
       for(const item of chosen) {
-        cost+=item.cost;
         if(item.keep) {const keep=state.zombie.keep;keep.hp=item.hp>=keep.maxHp-keep.hp?keep.maxHp:keep.hp+item.hp;}
         else restorePieces(state,item.pieces,item.prices);
       }
       state.salvage=Math.max(0,state.salvage-cost);
-      return {ok:true,count:chosen.length,total:plan.length,cost,complete:chosen.length===plan.length,
-        label:`Repair ${chosen.length} Structure${chosen.length===1?'':'s'}`,
-        repaired:chosen.map(item=>item.keep?{keep:true}:{type:item.type,x:item.x,y:item.y})};
+      const list=category=>chosen.filter(item=>item.category===category).map(item=>item.keep?{keep:true}:{type:item.type,x:item.x,y:item.y});
+      const verb=new Set(chosen.map(item=>item.category)).size===1?{damaged:'Repair',destroyed:'Rebuild',scuttled:'Restore'}[chosen[0].category]:'Repair';
+      return {ok:true,count:chosen.length,total:plan.length,cost,complete:chosen.length===plan.length&&!chosen.some(item=>item.full),
+        label:`${verb} ${chosen.length} Structure${chosen.length===1?'':'s'}`,
+        repaired:chosen.map(item=>item.keep?{keep:true}:{type:item.type,x:item.x,y:item.y}),
+        byCategory:{damaged:list('damaged'),destroyed:list('destroyed'),scuttled:list('scuttled')},
+        skipped:skipped.map(({keep,type,x,y,category,reason})=>keep?{keep:true,category,reason}:{type,x,y,category,reason})};
     }),
     // Keep repair (SPEC §16.15). The quote: full price, the fixed step, and
     // what the treasury's whole salvage buys when that is less than a full repair.

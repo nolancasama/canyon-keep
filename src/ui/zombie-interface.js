@@ -2,7 +2,7 @@ import { CONFIG } from '../config.js';
 import { ZOMBIE_SIZE } from '../data/zombie/map.js';
 import { CAMPAIGN_UNLOCK_KEYS, SIEGE_UNLOCKS, UNLOCKS } from '../data/zombie/progression.js';
 import { VIEW, TILE, soldierGeometry } from '../render/zombie-renderer.js';
-import { carriesDeck, fromKeep, graph, N, pieceHeight, surfaceHeight } from '../sim/zombie/graph.js';
+import { carriesDeck, fromKeep, graph, N, pieceHeight, surfaceHeight, trenchStatus } from '../sim/zombie/graph.js';
 import { allUnlocked, campaignStage, garrisonCap, lockedTool, siegeTitle, unlocked, unlocksAt } from '../sim/zombie/progression.js';
 import { zombieSave } from './zombie-save.js';
 import { recruitCostOf } from '../sim/zombie/zombie.js';
@@ -157,23 +157,33 @@ export class ZombieInterface {
     html(this.el.palette,`<div class="zombie-history">${controls}</div>${categories.join('')}`);
     for(const action of ['undo','redo']){const button=this.el.palette.querySelector(`[data-action="${action}"]`),entry=history[action];if(button){button.textContent=`${action==='undo'?'↶ Undo':'↷ Redo'}${entry?`: ${entry.label}`:''}`;button.disabled=!entry;button.setAttribute('aria-disabled',String(!!entry&&!entry.ok));button.title=entry?.reason??(action==='undo'?'Undo (Ctrl+Z)':'Redo (Ctrl+Y)');}}
     // The palette skips re-rendering while it holds focus; keep Repair All current in place.
-    const live=this.el.palette.querySelector('[data-action="repairAll"]');
+    const live=this.el.palette.querySelector('.zombie-repair-block');
     if(live){const next=document.createElement('div');next.innerHTML=this.repairAllButton();const b=next.firstElementChild;
-      if(live.innerHTML!==b.innerHTML)live.innerHTML=b.innerHTML;live.className=b.className;live.title=b.title;live.disabled=b.disabled;
-      if(b.dataset.value)live.dataset.value=b.dataset.value;else delete live.dataset.value;}
+      if(live.innerHTML!==b.innerHTML)live.innerHTML=b.innerHTML;}
     this.paletteKey=this.unlockKey();
   }
-  // Repair All (SPEC §16.20). The quote is cached per layout, treasury and keep health.
+  // Repair All (SPEC §16.20). The quote is cached per layout, treasury, keep
+  // health and the chosen categories (all on by default).
   repairAllQuote(){
-    const s=this.state,z=s.zombie,key=`${z.structureRevision}:${s.salvage}:${z.keep.hp}:${z.structures.length}`;
-    if(this.repairQuoteCache?.state!==s||this.repairQuoteCache.key!==key)this.repairQuoteCache={state:s,key,value:this.api.repairAllQuote()};
+    const s=this.state,z=s.zombie,c=this.repairCategories??={damaged:true,destroyed:true,scuttled:true};
+    const key=`${z.structureRevision}:${s.salvage}:${z.keep.hp}:${z.structures.length}:${c.damaged}${c.destroyed}${c.scuttled}`;
+    if(this.repairQuoteCache?.state!==s||this.repairQuoteCache.key!==key)this.repairQuoteCache={state:s,key,value:this.api.repairAllQuote({categories:{...c}})};
     return this.repairQuoteCache.value;
   }
   repairAllButton(){
-    const q=this.repairAllQuote(),whole=n=>Math.ceil(n-1e-9),plural=n=>`${n} damaged structure${n===1?'':'s'}`;
-    if(!q.count)return '<button class="zombie-repair-all" data-action="repairAll" disabled title="Nothing is damaged">✚ Repair All<small>Nothing damaged</small></button>';
-    if(q.affordable)return `<button class="zombie-repair-all" data-action="repairAll" title="Restore ${plural(q.count)} to full health. Ruins are not rebuilt. Undo reverses it.">✚ Repair All · ${whole(q.cost)} salvage<small>${plural(q.count)}</small></button>`;
-    return `<button class="zombie-repair-all short" data-action="repairAll" data-value="partial" ${q.partial.count?'':'disabled'} title="Not enough salvage for all ${q.count} (${whole(q.cost)} salvage). Repairs the keep first, then walls and gates, access, then housing and stores.">✚ Repair What I Can · ${whole(q.partial.cost)} salvage<small>${q.partial.count} of ${q.count} · all needs ${whole(q.cost)}</small></button>`;
+    const q=this.repairAllQuote(),whole=n=>Math.ceil(n-1e-9),plural=n=>`${n} structure${n===1?'':'s'}`;
+    const names={damaged:['Damaged','Repair damaged structures: standing pieces and the keep, back to full health.'],
+      destroyed:['Ruins','Rebuild destroyed structures: ruins rebuilt as they were, at their rebuild price. Bridges wait for their anchors.'],
+      scuttled:['Scuttled','Restore scuttled connectors: detonated connectors rebuilt at their height, ready to blow again.']};
+    const rows=Object.entries(q.categories).map(([key,c])=>`<button class="zombie-repair-cat${c.enabled?' on':''}" data-action="repairCategory" data-value="${key}" aria-pressed="${c.enabled}" title="${esc(names[key][1])}${c.blocked?` ${c.blocked} cannot be rebuilt yet.`:''}"><span>${c.enabled?'☑':'☐'} ${names[key][0]}</span><small>${c.count?`${c.count} · ${whole(c.cost)}`:'none'}</small></button>`).join('');
+    const skipped=q.skipped.filter(s=>!/salvage/.test(s.reason));
+    const note=skipped.length?`<p class="zombie-hint" title="${esc(skipped.map(s=>`${s.type} ${s.x},${s.y}: ${s.reason}`).join('\n'))}">${skipped.length} can't be rebuilt yet (anchors down)</p>`:'';
+    const any=Object.values(q.categories).some(c=>c.enabled);
+    let button;
+    if(!q.count)button=`<button class="zombie-repair-all" data-action="repairAll" disabled title="${any?'Nothing to repair':'Choose at least one category'}">✚ Repair All<small>${any?'Nothing to repair':'Nothing selected'}</small></button>`;
+    else if(q.affordable)button=`<button class="zombie-repair-all" data-action="repairAll" title="Repair, rebuild and restore the chosen categories in one step. Corpses stay where they lie. Undo reverses it.">✚ Repair All · ${whole(q.cost)} salvage<small>${plural(q.count)} · you have ${whole(q.salvage)}</small></button>`;
+    else button=`<button class="zombie-repair-all short" data-action="repairAll" data-value="partial" ${q.partial.count?'':'disabled'} title="Not enough salvage for all ${q.count} (${whole(q.cost)} salvage, you have ${whole(q.salvage)}). Takes the keep first, then walls and gates, access, then housing and stores, skipping what does not fit.">✚ Repair What I Can · ${whole(q.partial.cost)} salvage<small>${q.partial.count} of ${q.count} · all needs ${whole(q.cost)}, you have ${whole(q.salvage)}</small></button>`;
+    return `<div class="zombie-repair-block">${button}<div class="zombie-repair-cats" role="group" aria-label="Repair All categories">${rows}</div>${note}</div>`;
   }
   // Tiles Repair All would touch while its button is hovered; amber ones are out of reach.
   get repairHighlight(){
@@ -590,9 +600,15 @@ export class ZombieInterface {
         result=m.action==='dismiss'?api.dismiss(m.ids):api.convertToCivilian(m.ids);
         if(result.ok){const n=result.count,who=`${n} soldier${n===1?'':'s'}`;this.selectedIds.clear();this.reserveSelection.clear();this.previewCells=[];this.groupPlan=null;this.deploy=null;
           this.handleResult(result,m.action==='dismiss'?`${who} dismissed · housing freed`:`${who} became civilian${n===1?'':'s'} · assign work in Economy`);result=null;}break;}
-      case 'repairAll':{if(this.state.phase!=='prep')break;const r=api.repairAll({partial:value==='partial'});
-        if(r.ok){const spent=Math.ceil(r.cost-1e-9),things=`structure${r.total===1?'':'s'}`;this.repairAllFeedback(r,r.cost);
-          this.handleResult(r,r.complete?`${r.count} ${things} repaired · ${spent} salvage spent.`:`${r.count} of ${r.total} ${things} repaired · Insufficient salvage.`);}
+      case 'repairCategory':{const c=this.repairAllQuote()&&this.repairCategories;if(value in c)c[value]=!c[value];break;}
+      case 'repairAll':{if(this.state.phase!=='prep')break;const r=api.repairAll({partial:value==='partial',categories:{...this.repairCategories}});
+        if(r.ok){
+          // Say what happened per category, and what was left out and why.
+          const spent=Math.ceil(r.cost-1e-9),things=n=>`structure${n===1?'':'s'}`;this.repairAllFeedback(r,r.cost);
+          const done=[['damaged','repaired'],['destroyed','rebuilt'],['scuttled','restored']].filter(([k])=>r.byCategory[k].length).map(([k,verb])=>[r.byCategory[k].length,verb]);
+          const what=done.length===1?`${done[0][0]} ${things(r.complete?r.count:r.total)} ${done[0][1]}`:done.map(([n,verb])=>`${n} ${verb}`).join(', ');
+          const waiting=r.skipped.filter(s=>!/salvage/.test(s.reason)).length,wait=waiting?` ${waiting} waiting for anchors.`:'';
+          this.handleResult(r,r.complete?`${what} · ${spent} salvage spent.${wait}`:done.length===1?`${r.count} of ${r.total} ${things(r.total)} ${done[0][1]} · Insufficient salvage.${wait}`:`${r.count} of ${r.total} done: ${what} · Insufficient salvage.${wait}`);}
         else result=r;break;}
       case 'recruit':result=api.recruit(1,value||'archer');if(result.ok){this.selectedIds.clear();this.selectedStructureId=null;this.setSideTab('garrison');this.tool='select';this.reserveSelection=new Set(result.ids);}break;
       case 'move':if(!this.selectedIds.size)break;this.movePending=!this.movePending;this.fallbackPending=false;this.movePlan=null;this.preview();break;
@@ -1051,7 +1067,7 @@ export class ZombieInterface {
         `<p class="zombie-hint">Damage falls off from the centre. It also hits archers, walls, gates and bridges, and scatters corpse piles: blast kills leave little to recover.</p>`+
         (live&&battle?'<div class="zombie-danger-zone"><button class="danger" data-action="detonate">Detonate now [X]</button></div>':'');
     }
-    if(s.type==='ditch'){const mass=this.observation?.corpses?.[s.y*ZOMBIE_SIZE+s.x]??this.state.zombie.corpses[s.y*ZOMBIE_SIZE+s.x];return heading('Ditch')+`<p>Depth ${Math.max(0,1-mass/CONFIG.zombie.ditchFillMass).toFixed(2)} · fill ${Math.min(100,Math.round(mass/CONFIG.zombie.ditchFillMass*100))}%</p><p class="zombie-hint">Bodies fill this trench before building a pile. Demolish in preparation for a full refund.</p>`;}
+    if(s.type==='ditch'){const t=trenchStatus(this.observation?.corpses?.[s.y*ZOMBIE_SIZE+s.x]??this.state.zombie.corpses[s.y*ZOMBIE_SIZE+s.x]??0),bodies=v=>Number.isInteger(v)?v:v.toFixed(1);return heading('Trench')+`<p>Corpse mass ${bodies(t.mass)} / ${CONFIG.zombie.ditchFillMass} · fill ${Math.round(t.fill*100)}%${t.excess>0?` · ${bodies(t.excess)} heaped above`:''}</p><p>${t.depth>0?`Depth ${Math.round(t.depth*100)}% · entry +${t.entry.toFixed(2)} s · exit +${t.exit.toFixed(2)} s · inside ${Math.round(t.speed*100)}% speed`:'Filled level: crossed like open ground'}</p><p class="zombie-hint">Bodies fill this trench before building a pile; each quarter filled eases the crossing. Demolish in preparation for a full refund.</p>`;}
     if(s.type==='halfwall')return head('Half wall')+`<p>${broken?'Destroyed · open ground':''}</p><p class="zombie-hint">Both factions vault this low wall. Zombies scrambling across wear it down. No battlement or bridge anchor.</p>`;
     if(stairTypes.has(s.type))return head(s.type==='highstairs'?'High stairs':'Stairs')+`<p>${broken?'Destroyed · ':''}Entrance ${esc(s.dir?.toUpperCase()??'?')}</p>${this.selectedStair?`<p class="${this.selectedStair.connected?'stair-connected':'pile-warning'}">${this.selectedStair.message}</p>`:''}${pileLine}${landingLine}<p class="zombie-hint">Only the arrow side gives access. ${s.type==='highstairs'?'Can join a standard deck one level below.':'Ground connects to the battlement.'} Rotate [R] or convert back in preparation.</p>`;
     if(connectorTypes.has(s.type))return head(s.type==='highconnector'?'High scuttle connector':'Scuttle connector')+`<p>${s.rubble?'Rubble plug · ground sealed':s.destroyed?'Ruined connector':s.fuse!=null?`Fuse lit · ${s.fuse.toFixed(1)} s`:`Deck height · ${pieceHeight(s)}`}</p>${pileLine}<p class="zombie-hint">Detonation removes the battlement and seals the ground. Adjacent walls stay intact; a bridge anchored here falls.</p>`;

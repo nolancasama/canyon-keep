@@ -490,6 +490,10 @@ CONFIG.zombie = {
   // made a two-tile gap out-kill a salient (DESIGN_DECISIONS 2026-12-01).
   separationRadius: 0.55, separationStrength: 7, separationStep: 0.05, separationSamples: 12,
   laneGround: 0.33, laneDeck: 0.18, crowdFull: 8, crowdWeight: 1, steerBias: 0.9,
+  // A crowded way on may give way to a step up to steerSlack tiles longer,
+  // each extra tile weighing steerDetour bodies (trench crossings, SPEC §16.7).
+  steerSlack: 1.5, steerDetour: 1,
+  trenchCrowdCalm: 3, trenchCrowdCost: 0.6, trenchCrowdSeconds: 1,
   dt: SIM_DT,
   // The keep's own doorway and internal stair (SPEC §16.1). The door tile is
   // the ground tile outside the doorway; the stair lands on the roof tile

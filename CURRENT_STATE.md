@@ -1,6 +1,30 @@
 # Current State
 
 ## Status
+**Zombie Siege progressive trenches, crossing congestion and Repair All
+categories (2026-12-16).** The user's 10-section plan, accepted with
+amendments (DESIGN_DECISIONS 2026-12-16 "Progressive trenches…"; rules SPEC
+§16.22). Trench entry, exit and inside speed now scale with fill quarters
+(0.6/2.2 s and 60% empty → nothing when full). A delay is added to the walk,
+so empty trenches hold about 2 s longer than before. Steps between trench
+tiles climb or drop their depth difference. Soldiers finish a transition under
+way when fill revises navigation. No indefinite trench stall was reproduced
+(headless probe `node test/zombie-trench-probe.js [layout]`, nine layouts).
+The real faults were full trenches keeping their penalties and the horde
+funnelling into one column. Fix: a trench-only congestion field, refreshed
+every second, plus a slack in steering. Busiest crossing fell from 0.57 to
+0.45 on a single line. Trench art shows depth shrinking; bodies above
+capacity heap on top; inspection shows mass, fill and penalties. Repair All
+has three toggle chips (Damaged / Ruins / Scuttled, all on): it rebuilds
+ruins and restores scuttled connectors at individual prices, bridges after
+their anchors, as one undoable transaction that reports skips. Implemented by
+Claude directly (the user said no router). `npm run test:zombie` 454/454.
+`npm test` ran every non-zombie file: 673/686, the same 13 Frontier
+failures. It skipped ten zombie files on Node 24, which pass in test:zombie.
+`npm run e2e` 35/35 on hardware Chromium (GTX 1080, D3D11). Trench stages
+and the Repair All chips were checked from 1366×768 screenshots. Not
+human-playtested.
+
 **Zombie Siege charge default and adaptive scuttle connectors
 (2026-12-16).** The user's 9-section plan, accepted with amendments
 (DESIGN_DECISIONS 2026-12-16 "adaptive scuttle connectors"; rules SPEC
@@ -867,6 +891,12 @@ No browser suites, controller acceptance checks or screenshots were run/produced
 UI layout at 1366×768 and final aesthetics remain for controller/Claude review.
 
 ## Known Issues / Next Steps
+- **Trenches / Repair All categories (2026-12-16) need a playtest.** Do empty
+  trenches now hold too long (about 2 s more per crossing than before)? Does
+  the horde visibly spread to other crossings? Can players read the four fill
+  stages at normal zoom? Corpses are still cleared at Continue (corpse
+  recovery), so a battlefield's "history" does not carry between sieges. Ask
+  the user whether it should; that is an economy change, not a repair one.
 - **Scuttle connectors / charge default (2026-12-16) need a playtest.** Does
   threshold 30 make proximity charges fire too rarely in sieges 6–7 (fewer
   dense clumps)? Is a 20-salvage conversion cheap enough that players scatter

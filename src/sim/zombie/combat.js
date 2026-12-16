@@ -1,6 +1,6 @@
 import { CONFIG } from '../../config.js';
 import { random } from '../rng.js';
-import { W, N, nodeOf, centerOf, graph, friendlyAdj, flow, route, invalidate, breachCostOf, carriesDeck, pileHeight, corpseMass, pileMass, ditchDepth, ditchFillBucket, rampThreshold, surfaceHeight, doorNodes, doorSecure, isDoorEdge, isSpan, isGate } from './graph.js';
+import { W, N, nodeOf, centerOf, graph, friendlyAdj, flow, route, invalidate, breachCostOf, carriesDeck, pileHeight, corpseMass, pileMass, ditchDepth, ditchFillBucket, rampThreshold, surfaceHeight, doorNodes, doorSecure, isDoorEdge, isSpan, isGate, trenchIsTransition, congestedFlow } from './graph.js';
 import { requestGateOpening, tickGates } from './gates.js';
 import { updateMorale, deathShock, fireFactor, danger } from './morale.js';
 import { updateStance, withdrawing } from './stance.js';
@@ -805,7 +805,9 @@ function travel(state, unit, next, amount, dt, canClimb, friendly = false) {
   // Every height change and obstacle crossing is a timed transition.
   if (canClimb && (edge.climb || edge.stair || unit.climb)) {
     if (!unit.climb || unit.climb.to !== next) {
-      const total = edge.seconds ?? (edge.stair ? rules().stairSeconds : rules().climbSeconds);
+      // A trench transition also walks its step at this unit's own pace.
+      const walk = edge.walk && amount > 0 ? edge.walk * dt / amount : 0;
+      const total = (edge.seconds ?? (edge.stair ? rules().stairSeconds : rules().climbSeconds)) + walk;
       unit.climb = { from: current, to: next, remaining: total, total, ...(edge.stair ? { stair: true } : {}), ...(edge.transition ? { transition: edge.transition } : {}) };
     }
     unit.climb.remaining -= dt;
@@ -841,9 +843,12 @@ function tickArchers(state, dt) {
       // A cut withdrawal route is replanned by its stance; anything else
       // re-routes to the same destination (or stops if it is unreachable).
       if (archer.routeRevision !== revision(state) && !archer.withdrawing) {
-        archer.route = route(state, nodeOf(archer), [destination]);
+        // A transition under way is finished first (trench fill and corpse
+        // ramps revise the graph often): replan from where it lands.
+        const committed = archer.climb && edgeExists(graph(state), archer.climb.from, archer.climb.to) ? route(state, archer.climb.to, [destination]) : null;
+        archer.route = committed ?? route(state, nodeOf(archer), [destination]);
         archer.routeRevision = revision(state);
-        const next = archer.route?.find(node => node !== nodeOf(archer));
+        const next = committed ? archer.climb.to : archer.route?.find(node => node !== nodeOf(archer));
         // A gate elsewhere may have changed the revision during this climb.
         // Keep its elapsed time when the replanned route uses the same edge.
         if (archer.climb && (next !== archer.climb.to || !edgeExists(nav, archer.climb.from, archer.climb.to))) archer.climb = null;
@@ -1010,7 +1015,7 @@ function tickZombie(state, zombie, dt) {
   // Queued in a gate's crush is work, not idling: they don't claw at the stone.
   if (zombie._push && nav.crush?.[current]) zombie.idleSeconds = 0;
   const crowd = danger(state).crowd, fresh = zombie._moveTo == null && !zombie.climb;
-  const full = node => crowd[node] >= rules().crowdFull && !nav.adj[current].find(e => e.node === node)?.climb;
+  const full = node => { const e = nav.adj[current].find(e => e.node === node); return crowd[node] >= rules().crowdFull && (!e?.climb || trenchIsTransition(e)); };
   if (following && full(next)) next = sidestep(nav, field, crowd, current) ?? next;
   // The horde presses on a full tile rather than piling into it; hunters
   // chasing a defender and climbers are never held back.
@@ -1041,18 +1046,51 @@ function tickZombie(state, zombie, dt) {
 // preference breaking ties. Streams therefore spread over every shortest
 // route (a band, not a file), and a packed tile sends followers round it.
 // Breaches, ramps and the keep stair are single routes and are taken as given.
-function steer(state, zombie, field, current) {
+// Trench steps are ground steps here: a crowded crossing spills onto the next
+// one along the trench. A step up to steerSlack tiles longer than the field's
+// own way is weighed against the crowd on it (steerDetour per tile), but only
+// a step strictly nearer the keep, so nobody walks back and forth.
+const steerable = e => !e.stair && (!e.climb || trenchIsTransition(e));
+
+// Where trenches exist, the horde follows a copy of its field in which a
+// crowded trench tile costs trenchCrowdCost per body beyond trenchCrowdCalm
+// (bodies queued on its lip count half). Refreshed every trenchCrowdSeconds,
+// so a jammed crossing sheds followers to the next one and draws them back
+// once it clears. Without trenches the shared field is used unchanged.
+function crossingField(state, field) {
+  const nav = field.graph, r = rules();
+  nav.hasDitches ??= nav.ditches.some(Boolean);
+  if (!nav.hasDitches) return field;
+  const cached = state.zombie._crossing;
+  if (cached && cached.base === field && state.time - cached.time < r.trenchCrowdSeconds - 1e-9) return cached.field;
+  const crowd = danger(state).crowd, penalty = new Float32Array(2 * N);
+  let congested = false;
+  for (let t = 0; t < N; t++) {
+    if (!nav.ditches[t]) continue;
+    let load = crowd[t];
+    for (const o of neighbourIndices(t)) if (!nav.ditches[o]) load += crowd[o] / 2;
+    if (load > r.trenchCrowdCalm) { penalty[t] = (load - r.trenchCrowdCalm) * r.trenchCrowdCost; congested = true; }
+  }
+  const result = congested ? congestedFlow(state, penalty) : field;
+  hidden(state.zombie, '_crossing', { base: field, time: state.time, field: result });
+  return result;
+}
+
+function steer(state, zombie, keepField, current) {
+  const field = crossingField(state, keepField);
   const preferred = field.next[current];
   if (preferred < 0) return null;
   const nav = field.graph, edge = nav.adj[current].find(e => e.node === preferred);
-  if (!edge || edge.climb || edge.stair) return preferred;
-  const counts = danger(state).crowd, best = edge.cost + field.dist[preferred], weight = rules().crowdWeight;
+  if (!edge || !steerable(edge)) return preferred;
+  const r = rules(), counts = danger(state).crowd, best = edge.cost + field.dist[preferred], weight = r.crowdWeight;
   let choice = preferred, score = Infinity;
   for (const e of nav.adj[current]) {
-    if (e.climb || e.stair || (e.node >= N) !== (current >= N) || Math.abs(e.cost + field.dist[e.node] - best) > 1e-9) continue;
+    if (!steerable(e) || (e.node >= N) !== (current >= N)) continue;
+    const extra = e.cost + field.dist[e.node] - best;
+    if (extra > r.steerSlack + 1e-9 || e.node !== preferred && !(field.dist[e.node] < field.dist[current] - 1e-9)) continue;
     // The field's own choice is favoured, so open-ground streams stay a
     // mass that widens where it is crowded rather than diffusing.
-    const s = counts[e.node] * weight + hashUnit(zombie.id, e.node) - (e.node === preferred ? rules().steerBias : 0);
+    const s = counts[e.node] * weight + Math.max(0, extra) * r.steerDetour + hashUnit(zombie.id, e.node) - (e.node === preferred ? r.steerBias : 0);
     if (s < score) { score = s; choice = e.node; }
   }
   return choice;
@@ -1064,7 +1102,7 @@ function steer(state, zombie, field, current) {
 function sidestep(nav, field, crowd, current) {
   let best = null, least = Math.min(crowd[current] - 2, rules().crowdFull - 1);
   for (const e of nav.adj[current]) {
-    if (e.climb || e.stair || (e.node >= N) !== (current >= N) || Math.abs(field.dist[e.node] - field.dist[current]) > 1e-9) continue;
+    if (!steerable(e) || (e.node >= N) !== (current >= N) || Math.abs(field.dist[e.node] - field.dist[current]) > 1e-9) continue;
     if (crowd[e.node] <= least) { best = e.node; least = crowd[e.node] - 1; }
   }
   return best;
