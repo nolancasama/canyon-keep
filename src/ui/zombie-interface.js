@@ -140,9 +140,9 @@ export class ZombieInterface {
       return category(name,buttons,locks);
     });
     const history=this.api.history();
-    const controls=['undo','redo'].map(action=>{const entry=history[action],name=action==='undo'?'Undo':'Redo';return `<button data-action="${action}" ${entry?'':'disabled'} aria-disabled="${!!entry&&!entry.ok}" title="${esc(entry?.reason??'')}">${name}${entry?`: ${esc(entry.label)}`:''}</button>`;}).join('');
+    const controls=['undo','redo'].map(action=>{const entry=history[action],name=action==='undo'?'↶ Undo':'↷ Redo';return `<button data-action="${action}" ${entry?'':'disabled'} aria-disabled="${!!entry&&!entry.ok}" title="${esc(entry?.reason??(action==='undo'?'Undo (Ctrl+Z)':'Redo (Ctrl+Y)'))}">${name}${entry?`: ${esc(entry.label)}`:''}</button>`;}).join('');
     html(this.el.palette,`<div class="zombie-history">${controls}</div>${categories.join('')}`);
-    for(const action of ['undo','redo']){const button=this.el.palette.querySelector(`[data-action="${action}"]`),entry=history[action];if(button){button.textContent=`${action==='undo'?'Undo':'Redo'}${entry?`: ${entry.label}`:''}`;button.disabled=!entry;button.setAttribute('aria-disabled',String(!!entry&&!entry.ok));button.title=entry?.reason??'';}}
+    for(const action of ['undo','redo']){const button=this.el.palette.querySelector(`[data-action="${action}"]`),entry=history[action];if(button){button.textContent=`${action==='undo'?'↶ Undo':'↷ Redo'}${entry?`: ${entry.label}`:''}`;button.disabled=!entry;button.setAttribute('aria-disabled',String(!!entry&&!entry.ok));button.title=entry?.reason??(action==='undo'?'Undo (Ctrl+Z)':'Redo (Ctrl+Y)');}}
     this.paletteKey=this.unlockKey();
   }
   unlockKey(){return `${this.state.siegeIndex}:${allUnlocked(this.state)}`;}

@@ -129,7 +129,8 @@
 .zombie-app .zombie-palette{min-height:0;max-height:260px;overflow:auto;padding:4px 3px 4px 0;margin-bottom:10px;border-bottom:1px solid var(--edge)}
 .zombie-app .zombie-palette .tool{width:100%;display:flex;text-align:left}
 .zombie-app .zombie-history{display:flex;gap:4px;margin-bottom:8px;position:sticky;top:-4px;z-index:2;background:var(--panel);padding-block:4px}
-.zombie-app .zombie-history button{flex:1;min-width:0;text-align:left}
+.zombie-app .zombie-history button{flex:1;min-width:0;text-align:left;font-weight:600;border-color:#5b6866}
+.zombie-app .zombie-history button:disabled{opacity:.7;color:var(--muted);font-weight:500}
 .zombie-app .resource[data-action]{background:transparent;border:1px solid transparent;min-height:40px;padding:2px 4px;text-align:left;letter-spacing:0}
 .zombie-app .resource[data-action][aria-expanded="true"]{border-color:var(--gold)}
 .zombie-resource-details{position:absolute;z-index:20;top:62px;left:190px;width:min(370px,80vw);max-height:65vh;overflow:auto;background:#202e26;border:1px solid var(--gold);padding:12px;font-size:13px}
