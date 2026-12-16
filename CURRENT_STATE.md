@@ -1,6 +1,25 @@
 # Current State
 
 ## Status
+**Zombie Siege dismissal, conversion and Repair All (2026-12-16).** The
+user's 8-section plan, accepted with amendments (DESIGN_DECISIONS 2026-12-16
+"dismissal…"; rules SPEC §16.20). Garrison: Dismiss soldiers and Convert to
+civilian, beside Return to reserve, for deployed and reserve selections. Both
+ask for confirmation, are preparation only, give no refund and stay out of
+undo. Conversion is population-neutral (soldiers and civilians share
+housing) and makes idle civilians with fresh IDs. Build: Repair All under the
+Repair tool shows the total price. It becomes "Repair What I Can" when short
+(keep → defences → access → housing; whole structures, the keep may be
+partial). Hovering highlights tiles green (covered) or amber (out of reach).
+It is one undoable transaction, writes the normal repair records (so
+age-based refunds hold) and skips ruins, farms and charges. Sim:
+`api.dismiss`, `api.convertToCivilian`, `api.repairAllQuote`,
+`api.repairAll({partial})`; no save change. Implemented by Claude directly
+(Codex unavailable). `npm test` 720/733 (same 13 Frontier failures) before
+the final UI fix. After it: `npm run test:zombie` 428/428 and `npm run e2e`
+32/32 on hardware Chromium (Apple A18 Pro). 1366×768 screenshots checked.
+Not human-playtested.
+
 **Zombie Siege instant construction, undo/redo and drag demolition
 (2026-12-16).** The user's 10-section plan, accepted with amendments
 (DESIGN_DECISIONS 2026-12-16; rules SPEC §16.18). Blueprints, approval, the
@@ -831,6 +850,10 @@ No browser suites, controller acceptance checks or screenshots were run/produced
 UI layout at 1366×768 and final aesthetics remain for controller/Claude review.
 
 ## Known Issues / Next Steps
+- **Dismissal / Repair All (2026-12-16) need a playtest.** Is the repair
+  priority right when salvage is short (a badly damaged keep can take the
+  whole budget)? Do players read the difference between Return to reserve,
+  Convert and Dismiss? Emptied command groups are kept, not auto-disbanded.
 - **Instant construction (2026-12-16) needs a human playtest.** Labour is gone,
   so siege 1 is back to 1500 salvage of instant building. Headless: a gated
   radius-5 ring won 4/5 seeds and left 1060 salvage unspent. Siege 1 is likely

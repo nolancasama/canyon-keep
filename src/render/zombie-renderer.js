@@ -185,6 +185,7 @@ export class ZombieRenderer {
     if (ui.debug?.open) drawNavigation(c, this.nav, ui);
     if (ui.keepSelected) { c.strokeStyle = '#ffe4a0'; c.lineWidth = 2; c.strokeRect(z.keep.x * TILE - 2, z.keep.y * TILE - 4, z.keep.w * TILE + 4, z.keep.h * TILE + 5); }
     this.preview(c, ui);
+    this.repairHighlight(c, ui);
     this.gestureFeedback(c, ui);
     this.chargeRadii(c, z, ui);
     if (garrisonOverlay) this.orderMarks(c, ui);
@@ -1361,6 +1362,21 @@ export class ZombieRenderer {
     }
   }
 
+  // Repair All hover: green tiles will be repaired, amber ones are out of reach.
+  repairHighlight(c, ui) {
+    const h = ui.repairHighlight;
+    if (!h) return;
+    const mark = (x, y, w, h2, included) => {
+      const color = included ? '#8fe08a' : '#e7b458';
+      c.globalAlpha = .22; c.fillStyle = color; c.fillRect(x, y, w, h2);
+      c.globalAlpha = .9; c.strokeStyle = color; c.lineWidth = 1.5; c.strokeRect(x + 1, y + 1, w - 2, h2 - 2);
+    };
+    c.save();
+    for (const t of h.tiles) mark(t.x * TILE, t.y * TILE, TILE, TILE, t.included);
+    if (h.keep) mark(h.keep.x * TILE, h.keep.y * TILE, h.keep.w * TILE, h.keep.h * TILE, h.keep.included);
+    c.restore();
+  }
+
   gestureFeedback(c, ui) {
     for (const effect of ui.gestureEffects ?? []) {
       const age = (performance.now() - effect.at) / 1000;
@@ -1371,7 +1387,7 @@ export class ZombieRenderer {
         const angle = i * Math.PI * 2 / 12, distance = age * (10 + i % 3 * 4);
         circle(c, x + Math.cos(angle) * distance, y + Math.sin(angle) * distance * .45 - age * 8, 1.5 + (i % 3), '#d9c7a4');
       }
-      this.label(c, `${effect.amount >= 0 ? '+' : '−'}${Math.floor(Math.abs(effect.amount))}`, x, y - 12 - age * 24, effect.amount >= 0 ? '#b9edb2' : '#ffe1a2', 'bold 13px system-ui');
+      if (effect.amount != null) this.label(c, `${effect.amount >= 0 ? '+' : '−'}${Math.floor(Math.abs(effect.amount))}`, x, y - 12 - age * 24, effect.amount >= 0 ? '#b9edb2' : '#ffe1a2', 'bold 13px system-ui');
       c.restore();
     }
   }

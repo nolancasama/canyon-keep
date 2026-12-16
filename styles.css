@@ -338,3 +338,5 @@
 .frame-error{position:fixed;left:50%;bottom:12px;transform:translateX(-50%);z-index:1000;max-width:min(720px,calc(100vw - 24px));padding:10px 14px;border:1px solid #c0503c;border-radius:6px;background:#2a1412;color:#f3d6cf;font:13px/1.4 system-ui,sans-serif;box-shadow:0 4px 18px rgba(0,0,0,.45)}
 .frame-error[hidden]{display:none}
 .frame-error button{margin-left:8px}
+.zombie-app .zombie-repair-all{width:100%;margin:4px 0 6px;padding:7px 8px;text-align:left;font-weight:600;border-color:#7d9a6e;background:#24372d}.zombie-app .zombie-repair-all small{display:block;font-weight:400;font-size:10px;color:var(--muted);margin-top:2px}.zombie-app .zombie-repair-all.short{border-color:#b08a4a;background:#3a3222}
+.zombie-personnel{display:flex;gap:4px;margin:6px 0}.zombie-personnel button{flex:1;padding:6px 5px;font-size:11px}.zombie-personnel .danger,.result-card .danger{border-color:#bd6152;color:#ffd6c6;background:#532821}

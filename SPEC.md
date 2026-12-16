@@ -2744,3 +2744,56 @@ Save version 6 introduced both arrays, which v7 retains. Reserve IDs must be
 unique across soldiers and civilians and below `nextId`. Reserve soldiers
 require valid kind and health and have no location fields. Versions 1–5 migrate
 with an empty reserve and retain their saved archers deployed in place.
+
+### 16.20 Dismissal, conversion and Repair All (2026-12-16)
+
+**Personnel.** `dismiss(ids)` and `convertToCivilian(ids)` take living soldiers,
+deployed or in reserve. They work only in preparation, every ID must be
+unique and living, and they return `{ok,ids,count,kinds,civilians}`. Both
+remove the soldiers from `archers`/`reserve` and from every command group's
+members, and drop their recorded construction-history moves. Groups own
+conditional orders and fallback plans, so emptied groups are kept. Neither
+refunds salvage or food, and neither enters construction history. Dismissal
+lowers population and frees housing. Conversion adds one idle civilian per
+soldier (`{id:nextId++,job:'idle',site:null,home}`, homes reassigned), which
+keeps population and housing unchanged. Converted IDs leave service, so a
+repeat call fails.
+
+The three actions, side by side: **Return to Reserve** keeps the soldier but
+takes them off the field. **Convert to Civilian** keeps the person but takes
+them out of service. **Dismiss** keeps neither. Dismiss and Convert appear on
+the deployed selection card and under a reserve selection. Each opens a
+confirmation that names the count and kinds; Escape cancels.
+
+**Repair All.** `repairAllQuote()` returns
+`{available,count,cost,affordable,partial:{count,cost},pieces,tiles,keep,keepIncluded,structures}`.
+Eligible items are the damaged keep and each damaged, standing structure,
+counted once per building or span. They follow the single Repair's validation
+and prices. Excluded: farms (crops use Replant), charges, undamaged
+structures, and any structure with a destroyed or rubble piece (ruins are
+rebuilt one at a time).
+
+`repairAll({partial})` runs in preparation as one `repair` transaction labelled
+"Repair N Structures". Without `partial` it fails unless every item is
+affordable. With `partial` it takes items in priority order:
+1. keep;
+2. walls, high walls, barricades, trenches, gates, high gates, connectors;
+3. stairs, high stairs, bridges, drawbridges;
+4. houses, granaries;
+5. anything else.
+
+Ties go to the lowest piece ID. It repairs whole structures only, skipping one
+that does not fit and continuing. The keep alone can be partly repaired, at
+§16.15's rate with whole salvage. Repairs write the same piece `repair` records
+as a single Repair, so demolition refunds stay age-based and
+repair-then-demolish gains nothing. Investment, corpses, crops, food,
+ammunition and soldiers are untouched. Salvage never goes below zero. The
+result is `{count,total,cost,complete,repaired}`. Undo and redo restore the
+pieces, keep HP and salvage exactly.
+
+UI: the button sits under the Repair tool in Build. It reads "Repair All · N
+salvage" with the damaged count, "Repair What I Can · N salvage · k of n" when
+short, and is disabled when nothing is damaged. Hovering it highlights the
+eligible tiles and the keep: green will be repaired, amber is out of reach.
+Running it shows dust puffs, a tone and a notice ("24 structures repaired ·
+340 salvage spent." / "12 of 24 structures repaired · Insufficient salvage.").

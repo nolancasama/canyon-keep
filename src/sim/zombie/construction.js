@@ -70,7 +70,7 @@ export function transact(state,kind,changed,mutate) {
     if(original&&!equal(original,current)) soldiers.push({id:a.id,before:original,after:current});
   }
   if(kind==='build'&&before.length&&before.length===after.length) kind='upgrade';
-  const label = labelFor(kind,kind==='demolish'?before:after);
+  const label = result.label ?? labelFor(kind,kind==='demolish'?before:after);
   const history = historyBySiege.get(state.zombie)??{undo:[],redo:[]};
   history.undo.push({kind,label,before,after,salvageDelta,
     keepHp:keepHp===state.zombie.keep.hp?null:{before:keepHp,after:state.zombie.keep.hp},soldiers});
@@ -103,7 +103,7 @@ function checkReplay(state,transaction,direction) {
     if(occupied.has(tileOf(s))) return fail(`Tile ${s.x},${s.y} is occupied`);
     if(pieces.has(s.id)) return fail(`${nameOf(s.type)} at ${s.x},${s.y} has changed since ${transaction.label}`);
   }
-  if(keepHp&&state.zombie.keep.hp!==(undo?keepHp.after:keepHp.before)) return fail('Keep health has changed since Repair Keep');
+  if(keepHp&&state.zombie.keep.hp!==(undo?keepHp.after:keepHp.before)) return fail(`Keep health has changed since ${transaction.label}`);
   const salvageDelta = undo?-transaction.salvageDelta:transaction.salvageDelta;
   if(state.salvage+salvageDelta<0) return fail(`Needs ${-salvageDelta} salvage, you have ${state.salvage}`);
   return {ok:true};

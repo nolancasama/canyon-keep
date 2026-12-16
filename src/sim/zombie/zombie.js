@@ -89,6 +89,69 @@ function newArcher(state,kind='archer') {
 // Whole salvage, rounded up, so splitting a repair never makes it cheaper.
 const keepRepairCost=hp=>Math.ceil(hp/rules().keepRepair.hpPerSalvage-1e-9);
 const isDoorTile=(x,y)=>{const d=rules().keepDoor;return x===d.x&&y===d.y;};
+const repairCost=p=>p.destroyed||p.rubble||p.hp<=0?p.cost:p.cost*rules().repairRate*(1-p.hp/p.maxHp);
+// The validation a structure's repair needs, shared by Repair and Repair All.
+function repairCheck(state,s) {
+  if(!s||s.type==='charge'||s.type==='farm') return fail('Choose a wall piece');
+  const pieces=structurePieces(state,s),prices=pieces.map(repairCost),cost=prices.reduce((sum,price)=>sum+price,0);
+  if(isSpan(s)&&!s.anchors.every(p=>anchorAt(state,p.x,p.y))) return fail('Rebuild both bridge anchors first');
+  if(isSpan(s)) {
+    const heights=s.anchors.map(p=>pieceHeight(at(state,p.x,p.y))),height=s.height??Math.min(...heights);
+    if(heights.some(h=>h!==height&&(s.type!=='bridge'||h!==height+1))) return fail('Bridge anchors cannot join the stored span height');
+    if(Math.min(...heights)!==height) return fail('Rebuild an anchor at the stored bridge deck height');
+    // The paid landing belongs to the end piece. Rebuilding changed anchors
+    // must not create a landing on an end that never paid for one.
+    if(s.type==='bridge') for(const anchor of s.anchors) {
+      const end=spanOf(state,s).find(p=>Math.abs(p.x-anchor.x)+Math.abs(p.y-anchor.y)===1);
+      if(pieceHeight(at(state,anchor.x,anchor.y))===height+1&&(!end||end.cost<rules().prices.bridge+rules().bridgeLandingCost)) return fail('Stored span has no paid landing at this anchor');
+    }
+  }
+  return {ok:true,pieces,prices,cost};
+}
+// Repair records feed the demolition refund (SPEC §16.18), so a repair then
+// demolish returns no more than the salvage paid.
+function restorePieces(state,pieces,prices) {
+  for(const [i,p] of pieces.entries()) {
+    const hp=p.maxHp-p.hp,price=prices[i];
+    if(hp>0||price>0) {
+      const previous=p.repair?.prep===state.siegeIndex?p.repair:null;
+      p.repair={prep:state.siegeIndex,hp:(previous?.hp??0)+hp,salvage:(previous?.salvage??0)+price};
+    }
+    p.hp=p.maxHp;p.destroyed=false;p.rubble=false;delete p.fuse;
+  }
+}
+// Repair All priority (SPEC §16.20): keep, defences, access, settlement, other.
+const REPAIR_TIERS={wall:2,highwall:2,halfwall:2,ditch:2,gate:2,highgate:2,connector:2,
+  stairs:3,highstairs:3,bridge:3,drawbridge:3,house:4,granary:4};
+function repairAllPlan(state) {
+  const z=state.zombie,plan=[],seen=new Set();
+  const missing=z.keep.maxHp-z.keep.hp;
+  if(missing>0) plan.push({keep:true,tier:1,id:0,hp:missing,cost:keepRepairCost(missing)});
+  for(const s of z.structures) {
+    if(s.type==='charge'||s.type==='farm') continue;
+    const key=isBuilding(s)?`b${s.building}`:isSpan(s)?`s${s.type}:${s.span}`:`p${s.id}`;
+    if(seen.has(key)) continue;seen.add(key);
+    const check=repairCheck(state,s);if(!check.ok) continue;
+    // Ruins stay a deliberate rebuild; only standing, damaged structures count.
+    if(check.pieces.some(p=>p.destroyed||p.rubble||p.hp<=0)||!check.pieces.some(p=>p.hp<p.maxHp)) continue;
+    const first=check.pieces.reduce((a,b)=>a.id<b.id?a:b);
+    plan.push({tier:REPAIR_TIERS[s.type]??5,id:first.id,type:s.type,x:first.x,y:first.y,pieces:check.pieces,prices:check.prices,cost:check.cost});
+  }
+  return plan.sort((a,b)=>a.tier-b.tier||a.id-b.id);
+}
+// Whole structures in priority order; a later, cheaper one still fits when an
+// earlier one does not. The keep alone takes a partial repair (whole salvage).
+function affordableRepairs(plan,salvage) {
+  const chosen=[];let left=salvage;
+  for(const item of plan) {
+    if(item.cost<=left+1e-9) {chosen.push(item);left-=item.cost;continue;}
+    if(item.keep) {
+      const hp=Math.floor(Math.max(0,left))*rules().keepRepair.hpPerSalvage;
+      if(hp>0) {const cost=keepRepairCost(hp);chosen.push({...item,hp,cost});left-=cost;}
+    }
+  }
+  return chosen;
+}
 function changed(state) {
   state.zombie.structureRevision++;state.zombie.postingRevision++;
   supportPreparationPosts(state);
@@ -318,7 +381,6 @@ export function zombieApi(getState,setState,returnToTitle) {
   const prep=state=>state.phase==='prep';
   const settleConstruction=state=>{changed(state);keepPurseFull(state);};
   const construct=(kind,fn)=>run((state,...args)=>transact(state,kind,settleConstruction,record=>fn(state,record,...args)));
-  const repairCost=p=>p.destroyed||p.rubble||p.hp<=0?p.cost:p.cost*rules().repairRate*(1-p.hp/p.maxHp);
   // The line's candidate tiles let a two-tile gate share one stroke.
   function previewPiece(state,type,x,y,options=null) {
       if(isBuilding({type})) return previewBuilding(state,type,x,y,options);
@@ -483,33 +545,48 @@ export function zombieApi(getState,setState,returnToTitle) {
     }),
     repair:construct('repair',(state,record,x,y)=>{
       if(!prep(state)) return fail('Preparation only');
-      const s=at(state,x,y);if(!s||s.type==='charge'||s.type==='farm') return fail('Choose a wall piece');
-      const pieces=structurePieces(state,s),prices=pieces.map(repairCost),cost=prices.reduce((sum,price)=>sum+price,0);
-      if(isSpan(s)&&!s.anchors.every(p=>anchorAt(state,p.x,p.y))) return fail('Rebuild both bridge anchors first');
-      if(isSpan(s)) {
-        const heights=s.anchors.map(p=>pieceHeight(at(state,p.x,p.y))),height=s.height??Math.min(...heights);
-        if(heights.some(h=>h!==height&&(s.type!=='bridge'||h!==height+1))) return fail('Bridge anchors cannot join the stored span height');
-        if(Math.min(...heights)!==height) return fail('Rebuild an anchor at the stored bridge deck height');
-        // The paid landing belongs to the end piece. Rebuilding changed anchors
-        // must not create a landing on an end that never paid for one.
-        if(s.type==='bridge') for(const anchor of s.anchors) {
-          const end=spanOf(state,s).find(p=>Math.abs(p.x-anchor.x)+Math.abs(p.y-anchor.y)===1);
-          if(pieceHeight(at(state,anchor.x,anchor.y))===height+1&&(!end||end.cost<rules().prices.bridge+rules().bridgeLandingCost)) return fail('Stored span has no paid landing at this anchor');
-        }
-      }
+      const s=at(state,x,y),check=repairCheck(state,s);if(!check.ok) return check;
+      const {pieces,prices,cost}=check;
       if(state.salvage<cost) return fail('Not enough salvage');
       if(!pieces.some(p=>p.hp!==p.maxHp||p.destroyed||p.rubble||p.fuse!==undefined)) return {ok:true,cost};
       record(pieces,pieces);
       state.salvage-=cost;
-      for(const [i,p] of pieces.entries()) {
-        const hp=p.maxHp-p.hp,price=prices[i];
-        if(hp>0||price>0) {
-          const previous=p.repair?.prep===state.siegeIndex?p.repair:null;
-          p.repair={prep:state.siegeIndex,hp:(previous?.hp??0)+hp,salvage:(previous?.salvage??0)+price};
-        }
-        p.hp=p.maxHp;p.destroyed=false;p.rubble=false;delete p.fuse;
-      }
+      restorePieces(state,pieces,prices);
       return {ok:true,cost};
+    }),
+    // Repair All (SPEC §16.20). The quote lists every damaged, standing
+    // structure once, in repair priority, with the full price and what the
+    // treasury covers. Ruins, farms (crops are Replant) and charges are left out.
+    repairAllQuote:run(state=>{
+      const plan=repairAllPlan(state),partial=affordableRepairs(plan,state.salvage),covered=new Set(partial.map(item=>item.id));
+      const summary=items=>({count:items.length,cost:items.reduce((sum,item)=>sum+item.cost,0)});
+      return {ok:true,available:prep(state),...summary(plan),affordable:partial.length===plan.length&&plan.length>0,
+        partial:summary(partial),pieces:plan.flatMap(item=>(item.pieces??[]).map(p=>p.id)),keep:plan.some(item=>item.keep),
+        keepIncluded:partial.some(item=>item.keep),
+        tiles:plan.flatMap(item=>(item.pieces??[]).map(p=>({x:p.x,y:p.y,included:covered.has(item.id)}))),
+        structures:plan.map(({keep,type,x,y,cost,hp})=>keep?{keep:true,cost,hp}:{type,x,y,cost})};
+    }),
+    // One transaction. Without `partial` it refuses unless everything is
+    // affordable; with it, it repairs what the treasury covers in priority order.
+    repairAll:construct('repair',(state,record,{partial=false}={})=>{
+      if(!prep(state)) return fail('Preparation only');
+      const plan=repairAllPlan(state);
+      if(!plan.length) return fail('Nothing to repair');
+      const chosen=affordableRepairs(plan,state.salvage);
+      if(!partial&&chosen.length<plan.length) return {...fail('Not enough salvage'),count:plan.length,cost:plan.reduce((sum,item)=>sum+item.cost,0)};
+      if(!chosen.length) return {...fail('Not enough salvage'),count:0,total:plan.length};
+      const pieces=chosen.flatMap(item=>item.pieces??[]);
+      if(pieces.length) record(pieces,pieces);
+      let cost=0;
+      for(const item of chosen) {
+        cost+=item.cost;
+        if(item.keep) {const keep=state.zombie.keep;keep.hp=item.hp>=keep.maxHp-keep.hp?keep.maxHp:keep.hp+item.hp;}
+        else restorePieces(state,item.pieces,item.prices);
+      }
+      state.salvage=Math.max(0,state.salvage-cost);
+      return {ok:true,count:chosen.length,total:plan.length,cost,complete:chosen.length===plan.length,
+        label:`Repair ${chosen.length} Structure${chosen.length===1?'':'s'}`,
+        repaired:chosen.map(item=>item.keep?{keep:true}:{type:item.type,x:item.x,y:item.y})};
     }),
     // Keep repair (SPEC §16.15). The quote: full price, the fixed step, and
     // what the treasury's whole salvage buys when that is less than a full repair.
@@ -548,6 +625,10 @@ export function zombieApi(getState,setState,returnToTitle) {
       for(const a of soldiers) moveToReserve(state,a);
       state.zombie.postingRevision++;tickGates(state,0);return {ok:true,ids:[...ids]};
     }),
+    // Personnel decisions (SPEC §16.20): preparation only, permanent, outside
+    // construction history, no refund. Deployed and reserve soldiers alike.
+    dismiss:run((state,ids)=>retire(state,ids,false)),
+    convertToCivilian:run((state,ids)=>retire(state,ids,true)),
     // Battle move: the group spreads over free positions around the clicked
     // tile, keeping its formation where it can. Archers that cannot get
     // there stay put and are listed in `refused` with the reason.
@@ -933,6 +1014,29 @@ function roofRoom(state,ids,target,planned=[]) {
   const others=state.zombie.archers.filter(a=>alive(a)&&!ids.includes(a.id)&&
     (isRoof(state,nodeOf(a))||isRoof(state,a.route?.at(-1)))).length;
   return others+planned.filter(n=>isRoof(state,n)).length+1<=rules().roofCapacity;
+}
+// Removes soldiers from service and from every reference to them: groups
+// (which own the conditional orders and fallback plans), target priority and
+// construction history. A convert becomes one idle civilian with a fresh ID.
+function retire(state,ids,convert) {
+  if(state.phase!=='prep') return fail('Preparation only');
+  const z=state.zombie;
+  if(!Array.isArray(ids)||ids.length===0||new Set(ids).size!==ids.length) return fail('Choose soldiers');
+  const soldiers=ids.map(id=>z.archers.find(a=>a.id===id&&alive(a))??z.reserve.find(a=>a.id===id&&alive(a)));
+  if(!soldiers.every(Boolean)) return fail('Choose living soldiers');
+  const leaving=new Set(ids),kinds={};
+  for(const a of soldiers) {kinds[a.kind??'archer']=(kinds[a.kind??'archer']??0)+1;forgetSoldierMoves(state,a.id);}
+  const deployed=z.archers.some(a=>leaving.has(a.id));
+  z.archers=z.archers.filter(a=>!leaving.has(a.id));
+  z.reserve=z.reserve.filter(a=>!leaving.has(a.id));
+  for(const g of z.groups??[]) g.members=g.members.filter(id=>!leaving.has(id));
+  const civilians=[];
+  if(convert) {
+    for(let i=0;i<soldiers.length;i++) {const id=state.nextId++;z.civilians.push({id,job:'idle',site:null,home:'keep'});civilians.push(id);}
+    assignHomes(state);
+  }
+  if(deployed) {z.postingRevision++;tickGates(state,0);}
+  return {ok:true,ids:[...ids],count:ids.length,kinds,civilians};
 }
 function living(state,ids) {
   if(!Array.isArray(ids)||ids.length===0||new Set(ids).size!==ids.length) return null;

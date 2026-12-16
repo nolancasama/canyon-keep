@@ -227,6 +227,75 @@ test('construction: undo and redo cover a gesture and history clears at siege', 
   expect(await ui(page, () => window.__game.api.zombie.history())).toEqual({ undo: null, redo: null });
 });
 
+test('repair all: price, hover highlight, partial repair, one undo', async ({ page }) => {
+  await startZombie(page);
+  const repairAll = page.locator('#zombie-palette [data-action="repairAll"]');
+  await expect(repairAll).toBeDisabled();
+  await page.locator('#zombie-palette [data-tool="wall"]').click();
+  await dragTiles(page, [24, 27], [28, 27]);
+  await page.keyboard.press('Escape');
+  // Test setup: damage three walls and the keep, as a siege would.
+  await page.evaluate(() => {
+    const z = window.__game.state.zombie;
+    for (const s of z.structures.slice(0, 3)) s.hp = s.maxHp / 2;
+    z.keep.hp = z.keep.maxHp - 100; z.structureRevision++;
+  });
+  const quote = await ui(page, () => window.__game.api.zombie.repairAllQuote());
+  expect(quote.count).toBe(4);
+  await expect(repairAll).toContainText(`Repair All · ${Math.ceil(quote.cost - 1e-9)} salvage`);
+  await expect(repairAll).toContainText('4 damaged structures');
+  await repairAll.hover();
+  await expect.poll(() => ui(page, () => window.__zombieUi.repairHighlight?.tiles.length)).toBe(3);
+  // Short of salvage: the button becomes Repair What I Can.
+  await page.evaluate(() => { window.__game.state.salvage = 21; });
+  await expect(repairAll).toContainText('Repair What I Can');
+  await repairAll.click();
+  await expect.poll(() => ui(page, () => window.__zombieUi.message)).toBe('1 of 4 structures repaired · Insufficient salvage.');
+  await expect.poll(() => ui(page, () => window.__game.state.zombie.keep.hp === window.__game.state.zombie.keep.maxHp)).toBe(true);
+  expect(await ui(page, () => window.__game.state.salvage)).toBeGreaterThanOrEqual(0);
+  await page.evaluate(() => { window.__game.state.salvage = 2000; });
+  await expect(repairAll).toContainText('Repair All ·');
+  await repairAll.click();
+  await expect.poll(() => ui(page, () => window.__game.state.zombie.structures.every(s => s.hp === s.maxHp))).toBe(true);
+  await expect.poll(() => ui(page, () => window.__zombieUi.message)).toMatch(/^3 structures repaired · \d+ salvage spent\.$/);
+  await expect(repairAll).toBeDisabled();
+  const undo = page.locator('[data-action="undo"]');
+  await expect(undo).toContainText(/Undo: Repair \d Structures?/);
+  await undo.click();
+  await expect.poll(() => ui(page, () => window.__game.state.zombie.structures.filter(s => s.hp < s.maxHp).length)).toBeGreaterThan(0);
+});
+
+test('personnel: convert and dismiss ask first and update the roster and population', async ({ page }) => {
+  await startZombie(page, { deploy: false });
+  const counts = () => ui(page, () => ({ reserve: window.__game.state.zombie.reserve.length, deployed: window.__game.state.zombie.archers.length, civilians: window.__game.state.zombie.civilians.length }));
+  const start = await counts();
+  await sideTab(page, 'garrison').click();
+  const reserve = page.locator('[data-action="reserve"]');
+  await reserve.nth(0).click();
+  await reserve.nth(1).click({ modifiers: ['Shift'] });
+  await page.locator('#zombie-side [data-action="personnel"][data-value="convert"]').click();
+  await expect(page.locator('#zombie-modal')).toContainText('Convert 2 soldiers to civilians?');
+  await expect(page.locator('#zombie-modal')).toContainText('2 archers');
+  await page.keyboard.press('Escape');
+  await expect(page.locator('#zombie-modal')).toBeHidden();
+  expect(await counts()).toEqual(start);
+  await page.locator('#zombie-side [data-action="personnel"][data-value="convert"]').click();
+  await action(page, 'personnelConfirm').click();
+  await expect.poll(counts).toEqual({ ...start, reserve: start.reserve - 2, civilians: start.civilians + 2 });
+  // A deployed soldier, dismissed from its selection card.
+  await reserve.first().click();
+  await clickTile(page, 33, 36);
+  await expect.poll(() => ui(page, () => window.__game.state.zombie.archers.length)).toBe(1);
+  const [id] = await archerIds(page);
+  await roster(page, id).click();
+  await page.locator('#zombie-info [data-action="personnel"][data-value="dismiss"]').click();
+  await expect(page.locator('#zombie-modal')).toContainText('Dismiss 1 soldier?');
+  await action(page, 'personnelConfirm').click();
+  await expect.poll(counts).toEqual({ reserve: start.reserve - 3, deployed: 0, civilians: start.civilians + 2 });
+  await expect(roster(page, id)).toHaveCount(0);
+  await expect(page.locator('#zombie-side')).toContainText(`Reserve ${start.reserve - 3}`);
+});
+
 test('demolition drag follows turns, previews refund and cancels on right click', async ({ page }) => {
   await startZombie(page, { pieces: [['wall', 24, 27], ['wall', 25, 27], ['wall', 26, 27], ['wall', 26, 28], ['wall', 26, 29]] });
   await page.locator('#zombie-palette [data-tool="demolish"]').click();

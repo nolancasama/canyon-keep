@@ -2832,3 +2832,40 @@ saves are migrated. No combat compensation for the balance change.
   conflicts and stopped at its usage limit during the final suite. Claude
   finished validation: `npm test` 708/721 (the same 13 Frontier failures),
   `npm run e2e` 30/30 on hardware Chromium (Apple A18 Pro).
+
+## 2026-12-16 — Zombie Siege dismissal, conversion to civilians and Repair All
+
+The user's 8-section plan, accepted with amendments. Claude implemented it
+directly because the user said Codex was unavailable. Rules: SPEC §16.20.
+
+**Accepted.** Dismiss and Convert to Civilian, from deployed and reserve
+selections, are preparation only and need confirmation. They give no refund
+and are not added to construction history. Repair All is one undoable
+transaction with a priority order for partial repairs. It never charges for
+undamaged structures and never rebuilds ruins. It preserves construction age,
+corpses and positions. Saves need no version change.
+
+**Amendments and why.**
+- *Conversion frees no military capacity.* Since 2026-12-08, soldiers and
+  civilians share one housing pool, so the plan's premise does not apply.
+  Conversion keeps population and housing unchanged. Its value is turning
+  surplus soldiers into farm workers. Rejected: adding a separate military
+  cap only to make conversion meaningful.
+- *Converted civilians get fresh IDs* from `nextId`, not the soldier's ID, so
+  a stale reference can never point at the new civilian.
+- *Reference cleanup is group membership plus construction history.*
+  Conditional orders and group fallback plans belong to groups, not soldiers;
+  a soldier's own fallback leaves with them. Emptied groups are kept, as they
+  are after battle casualties.
+- *Repair All leaves out farms* (crop loss is Replant's job; farms have no
+  structural HP), *charges*, and *any structure with a destroyed or rubble
+  piece*. Rebuilding stays a deliberate single Repair.
+- *Partial repair.* The order is: keep, walls/gates/barricades/trenches/connectors, stairs and spans, houses and granaries, then anything else; ties go by lowest piece ID. Whole
+  structures only, skipping any that do not fit, so a cheaper structure later
+  in the order still gets repaired. The keep alone can be partly repaired,
+  because its HP is already sold per salvage (§16.15).
+- *No confirmation dialog for Repair All.* Undo already reverses it, so a click
+  executes. When salvage is short, the button itself becomes "Repair What I
+  Can" and shows what it covers. Dismiss and Convert are permanent and do ask.
+- *Hover highlight.* Green marks what will be repaired; amber marks damaged
+  structures the treasury does not reach.
