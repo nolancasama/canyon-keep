@@ -1,6 +1,23 @@
 # Current State
 
 ## Status
+**Zombie Siege charge default and adaptive scuttle connectors
+(2026-12-16).** The user's 9-section plan, accepted with amendments
+(DESIGN_DECISIONS 2026-12-16 "adaptive scuttle connectors"; rules SPEC
+§16.21). New charges start at threshold 30 (`charge.maxThreshold`; there is no
+`defaultThreshold` any more). Saved charges keep their value. The one Scuttle
+Connector tool builds on open ground (30), converts a standard wall (20), or
+turns a high wall into the new `highconnector` type (48 total, 270 HP, height
+3, high-wall breach, ramp and resistance). Conversion is in place on the same
+piece, with health % and investment age kept. Mixed drags, a cursor chip with
+type/height/price, charge-band ghosts and a raised high-connector sprite are
+in. Detonation, conditional orders and saves cover both types (no save format
+change). Rubble rules are unchanged (the plug is permanent; zombies ramp
+neighbouring walls). Implemented by Claude directly (the user said no Codex).
+New `test/zombie-scuttle.test.js` (11) and one e2e spec. `npm test` 731/744
+(the same 13 Frontier failures). `npm run e2e` 33/33 on hardware Chromium
+(Apple A18 Pro). 1366×768 screenshots checked. Not human-playtested.
+
 **Zombie Siege dismissal, conversion and Repair All (2026-12-16).** The
 user's 8-section plan, accepted with amendments (DESIGN_DECISIONS 2026-12-16
 "dismissal…"; rules SPEC §16.20). Garrison: Dismiss soldiers and Convert to
@@ -850,6 +867,11 @@ No browser suites, controller acceptance checks or screenshots were run/produced
 UI layout at 1366×768 and final aesthetics remain for controller/Claude review.
 
 ## Known Issues / Next Steps
+- **Scuttle connectors / charge default (2026-12-16) need a playtest.** Does
+  threshold 30 make proximity charges fire too rarely in sieges 6–7 (fewer
+  dense clumps)? Is a 20-salvage conversion cheap enough that players scatter
+  connectors through every wall? Is the "3" tag on high connectors legible at
+  normal zoom?
 - **Dismissal / Repair All (2026-12-16) need a playtest.** Is the repair
   priority right when salvage is short (a badly damaged keep can take the
   whole budget)? Do players read the difference between Return to reserve,

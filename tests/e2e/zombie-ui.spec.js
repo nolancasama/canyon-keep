@@ -607,6 +607,31 @@ test('debug: I opens the drawer and closes it again without leaving space', asyn
   expect(await canvas(page).evaluate(el => el.getBoundingClientRect().width)).toBe(width);
 });
 
+test('scuttle connector: one tool converts standard and high walls by drag, labels the result, and detonates', async ({ page }) => {
+  const pieces = [[24, 36], [25, 36], [26, 36]].map(([x, y]) => ['wall', x, y])
+    .concat([[27, 36], [28, 36], [29, 36]].map(([x, y]) => ['highwall', x, y]));
+  await startZombie(page, { siegeIndex: 6, pieces });
+  await page.locator('#zombie-palette [data-tool="connector"]').click();
+  const tile = await tilePoint(page, 28, 36);
+  await page.mouse.move(tile.x, tile.y);
+  await expect.poll(() => ui(page, () => window.__zombieUi.cursorLabel)).toBe('High connector · height 3 · converts high wall · 20 salvage');
+  await page.screenshot({ path: test.info().outputPath('connector-hover.png') });
+  const salvage = await ui(page, () => window.__game.state.salvage);
+  await dragTiles(page, [25, 36], [30, 36], async () => {
+    await expect.poll(() => ui(page, () => window.__zombieUi.cursorLabel)).toBe('3 connectors + 3 high · 130 salvage');
+    await page.screenshot({ path: test.info().outputPath('connector-drag.png') });
+  });
+  await expect.poll(() => ui(page, () => window.__game.state.salvage)).toBe(salvage - 130);
+  const row = (await structures(page)).filter(s => s.y === 36).sort((a, b) => a.x - b.x).map(s => s.type);
+  expect(row).toEqual(['wall', 'connector', 'connector', 'highconnector', 'highconnector', 'highconnector', 'connector']);
+  await page.screenshot({ path: test.info().outputPath('connector-built.png') });
+  await startSiege(page); await pauseSiege(page);
+  await clickTile(page, 28, 36);
+  await expect(page.locator('#zombie-info')).toContainText('High scuttle connector');
+  await page.keyboard.press('x');
+  await expect.poll(() => ui(page, () => window.__game.state.zombie.structures.find(s => s.x === 28 && s.y === 36).fuse)).not.toBeUndefined();
+});
+
 test.describe('touch', () => {
   test.use({ hasTouch: true });
   test('a touch tap builds and charges salvage', async ({ page }) => {

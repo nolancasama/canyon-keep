@@ -25,10 +25,13 @@ export const unstableDeck = s => !!s && s.type === 'drawbridge' && alive(s) && s
 // Tall pieces stop sight lines and gather corpse piles; a span is a thin
 // deck with open air beneath it.
 export const isTall = s => !!s && alive(s) && !isSpan(s) && !lowObstacle(s);
+// High-wall family: high walls, high stairs and high scuttle connectors.
+export const isHighMasonry = s => s?.type === 'highwall' || s?.type === 'highstairs' || s?.type === 'highconnector';
+export const isConnector = s => s?.type === 'connector' || s?.type === 'highconnector';
 export const breachCostOf = s => isGate(s)
   ? (s.type === 'highgate' ? CONFIG.zombie.highGateBreachCost : CONFIG.zombie.gateBreachCost) + (s._gateAvoid != null ? CONFIG.zombie.gateAvoidCost : 0)
-  : s.type === 'highwall' || s.type === 'highstairs' ? CONFIG.zombie.highBreachCost : CONFIG.zombie.breachCost;
-export const pieceHeight = s => !s || lowObstacle(s) ? 0 : s.type === 'highwall' || s.type === 'highstairs' || s.type === 'highgate' ? CONFIG.zombie.highWallHeight : isSpan(s) && Number.isFinite(s.height) ? s.height : CONFIG.zombie.wallHeight;
+  : isHighMasonry(s) ? CONFIG.zombie.highBreachCost : CONFIG.zombie.breachCost;
+export const pieceHeight = s => !s || lowObstacle(s) ? 0 : isHighMasonry(s) || s.type === 'highgate' ? CONFIG.zombie.highWallHeight : isSpan(s) && Number.isFinite(s.height) ? s.height : CONFIG.zombie.wallHeight;
 export const corpseMass = (corpses, tile) => corpses?.[tile] ?? 0;
 export const ditchFillBucket = (corpses, tile) => Math.min(CONFIG.zombie.ditchFillBuckets, Math.floor(corpseMass(corpses, tile) / CONFIG.zombie.ditchFillMass * CONFIG.zombie.ditchFillBuckets));
 export const pileMass = (corpses, tile, ditches) => Math.max(0, corpseMass(corpses, tile) - (ditches?.[tile] ? CONFIG.zombie.ditchFillMass : 0));

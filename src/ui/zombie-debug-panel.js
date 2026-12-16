@@ -12,7 +12,7 @@ const LAYERS = { routes: ['Keep routes', 'The shared route every zombie follows 
   crowds: ['Crowds & stuck', `Tiles holding ${CONFIG.zombie.diagnostics.crowdTile} or more zombies. Red with !: some have made no progress for ${CONFIG.zombie.diagnostics.stuckSeconds} s.`] };
 const ECONOMY_LAYERS = { workers: ['Worker commutes', 'Dotted routes between homes and workplaces.'],
   supply: ['Food supply routes', 'Solid farm-to-store and dashed store-to-house routes.'] };
-const PIECE = { wall: 'Wall', highwall: 'High Wall', gate: 'Gate', highgate: 'High Gate', stairs: 'Stairs', highstairs: 'High Stairs', connector: 'Scuttle Connector', keep: 'Keep', keepdoor: 'Keep door' };
+const PIECE = { wall: 'Wall', highwall: 'High Wall', gate: 'Gate', highgate: 'High Gate', stairs: 'Stairs', highstairs: 'High Stairs', connector: 'Scuttle Connector', highconnector: 'High Scuttle Connector', keep: 'Keep', keepdoor: 'Keep door' };
 const KIND = { shambler: 'Shambler', runner: 'Runner', brute: 'Brute' }, SOLDIER = { archer: 'Archer', sniper: 'Sniper', flamer: 'Flamethrower' };
 const DOING = {
   move: 'Walking', crowd: 'Waiting: the next tile is full', queue: 'Waiting its turn on the keep stair', stuck: 'Nowhere to go',

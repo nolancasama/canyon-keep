@@ -2869,3 +2869,38 @@ corpses and positions. Saves need no version change.
   Can" and shows what it covers. Dismiss and Convert are permanent and do ask.
 - *Hover highlight.* Green marks what will be repaired; amber marks damaged
   structures the treasury does not reach.
+
+## 2026-12-16 — Explosive charge default and adaptive scuttle connectors
+
+**What.** The user's 9-section plan, accepted with amendments (rules SPEC
+§16.21). New charges default to `maxThreshold` (30), taken from the maximum
+with no separate default value. The one Scuttle Connector tool builds on open
+ground (30), converts an intact standard wall (20) or turns an intact high
+wall into a new `highconnector` type (48 total, 20 to convert). Conversion
+happens in place on the same piece through the existing conversion path, the
+one used for wall→high wall and wall→stairs. Health %, investment age and
+same-preparation repair records carry over.
+
+**Amendments and why.**
+- *A new piece type, not a `high` flag.* Height, breach cost, ramp threshold,
+  charge resistance, prices and HP all key on type already; `highconnector`
+  slots into those tables (`isHighMasonry`, `isConnector` in graph.js).
+  Rejected: a flag on `connector`, which would add a second check to every
+  one of those places.
+- *Rubble rules unchanged.* The plan asked that zombies "overcome rubble
+  through existing mechanics", but the existing plug is permanent, cannot be
+  breached and cannot ramp. The horde already gets round a scuttled joint by
+  heaping corpse ramps against the intact walls beside it. That keeps the
+  advantage temporary without changing zombie navigation, which the plan put
+  out of scope. Rejected: making rubble climbable.
+- *Occupants are thrown to the nearest surface* (the existing rule). On a
+  wall run this is usually the adjacent battlement, not the ground. The plan's
+  "existing fall and damage mechanics" were kept as they are.
+- *No confirmation step.* Construction is instant and undoable (2026-12-16),
+  so "before confirming" means the cursor chip shows price and result before
+  the click.
+- *Conversion price is the catalog difference* (as the plan said, and as
+  wall→high wall and stairs already do), not the gate rule of price minus
+  HP-scaled value. A damaged wall keeps its damage percentage instead.
+- *No high connector on open ground*: the plan only made standard ones
+  buildable there. Build a high wall first, then convert it.

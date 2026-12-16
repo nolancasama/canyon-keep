@@ -133,7 +133,7 @@ export function checkAction(state, action) {
     case 'prioritize':
       return zombieKinds.includes(action.kind) ? { ok: true } : fail('Unknown zombie type');
     case 'detonate':
-      return ['charge', 'connector'].includes(piece(action.piece)?.type) ? { ok: true } : fail('Choose a charge or scuttle connector');
+      return ['charge', 'connector', 'highconnector'].includes(piece(action.piece)?.type) ? { ok: true } : fail('Choose a charge or scuttle connector');
     case 'raiseDrawbridge': case 'lowerDrawbridge':
       return piece(action.piece)?.type === 'drawbridge' ? { ok: true } : fail('Choose a drawbridge');
     default:

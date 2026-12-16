@@ -2,7 +2,7 @@ import { CONFIG } from '../../config.js';
 import { ZOMBIE_MAP } from '../../data/zombie/map.js';
 import { CAMPAIGN_UNLOCK_KEYS } from '../../data/zombie/progression.js';
 import { createRng } from '../rng.js';
-import { W, N, nodeOf, centerOf, graph, friendlyGraph, canStand, route, flow, groundReadiness, keepBaseNodes, keepRoofNodes, carriesDeck, blocksGround, pileHeight, doorNodes, doorSecure, levelNeighbours, sectionNeighbours, sectionNodes, isSpan, isGate, pieceHeight, ditchDepth, stairEntry } from './graph.js';
+import { W, N, nodeOf, centerOf, graph, friendlyGraph, canStand, route, flow, groundReadiness, keepBaseNodes, keepRoofNodes, carriesDeck, blocksGround, pileHeight, doorNodes, doorSecure, levelNeighbours, sectionNeighbours, sectionNodes, isSpan, isGate, isConnector, pieceHeight, ditchDepth, stairEntry } from './graph.js';
 import { GATE_MODES, setGateMode, gateStatus, settleGates, tickGates } from './gates.js';
 import { accessReport, stairStatus, missingSurface } from './access.js';
 import { resetFire } from './fire.js';
@@ -29,6 +29,8 @@ const hidden = (object,key,value) => Object.defineProperty(object,key,{value,wri
 const alive = a => a.hp>0;
 const validTile = (x,y) => Number.isInteger(x)&&Number.isInteger(y)&&x>=0&&y>=0&&x<W&&y<W;
 const hpOf = type => rules().economy.hp[type] ?? rules().pieceHp[type] ?? rules().wallHp;
+// The high connector shares the Scuttle Connector unlock.
+const unlockKey = type => type==='highconnector'?'connector':type;
 const sideOf = (state,x,y) => {const s=validTile(x,y)&&at(state,x,y);return !!s&&!isSpan(s)&&carriesDeck(s);};
 const DIRS={n:[0,-1],e:[1,0],s:[0,1],w:[-1,0]};
 function stairEntrance(state,s,dir) {
@@ -121,7 +123,7 @@ function restorePieces(state,pieces,prices) {
   }
 }
 // Repair All priority (SPEC §16.20): keep, defences, access, settlement, other.
-const REPAIR_TIERS={wall:2,highwall:2,halfwall:2,ditch:2,gate:2,highgate:2,connector:2,
+const REPAIR_TIERS={wall:2,highwall:2,halfwall:2,ditch:2,gate:2,highgate:2,connector:2,highconnector:2,
   stairs:3,highstairs:3,bridge:3,drawbridge:3,house:4,granary:4};
 function repairAllPlan(state) {
   const z=state.zombie,plan=[],seen=new Set();
@@ -388,7 +390,7 @@ export function zombieApi(getState,setState,returnToTitle) {
       let cost=api.price(type);
       if(!prep(state)) return {...fail('Preparation only'),cost};
       if(cost===null) return {...fail('Unknown piece'),cost};
-      const locked=lockedTool(state,type);if(locked) return locked;
+      const locked=lockedTool(state,unlockKey(type));if(locked) return locked;
       if(isSpan({type})) return {...fail(`Drag a ${SPAN_NAME[type]} from wall to wall`),cost};
       if(!validTile(x,y)||ZOMBIE_MAP.map[y][x]!=='.') return {...fail('Unbuildable ground'),cost};
       const k=state.zombie.keep;
@@ -405,6 +407,18 @@ export function zombieApi(getState,setState,returnToTitle) {
         if(!entrance.ok) return {...entrance,cost};
         if(state.salvage<cost) return {...fail('Not enough salvage'),cost};
         return {ok:true,cost,replaces:existing.id,conversion:true,type:stairType,dir,access:stairStatus(state,existing,dir)};
+      } else if(isConnector({type})&&existing) {
+        // One adaptive tool (SPEC §16.21): a standard wall becomes a standard
+        // connector, a high wall a high one, in place and at the catalog
+        // difference; health %, investment and its age carry over.
+        if(!['wall','highwall'].includes(existing.type)||existing.destroyed||existing.rubble||existing.hp<=0) return {...fail('Scuttle connectors convert intact standard or high walls only'),cost};
+        const connectorType=existing.type==='highwall'?'highconnector':'connector';
+        if(type==='highconnector'&&connectorType!=='highconnector') return {...fail('High scuttle connectors convert an intact high wall'),cost};
+        cost=api.price(connectorType)-api.price(existing.type);
+        if(state.salvage<cost) return {...fail('Not enough salvage'),cost,type:connectorType,from:existing.type};
+        return {ok:true,cost,replaces:existing.id,conversion:true,type:connectorType,from:existing.type,height:pieceHeight({type:connectorType})};
+      } else if(type==='highconnector') {
+        return {...fail('High scuttle connectors convert an intact high wall'),cost};
       } else if(type==='highwall'&&existing?.type==='wall'&&!existing.destroyed&&!existing.rubble&&existing.hp>0) {
         if(state.zombie.structures.some(s=>isSpan(s)&&s.anchors?.some(p=>p.x===x&&p.y===y))) return {...fail('Demolish the anchored span before changing its height'),cost};
         cost-=api.price('wall');
@@ -423,8 +437,9 @@ export function zombieApi(getState,setState,returnToTitle) {
         }
       } else if(existing) return {...fail('Tile occupied; repair or demolish first'),cost};
       if((type==='ditch'||type==='charge')&&ZOMBIE_MAP.spawns.some(e=>e.x===x&&e.y===y)) return {...fail('Keep entry tiles clear'),cost};
-      if(state.salvage<cost) return {...fail('Not enough salvage'),cost};
-      return {ok:true,cost,...(existing?{replaces:existing.id,...(type==='highwall'||type==='highgate'&&existing.type==='gate'?{conversion:true}:{})}:{})};
+      const made=type==='connector'?{type,height:pieceHeight({type})}:{};
+      if(state.salvage<cost) return {...fail('Not enough salvage'),cost,...made};
+      return {ok:true,cost,...made,...(existing?{replaces:existing.id,...(type==='highwall'||type==='highgate'&&existing.type==='gate'?{conversion:true}:{})}:{})};
   }
   function placePiece(state,record,type,x,y,options=null) {
       if(isBuilding({type})) {
@@ -452,7 +467,7 @@ export function zombieApi(getState,setState,returnToTitle) {
       record(old?[old]:[],[s]);
       if(old) z.structures.splice(z.structures.indexOf(old),1);
       if(isGate(s)) {s.mode='auto';s.open=false;}
-      if(type==='charge') Object.assign(s,{mode:'proximity',threshold:rules().charge.defaultThreshold,state:'armed',detected:0,triggerTime:0});
+      if(type==='charge') Object.assign(s,{mode:'proximity',threshold:rules().charge.maxThreshold,state:'armed',detected:0,triggerTime:0});
       state.salvage-=check.cost;z.structures.push(s);return {ok:true,id:s.id,cost:check.cost};
   }
   const api={
@@ -841,7 +856,7 @@ export function zombieApi(getState,setState,returnToTitle) {
     workerCounts:run(workerCounts),commuteRoutes:run(commuteRoutes),evacuationForecast:run(evacuationForecast),
   });
   function line(state,type,x0,y0,x1,y1,record) {
-    const locked=prep(state)&&lockedTool(state,type);
+    const locked=prep(state)&&lockedTool(state,unlockKey(type));
     if(locked) return {...locked,tiles:[],cost:0};
     if(![x0,y0,x1,y1].every(Number.isInteger)||![x0,y0,x1,y1].every(n=>n>=0&&n<W)) return {...fail('Invalid line'),tiles:[],cost:0};
     const coords=[{x:x0,y:y0}];let x=x0,y=y0;
@@ -986,7 +1001,7 @@ function detonatePiece(state,id) {
     if(s.state==='detonated') return fail('Choose an armed charge');
     detonateCharge(state,s);return {ok:true};
   }
-  if(!s||s.type!=='connector'||s.destroyed||s.rubble||s.hp<=0||s.fuse!==undefined) return fail('Choose an intact unfused connector');
+  if(!s||!isConnector(s)||s.destroyed||s.rubble||s.hp<=0||s.fuse!==undefined) return fail('Choose an intact unfused connector');
   s.fuse=rules().fuseSeconds;return {ok:true};
 }
 // The paths conditional orders act through: the same as the player's.

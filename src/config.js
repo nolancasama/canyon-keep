@@ -304,20 +304,21 @@ CONFIG.zombie = {
   civilians: { speed:1.2, contactRadius:.6, contactSeconds:1, commuteCap:40 },
   keepHp: 2200, keepDamageFactor: 0.5, keepHeight: 3.5,
   wallHeight: 2, highWallHeight: 3, halfWallHeight: 0.55, wallHp: 150,
-  prices: { wall: 10, stairs: 15, highwall: 28, highstairs: 33, halfwall: 4, ditch: 6, connector: 30, gate: 40, highgate: 70, bridge: 20, drawbridge: 45, charge: 70 },
+  prices: { wall: 10, stairs: 15, highwall: 28, highstairs: 33, halfwall: 4, ditch: 6, connector: 30, highconnector: 48, gate: 40, highgate: 70, bridge: 20, drawbridge: 45, charge: 70 },
   // Per-piece durability. Gates are the weak point a horde prefers to breach;
   // spans are never bashed and instead collapse when an anchor is lost.
-  pieceHp: { wall: 150, stairs: 150, highwall: 270, highstairs: 270, halfwall: 60, ditch: 1, connector: 150, gate: 120, highgate: 200, bridge: 100, drawbridge: 120, charge: 1 },
+  pieceHp: { wall: 150, stairs: 150, highwall: 270, highstairs: 270, halfwall: 60, ditch: 1, connector: 150, highconnector: 270, gate: 120, highgate: 200, bridge: 100, drawbridge: 120, charge: 1 },
   // Explosive charge (SPEC §16.8). Falloff f = 1 − d/blastRadius (planar).
   // Units take unitDamage×f (friendly fire), pieces structureDamage×f×
   // resistance (keep, door and ditches immune), corpse mass within the blast
   // loses pileStrip×f. A blast kill leaves massCentre…massEdge of a corpse.
   // Proximity mode fires after `threshold` living zombies stay within
   // detectRadius for confirmSeconds. Manual detonation is always available.
+  // New charges start at maxThreshold (SPEC §16.21); saved ones keep theirs.
   charge: {
-    blastRadius: 2.5, detectRadius: 2.5, minThreshold: 5, maxThreshold: 30, defaultThreshold: 12, confirmSeconds: 0.3,
+    blastRadius: 2.5, detectRadius: 2.5, minThreshold: 5, maxThreshold: 30, confirmSeconds: 0.3,
     unitDamage: 150, structureDamage: 220, pileStrip: 0.6, massCentre: 0.15, massEdge: 0.5, knockback: 0.35,
-    resistance: { wall: 1, stairs: 1, gate: 1, highgate: 0.8, connector: 1, halfwall: 1, highwall: 0.65, highstairs: 0.65, bridge: 1.3, drawbridge: 1.3, house:1, granary:1, farm:1 },
+    resistance: { wall: 1, stairs: 1, gate: 1, highgate: 0.8, connector: 1, highconnector: 0.65, halfwall: 1, highwall: 0.65, highstairs: 0.65, bridge: 1.3, drawbridge: 1.3, house:1, granary:1, farm:1 },
   },
   // Integrated stairs have one entrance and a fixed traversal time for both
   // factions. Ditches fill before bodies contribute to a ramp (SPEC §16.7).

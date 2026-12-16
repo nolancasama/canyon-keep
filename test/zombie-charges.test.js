@@ -23,7 +23,7 @@ test('charges: placement is preparation-only on open ground, costs 70 salvage an
   const g = zombieGameAt(6), salvage = g.state.salvage;
   const charge = armed(g, 50, 50);
   assert.equal(g.state.salvage, salvage - 70);
-  assert.deepEqual([charge.mode, charge.threshold, charge.state], ['proximity', C.defaultThreshold, 'armed']);
+  assert.deepEqual([charge.mode, charge.threshold, charge.state], ['proximity', C.maxThreshold, 'armed']);
   const nav = graph(g.state);
   assert.equal(nav.walk[tile(50, 50)], 1, 'zombies and archers walk over it');
   assert.equal(nav.walls[tile(50, 50)], null); assert.equal(nav.decks[tile(50, 50)], null);

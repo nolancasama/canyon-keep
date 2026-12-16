@@ -233,7 +233,7 @@ export class CommandPanel {
     this.render(false, name);
   }
   fillPiece(action) {
-    const want = action.type === 'detonate' ? ['charge', 'connector'] : ['drawbridge'];
+    const want = action.type === 'detonate' ? ['charge', 'connector', 'highconnector'] : ['drawbridge'];
     if (!['detonate', 'raiseDrawbridge', 'lowerDrawbridge'].includes(action.type)) return;
     const piece = this.pieces(want)[0]; if (piece) action.piece = piece.id;
   }
@@ -278,7 +278,7 @@ export class CommandPanel {
   }
   pieceName(id) {
     const s = this.state.zombie.structures.find(p => p.id === id);
-    return s ? `${s.type === 'charge' ? 'charge' : s.type === 'connector' ? 'connector' : 'drawbridge'} at ${s.x},${s.y}` : 'a piece';
+    return s ? `${s.type === 'charge' ? 'charge' : s.type === 'connector' ? 'connector' : s.type === 'highconnector' ? 'high connector' : 'drawbridge'} at ${s.x},${s.y}` : 'a piece';
   }
 
   // ---- rendering -------------------------------------------------------
@@ -402,7 +402,7 @@ export class CommandPanel {
     else if (a.type === 'stance') actFields = `<label>Stance<select data-field="action.stance">${opt('hold', 'Hold Ground', null, a.stance)}${opt('distance', 'Keep Distance', null, a.stance)}</select></label>`;
     else if (a.type === 'prioritize') actFields = kinds('action.kind', a.kind);
     else if (['detonate', 'raiseDrawbridge', 'lowerDrawbridge'].includes(a.type)) {
-      const list = this.pieces(a.type === 'detonate' ? ['charge', 'connector'] : ['drawbridge']);
+      const list = this.pieces(a.type === 'detonate' ? ['charge', 'connector', 'highconnector'] : ['drawbridge']);
       actFields = list.length ? `<label>Piece<select data-field="action.piece">${list.map(p => opt(String(p.id), this.pieceName(p.id), null, String(a.piece))).join('')}</select></label>` : '<p class="pile-warning">Build one first.</p>';
     }
     if (!inField) {

@@ -26,6 +26,15 @@ const html=(element,value)=>{
 };
 const meter=(label,value,max)=>`<span class="meter" role="meter" aria-label="${label}" aria-valuemin="0" aria-valuenow="${value}" aria-valuemax="${max}"><i style="width:${100*value/max}%"></i></span>`;
 const salvage=value=>`${Math.floor(value)} salvage`;
+// The adaptive Scuttle Connector tool names what each valid tile becomes:
+// one tile says its type, height and whether it converts a wall.
+const connectorLabel=(cells,cost)=>{
+  const ok=cells.filter(c=>c.ok),name=t=>t==='highconnector'?'High connector':'Connector';
+  if(ok.length===1){const c=ok[0];return `${name(c.type)} · height ${c.height}${c.from?` · converts ${c.from==='highwall'?'high wall':'wall'}`:''} · ${salvage(cost)}`;}
+  if(ok.length>1){const high=ok.filter(c=>c.type==='highconnector').length,low=ok.length-high;
+    return `${[low?`${low} connector${low>1?'s':''}`:'',high?`${high} high`:''].filter(Boolean).join(' + ')} · ${salvage(cost)}`;}
+  const c=cells[0];return c?.reason?`${c.type?`${name(c.type)} · `:''}${c.reason}`:salvage(cost);
+};
 const health=(hp,max)=>`<p>${Math.ceil(hp)} / ${max} HP</p>${meter('Health',Math.ceil(hp),max)}`;
 const hintText={
   soldier:'Shift-click to add or remove soldiers from your selection.',
@@ -47,10 +56,11 @@ function readHints(){
 const pieces=new Set(['wall','highwall','halfwall','ditch','gate','highgate','stairs','bridge','drawbridge','connector','charge','farm','house','granary']);
 const singles=new Set(['stairs','charge','farm','house','granary']);
 const stairTypes=new Set(['stairs','highstairs']);
+const connectorTypes=new Set(['connector','highconnector']);
 const directions=['n','e','s','w'];
 const spans=new Set(['bridge','drawbridge']);
 const releasedUnlocks=siege=>unlocksAt(siege).filter(key=>CAMPAIGN_UNLOCK_KEYS.has(key));
-const tools={select:['Inspect / select','↖','Click a soldier, wall, gate or bridge to inspect it.'],wall:['Wall','▥','Drag a wall line. Leave a ground route or gate to the keep.'],gate:['Gate','⛩','Automatic friendly passage; Hold Open lets everyone through; Locked refuses passage.'],highgate:['High Gate','⛩','Drag between high battlements, or upgrade a standard gate. Deck height 3.'],bridge:['Flying Bridge','⌒','Drag from wall to wall across open ground. Units cross above while the ground stays open below.'],drawbridge:['Drawbridge','⊓','A shorter, dearer span you can raise in battle (3 s) to cut the walkway. Anyone still on it falls.'],connector:['Scuttle Connector','╫','A marked wall joint. Detonate in battle to leave a blocking rubble plug.'],post:['Soldier post','➶','Select soldiers (click, Shift-click or drag a box), then click a spot or drag along a wall to spread them out. The keep roof is always reachable through its own door.'],demolish:['Demolish','×','Click or drag across structures. Full refund for work built this preparation, 75% for older work, scaled by remaining health.'],repair:['Repair','+','Repair damaged pieces or rebuild ruins and rubble.']};
+const tools={select:['Inspect / select','↖','Click a soldier, wall, gate or bridge to inspect it.'],wall:['Wall','▥','Drag a wall line. Leave a ground route or gate to the keep.'],gate:['Gate','⛩','Automatic friendly passage; Hold Open lets everyone through; Locked refuses passage.'],highgate:['High Gate','⛩','Drag between high battlements, or upgrade a standard gate. Deck height 3.'],bridge:['Flying Bridge','⌒','Drag from wall to wall across open ground. Units cross above while the ground stays open below.'],drawbridge:['Drawbridge','⊓','A shorter, dearer span you can raise in battle (3 s) to cut the walkway. Anyone still on it falls.'],connector:['Scuttle Connector','╫','A marked wall joint. Build on open ground, or drag over walls to convert them: a high wall becomes a high connector. Detonate in battle to leave a blocking rubble plug.'],post:['Soldier post','➶','Select soldiers (click, Shift-click or drag a box), then click a spot or drag along a wall to spread them out. The keep roof is always reachable through its own door.'],demolish:['Demolish','×','Click or drag across structures. Full refund for work built this preparation, 75% for older work, scaled by remaining health.'],repair:['Repair','+','Repair damaged pieces or rebuild ruins and rubble.']};
 const toolCategories=[
   ['Fortifications',['halfwall','ditch','wall','highwall','gate','highgate','stairs','bridge','drawbridge','connector','charge']],
   ['Settlement',['farm','house']],
@@ -116,7 +126,7 @@ export class ZombieInterface {
     window.addEventListener('blur',()=>{this.spaceHeld=false;this.pointers.clear();this.pan=null;this.drag=null;this.box=null;this.deploy=null;this.pinch=null;this.commandPress=null;this.refreshPointer();});
   }
   get state(){return this.game.state;}
-  get selectedConnectorId(){return this.selectedStructure()?.type==='connector'?this.selectedStructureId:null;}
+  get selectedConnectorId(){return connectorTypes.has(this.selectedStructure()?.type)?this.selectedStructureId:null;}
   set selectedConnectorId(id){this.selectedStructureId=id;}
   selectedStructure(){return this.selectedStructureId==null?null:this.state.zombie.structures.find(s=>s.id===this.selectedStructureId)??null;}
   get keepSelected(){return this.selectedStructureId==='keep';}
@@ -357,7 +367,7 @@ export class ZombieInterface {
     if((this.movePending||this.fallbackPending)&&ids.length){
       return {kind:'destination',structure,valid:this.destinationValid(ids,tile,layer)};
     }
-    const hit=this.unitHit(p),interactive=['gate','highgate','connector','drawbridge','charge'].includes(structure?.type);
+    const hit=this.unitHit(p),interactive=['gate','highgate','connector','highconnector','drawbridge','charge'].includes(structure?.type);
     const freeTop=prep&&ids.length&&layer===1&&!this.archerOn(tile,1);
     // A wall archer is drawn over the wall top north of its own. While posting,
     // the tile decides: a free top is a position, a taken one is its archer.
@@ -499,7 +509,7 @@ export class ZombieInterface {
     else if(this.tool==='repair'){const s=this.structureAt(this.hover),cost=this.api.repairPrice(this.hover.x,this.hover.y);
       if(this.tool==='repair'&&this.onKeep(this.hover)){this.previewCells=[{...this.hover,ok:true,keep:true}];return;}
       this.previewCells=[{...this.hover,ok:!!s&&this.state.salvage>=cost,cost,reason:!s?'Choose a wall piece':this.state.salvage<cost?'Not enough salvage':null}];}
-    if(pieces.has(this.tool)){this.previewCells=this.previewCells.map(c=>({...c,unaffordable:!c.ok&&/salvage|afford/i.test(c.reason??'')}));this.cursorLabel=`${salvage(this.lineCost)}`;}
+    if(pieces.has(this.tool)){this.previewCells=this.previewCells.map(c=>({...c,unaffordable:!c.ok&&/salvage|afford/i.test(c.reason??'')}));this.cursorLabel=this.tool==='connector'?connectorLabel(this.previewCells,this.lineCost):`${salvage(this.lineCost)}`;}
   }
   notify(text,banner=false){
     if(!text)return;this.message=text;this.messageUntil=performance.now()+3200;let x=this.hover?.x??this.state.zombie.keep.x,y=this.hover?.y??this.state.zombie.keep.y;
@@ -791,7 +801,7 @@ export class ZombieInterface {
     const showUnlocks=prep&&this.unlockPanelOpen;
     html(this.el.unlocks,showUnlocks?this.unlockPanel():'');
     this.el.unlocks.hidden=!showUnlocks;
-    const piece=this.selectedStructure(),connector=piece?.type==='connector'?piece:null;
+    const piece=this.selectedStructure(),connector=connectorTypes.has(piece?.type)?piece:null;
     const selected=z.archers.filter(a=>a.hp>0&&this.selectedIds.has(a.id));
     if(selected.length)this.showHint('soldier',()=>this.selectedIds.size>0&&!this.movePending&&!this.fallbackPending);
     // Fallbacks are shown for the selection only, not all through a battle.
@@ -1044,7 +1054,7 @@ export class ZombieInterface {
     if(s.type==='ditch'){const mass=this.observation?.corpses?.[s.y*ZOMBIE_SIZE+s.x]??this.state.zombie.corpses[s.y*ZOMBIE_SIZE+s.x];return heading('Ditch')+`<p>Depth ${Math.max(0,1-mass/CONFIG.zombie.ditchFillMass).toFixed(2)} · fill ${Math.min(100,Math.round(mass/CONFIG.zombie.ditchFillMass*100))}%</p><p class="zombie-hint">Bodies fill this trench before building a pile. Demolish in preparation for a full refund.</p>`;}
     if(s.type==='halfwall')return head('Half wall')+`<p>${broken?'Destroyed · open ground':''}</p><p class="zombie-hint">Both factions vault this low wall. Zombies scrambling across wear it down. No battlement or bridge anchor.</p>`;
     if(stairTypes.has(s.type))return head(s.type==='highstairs'?'High stairs':'Stairs')+`<p>${broken?'Destroyed · ':''}Entrance ${esc(s.dir?.toUpperCase()??'?')}</p>${this.selectedStair?`<p class="${this.selectedStair.connected?'stair-connected':'pile-warning'}">${this.selectedStair.message}</p>`:''}${pileLine}${landingLine}<p class="zombie-hint">Only the arrow side gives access. ${s.type==='highstairs'?'Can join a standard deck one level below.':'Ground connects to the battlement.'} Rotate [R] or convert back in preparation.</p>`;
-    if(s.type==='connector')return head('Scuttle connector')+`<p>${s.rubble?'Rubble plug · ground sealed':s.destroyed?'Ruined connector':s.fuse!=null?`Fuse lit · ${s.fuse.toFixed(1)} s`:''}</p>${pileLine}<p class="zombie-hint">Detonation removes the battlement and seals the ground. Adjacent walls stay intact; a bridge anchored here falls.</p>`;
+    if(connectorTypes.has(s.type))return head(s.type==='highconnector'?'High scuttle connector':'Scuttle connector')+`<p>${s.rubble?'Rubble plug · ground sealed':s.destroyed?'Ruined connector':s.fuse!=null?`Fuse lit · ${s.fuse.toFixed(1)} s`:`Deck height · ${pieceHeight(s)}`}</p>${pileLine}<p class="zombie-hint">Detonation removes the battlement and seals the ground. Adjacent walls stay intact; a bridge anchored here falls.</p>`;
     if(['gate','highgate'].includes(s.type)){
       const status=this.api.gateStatus(s.id);
       const upgrade=this.state.phase==='prep'&&s.type==='gate'&&!broken?this.api.preview('highgate',s.x,s.y):null;

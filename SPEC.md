@@ -1089,8 +1089,10 @@ unlimited. There are no other resources. Every number is configurable.
 - **Stairs:** convert a standard wall (15 G total) or high wall (33 G total)
   in place, with one directional entrance and a timed climb (§16.7).
 - **High wall / half wall / ditch:** 28 / 4 / 6 G per tile (§16.7).
-- **Scuttle connector:** 30 G. A wall piece that behaves exactly like a wall
-  until it is detonated.
+- **Scuttle connector:** 30 G on open ground, or 20 G to convert an intact
+  standard wall; an intact high wall converts to a **high connector** (48 G
+  total, 20 G to convert). It behaves exactly like the wall it matches until
+  detonated (§16.21).
 - **Gate:** 40 G, 120 HP. Placed between two wall-family pieces on one axis
   (or a gate of the same drag stroke), or cut into an intact plain wall for
   40 G minus that wall's HP-scaled refund. Built closed in Automatic mode;
@@ -1815,7 +1817,7 @@ buried on open buildable ground in preparation: not on another piece, a
 ditch, the keep, its door or an entry tile. It doesn't block, carries no
 deck, never stops arrows, and zombies ignore it. Demolish refunds 70 G in
 preparation. It has a mode, `proximity` (default) or `manual`, and a
-zombie threshold (integer 5–30, default 12), both changeable in preparation
+zombie threshold (integer 5–30, default 30 = `maxThreshold`, §16.21), both changeable in preparation
 and in battle while it is armed (panel: Switch mode, − / +). Every tick each
 armed charge counts the living, non-neutralised zombies within
 `detectRadius` 2.5 tiles (planar, any layer) and shows "N / T zombies
@@ -2515,7 +2517,7 @@ in the keep.
 | Concrete wall (`highwall`) / High stairs | 28 / 33 | — |
 | Gate / High gate | 40 / 70 | — |
 | Flying bridge / Drawbridge (per tile) | 20 / 45 | — |
-| Scuttle connector / Charge | 30 / 70 | — |
+| Scuttle connector / High connector / Charge | 30 / 48 / 70 | — |
 | House (2×2) | 35 | — |
 | Farm (2×2) | 40 | — |
 | Granary (2×2) | 50 | — |
@@ -2797,3 +2799,64 @@ short, and is disabled when nothing is damaged. Hovering it highlights the
 eligible tiles and the keep: green will be repaired, amber is out of reach.
 Running it shows dust puffs, a tone and a notice ("24 structures repaired ·
 340 salvage spent." / "12 of 24 structures repaired · Insufficient salvage.").
+
+### 16.21 Charge defaults and adaptive scuttle connectors (2026-12-16)
+
+Source: the user's plan of 2026-12-16, accepted with amendments
+(DESIGN_DECISIONS 2026-12-16 "adaptive scuttle connectors").
+
+**Explosive charges.** A new charge starts in Proximity mode at
+`charge.maxThreshold` (30); there is no separate default value. The 5–30
+range, Manual mode and every other charge rule are unchanged. Charges already
+built, and charges in saves, keep their stored threshold.
+
+**One Scuttle Connector tool.** Click or drag. Each tile becomes:
+
+| Target | Result | Price |
+|---|---|---:|
+| Open, buildable ground | Scuttle connector (`connector`) | 30 |
+| Intact standard wall | Scuttle connector | 20 (30 − 10) |
+| Intact high wall | High connector (`highconnector`) | 20 (48 − 28) |
+
+One stroke may mix all three. Anything else is refused per tile: ruins,
+rubble plugs, gates, stairs, spans, half walls, trenches, charges, buildings
+and existing connectors. A high connector is never built on open ground, and
+`place('highconnector', …)` accepts only an intact high wall. Both types share
+the Scuttle Connector unlock (Siege 6).
+
+Conversion is in place, on the same piece (same ID), so no two structures ever
+share a tile. It keeps the health percentage, every earlier investment entry
+with its preparation, and the same-preparation repair record (scaled to the
+new HP). It adds one investment entry for the difference at the current
+preparation. Demolition refunds therefore stay age- and condition-based
+(§16.18). Soldiers standing on the wall, bridge and drawbridge anchors and
+corpse piles are untouched, because the deck height does not change. Undo and
+redo restore the piece and salvage exactly.
+
+| Property | Connector | High connector |
+|---|---:|---:|
+| Max HP | 150 | 270 |
+| Deck height | 2 (`wallHeight`) | 3 (`highWallHeight`) |
+| Breach cost, ramp threshold, charge resistance | as a wall | as a high wall |
+
+**Preview.** The cursor chip names the result: one tile gives its type,
+height, what it converts and its price ("High connector · height 3 · converts
+high wall · 20 salvage"). A stroke gives counts and the total ("3 connectors +
+3 high · 130 salvage"). Valid ghosts carry the connector's charge band, raised
+on high tiles. Invalid tiles show the refusal. Built connectors of both
+heights carry the same striped charge band; a high one sits on the high-wall
+masonry with a "3" tag.
+
+**Detonation.** Both types use the existing connector rules (§16 "Scuttle
+connectors"). Manual Detonate (X), conditional `detonate` orders and the
+command validator accept either type. After the fuse the piece is a rubble
+plug: no deck at any height, ground blocked, the walkway severed, neighbouring
+walls untouched. Occupants take the blast damage and are thrown to the
+nearest neighbouring surface, and spans anchored on it fall. The navigation
+graph and flow field update at once. Corpse mass is not changed by conversion
+or by a connector's detonation (only explosive *charges* strip piles, §16.8).
+The plug is permanent until it is rebuilt. The horde gets round it by building
+corpse ramps against the intact walls beside it (rampAt / rampAtHigh), so a
+scuttle buys time and does not seal the line for good.
+
+Saves: no format change (still v7); `highconnector` is a known piece type.

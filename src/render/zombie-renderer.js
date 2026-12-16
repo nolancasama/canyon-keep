@@ -477,7 +477,7 @@ export class ZombieRenderer {
     };
     c.fillStyle = '#ff8a1ee6'; c.beginPath();
     for (const u of z.zombies) if (u.hp > 0 && u.burning > 0) { const p = unitPosition(this.nav, u, 0); flame(p.x, p.y - 2, 2.6, u.id); }
-    for (const s of z.structures) if (s.burning > 0 && !s.destroyed && s.hp > 0) for (let i = 0; i < 3; i++) flame(s.x * TILE + 5 + i * 5, s.y * TILE + 14 - (s.type === 'gate' ? 4 : s.type === 'highgate' ? 8 : s.type === 'highwall' || s.type === 'highstairs' ? 12 : 8), 3, s.id * 3 + i);
+    for (const s of z.structures) if (s.burning > 0 && !s.destroyed && s.hp > 0) for (let i = 0; i < 3; i++) flame(s.x * TILE + 5 + i * 5, s.y * TILE + 14 - (s.type === 'gate' ? 4 : s.type === 'highgate' ? 8 : s.type === 'highwall' || s.type === 'highstairs' || s.type === 'highconnector' ? 12 : 8), 3, s.id * 3 + i);
     c.fill();
     c.fillStyle = '#ffe58ad0'; c.beginPath();
     for (const u of z.zombies) if (u.hp > 0 && u.burning > 0) { const p = unitPosition(this.nav, u, 0); flame(p.x, p.y - 2, 1.2, u.id + 2); }
@@ -586,25 +586,30 @@ export class ZombieRenderer {
     const component = ui.observation?.battlementComponents[s.y * ZOMBIE_SIZE + s.x];
     const compromised = component >= 0 && ui.observation?.compromisedComponents.includes(component);
     c.fillStyle = '#18231c80'; c.fillRect(x + 3, y + 5, TILE, TILE);
-    const high=s.type==='highwall'||s.type==='highstairs',lift=high?4:0;
+    const high=s.type==='highwall'||s.type==='highstairs'||s.type==='highconnector',lift=high?4:0,connector=s.type==='connector'||s.type==='highconnector';
     c.fillStyle = high?'#475463':'#626c62'; c.fillRect(x, y + 4-lift, TILE, 16+lift);
     line(c, x, y + 14, x + TILE, y + 14, '#39493e'); line(c, x + 10, y + 14, x + 10, y + 19, '#39493e');
-    c.fillStyle = compromised ? '#a35950' : high?'#b4c2ce':s.type === 'connector' ? '#a1956b' : '#b6b398'; c.fillRect(x, y + 1-lift, TILE, 11);
+    c.fillStyle = compromised ? '#a35950' : connector ? (high ? '#b0a77f' : '#a1956b') : high?'#b4c2ce':'#b6b398'; c.fillRect(x, y + 1-lift, TILE, 11);
     c.strokeStyle = high?'#2e4052':'#4b564b'; c.lineWidth = 1; c.strokeRect(x + .5, y + 1.5-lift, 19, 11);
     c.fillStyle = compromised ? '#f1937b' : '#e0d5ad';
     for (let i = 0; i < 4; i++) c.fillRect(x + i * 5, y-lift, 3.5, 4);
     if(high){line(c,x,y+10,x+TILE,y+10,'#344659',2);line(c,x+2,y-3,x+18,y-3,'#e1edf0',1.5);}
     if (s.type === 'stairs'||s.type === 'highstairs') this.stairs(c,s);
-    if (s.type === 'connector') {
-      c.fillStyle = '#433d30'; c.fillRect(x + 7, y + 1, 6, 17);
-      for (let i = 0; i < 4; i++) line(c, x + 7, y + 3 + i * 4, x + 13, y + 6 + i * 4, '#e3b35e', 2);
-    }
+    if (connector) this.connectorMark(c, x, y, lift);
     if (s.hp < s.maxHp) { c.fillStyle = '#242e26'; c.fillRect(x + 2, y + 20, 16, 2); c.fillStyle = '#e5a479'; c.fillRect(x + 2, y + 20, 16 * s.hp / s.maxHp, 2); }
     if (s.id === ui.selectedStructureId) { c.strokeStyle = '#ffce70'; c.lineWidth = 2; c.strokeRect(x - 2, y - 2, 24, 24); }
     if (s.fuse != null) {
       const a = this.time * 30; circle(c, x + 10, y - 3, 3 + Math.sin(a), '#ffe9a0');
       for (let i = 0; i < 5; i++) { const angle = a + i * TAU / 5; line(c, x + 10 + Math.cos(angle) * 4, y - 3 + Math.sin(angle) * 4, x + 10 + Math.cos(angle) * 10, y - 3 + Math.sin(angle) * 10, '#ffac4e', 1.5); }
     }
+  }
+
+  // The same charge band marks standard and high connectors; the high one
+  // sits on the raised battlement and carries a deck-height tag.
+  connectorMark(c, x, y, lift) {
+    c.fillStyle = '#433d30'; c.fillRect(x + 7, y + 1 - lift, 6, 17 + lift);
+    for (let i = 0; i < 4; i++) line(c, x + 7, y + 3 - lift + i * 4, x + 13, y + 6 - lift + i * 4, '#e3b35e', 2);
+    if (lift) this.label(c, '3', x + 2, y + 2, '#ffe2a6', 'bold 6px system-ui');
   }
 
   settlement(c, s, ui) {
@@ -1339,6 +1344,8 @@ export class ZombieRenderer {
       // A diagonal survey pattern marks a valid ghost, a cross marks an
       // invalid one. Placement validity stays legible without hue cues.
       if (!red && !amber) for (let i = 0; i < 3; i++) line(c, x + 3 + i * 5, y + 16, x + 7 + i * 5, y + 4, '#d9fff078', 1);
+      // A connector ghost shows the charge band it will carry, raised for a high one.
+      if (p.ok && ui.tool === 'connector') { c.save(); c.globalAlpha = .9; this.connectorMark(c, x, y, p.type === 'highconnector' ? 4 : 0); c.restore(); }
       if (p.dir && (ui.tool === 'stairs' || ui.tool === 'highstairs')) this.entranceArrow(c,x,y,p.dir,p.ok?'#d5ffe9':'#ffd1ad');
       if (p.dir && ui.tool === 'house') {
         const origin = ui.hover, dx = ['e', 's'].includes(p.dir) ? 1 : 0, dy = ['s', 'w'].includes(p.dir) ? 1 : 0;

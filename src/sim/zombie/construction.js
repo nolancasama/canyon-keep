@@ -7,7 +7,7 @@ import { buildingAccess } from './logistics.js';
 // Material tiers and settlement tools use the names from the economy panel.
 const economyNames = {
   wall:'Steel Wall', highwall:'Concrete Wall', halfwall:'Pallet Barricade', ditch:'Trench',
-  farm:'Farm', house:'House', granary:'Granary',
+  farm:'Farm', house:'House', granary:'Granary', highconnector:'High Scuttle Connector',
 };
 const nameOf = type => economyNames[type]??UNLOCKS[type]?.name??'Structure';
 const verbs = {build:'Build', demolish:'Demolish', upgrade:'Upgrade', repair:'Repair'};
