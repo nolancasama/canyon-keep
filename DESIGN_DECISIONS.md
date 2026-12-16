@@ -2688,3 +2688,147 @@ Amendments **(changed)**:
   than being repositioned after a siege.
 - Save version 6 stores the reserve; migration keeps legacy garrisons
   deployed exactly as saved.
+
+## 2026-12-16 — Zombie Siege instant construction, undo/redo, drag demolition (frozen design)
+
+The user's 10-section plan, accepted with the amendments below. It reverses the
+2026-12-08 blueprint/labour decision. Labour turned out to make construction a
+queue to manage rather than a design activity. Salvage is again the only limit
+on construction.
+
+**Accepted as written:** remove blueprints, approval, the queue, priorities,
+labour and builder jobs. Preparation construction is instant (click, or drag
+for lines). Construction is preparation-only. Undo/Redo apply to whole gestures.
+Drag demolition. Refunds depend on age and health. Corpses are preserved. Old
+saves are migrated. No combat compensation for the balance change.
+
+**Amendments and additions (controller):**
+- **Undo is snapshot-based, not inverse operations.** A transaction records
+  deep clones of every affected structure before and after, the exact salvage
+  delta, the keep HP before and after (keep repair), and the soldiers it moved
+  (id, position before, position after). Undo restores the "before" pieces with
+  their original ids. Redo restores the "after" pieces. Neither one calls the
+  placement API again, so prices, ages and ids cannot drift. `nextId` is never
+  rewound, so ids are never reused.
+- **Undo safety check.** Before undo or redo, the current construction
+  fingerprint of every affected piece must equal the recorded one. The
+  fingerprint covers id, type, position, hp, maxHp, destroyed, rubble, dir,
+  investment ledger, building, anchors and crop/food fields. It excludes gate
+  motion and open state. Every tile to be re-occupied must be free, and salvage
+  must cover any debit. Otherwise the action is refused with a plain reason,
+  for example "Needs 40 salvage, you have 12" or "Steel Wall at 12,8 has
+  changed since". Nothing is changed when an action is refused.
+- **Soldiers.** Undo/redo moves a soldier back only if they are still exactly
+  where the transaction left them. Otherwise they stay put (existing
+  `supportPreparationPosts` displacement still applies). Recruitment, orders,
+  stances, worker assignment, replanting and gate modes are never part of
+  a transaction and retain their current values. Construction records and
+  checks only deployed soldiers. Returning a soldier to reserve clears their
+  recorded construction moves from both history stacks. Civilian homes, food access and
+  navigation are derived, so they are recomputed (`changed(state)`).
+- **Transactions cover:** single/line/bridge/building placement, conversions
+  (high wall, stairs, gates), demolition gestures, structure repair and keep
+  repair. History is session-only (not saved), capped at 100. It is cleared on
+  Start Siege, Continue, Retry, load and debug sandbox reset. Any new
+  transaction clears redo.
+- **Investment ledger.** Each piece has `invest: [{prep, salvage}]`, where
+  `prep` is the `siegeIndex` of the preparation that paid. Conversions append
+  their paid delta at the current preparation. A gate cut into a damaged wall
+  inherits the wall's ledger scaled by the wall's health, plus its own payment.
+  Multipliers are in `CONFIG.zombie.refunds` (`current: 1`, `earlier: 0.75`).
+- **Repair exploit closed (added).** With `repairRate` 0.5, the plan's formula
+  lets you repair an old damaged wall and then demolish it for a profit. So
+  each piece records `repair: {prep, hp, salvage}` for the current
+  preparation. Refund = floor(Σ invest × age × (hp − repairedHp) / maxHp +
+  repair salvage paid this preparation). Health restored this preparation is
+  refunded exactly at what it cost. The repair record expires at the next
+  preparation, and that health then counts at the original investment's age.
+  Ditches keep their health-independent refund. Rubble and destroyed pieces
+  refund 0. Multi-piece structures (buildings, spans) refund the floor of
+  their summed pieces.
+- **Demolition warnings are inline, never dialogs.** The demolition cursor
+  label lists soldiers on affected pieces, posted soldiers whose route to the
+  keep would break, and farms/houses that would lose access. Releasing the
+  mouse still demolishes. Undo is the safety net.
+- **Spans in a drag.** If the drag includes a span and its anchor, both go
+  (span first). If it includes an anchor without its span, the anchor is
+  excluded and drawn amber with the reason. Buildings and spans are selected
+  whole. The keep and the keep door are never selectable.
+- **Demolition path** covers every tile the pointer crosses, interpolated
+  between pointer samples so fast drags skip nothing. A piece is counted and
+  refunded once however often it is crossed.
+- **Build drags keep the existing straight/L line rule** (`previewLine`/`placeLine`).
+- **Legacy saves to v7.** Unapproved blueprints are dropped. Approved
+  unfinished tiles refund their recorded `cost` (existing `cancel` arithmetic).
+  Finished tiles stay. Every existing piece gets `invest: [{prep:0, salvage:
+  cost}]`, which counts as earlier. `projects`, `labour` and builder jobs are
+  removed. Builders become idle. V7 validates the ledger and keeps the
+  saved salvage balance.
+- **Removed UI:** blueprint panel, Approve controls, Construction overlay,
+  Work HUD chip, Construction job stepper, debug "ignore labour", and blueprint
+  hints and tutorials. The Logistics overlay stays.
+- **Polish is bounded:** a short dust puff and a floating ±salvage number per
+  gesture (not per tile), and the existing procedural audio with a short
+  build or demolish cue. Wall joins already render; no new art.
+- **Balance.** Siege 1 returns to 1500 salvage of instant construction, as
+  before 2026-12-08. No combat change. Report a headless probe; do not tune.
+
+**Implementation notes (simulation slice).**
+- Instant placement and repair use the preparation APIs. One history entry
+  covers the entire gesture, including line placement, a whole span or
+  building, or a mixed demolition selection. History belongs to the active
+  simulation session and is absent from saved state.
+- Demolition uses the same selection and refund rules for preview and
+  execution. Each structure's refund is rounded after summing its pieces.
+  A mixed selection can include spans and their anchors in one transaction.
+  Demolition previews compare access against the live layout.
+- A conversion scales any recorded restored HP in proportion to the new maximum
+  HP. Cutting a gate carries the record forward so repaired HP retains its refund
+  treatment. Removing stairs debits the refunded premium from the ledger. Undo
+  and redo preserve gate modes even when replay temporarily removes a gate.
+- The v7 construction migration runs for v1–v6, refunds approved unfinished
+  work, leaves completed pieces standing, and sets former builders to idle.
+  Legacy construction cost seeds the ledgers at preparation zero. V1–v5 also
+  get an empty reserve, and v6 keeps both rosters. The v5 repair for walls
+  left beneath gates still runs before validating tile occupancy.
+- The UI gesture, warning display and feedback are part of the follow-up UI
+  slice. The simulation accepts the tiles crossed by the gesture, deduplicates
+  them and exposes the warning and history data.
+- Siege 1 headless probe, seeds 1–5. A radius-5 steel-wall ring with one north
+  gate and two inward-facing stairs cost 440 salvage, leaving 1,060. The twelve
+  starting archers were posted evenly around the ring. Seeds 1, 2, 4 and 5
+  won and entered the next preparation with 1,540 salvage. Seed 3 lost.
+
+**Implementation notes (UI slice).**
+- Construction commits on pointer release; demolition accumulates interpolated
+  freehand tiles and uses the same simulation quote for highlighting and warnings.
+  Cancelling a gesture leaves the castle and salvage untouched.
+- History controls expose the simulation's safety reason, while each successful
+  build or demolition gesture produces one bounded, transient visual and audio cue.
+
+### Controller verification (2026-12-16)
+- Sim slice accepted after reviewing the transaction, fingerprint and
+  migration code. The UI slice needed one correction: right-click during a drag
+  did not cancel (the release still demolished), and gate hover had lost its
+  logistics before/after text. Both were caught by `npm run e2e`.
+- Claude's direct changes: Undo/Redo are sticky at the top of the Build palette,
+  because they scrolled out of view when a Management tool was active. The
+  Demolish card and status text now describe drag selection and age-based
+  refunds.
+- Evidence: `npm test` 692/705 (the same 13 Frontier failures);
+  `npm run e2e` 26/26 on hardware Chromium (Apple A18 Pro). 1366×768
+  screenshots show the build drag (valid green, unaffordable amber ✕, cost
+  label), the demolition drag (16 red pieces across a turn,
+  "16 pieces · +160 salvage"), the refund marker with dust, and the pinned
+  Undo label "Undo: Build 11 Steel Walls".
+- Balance (report only): the headless siege-1 gated radius-5 ring won 4/5 seeds
+  with 1060 salvage left. Expect siege 1 to be easier than under labour; no
+  compensation was applied, per the plan.
+- **Merge with garrison reserve (same day).** The other session's garrison
+  reserve also claimed save v6, so construction became v7 (v1–v6 migrate
+  once; a v7 save carrying projects or labour is rejected). Returning a soldier
+  to the reserve removes them from recorded undo moves. The gate-crash e2e
+  regression test was ported to instant construction. Codex resolved the
+  conflicts and stopped at its usage limit during the final suite. Claude
+  finished validation: `npm test` 708/721 (the same 13 Frontier failures),
+  `npm run e2e` 30/30 on hardware Chromium (Apple A18 Pro).

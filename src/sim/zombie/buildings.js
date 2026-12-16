@@ -52,6 +52,7 @@ export function placeBuilding(state,type,x,y,options) {
   const ladder=type==='house'?ladderCorner(x,y,check.dir):null;
   for(let dy=0;dy<2;dy++) for(let dx=0;dx<2;dx++) state.zombie.structures.push({
     id:state.nextId++,building,type,x:x+dx,y:y+dy,hp,maxHp:hp,cost:check.cost/4,destroyed:false,rubble:false,
+    invest:[{prep:state.siegeIndex,salvage:check.cost/4}],
     ...(type==='farm'?{crop:1}:{}),...(type==='house'?{ladder:x+dx===ladder.x&&y+dy===ladder.y,...(x+dx===ladder.x&&y+dy===ladder.y?{dir:check.dir}:{})}:{}),
     ...(type==='granary'&&dx===0&&dy===0?{food:0}:{})});
   state.salvage-=check.cost;

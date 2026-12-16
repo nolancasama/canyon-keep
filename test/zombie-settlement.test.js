@@ -27,6 +27,7 @@ function v4Fixture(g) {
   delete saved.state.salvage;
   delete saved.state.zombie.keep.food;
   for (const field of ['civilians', 'legacyHousing', 'harvested']) delete saved.state.zombie[field];
+  for (const piece of saved.state.zombie.structures) delete piece.invest;
   return saved;
 }
 
@@ -41,14 +42,14 @@ test('settlement: v4 salvage migration preserves purchasing power, structures an
   ok(copy.api.loadZombie(JSON.stringify(fixture)));
   assert.equal(copy.state.salvage, old.gold);
   assert.equal(Object.hasOwn(copy.state, 'gold'), false);
-  assert.deepEqual(copy.z.structures, old.zombie.structures);
+  assert.deepEqual(copy.z.structures, old.zombie.structures.map(piece => ({ ...piece, invest: [{ prep: 0, salvage: piece.cost }] })));
   assert.deepEqual(copy.z.archers, old.zombie.archers);
   for (const field of ['survived', 'leadership', 'seenUnlocks', 'encounterSeed']) assert.deepEqual(copy.z[field], old.zombie[field]);
   assert.equal(copy.z.legacyHousing, Math.max(0, 12 + 2 * copy.z.survived + 6 - 20));
   assert.equal(housing(copy.state), 12 + 2 * copy.z.survived + 6);
   assert.equal(copy.z.keep.food, 40);
   assert.equal(copy.z.civilians.length, 6);
-  assert.ok(copy.z.civilians.every(c => c.job === 'construction' && c.site === 'keep' && c.home === 'keep'));
+  assert.ok(copy.z.civilians.every(c => c.job === 'idle' && c.site === null && c.home === 'keep'));
   const price = R.prices.wall;
   ok(copy.api.place('wall', 23, 20));
   assert.equal(copy.state.salvage, old.gold - price);
@@ -73,7 +74,7 @@ test('settlement: shared housing blocks recruitment and survivors without evicti
   assert.equal(copy.api.takeInSurvivor().ok, false);
 });
 
-test('settlement: v5 rejects invalid store balances, crops, footprints, shared HP and civilian or harvest identities', () => {
+test('settlement: v7 rejects invalid store balances, crops, footprints, shared HP and civilian or harvest identities', () => {
   const g = zombieGame();
   place(g, 'house', 35, 35); place(g, 'granary', 40, 35); place(g, 'farm', 44, 35);
   const fixture = JSON.parse(g.api.saveZombie()), copy = zombieGame();
@@ -95,7 +96,7 @@ test('settlement: v5 rejects invalid store balances, crops, footprints, shared H
   }
 });
 
-test('settlement: v5 round-trips a damaged house and destroyed granary and farm', () => {
+test('settlement: v7 round-trips a damaged house and destroyed granary and farm', () => {
   const g = zombieGame(), house = place(g, 'house', 35, 35), granary = place(g, 'granary', 40, 35), farm = place(g, 'farm', 44, 35);
   damageBuilding(g.state, house, 20);
   ok(g.api.setStairDir(house.id, 'e'));
@@ -106,7 +107,7 @@ test('settlement: v5 round-trips a damaged house and destroyed granary and farm'
   assert.deepEqual(persistent(copy.z.structures), persistent(g.z.structures));
   const canonical = copy.api.saveZombie(), reloaded = zombieGame();
   ok(reloaded.api.loadZombie(canonical));
-  assert.equal(reloaded.api.saveZombie(), canonical, 'canonical v5 save is stable');
+  assert.equal(reloaded.api.saveZombie(), canonical, 'canonical v7 save is stable');
   assert.ok(copy.z.structures.filter(s => s.type === 'house').every(s => s.hp === 140 && !s.destroyed));
   assert.ok(copy.z.structures.filter(s => s.type === 'farm').every(s => s.destroyed && s.crop === 0));
   assert.equal(copy.z.structures.find(s => s.type === 'granary' && s.food !== undefined).food, 0);

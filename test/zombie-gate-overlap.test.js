@@ -9,25 +9,23 @@ import { zombieGame, zombieGameAt, line } from './zombie-helpers.js';
 const ok=r=>{assert.equal(r.ok,true,r.reason);return r;};
 const atTile=(g,x,y)=>g.z.structures.filter(s=>s.x===x&&s.y===y);
 
-test('gate overlap: a constructed gate replaces the wall it is cut into',()=>{
+test('gate overlap: an instant gate replaces the wall it is cut into',()=>{
   const g=zombieGame();line(g,'wall',25,36,37,36);
-  const wall=atTile(g,31,36)[0],p=ok(g.api.plan('gate',31,36)).project;ok(g.api.approveProject(p.id));
-  assert.equal(p.tiles[0].done,true);
+  const wall=atTile(g,31,36)[0];ok(g.api.place('gate',31,36));
   assert.deepEqual(atTile(g,31,36).map(s=>s.type),['gate']);
   assert.equal(g.z.structures.some(s=>s.id===wall.id),false);
 });
 
-test('gate overlap: a constructed High Gate replaces its high wall; a saved castle reloads',()=>{
+test('gate overlap: an instant High Gate replaces its high wall and the castle reloads',()=>{
   const g=zombieGameAt(4);line(g,'highwall',25,36,37,36);
-  const p=ok(g.api.plan('highgate',31,36)).project;ok(g.api.approveProject(p.id));
-  assert.equal(p.tiles[0].done,true);
+  ok(g.api.place('highgate',31,36));
   assert.deepEqual(atTile(g,31,36).map(s=>s.type),['highgate']);
   assert.equal(ok(zombieGame(9).api.loadZombie(g.api.saveZombie())).ok,true);
 });
 
 test('gate overlap: a save already holding the leftover wall loads with the gate only',()=>{
   const g=zombieGame();line(g,'wall',25,36,37,36);
-  const p=ok(g.api.plan('gate',31,36)).project;ok(g.api.approveProject(p.id));
+  ok(g.api.place('gate',31,36));
   // Recreate the bad save the old completion path wrote: wall first, gate after.
   g.z.structures.unshift({id:g.state.nextId++,type:'wall',x:31,y:36,hp:wallHp(g),maxHp:wallHp(g),cost:10,destroyed:false,rubble:false});
   const legacy=JSON.parse(g.api.saveZombie()); legacy.version=5; delete legacy.state.zombie.reserve;

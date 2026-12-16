@@ -159,7 +159,6 @@ export class ZombieRenderer {
     this.scorches(c, z, state);
     this.keep(c, z.keep);
     this.door(c, z.keep, state.phase);
-    this.blueprints(c, state, ui);
     this.economyOverlays(c, state, ui);
     const garrisonOverlay = ui.sideTab === 'garrison' || ui.coverageVisible;
     if (garrisonOverlay && state.phase === 'prep' && ui.selectedIds?.size) this.roofSlots(c, z);
@@ -186,6 +185,7 @@ export class ZombieRenderer {
     if (ui.debug?.open) drawNavigation(c, this.nav, ui);
     if (ui.keepSelected) { c.strokeStyle = '#ffe4a0'; c.lineWidth = 2; c.strokeRect(z.keep.x * TILE - 2, z.keep.y * TILE - 4, z.keep.w * TILE + 4, z.keep.h * TILE + 5); }
     this.preview(c, ui);
+    this.gestureFeedback(c, ui);
     this.chargeRadii(c, z, ui);
     if (garrisonOverlay) this.orderMarks(c, ui);
     if (ui.hover) {
@@ -665,25 +665,6 @@ export class ZombieRenderer {
     if (selected) { c.strokeStyle = '#ffce70'; c.lineWidth = 2; c.strokeRect(x - 1, y - 9, w + 2, h + 12); }
   }
 
-  blueprints(c, state, ui) {
-    c.save();
-    if (state.phase !== 'prep') c.globalAlpha = .23;
-    for (const project of state.zombie.projects ?? []) for (const tile of project.tiles) {
-      if (tile.done) continue;
-      const x = tile.x * TILE, y = tile.y * TILE, size = SETTLEMENT.has(project.type) ? TILE * 2 : TILE;
-      const partial = tile.progress > 0, approved = project.status === 'approved', color = partial ? '#f0cc84' : approved ? '#9fe3cc' : '#a7cfee';
-      c.fillStyle = partial ? '#b28d443c' : approved ? '#65bea029' : '#6eacdf1c'; c.fillRect(x + 1, y + 1, size - 2, size - 2);
-      c.strokeStyle = color; c.lineWidth = project.id === (ui.economy?.selectedProjectId ?? ui.selectedProjectId) ? 2.5 : 1.2;
-      c.setLineDash(partial ? [] : approved ? [5, 2] : [2, 3]); c.strokeRect(x + 1, y + 1, size - 2, size - 2); c.setLineDash([]);
-      c.save(); c.beginPath(); c.rect(x + 2, y + 2, size - 4, size - 4); c.clip();
-      for (let offset = -size; offset < size * 2; offset += partial ? 6 : 10) line(c, x + offset, y + size, x + offset + size, y, color + '65', 1);
-      c.restore();
-      if (partial) { c.fillStyle = color; c.fillRect(x + 2, y + size - 4, (size - 4) * Math.min(1, tile.progress / tile.work), 2); }
-      if (state.phase === 'prep') this.label(c, partial ? '\u25d0' : approved ? '\u2713' : '+', x + size / 2, y + size / 2 + 3, color, 'bold 10px system-ui');
-    }
-    c.restore();
-  }
-
   civilian(c, x, y, id, blocked = false) {
     const px = x * TILE, py = y * TILE, step = Math.sin(this.time * 6 + id) * 1.7;
     circle(c, px, py + 1, 3.5, '#15221b55');
@@ -713,9 +694,9 @@ export class ZombieRenderer {
 
   economyOverlays(c, state, ui) {
     const economy = ui.economy, debug = ui.debug?.open ? economy?.debugRoutes : null, debugView = ui.debug?.economyView?.();
-    const supplyOn = economy?.logisticsVisible || debug?.has('supply') || debugView?.supply, workersOn = economy?.logisticsVisible || debug?.has('workers') || debugView?.workers, constructionOn = economy?.constructionVisible || debug?.has('construction') || debugView?.construction;
+    const supplyOn = economy?.logisticsVisible || debug?.has('supply') || debugView?.supply, workersOn = economy?.logisticsVisible || debug?.has('workers') || debugView?.workers;
     const selected = state.zombie.structures.find(s => s.id === ui.selectedStructureId && SETTLEMENT.has(s.type));
-    if (!supplyOn && !workersOn && !constructionOn && !selected) return;
+    if (!supplyOn && !workersOn && !selected) return;
     const supply = logistics(state);
     c.save();
     const routeLine = (path, color, dash) => {
@@ -738,28 +719,6 @@ export class ZombieRenderer {
         }
       }
       for (const route of this.supplyRoutes) if (supplyOn || route.id === selected?.building || route.store === selected?.building) routeLine(route.path, route.type === 'farm' ? '#a4d799' : '#8fcfe5', route.type === 'farm' ? [6, 3] : []);
-    }
-    if (constructionOn) {
-      const keep = supply.stores.find(s => s.id === 'keep');
-      const pendingKey = (state.zombie.projects ?? []).map(p => `${p.id}:${p.tiles.filter(t => !t.done).map(t => `${t.x},${t.y}`).join(';')}`).join('|');
-      if (this.constructionRoutesSource !== supply || this.constructionRoutesKey !== pendingKey) {
-        this.constructionRoutesSource = supply; this.constructionRoutesKey = pendingKey; this.constructionRoutes = new Map();
-        for (const project of state.zombie.projects ?? []) for (const tile of project.tiles) if (!tile.done) {
-          const n = tile.y * ZOMBIE_SIZE + tile.x, footprint = SETTLEMENT.has(project.type) ? [n, n + 1, n + ZOMBIE_SIZE, n + ZOMBIE_SIZE + 1] : [n];
-          const targets = [...new Set(footprint.flatMap(a => [a, ...groundNeighbours(a)]))];
-          this.constructionRoutes.set(`${project.id}:${tile.x}:${tile.y}`, supplyTrace(supply, keep, targets));
-        }
-      }
-      for (const project of state.zombie.projects ?? []) {
-        const forecast = economy?.forecast?.find(f => f.id === project.id);
-        for (const tile of project.tiles) if (!tile.done) {
-          const path = this.constructionRoutes.get(`${project.id}:${tile.x}:${tile.y}`), reachable = !!path;
-          const color = reachable ? '#a2e3c6' : '#ffb088';
-          routeLine(path, color, [3, 3]);
-          c.setLineDash(reachable ? [] : [2, 2]); c.strokeStyle = color; c.lineWidth = 2; c.strokeRect(tile.x * TILE + 3, tile.y * TILE + 3, TILE - 6, TILE - 6);
-          this.label(c, reachable ? (forecast?.status?.startsWith('waiting') ? '\u2026' : '\u2713') : '!', (tile.x + .5) * TILE, tile.y * TILE - 3, color, 'bold 9px system-ui');
-        }
-      }
     }
     c.restore();
   }
@@ -1325,7 +1284,6 @@ export class ZombieRenderer {
   }
 
   preview(c, ui) {
-    const economyPreview = this.state.phase === 'prep' && Object.hasOwn(CONFIG.zombie.construction.work, ui.tool) ? ui.economy?.previewData : null;
     for (const p of ui.previewAnchors ?? []) {
       const x = p.x * TILE, y = p.y * TILE;
       c.strokeStyle = p.ok ? '#9ff0c9' : '#ff9f8a'; c.lineWidth = 2; c.setLineDash([3, 2]);
@@ -1361,7 +1319,7 @@ export class ZombieRenderer {
         this.stairs(c, { x: p.x, y: p.y, dir: p.dir, type: p.type });
         this.stairEntrance(c, p.access);
         c.strokeStyle = ACCESS[p.access.status]; c.lineWidth = 2; c.strokeRect(x, y, TILE, TILE);
-        if (!economyPreview) this.chip(c, ui, p.x, p.y - (p.dir === 'n' ? 1 : 0), `${p.access.message} · ${p.cost} salvage`, ACCESS[p.access.status]);
+        this.chip(c, ui, p.x, p.y - (p.dir === 'n' ? 1 : 0), `${p.access.message} · ${p.cost} salvage`, ACCESS[p.access.status]);
         continue;
       }
       if (p.ok && (ui.tool === 'stairs' || ui.tool === 'highstairs')) {
@@ -1374,14 +1332,15 @@ export class ZombieRenderer {
         c.fillStyle = '#9ff0c9'; c.beginPath(); c.moveTo(x + 9, y + 3); c.lineTo(x + 16, y + 5.5); c.lineTo(x + 9, y + 8); c.closePath(); c.fill();
         continue;
       }
-      c.fillStyle = p.ok ? '#a7eadb66' : '#df6f6266'; c.fillRect(x + 1, y + 1, 18, 18);
-      c.strokeStyle = p.ok ? '#d9fff0' : '#ffab98'; c.lineWidth = 1.2; c.setLineDash(p.ok ? [4, 2] : [1, 2]); c.strokeRect(x + 1, y + 1, 18, 18); c.setLineDash([]);
+      const amber = p.unaffordable || p.excluded, red = ui.tool === 'demolish' && !p.excluded || !p.ok && !amber;
+      c.fillStyle = amber ? '#e4aa4c77' : red ? '#df6f6277' : '#a7eadb66'; c.fillRect(x + 1, y + 1, 18, 18);
+      c.strokeStyle = amber ? '#ffd17e' : red ? '#ffab98' : '#d9fff0'; c.lineWidth = 1.2; c.setLineDash(amber ? [6, 2] : red ? [1, 2] : [4, 2]); c.strokeRect(x + 1, y + 1, 18, 18); c.setLineDash([]);
       // A diagonal survey pattern marks a valid ghost, a cross marks an
       // invalid one. Placement validity stays legible without hue cues.
-      if (p.ok) for (let i = 0; i < 3; i++) line(c, x + 3 + i * 5, y + 16, x + 7 + i * 5, y + 4, '#d9fff078', 1);
+      if (!red && !amber) for (let i = 0; i < 3; i++) line(c, x + 3 + i * 5, y + 16, x + 7 + i * 5, y + 4, '#d9fff078', 1);
       if (p.dir && (ui.tool === 'stairs' || ui.tool === 'highstairs')) this.entranceArrow(c,x,y,p.dir,p.ok?'#d5ffe9':'#ffd1ad');
       if (p.dir && ui.tool === 'house') {
-        const origin = economyPreview?.project?.tiles[0] ?? ui.hover, dx = ['e', 's'].includes(p.dir) ? 1 : 0, dy = ['s', 'w'].includes(p.dir) ? 1 : 0;
+        const origin = ui.hover, dx = ['e', 's'].includes(p.dir) ? 1 : 0, dy = ['s', 'w'].includes(p.dir) ? 1 : 0;
         if (origin && p.x === origin.x + dx && p.y === origin.y + dy) this.entranceArrow(c,x,y,p.dir,p.ok?'#d5ffe9':'#ffd1ad');
       }
       if (!p.ok) { line(c, x + 5, y + 5, x + 15, y + 15, '#ffd2b7', 1.5); line(c, x + 15, y + 5, x + 5, y + 15, '#ffd2b7', 1.5); }
@@ -1391,14 +1350,29 @@ export class ZombieRenderer {
     }
     const bad = ui.previewCells.find(p => !p.ok);
     const build = ui.buildChip?.();
-    if (economyPreview?.text && ui.hover) this.chip(c, ui, ui.hover.x, ui.hover.y, economyPreview.text, bad || economyPreview.reachable === false ? ACCESS.blocked : ACCESS.connected);
+    if (ui.cursorLabel && ui.hover) this.chip(c, ui, ui.hover.x, ui.hover.y, ui.cursorLabel, bad ? ACCESS.blocked : ACCESS.connected);
     else if (build && ui.hover) this.chip(c, ui, ui.hover.x, ui.hover.y, build, bad ? ACCESS.blocked : ACCESS.connected);
     else if (SPANS.has(ui.tool) && ui.bridgePlan && ui.hover) this.chip(c,ui,ui.hover.x,ui.hover.y,`${ui.bridgePlan.cost} salvage${ui.bridgePlan.landing?' · internal stair included':''}`,ui.bridgePlan.ok?ACCESS.connected:ACCESS.blocked);
     // Deployment and stairs say beside the pointer what will happen, or why not.
-    if (ui.hover && this.state.phase === 'prep' && !economyPreview && (ui.groupPlan || bad && ui.tool === 'stairs')) {
+    if (ui.hover && this.state.phase === 'prep' && (ui.groupPlan || bad && ui.tool === 'stairs')) {
       const plan=ui.groupPlan, count=plan?.cells?.length??0, total=ui.reserveSelection?.size??0;
       const text = bad ? bad.reason : plan?.reserve ? (count===total?`Deploy ${count}`:`Room for ${count} of ${total}`) : ui.accessPlan?.ok ? ui.surfaceName(ui.accessPlan) : null;
       if (text) this.chip(c, ui, ui.hover.x, ui.hover.y, text, bad ? ACCESS.blocked : ACCESS.connected);
+    }
+  }
+
+  gestureFeedback(c, ui) {
+    for (const effect of ui.gestureEffects ?? []) {
+      const age = (performance.now() - effect.at) / 1000;
+      if (age < 0 || age > .8) continue;
+      const x = (effect.x + .5) * TILE, y = (effect.y + .5) * TILE;
+      c.save(); c.globalAlpha = Math.max(0, 1 - age / .8);
+      for (let i = 0; i < 12; i++) {
+        const angle = i * Math.PI * 2 / 12, distance = age * (10 + i % 3 * 4);
+        circle(c, x + Math.cos(angle) * distance, y + Math.sin(angle) * distance * .45 - age * 8, 1.5 + (i % 3), '#d9c7a4');
+      }
+      this.label(c, `${effect.amount >= 0 ? '+' : '−'}${Math.floor(Math.abs(effect.amount))}`, x, y - 12 - age * 24, effect.amount >= 0 ? '#b9edb2' : '#ffe1a2', 'bold 13px system-ui');
+      c.restore();
     }
   }
 

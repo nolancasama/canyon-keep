@@ -113,6 +113,7 @@ function legacySave(g, siegeIndex) {
   delete z.leadership;
   delete z.seenUnlocks;
   for (const a of z.archers) delete a.kind;
+  for (const piece of z.structures) delete piece.invest;
   return JSON.stringify(save);
 }
 
@@ -165,8 +166,8 @@ test('progression: a v3 castle migrated into siege 2 retains early access to exi
   assert.deepEqual(g.z.leadership, { xp: 150, rank: 'Sergeant', rewarded: 1 });
   assert.equal(g.z.seenUnlocks, 1);
   assert.ok(g.z.archers.every(a => a.kind === 'archer'));
-  assert.equal(JSON.parse(g.api.saveZombie()).version, 6);
-  assert.deepEqual(g.z.structures, original.z.structures);
+  assert.equal(JSON.parse(g.api.saveZombie()).version, 7);
+  assert.deepEqual(g.z.structures, original.z.structures.map(piece => ({ ...piece, invest: [{ prep: 0, salvage: piece.cost }] })));
 
   assert.equal(g.api.repair(high.x, high.y).ok, true);
   assert.equal(g.z.structures.find(p => p.id === high.id).hp, high.maxHp);
@@ -182,7 +183,8 @@ test('progression: a v3 castle migrated into siege 2 retains early access to exi
   for (const key of ['highwall', 'charge', 'connector']) assertLocked(g.api.place(key, 30, 20), key);
   for (const key of ['bridge', 'drawbridge']) assertLocked(g.api.placeBridge(21, 20, 24, 20, key), key);
 
-  assert.equal(g.api.demolish(high.x, high.y).refund, R.prices.highwall);
+  const half = R.prices.highwall / 2;
+  assert.equal(g.api.demolish(high.x, high.y).refund, Math.floor(half * (R.refunds.earlier + R.repairRate)));
   assert.equal(g.api.startSiege().ok, true);
   assert.equal(g.api.detonateCharge(charge.id).ok, true);
   assert.equal(g.api.detonate(connector.id).ok, true);

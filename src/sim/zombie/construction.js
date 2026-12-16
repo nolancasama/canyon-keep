@@ -1,273 +1,312 @@
 import { CONFIG } from '../../config.js';
-import { zombieApi, projection, finishConstruction } from './zombie.js';
-import { W, N, isSpan, isGate } from './graph.js';
-import { buildings, buildingPieces } from './buildings.js';
-import { logistics, buildingAccess } from './logistics.js';
+import { UNLOCKS } from '../../data/zombie/progression.js';
+import { W, N, fromKeep, nodeOf, isGate, isSpan } from './graph.js';
+import { buildings, buildingPieces, isBuilding, standing } from './buildings.js';
+import { buildingAccess } from './logistics.js';
 
-const rules = () => CONFIG.zombie.construction;
+// Material tiers and settlement tools use the names from the economy panel.
+const economyNames = {
+  wall:'Steel Wall', highwall:'Concrete Wall', halfwall:'Pallet Barricade', ditch:'Trench',
+  farm:'Farm', house:'House', granary:'Granary',
+};
+const nameOf = type => economyNames[type]??UNLOCKS[type]?.name??'Structure';
+const verbs = {build:'Build', demolish:'Demolish', upgrade:'Upgrade', repair:'Repair'};
 const fail = reason => ({ok:false,reason});
-const priority = {high:0,normal:1,low:2};
-const instant = state => zombieApi(()=>state,()=>{},()=>{});
-const projections = new WeakMap();
-const invalidateProjects = state => projections.delete(state.zombie);
-// Copy only branches touched by placement. Never copy a battle snapshot/cache.
-function layout(state) {
-  const next={...state,phase:'prep',salvage:Number.MAX_SAFE_INTEGER,
-    zombie:{...state.zombie,debug:undefined,structures:state.zombie.structures.map(s=>({...s})),
-      archers:state.zombie.archers.map(a=>({...a})),civilians:state.zombie.civilians.map(c=>({...c})),projects:[]}};
-  Object.defineProperty(next,projection,{value:true});
-  return next;
+const tileOf = ({x,y}) => y*W+x;
+const historyBySiege = new WeakMap();
+const detachedGateModes = new WeakMap();
+const historyLimit = 100;
+
+export const clearHistory = state => historyBySiege.delete(state.zombie);
+export function forgetSoldierMoves(state,id) {
+  const history = historyBySiege.get(state.zombie);
+  if(!history) return;
+  for(const transaction of [...history.undo,...history.redo])
+    transaction.soldiers = transaction.soldiers.filter(move=>move.id!==id);
 }
-export function workCapacity(state) {
-  return rules().garrisonLabour + rules().civilianLabour * state.zombie.civilians.filter(c=>c.alive!==false&&c.job==='construction').length;
+export const spanPieces = (state,s) => state.zombie.structures.filter(p=>p.type===s.type&&p.span===s.span);
+export const structurePieces = (state,s) => isBuilding(s)?buildingPieces(state,s):isSpan(s)?spanPieces(state,s):[s];
+export const investment = (state,salvage) => ({prep:state.siegeIndex,salvage});
+const groupOf = s => isBuilding(s)?s.building:isSpan(s)?s.span:s.id;
+
+function labelFor(kind,pieces) {
+  const groups = new Map(pieces.map(s=>[groupOf(s),s.type]));
+  if(!groups.size) return 'Repair Keep';
+  const types = new Set(groups.values()), type = types.values().next().value;
+  const name = types.size===1?nameOf(type):'Structure';
+  if(groups.size===1) return `${verbs[kind]} ${name}`;
+  const plural = type==='house'&&types.size===1?'Houses':
+    type==='granary'&&types.size===1?'Granaries':name.endsWith('Stairs')?name:`${name}s`;
+  return `${verbs[kind]} ${groups.size} ${plural}`;
 }
-export function initializeConstruction(state) {
-  state.zombie.projects=[];
-  state.zombie.labour={preparation:state.siegeIndex,total:workCapacity(state),spent:0};
+
+function position(soldier) {
+  const {x,y,layer,node,post} = soldier;
+  return {x,y,layer,node,post:structuredClone(post)};
 }
-function execute(state,p,t) {
-  const api=instant(state);
-  return isSpan(p)?api.buildBridge(...p.ends.flatMap(t=>[t.x,t.y]),p.type):api.build(t.type??p.type,t.x,t.y,
-    isGate(p)?new Set(p.tiles.map(t=>t.y*W+t.x)):{dir:t.dir??'n'});
+const samePosition = (a,b) => a.x===b.x&&a.y===b.y&&a.layer===b.layer&&nodeOf(a)===nodeOf(b);
+function equal(a,b) {
+  if(a===b) return true;
+  if(!a||!b||typeof a!=='object'||typeof b!=='object') return false;
+  const keys = Object.keys(a);
+  return keys.length===Object.keys(b).length&&keys.every(key=>Object.hasOwn(b,key)&&equal(a[key],b[key]));
 }
-function addProjected(state,p) {
-  if(isSpan(p)) {
-    // Re-create the whole span on the clone, including already finished tiles.
-    state.zombie.structures=state.zombie.structures.filter(s=>s.project!==p.id);
-    state.zombie.structureRevision++;
-    execute(state,p,p.tiles[0]);
-  } else for(const t of p.tiles) if(!t.done) execute(state,p,t);
-}
-function projectedLayout(state) {
-  const z=state.zombie,cached=projections.get(z);
-  if(cached&&cached.revision===z.structureRevision&&cached.siegeIndex===state.siegeIndex&&cached.rampRevision===z.rampRevision) {
-    cached.next.nextId=Math.max(cached.next.nextId,state.nextId);
-    return cached.next;
+
+// The caller registers all piece edits together with the references that
+// survive them. Its placement checks can reject tiles before recording them.
+export function transact(state,kind,changed,mutate) {
+  const before = [], placed = [], salvage = state.salvage, keepHp = state.zombie.keep.hp;
+  const positions = new Map(state.zombie.archers.map(a=>[a.id,position(a)]));
+  const result = mutate((oldPieces,newPieces)=>{
+    before.push(...oldPieces.map(s=>structuredClone(s)));
+    placed.push(...newPieces);
+  });
+  if(!result.ok||!before.length&&!placed.length&&keepHp===state.zombie.keep.hp) return result;
+  const salvageDelta = state.salvage-salvage;
+  changed(state);
+  const after = placed.map(s=>structuredClone(s)), soldiers = [];
+  for(const a of state.zombie.archers) {
+    const original = positions.get(a.id), current = position(a);
+    if(original&&!equal(original,current)) soldiers.push({id:a.id,before:original,after:current});
   }
-  const next=projectedState(state);
-  projections.set(z,{revision:z.structureRevision,rampRevision:z.rampRevision,siegeIndex:state.siegeIndex,next});
-  return next;
+  if(kind==='build'&&before.length&&before.length===after.length) kind='upgrade';
+  const label = labelFor(kind,kind==='demolish'?before:after);
+  const history = historyBySiege.get(state.zombie)??{undo:[],redo:[]};
+  history.undo.push({kind,label,before,after,salvageDelta,
+    keepHp:keepHp===state.zombie.keep.hp?null:{before:keepHp,after:state.zombie.keep.hp},soldiers});
+  if(history.undo.length>historyLimit) history.undo.shift();
+  history.redo.length = 0;
+  historyBySiege.set(state.zombie,history);
+  return kind==='demolish'?{...result,label}:result;
 }
-export function projectedState(state) {
-  // Public views retain fresh ids and non-layout branches, and never expose
-  // the incrementally appended placement cache to callers.
-  const next=layout(state);
-  for(const p of state.zombie.projects??[]) addProjected(next,p);
-  return next;
+
+const fingerprintFields = [
+  'id','type','x','y','hp','maxHp','cost','destroyed','rubble','dir','invest','repair',
+  'building','ladder','span','anchors','height','raised','crop','food','threshold','state',
+];
+function matchesPiece(current,saved) {
+  return current&&fingerprintFields.every(field=>equal(current[field],saved[field]))&&
+    (isGate(saved)||current.mode===saved.mode);
 }
-function coordinates(x0,y0,x1,y1) {
-  if(![x0,y0,x1,y1].every(n=>Number.isInteger(n)&&n>=0&&n<W)) return null;
-  const out=[{x:x0,y:y0}];let x=x0,y=y0;
-  while(x!==x1) {x+=Math.sign(x1-x);out.push({x,y});}
-  while(y!==y1) {y+=Math.sign(y1-y);out.push({x,y});}
-  return out;
-}
-function makePlan(state,type,coords,options={},base) {
+
+function checkReplay(state,transaction,direction) {
   if(state.phase!=='prep') return fail('Preparation only');
-  if(!Object.hasOwn(rules().work,type)||!coords?.length) return fail('Invalid project');
-  const api=instant(base),tiles=[],rejected=[];
-  let ends;
-  if(isSpan({type})) {
-    ends=[coords[0],coords.at(-1)];
-    const check=api.previewBridge(...ends.flatMap(t=>[t.x,t.y]),type);
-    if(!check.ok) return check;
-    for(const t of check.tiles) tiles.push({x:t.x,y:t.y,cost:t.cost,work:rules().work[type],progress:0,done:false});
-  } else {
-    const gateLine=isGate({type})?new Set(coords.map(t=>t.y*W+t.x)):null;
-    for(const t of coords) {
-      const check=api.build(type,t.x,t.y,gateLine??{dir:options.dir??'n'});
-      if(check.ok) {const actual=base.zombie.structures.find(s=>s.id===check.id)?.type??type;
-        tiles.push({x:t.x,y:t.y,type:actual,dir:options.dir??'n',cost:check.cost,work:rules().work[actual],progress:0,done:false});}
-      else rejected.push({...t,reason:check.reason});
+  const {before,after,keepHp} = transaction, undo = direction==='undo';
+  const source = undo?after:before, target = undo?before:after;
+  const pieces = new Map(state.zombie.structures.map(s=>[s.id,s]));
+  for(const s of source) {
+    if(!matchesPiece(pieces.get(s.id),s)) return fail(`${nameOf(s.type)} at ${s.x},${s.y} has changed since ${transaction.label}`);
+    pieces.delete(s.id);
+  }
+  const occupied = new Set([...pieces.values()].map(tileOf));
+  for(const s of target) {
+    if(occupied.has(tileOf(s))) return fail(`Tile ${s.x},${s.y} is occupied`);
+    if(pieces.has(s.id)) return fail(`${nameOf(s.type)} at ${s.x},${s.y} has changed since ${transaction.label}`);
+  }
+  if(keepHp&&state.zombie.keep.hp!==(undo?keepHp.after:keepHp.before)) return fail('Keep health has changed since Repair Keep');
+  const salvageDelta = undo?-transaction.salvageDelta:transaction.salvageDelta;
+  if(state.salvage+salvageDelta<0) return fail(`Needs ${-salvageDelta} salvage, you have ${state.salvage}`);
+  return {ok:true};
+}
+
+export function constructionHistory(state) {
+  const history = historyBySiege.get(state.zombie);
+  const peek = direction => {
+    const transaction = history?.[direction].at(-1);
+    return transaction?{label:transaction.label,...checkReplay(state,transaction,direction)}:null;
+  };
+  return {undo:peek('undo'),redo:peek('redo')};
+}
+
+export function replayConstruction(state,direction,changed) {
+  const history = historyBySiege.get(state.zombie), transaction = history?.[direction].at(-1);
+  if(state.phase!=='prep') return {...fail('Preparation only'),label:transaction?.label??null,salvageDelta:0};
+  if(!transaction) return {...fail(direction==='undo'?'Nothing to undo':'Nothing to redo'),label:null,salvageDelta:0};
+  const check = checkReplay(state,transaction,direction);
+  if(!check.ok) return {...check,label:transaction.label,salvageDelta:0};
+  const undo = direction==='undo', {before,after,keepHp,soldiers} = transaction;
+  const source = undo?after:before, target = undo?before:after;
+  const replaced = new Set(source.map(s=>s.id));
+  const modes = detachedGateModes.get(transaction)??new Map();
+  for(const s of state.zombie.structures) if(replaced.has(s.id)&&isGate(s)) modes.set(s.id,{mode:s.mode,open:s.open});
+  if(modes.size) detachedGateModes.set(transaction,modes);
+  const restored = new Map(target.map(piece=>{
+    const s = structuredClone(piece);
+    if(isGate(s)&&modes.has(s.id)) {
+      const {mode,open} = modes.get(s.id);
+      s.mode = mode;s.open = open;
+      delete s.motion;
     }
+    return [s.id,s];
+  }));
+  const structures = [];
+  for(const s of state.zombie.structures) {
+    if(!replaced.has(s.id)) structures.push(s);
+    else if(restored.has(s.id)) {structures.push(restored.get(s.id));restored.delete(s.id);}
   }
-  if(!tiles.length) return {...fail(rejected[0]?.reason??'No valid tiles'),rejected};
-  return {ok:true,project:{type,name:options.name??type,tiles,priority:'normal',status:'planned',salvage:tiles.reduce((n,t)=>n+t.cost,0),...(ends?{ends}: {})},rejected};
-}
-export function plan(state,type,x,y,options={}) { return planLine(state,type,x,y,x,y,options); }
-export function planLine(state,type,x0,y0,x1,y1,options={}) {
-  const base=projectedLayout(state),result=makePlan(state,type,coordinates(x0,y0,x1,y1),options??{},base);
-  if(!result.ok) return result;
-  const p=result.project;p.id=state.nextId++;state.zombie.projects.push(p);
-  // Ordinary placement already appended its tiles while validating the plan.
-  if(isSpan(p)) addProjected(base,p);
-  return {ok:true,id:p.id,project:p,rejected:result.rejected};
-}
-function siteDistance(state,p,t) {
-  const supply=logistics(state),dist=supply.stores[0].dist;
-  let best=Infinity;
-  const size=['farm','house','granary'].includes(p.type)?2:1;
-  for(let dy=0;dy<size;dy++) for(let dx=0;dx<size;dx++) {
-    const n=(t.y+dy)*W+t.x+dx;
-    for(const m of [n,n%W>0?n-1:-1,n%W<W-1?n+1:-1,n-W,n+W])
-      if(m>=0&&m<N&&supply.walk[m]) best=Math.min(best,dist[m]+(m===n?0:1));
+  for(const s of restored.values()) {
+    const index = structures.findIndex(piece=>piece.id>s.id);
+    if(index===-1) structures.push(s);else structures.splice(index,0,s);
   }
-  return best;
-}
-function readyTile(state,p,t) {
-  const distance=siteDistance(state,p,t);
-  if(!Number.isFinite(distance)) return fail('Site unreachable from keep');
-  const next=isSpan(p)?layout(state):{...state,salvage:Number.MAX_SAFE_INTEGER};
-  if(isSpan(p)) {
-    next.zombie.structures=next.zombie.structures.filter(s=>s.project!==p.id);
-    next.zombie.structureRevision++;
+  state.zombie.structures = structures;
+  const salvageDelta = undo?-transaction.salvageDelta:transaction.salvageDelta;
+  state.salvage += salvageDelta;
+  if(keepHp) state.zombie.keep.hp = undo?keepHp.before:keepHp.after;
+  for(const move of soldiers) {
+    const a = state.zombie.archers.find(a=>a.id===move.id&&a.hp>0);
+    const from = undo?move.after:move.before, to = undo?move.before:move.after;
+    if(!a||!samePosition(a,from)) continue;
+    Object.assign(a,{x:to.x,y:to.y,layer:to.layer,node:to.node});
+    if(to.node===undefined) delete a.node;
+    if(!equal(from.post,to.post)&&equal(a.post,from.post)) a.post = structuredClone(to.post);
+    a.route = null;delete a.climb;delete a._moveTo;
   }
-  const api=instant(next),check=isSpan(p)?api.previewBridge(...p.ends.flatMap(t=>[t.x,t.y]),p.type):
-    api.preview(t.type??p.type,t.x,t.y,isGate(p)?new Set(p.tiles.map(t=>t.y*W+t.x)):{dir:t.dir??'n'});
-  if(!check.ok) return fail(isSpan(p)?`Anchors missing or invalid: ${check.reason}`:check.reason);
-  const cost=isSpan(p)?check.tiles.find(tile=>tile.x===t.x&&tile.y===t.y)?.cost:check.cost;
-  if(cost!==t.cost) return fail('Placement cost changed; cancel and plan again');
-  return {ok:true,distance,needed:t.work*(distance>rules().distantAfter?rules().distantFactor:1)};
+  changed(state);
+  history[direction].pop();
+  history[undo?'redo':'undo'].push(transaction);
+  return {ok:true,label:transaction.label,salvageDelta};
 }
-export function spendLabour(state,{instantComplete=false}={}) {
-  if(state.phase!=='prep') return fail('Preparation only');
-  const z=state.zombie,l=z.labour;
-  let completed=false;
-  const unlimited=instantComplete||z.debug?.ignoreLabour;
-  const ordered=[...z.projects].sort((a,b)=>priority[a.priority]-priority[b.priority]);
-  // Each additional pass must finish a tile; dependencies cannot spin forever.
-  const limit=ordered.reduce((n,p)=>n+p.tiles.filter(t=>!t.done).length,0)+1;
-  for(let pass=0;pass<limit;pass++) {
-  let completedThisPass=false;
-  for(const p of ordered) {
-    if(p.status!=='approved') continue;
-    for(const t of p.tiles) {
-      if(t.done) continue;
-      const check=readyTile(state,p,t);t.waiting=check.ok?null:check.reason;
-      if(!check.ok) continue;
-      const needed=Math.max(t.progress,check.needed),amount=unlimited?needed-t.progress:Math.min(needed-t.progress,Math.max(0,l.total-l.spent));
-      t.progress+=amount;if(!unlimited) l.spent+=amount;
-      if(t.progress+1e-9<needed) continue;
-      const next=layout(state);
-      if(isSpan(p)) {next.zombie.structures=next.zombie.structures.filter(s=>s.project!==p.id);next.zombie.structureRevision++;}
-      const before=new Set(next.zombie.structures.map(s=>s.id)),placed=execute(next,p,t);
-      // Placement ran quietly on the isolated clone using the instant path. Copy
-      // its result without charging again; conversions retain their old cost.
-      const pieces=isSpan(p)?next.zombie.structures.filter(s=>s.type===p.type&&!before.has(s.id)&&s.x===t.x&&s.y===t.y):
-        next.zombie.structures.filter(s=>!before.has(s.id)||s.id===placed.id);
-      if(!pieces.length) continue;
-      // A replacing placement (a gate cut into a wall) removes the old piece
-      // on the clone: remove it here too, or two pieces share the tile.
-      const kept=new Set(next.zombie.structures.map(s=>s.id)),gone=new Set([...before].filter(id=>!kept.has(id)));
-      if(gone.size) z.structures=z.structures.filter(s=>!gone.has(s.id));
-      for(const s of pieces) {
-        const existing=z.structures.findIndex(old=>old.id===s.id);
-        const piece={...s,project:p.id,...(isSpan(p)?{span:p.id}:{})};
-        if(existing>=0) z.structures[existing]=piece;else z.structures.push(piece);
-      }
-      state.nextId=Math.max(state.nextId,next.nextId);z.structureRevision++;z.postingRevision++;
-      t.done=true;t.waiting=null;
-      completed=true;
-      completedThisPass=true;
-    }
+
+function pieceRefund(state,piece) {
+  if(piece.destroyed||piece.rubble||piece.type!=='ditch'&&piece.hp<=0) return 0;
+  const {current,earlier} = CONFIG.zombie.refunds;
+  const invested = piece.invest.reduce((sum,{prep,salvage})=>sum+salvage*(prep===state.siegeIndex?current:earlier),0);
+  const repair = piece.repair?.prep===state.siegeIndex?piece.repair:null;
+  const health = piece.type==='ditch'?1:(piece.hp-(repair?.hp??0))/piece.maxHp;
+  return Math.max(0,invested*health+(repair?.salvage??0));
+}
+
+function totalRefund(state,pieces) {
+  const groups = new Map();
+  for(const piece of pieces) {
+    const group = groupOf(piece);
+    groups.set(group,(groups.get(group)??0)+pieceRefund(state,piece));
   }
-  if(!completedThisPass||!unlimited&&l.spent>=l.total) break;
-  }
-  if(completed) {invalidateProjects(state);finishConstruction(state);}
-  return {ok:true,left:Math.max(0,l.total-l.spent)};
+  return [...groups.values()].reduce((sum,value)=>sum+Math.floor(value),0);
 }
-export function refreshLabour(state,{newPreparation=false}={}) {
-  const l=state.zombie.labour;
-  if(newPreparation) Object.assign(l,{preparation:state.siegeIndex,spent:0});
-  l.total=workCapacity(state);return spendLabour(state);
+
+export function refundOf(state,x,y) {
+  const piece = state.zombie.structures.find(s=>s.x===x&&s.y===y);
+  const pieces = piece?structurePieces(state,piece):[];
+  return {refund:totalRefund(state,pieces),pieces:pieces.map(s=>s.id)};
 }
-export function approve(state,id,{schedule=true}={}) {
-  if(state.phase!=='prep') return fail('Preparation only');
-  const p=state.zombie.projects.find(p=>p.id===id);
-  if(!p||p.status!=='planned') return fail('Choose a planned project');
-  const base=layout(state);
-  for(const earlier of state.zombie.projects) {if(earlier===p) break;addProjected(base,earlier);}
-  const result=approveOnLayout(state,p,base);
-  if(result.ok&&schedule) spendLabour(state);
-  return result;
-}
-function approveOnLayout(state,p,base) {
-  const check=makePlan(state,p.type,isSpan(p)?p.ends:p.tiles,p.tiles[0],layout(base));
-  if(!check.ok) return check;
-  if(state.salvage<check.project.salvage) return fail('Not enough salvage');
-  Object.assign(p,{tiles:check.project.tiles,salvage:check.project.salvage,status:'approved'});
-  state.salvage-=p.salvage;invalidateProjects(state);return {ok:true,cost:p.salvage};
-}
-export function approveAll(state) {
-  if(state.phase!=='prep') return fail('Preparation only');
-  const approved=[],base=layout(state);
-  for(const p of state.zombie.projects) {
-    if(p.status==='planned'&&approveOnLayout(state,p,base).ok) approved.push(p.id);
-    addProjected(base,p);
-  }
-  spendLabour(state);
-  return {ok:true,approved};
-}
-export function cancel(state,id) {
-  if(state.phase!=='prep') return fail('Preparation only');
-  const p=state.zombie.projects.find(p=>p.id===id);if(!p) return fail('Choose a project');
-  const refund=p.status==='approved'?p.tiles.filter(t=>!t.done).reduce((n,t)=>n+t.cost,0):0;
-  state.salvage+=refund;state.zombie.projects.splice(state.zombie.projects.indexOf(p),1);invalidateProjects(state);return {ok:true,refund};
-}
-export function editProject(state,id,changes) {
-  const p=state.zombie.projects.find(p=>p.id===id);
-  if(state.phase!=='prep'||p?.status!=='planned') return fail('Choose a planned project');
-  const base=layout(state);
-  for(const earlier of state.zombie.projects) {if(earlier===p) break;addProjected(base,earlier);}
-  const coords=changes.tiles??(isSpan(p)?p.ends:p.tiles),check=makePlan(state,p.type,coords,{...p.tiles[0],...changes},base);
-  if(!check.ok) return check;
-  Object.assign(p,check.project,{name:changes.name??p.name});invalidateProjects(state);return {ok:true};
-}
-export function setPriority(state,id,value) {
-  const p=state.zombie.projects.find(p=>p.id===id);
-  if(state.phase!=='prep'||!p||!Object.hasOwn(priority,value)) return fail('Choose a priority');
-  p.priority=value;return spendLabour(state);
-}
-export function moveProject(state,id,direction) {
-  const list=state.zombie.projects,i=list.findIndex(p=>p.id===id),delta=direction==='up'?-1:direction==='down'?1:0;
-  if(state.phase!=='prep'||i<0||!delta) return fail('Choose up or down');
-  const j=Math.max(0,Math.min(list.length-1,i+delta));[list[i],list[j]]=[list[j],list[i]];invalidateProjects(state);return spendLabour(state);
-}
-function forecastOne(state,p) {
-  const pending=p.tiles.filter(t=>!t.done),checks=pending.map(t=>readyTile(state,p,t));
-  const waiting=checks.find(c=>!c.ok)?.reason;
-  let index=0;
-  const workNeeded=p.tiles.reduce((n,t)=>n+(t.done?t.progress:Math.max(t.progress,checks[index++].needed??t.work)),0);
-  return {id:p.id,tilesDone:p.tiles.length-pending.length,tilesTotal:p.tiles.length,
-    workDone:p.tiles.reduce((n,t)=>n+t.progress,0),workNeeded,
-    status:!pending.length?'complete':p.status==='planned'?'planned':waiting?`waiting: ${waiting}`:p.tiles.some(t=>t.progress>0)?'building':'approved'};
-}
-export function constructionForecast(state) {
-  const next=layout(state);next.salvage=state.salvage;next.zombie.projects=structuredClone(state.zombie.projects);next.zombie.labour={...state.zombie.labour};
-  approveAll(next);
-  return state.zombie.projects.map(p=>({...forecastOne(state,p),finishesThisPreparation:next.zombie.projects.find(q=>q.id===p.id).tiles.every(t=>t.done)}));
-}
+
 function supplySummary(state) {
-  return buildings(state).filter(s=>['farm','house'].includes(s.type)).map(s=>{
-    const access=buildingAccess(state,buildingPieces(state,s))[0];
+  return buildings(state).filter(s=>s.type==='farm'||s.type==='house').map(s=>{
+    const access = buildingAccess(state,buildingPieces(state,s))[0];
     return {building:s.building,type:s.type,steps:access?.distance??Infinity,factor:access?.access.factor??0,housing:access?.access.housing??0};
   });
 }
-export function logisticsPreview(state,candidate) {
-  const base=projectedState(state),before=supplySummary(base),after=layout(base),api=instant(after);
-  let check;
-  if(candidate.mode!==undefined) check=api.setGateMode(candidate.id,candidate.mode);
-  else check=api.build(candidate.type,candidate.x,candidate.y,candidate);
+
+export function logisticsPreview(state,candidate,apply) {
+  const before = supplySummary(state);
+  const after = {...state,salvage:Number.MAX_SAFE_INTEGER,
+    zombie:{...state.zombie,debug:undefined,structures:structuredClone(state.zombie.structures)}};
+  const check = apply(after,candidate);
   return {ok:check.ok,reason:check.reason,before,after:supplySummary(after)};
 }
-export function validateConstruction(state,ids) {
-  const z=state.zombie;
-  if(z.projects===undefined&&z.labour===undefined) {initializeConstruction(state);return;}
-  const l=z.labour,finite=n=>Number.isFinite(n)&&n>=0;
-  if(!Array.isArray(z.projects)||!l||!Number.isSafeInteger(l.preparation)||l.preparation<1||l.preparation>state.siegeIndex||!Number.isSafeInteger(l.total)||!finite(l.spent)||l.total<rules().garrisonLabour||(l.total-rules().garrisonLabour)%rules().civilianLabour!==0) throw new Error('Invalid construction labour');
-  for(const p of z.projects) {
-    if(!Number.isSafeInteger(p.id)||p.id<=0||ids.has(p.id)||!Object.hasOwn(rules().work,p.type)||typeof p.name!=='string'||!Object.hasOwn(priority,p.priority)||!['planned','approved'].includes(p.status)||!Array.isArray(p.tiles)||!p.tiles.length||p.tiles.length>N||!finite(p.salvage)) throw new Error('Invalid construction project');
-    ids.add(p.id);const seen=new Set();
-    for(const t of p.tiles) {
-      const key=t.y*W+t.x;
-      const type=t.type??p.type,prices=CONFIG.zombie.prices,base=CONFIG.zombie.economy.prices[type]??prices[type];
-      const costs={stairs:[prices.stairs-prices.wall],highstairs:[prices.highstairs-prices.highwall],
-        highwall:[base,base-prices.wall],gate:[base,base-prices.wall],highgate:[base,base-prices.highwall,base-prices.gate],
-        bridge:[base,base+CONFIG.zombie.bridgeLandingCost]}[type]??[base];
-      if(!costs.includes(t.cost)) throw new Error('Invalid construction tile cost');
-      if(![t.x,t.y].every(n=>Number.isInteger(n)&&n>=0&&n<W)||seen.has(key)||!finite(t.cost)||t.type!==undefined&&!(t.type===p.type||p.type==='stairs'&&t.type==='highstairs')||t.work!==rules().work[t.type??p.type]||!finite(t.progress)||t.progress>t.work*rules().distantFactor||typeof t.done!=='boolean'||t.done&&t.progress<t.work||p.status==='planned'&&(t.done||t.progress!==0)||t.dir!==undefined&&!['n','e','s','w'].includes(t.dir)||t.waiting!=null&&typeof t.waiting!=='string') throw new Error('Invalid construction tile');
-      seen.add(key);
+
+function demolitionWarnings(state,pieces) {
+  const removed = new Set(pieces), tiles = new Map(pieces.map(s=>[tileOf(s),s]));
+  const next = {...state,zombie:{...state.zombie,structures:state.zombie.structures.filter(s=>!removed.has(s))}};
+  const warnings = [];
+  let standingCount = 0, cutOff = 0;
+  for(const a of state.zombie.archers) if(a.hp>0) {
+    const node = nodeOf(a), piece = tiles.get(node%N);
+    if(piece&&(!isSpan(piece)||node>=N)) standingCount++;
+    const post = nodeOf(a.post??a);
+    if(fromKeep(state,post)&&!fromKeep(next,post)) cutOff++;
+  }
+  if(standingCount) warnings.push(standingCount===1?'1 soldier is standing on selected structures':`${standingCount} soldiers are standing on selected structures`);
+  if(cutOff) warnings.push(cutOff===1?'1 posted soldier would lose their route to the keep':`${cutOff} posted soldiers would lose their route to the keep`);
+  const supplied = new Set(supplySummary(state).filter(s=>s.factor>0).map(s=>s.building));
+  const disconnected = new Set(supplySummary(next).filter(s=>s.factor===0&&supplied.has(s.building)).map(s=>s.building));
+  for(const s of buildings(next)) if(standing(s)&&disconnected.has(s.building))
+    warnings.push(`${nameOf(s.type)} at ${s.x},${s.y} would lose food access`);
+  return warnings;
+}
+
+export function selectDemolition(state,tiles,warn=true) {
+  const none = {ok:false,pieces:[],count:0,refund:0,excluded:[],warnings:[]};
+  if(state.phase!=='prep') return {...none,reason:'Preparation only'};
+  if(!Array.isArray(tiles)) return {...none,reason:'Choose tiles to demolish'};
+  const structures = state.zombie.structures, selected = new Map(), visited = new Set(), excluded = [];
+  const byTile = new Map(structures.map(s=>[`${s.x},${s.y}`,s]));
+  const spansByAnchor = new Map(), keep = state.zombie.keep, door = CONFIG.zombie.keepDoor;
+  for(const s of structures) if(isSpan(s)) for(const p of s.anchors) {
+    const key = tileOf(p), spans = spansByAnchor.get(key)??new Map();
+    spans.set(s.span,s);
+    spansByAnchor.set(key,spans);
+  }
+  for(const tile of tiles) {
+    if(!Number.isInteger(tile?.x)||!Number.isInteger(tile?.y)) continue;
+    const {x,y} = tile;
+    const key = `${x},${y}`;
+    if(visited.has(key)) continue;
+    visited.add(key);
+    const s = byTile.get(key);
+    if(x===door.x&&y===door.y) excluded.push({x,y,reason:'The keep door is permanent'});
+    else if(x>=keep.x&&x<keep.x+keep.w&&y>=keep.y&&y<keep.y+keep.h) excluded.push({x,y,reason:'The keep is permanent'});
+    else if(s) {
+      const id = groupOf(s), touched = selected.get(id)??[];
+      touched.push(s);
+      selected.set(id,touched);
     }
-    if(p.salvage!==p.tiles.reduce((n,t)=>n+t.cost,0)||isSpan(p)&&(!Array.isArray(p.ends)||p.ends.length!==2||p.ends.some(t=>![t.x,t.y].every(n=>Number.isInteger(n)&&n>=0&&n<W)))) throw new Error('Invalid construction cost or span');
+  }
+  const pieces = [];
+  let count = 0;
+  // A selected span can disappear with its anchors. A span outside the
+  // gesture still protects every piece of the structure it rests on.
+  const groups = [...selected.values()].sort(([a],[b])=>Number(isSpan(b))-Number(isSpan(a)));
+  for(const touched of groups) {
+    const s = touched[0];
+    const group = structurePieces(state,s);
+    const resting = !isSpan(s)&&group.flatMap(p=>[...(spansByAnchor.get(tileOf(p))?.values()??[])]).find(span=>!selected.has(span.span));
+    if(resting) {
+      const span = resting.type==='drawbridge'?'drawbridge':'bridge';
+      const reason = `Anchors a ${nameOf(resting.type).toLowerCase()}. Demolish the ${span} first`;
+      for(const {x,y} of touched) excluded.push({x,y,reason});
+    } else {
+      pieces.push(...group);
+      count++;
+    }
+  }
+  return {ok:count>0,pieces,count,refund:totalRefund(state,pieces),excluded,warnings:warn&&count?demolitionWarnings(state,pieces):[]};
+}
+
+const nonnegative = value => Number.isFinite(value)&&value>=0;
+function validPreparation(prep,index) {
+  return Number.isSafeInteger(prep)&&prep>=0&&prep<=index;
+}
+
+export function migrateConstruction(state) {
+  const z = state.zombie;
+  if(z.projects!==undefined&&!Array.isArray(z.projects)) throw new Error('Invalid construction projects');
+  for(const project of z.projects??[]) {
+    if(project?.status==='planned') continue;
+    if(project?.status!=='approved'||!Array.isArray(project.tiles)||
+      !project.tiles.every(t=>t&&typeof t.done==='boolean'&&nonnegative(t.cost))||
+      !Number.isFinite(project.salvage)||project.salvage!==project.tiles.reduce((sum,t)=>sum+t.cost,0))
+      throw new Error('Invalid construction project');
+    state.salvage += project.tiles.filter(t=>!t.done).reduce((sum,t)=>sum+t.cost,0);
+  }
+  if(!nonnegative(state.salvage)) throw new Error('Invalid Zombie Siege resources');
+  if(!Array.isArray(z.civilians)) throw new Error('Invalid settlement economy');
+  for(const c of z.civilians) if(c?.job==='construction') {c.job='idle';c.site=null;}
+  delete z.projects;
+  delete z.labour;
+}
+
+export function validateInvestments(state,version) {
+  for(const piece of state.zombie.structures) {
+    if(version<7) {
+      piece.invest = [{prep:0,salvage:piece.cost}];
+      delete piece.project;
+    }
+    const {invest,repair} = piece, index = state.siegeIndex;
+    if(!Array.isArray(invest)||!invest.length||!invest.every(i=>i&&validPreparation(i.prep,index)&&nonnegative(i.salvage))||
+      !Number.isFinite(invest.reduce((sum,i)=>sum+i.salvage,0))) throw new Error('Invalid structure investment ledger');
+    if(repair!==undefined&&(!repair||!validPreparation(repair.prep,index)||!nonnegative(repair.hp)||!nonnegative(repair.salvage)))
+      throw new Error('Invalid structure repair record');
   }
 }

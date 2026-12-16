@@ -33,12 +33,11 @@ export function recruitmentCheck(state,count,kind,salvageCost,cap=housing(state)
 // Projection uses virtual store balances and never changes crop, stores or guards.
 export function projectedHarvest(state) {
   const stores=foodStores(state),balances=new Map(stores.map(s=>[s.id,s.holder.food]));
-  const complete=s=>standing(s)&&s.complete!==false&&!s.blueprint;
-  const eligible=state.phase==='prep'?null:new Set(state.snapshot?.zombie.structures.filter(s=>s.type==='farm'&&complete(s)).map(s=>s.building)??[]);
+  const eligible=state.phase==='prep'?null:new Set(state.snapshot?.zombie.structures.filter(s=>s.type==='farm'&&standing(s)).map(s=>s.building)??[]);
   let harvest=0,waste=0;
   const farms=[];
   for(const farm of buildings(state,'farm')) {
-    if(!complete(farm)||eligible&&!eligible.has(farm.building)) continue;
+    if(!standing(farm)||eligible&&!eligible.has(farm.building)) continue;
     const pieces=buildingPieces(state,farm),routes=buildingAccess(state,pieces);
     const workers=state.zombie.civilians.filter(c=>c.alive!==false&&c.job==='farm'&&c.site===farm.building).length;
     const crop=pieces.reduce((sum,s)=>sum+s.crop,0)/pieces.length;
@@ -64,7 +63,7 @@ export function initializeEconomy(state,{legacy=false}={}) {
   z.keep.food=E().startingFood;
   z.legacyHousing=legacy?Math.max(0,E().legacyCap+E().legacyGrowth*z.survived+E().startingCivilians-E().keepHousing):0;
   z.harvested=z.survived;
-  z.civilians=Array.from({length:E().startingCivilians},()=>({id:state.nextId++,job:'construction',site:'keep',home:'keep'}));
+  z.civilians=Array.from({length:E().startingCivilians},()=>({id:state.nextId++,job:'idle',site:null,home:'keep'}));
 }
 export function validateEconomy(state,ids) {
   const z=state.zombie,integer=n=>Number.isSafeInteger(n)&&n>=0;
@@ -90,9 +89,9 @@ export function validateEconomy(state,ids) {
     ids.add(id);
   }
   for(const c of z.civilians) {
-    if(!integer(c.id)||c.id===0||ids.has(c.id)||!['construction','farm','idle'].includes(c.job)||
+    if(!integer(c.id)||c.id===0||ids.has(c.id)||!['farm','idle'].includes(c.job)||
       !(c.home==='keep'||groups.get(c.home)?.[0].type==='house')||
-      !(c.site===null||c.site==='keep'||groups.get(c.site)?.[0].type==='farm')||c.alive!==undefined&&typeof c.alive!=='boolean') throw new Error('Invalid civilian');
+      !(c.site===null||groups.get(c.site)?.[0].type==='farm')||c.alive!==undefined&&typeof c.alive!=='boolean') throw new Error('Invalid civilian');
     ids.add(c.id);
   }
 }

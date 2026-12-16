@@ -24,11 +24,11 @@ test('civilians: exact assignments choose deterministic people and keep one job 
   assert.equal(assignWorkers(g.state, 'farm', 1, -1).ok, false);
   ok(assignWorkers(g.state, 'farm', 1, farm.building));
   assert.equal(g.z.civilians.find(c => c.id === ids[1]).job, 'idle');
-  ok(assignWorkers(g.state, 'construction', 5));
+  assert.equal(assignWorkers(g.state, 'construction', 5).ok, false);
   const counts = workerCounts(g.state);
-  assert.equal(counts.total, 6); assert.equal(counts.construction, 5);
+  assert.equal(counts.total, 6);
   assert.deepEqual(counts.farms, [{site:farm.building,count:1}]);
-  assert.equal(counts.idle, 0);
+  assert.equal(counts.idle, 5);
   assert.equal(new Set(g.z.civilians.map(c => c.id)).size, 6);
 });
 
@@ -37,13 +37,18 @@ test('civilians: automatic homes use nearest supported house capacity and cached
   assignHomes(g.state);
   assert.equal(g.z.civilians.filter(c => c.home === near.building).length, 4);
   assert.equal(g.z.civilians.filter(c => c.home === far.building).length, 2);
+  const farm = place(g, 'farm', 42, 35);
+  const [worker] = ok(assignWorkers(g.state, 'farm', 1, farm.building)).ids;
   const first = commuteRoutes(g.state), second = commuteRoutes(g.state);
   assert.deepEqual(first, second);
-  assert.ok(first.every(c => c.path && c.path.at(-1) === doorNodes().ground));
+  const commute = first.find(c => c.id === worker);
+  assert.ok(commute.path.length > 1);
+  assert.equal(commute.path.at(-1), 35 * 64 + 42);
+  assert.ok(first.filter(c => c.id !== worker).every(c => c.path.length === 1));
   assert.ok(first.every(c => c.path.every(n => n >= 0 && n < 4096)));
-  first[0].path.length = 0;
-  assert.ok(commuteRoutes(g.state)[0].path.length > 0, 'render caller cannot corrupt cached route');
-  for (let i=0;i<CONFIG.zombie.civilians.commuteCap;i++) g.z.civilians.push({id:g.state.nextId++,job:'construction',site:'keep',home:'keep'});
+  commute.path.length = 0;
+  assert.ok(commuteRoutes(g.state).find(c => c.id === worker).path.length > 1, 'render caller cannot corrupt cached route');
+  for (let i=0;i<CONFIG.zombie.civilians.commuteCap;i++) g.z.civilians.push({id:g.state.nextId++,job:'idle',site:null,home:'keep'});
   assert.equal(commuteRoutes(g.state).length, CONFIG.zombie.civilians.commuteCap);
   assert.equal(workerCounts(g.state).total, CONFIG.zombie.economy.startingCivilians + CONFIG.zombie.civilians.commuteCap);
 });

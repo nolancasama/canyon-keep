@@ -67,14 +67,16 @@ test('reserve: siege forbids transfers, leaves reserves inert and counts deploye
   ok(g.api.continue()); assert.equal(g.z.archers[0].id,deployed); assert.deepEqual(g.z.reserve,reserve);
 });
 
-test('reserve: retry restores both rosters; v6 round trips and v5 keeps posted soldiers deployed', () => {
+test('reserve: retry restores both rosters; v6 and v7 retain reserves and v5 keeps soldiers deployed', () => {
   const g=fresh(); ok(g.api.deploy(ids(g).slice(0,2),31,33));
   const before=structuredClone({archers:g.z.archers,reserve:g.z.reserve});
-  const text=g.api.saveZombie(), copy=fresh(); assert.equal(JSON.parse(text).version,6); ok(copy.api.loadZombie(text));
+  const text=g.api.saveZombie(), copy=fresh(); assert.equal(JSON.parse(text).version,7); ok(copy.api.loadZombie(text));
   assert.deepEqual(copy.z.archers,before.archers); assert.deepEqual(copy.z.reserve,before.reserve);
   ok(g.api.startSiege()); g.z.keep.hp=0; g.api.step(.1); assert.equal(g.state.phase,'defeat'); ok(g.api.retry());
   assert.deepEqual(g.z.archers,before.archers); assert.deepEqual(g.z.reserve,before.reserve);
-  const old=JSON.parse(text); old.version=5; delete old.state.zombie.reserve;
+  const old=JSON.parse(text); old.version=6;
+  ok(copy.api.loadZombie(JSON.stringify(old))); assert.deepEqual(copy.z.reserve,before.reserve);
+  old.version=5; delete old.state.zombie.reserve;
   ok(copy.api.loadZombie(JSON.stringify(old))); assert.equal(copy.z.reserve.length,0);
   assert.deepEqual(copy.z.archers.map(a=>a.id),before.archers.map(a=>a.id));
   const all=[...copy.z.archers,...copy.z.civilians].map(a=>a.id); assert.equal(new Set(all).size,all.length);

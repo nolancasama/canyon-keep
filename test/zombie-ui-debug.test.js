@@ -17,23 +17,15 @@ function fixture(t) {
 test('zombie debug UI: economy tools operate only on the sandbox and restore the campaign', t => {
   const { g, panel, inputs, results, select } = fixture(t), campaign = g.state;
   const saved = g.api.saveZombie();
-  panel.toggle(true); panel.action('instantBuild');
-  assert.equal(panel.instantBuild, false);
-  panel.action('enter'); panel.action('instantBuild');
-  assert.equal(panel.instantBuild, true);
+  panel.toggle(true); panel.action('enter');
   assert.notEqual(g.state, campaign);
   panel.action('unlimitedFood');
   assert.equal(g.api.debugStatus().unlimitedFood, false);
-  panel.action('ignoreLabour');
-  assert.equal(g.api.debugStatus().ignoreLabour, true);
   inputs.set('[data-debug="civilianCount"]', { value: '2' });
-  inputs.set('[data-debug="civilianJob"]', { value: 'construction' });
+  inputs.set('[data-debug="civilianJob"]', { value: 'idle' });
   panel.action('addCivilians');
   assert.equal(g.z.civilians.length, 8);
-  const project = g.api.plan('granary', 20, 20);
-  assert.equal(project.ok, true);
-  assert.equal(g.api.approveProject(project.id).ok, true);
-  panel.action('completeConstruction');
+  assert.equal(g.api.place('granary', 20, 20).ok, true);
   const granary = g.z.structures.find(s => s.type === 'granary');
   assert.ok(granary);
   select(granary);
@@ -44,7 +36,6 @@ test('zombie debug UI: economy tools operate only on the sandbox and restore the
   panel.action('evacuate');
   assert.equal(results.at(-1).ok, true);
   panel.action('exit');
-  assert.equal(panel.instantBuild, false);
   assert.equal(g.state, campaign);
   assert.equal(g.api.saveZombie(), saved);
 });
@@ -52,12 +43,12 @@ test('zombie debug UI: economy tools operate only on the sandbox and restore the
 test('zombie debug UI: route toggles are read-only and only visible with the drawer open', t => {
   const { g, panel } = fixture(t), saved = g.api.saveZombie();
   panel.toggle(true);
-  for (const layer of ['workers', 'supply', 'construction']) panel.action('economyLayer', layer);
-  assert.deepEqual(panel.economyView(), { workers: true, supply: true, construction: true });
+  for (const layer of ['workers', 'supply']) panel.action('economyLayer', layer);
+  assert.deepEqual(panel.economyView(), { workers: true, supply: true });
   assert.match(panel.el.controls.innerHTML, /Worker commutes/);
   assert.match(panel.el.controls.innerHTML, /Food supply routes/);
-  assert.match(panel.el.controls.innerHTML, /Construction access/);
+  assert.doesNotMatch(panel.el.controls.innerHTML, /Construction access|ignore labour/i);
   panel.toggle(false);
-  assert.deepEqual(panel.economyView(), { workers: false, supply: false, construction: false });
+  assert.deepEqual(panel.economyView(), { workers: false, supply: false });
   assert.equal(g.api.saveZombie(), saved);
 });

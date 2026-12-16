@@ -11,7 +11,10 @@ function legacySave(g) {
   const saved = JSON.parse(g.api.saveZombie());
   saved.version = 1;
   saved.state.gold = saved.state.salvage; delete saved.state.salvage;
-  for (const s of saved.state.zombie.structures) if (s.type === 'stairs') delete s.dir;
+  for (const s of saved.state.zombie.structures) {
+    delete s.invest;
+    if (s.type === 'stairs') delete s.dir;
+  }
   return JSON.stringify(saved);
 }
 
@@ -172,7 +175,7 @@ test('zombie elevation migration: v1 stairs prefer a side with a ground route to
   assert.deepEqual(roster(copy), expectedRoster);
   assert.deepEqual(copy.z.structures.map(s => ({ id: s.id, type: s.type, x: s.x, y: s.y, hp: s.hp })), expectedPieces);
   assert.equal(copy.z.structures.find(s => s.type === 'stairs').dir, 'e');
-  assert.equal(JSON.parse(copy.api.saveZombie()).version, 6);
+  assert.equal(JSON.parse(copy.api.saveZombie()).version, 7);
 });
 
 test('zombie elevation migration: v1 stairs use an isolated walkable side, or revert and refund 5 salvage when fully enclosed', () => {
