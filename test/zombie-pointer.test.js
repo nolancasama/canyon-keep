@@ -104,10 +104,8 @@ test('zombie pointer: selected soldiers can still post to a free adjacent wall t
 test('zombie pointer: construction, repair, demolish and destinations ignore soldiers',t=>{
   const {ui,z,body,event,click,isolate}=fixture(t),a=z.archers[0];isolate(a,20,22);ui.camera.zoom=1.5;ui.centerOn(a);
   ui.select('wall');const p=body(a);ui.pointerMove(event(p));assert.equal(ui.intent.kind,'build');assert.equal(ui.cursor,'crosshair');click(p);
-  const project=z.projects[0];assert.ok(project,'build click over a body plans a blueprint');
-  assert.deepEqual(project.tiles.map(t=>[t.x,t.y]),[[20,22]]);assert.equal(z.structures.length,0);assert.equal(ui.selectedIds.size,0);
-  ui.action('approveProject',String(project.id));
-  const built=z.structures.find(s=>s.x===20&&s.y===22);assert.ok(built,'approval completes the reachable blueprint');
+  const built=z.structures.find(s=>s.x===20&&s.y===22);assert.ok(built,'build click over a body places a wall');
+  assert.equal(ui.selectedIds.size,0);
   built.hp-=1;ui.select('repair');assert.equal(ui.pointerIntent(p).kind,'build');
   ui.select('demolish');assert.equal(ui.pointerIntent(p).kind,'build');
   ui.select('select');ui.selectedIds=new Set([a.id]);ui.action('setFallback');assert.equal(ui.pointerIntent(p).kind,'destination');
@@ -144,6 +142,18 @@ test('zombie pointer: right-click and Escape cancel destinations before selectio
   ui.action('move');key('Escape');assert.equal(ui.movePending,false);assert.equal(ui.selectedIds.size,1);
   key('Escape');assert.equal(ui.selectedIds.size,0);
   assert.equal(JSON.stringify({salvage:ui.state.salvage,archers:z.archers,structures:z.structures}),before);
+});
+
+test('zombie pointer: chorded right press and Escape cancel build and demolition until left release',t=>{
+  for(const tool of ['wall','demolish'])for(const cancel of ['right','escape']){
+    const {ui,game,api,tile,event,key}=fixture(t);
+    if(tool==='demolish')assert.equal(api.placeLine('wall',20,22,22,22).ok,true);
+    ui.select(tool);const before=JSON.stringify({salvage:game.state.salvage,structures:game.state.zombie.structures,history:api.history()});
+    ui.pointerDown(event(tile(20,22),{buttons:1}));ui.pointerMove(event(tile(22,22),{button:-1,buttons:1}));assert.ok(ui.drag);
+    if(cancel==='right')ui.pointerMove(event(tile(22,22),{button:2,buttons:3}));else key('Escape');
+    ui.pointerUp(event(tile(22,22),{button:0,buttons:0}));
+    assert.equal(JSON.stringify({salvage:game.state.salvage,structures:game.state.zombie.structures,history:api.history()}),before,`${tool} ${cancel}`);
+  }
 });
 
 test('zombie camera: preparation stays at working zoom with distant entries and outposts, and V returns to it',t=>{
@@ -201,14 +211,12 @@ test('zombie gate controls: modes, keys, live status and preparation autosave us
   assert.ok(z.structures.includes(gate));
 });
 
-test('zombie High Gate: locked palette, blueprint upgrades and high battlement body picking',t=>{
+test('zombie High Gate: locked palette, instant upgrades and high battlement body picking',t=>{
   const f=fixture(t,4),{ui,z,api,place,body,click,isolate}=f;place('highwall',29,40);place('highwall',31,40);let gate=place('gate',30,40);
   ui.selectedStructureId=gate.id;ui.refresh();const preview=api.preview('highgate',30,40);assert.equal(preview.ok,true,preview.reason);
   assert.match(ui.structureInfo(gate),new RegExp(`Upgrade to High Gate · ${preview.cost} salvage`));
   ui.action('gateMode','open');const originalId=gate.id,salvage=ui.state.salvage;
-  ui.action('upgradeGate');assert.equal(gate.type,'gate');assert.equal(ui.state.salvage,salvage,'the upgrade is a free blueprint until approved');
-  const project=z.projects.at(-1);assert.equal(project.type,'highgate');assert.equal(project.status,'planned');
-  ui.action('approveProject',String(project.id));gate=z.structures.find(s=>s.id===originalId);
+  ui.action('upgradeGate');gate=z.structures.find(s=>s.id===originalId);
   assert.equal(gate.type,'highgate');assert.equal(ui.state.salvage,salvage-preview.cost);assert.equal(gate.id,originalId);assert.equal(gate.mode,'open');assert.match(ui.structureInfo(gate),/<h2>High Gate · South<\/h2>/);
   const a=z.archers[0];isolate(a,30,40,1);ui.select('select');ui.selectedIds.clear();ui.camera.zoom=1.5;ui.centerOn(gate);click(body(a));assert.deepEqual([...ui.selectedIds],[a.id]);
   const locked=fixture(t,1);

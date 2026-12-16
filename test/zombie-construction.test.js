@@ -2,170 +2,290 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { CONFIG } from '../src/config.js';
 import { graph } from '../src/sim/zombie/graph.js';
-import { refreshLabour } from '../src/sim/zombie/construction.js';
 import { zombieGame, zombieGameAt, place, line, quietSiege, tile } from './zombie-helpers.js';
 
-const ok=r=>{assert.equal(r.ok,true,r.reason);return r;};
-const project=(g,...args)=>ok(g.api.plan(...args)).project;
-const exhaust=g=>{g.z.labour.spent=g.z.labour.total;};
+const R = CONFIG.zombie;
+const ok = result => { assert.equal(result.ok, true, result.reason); return result; };
 
-test('construction: free editable blueprints project their layout without physical effects or posts',()=>{
-  const g=zombieGame(),salvage=g.state.salvage,p=project(g,'wall',30,35);
-  assert.equal(g.state.salvage,salvage);assert.equal(g.z.structures.length,0);
-  assert.equal(graph(g.state).walk[tile(30,35)],1);
-  assert.equal(g.api.post(g.z.archers[0].id,30,35,1).ok,false);
-  assert.equal(g.api.projectedState().zombie.structures[0].type,'wall');
-  ok(g.api.editProject(p.id,{tiles:[{x:31,y:35}],name:'South wall'}));
-  assert.equal(p.tiles[0].x,31);assert.equal(p.name,'South wall');
-  assert.equal(ok(g.api.cancelProject(p.id)).refund,0);assert.equal(g.state.salvage,salvage);
-});
-
-test('construction: approval charges valid unique tiles only; cancel refunds unfinished shares',()=>{
-  const g=zombieGame();place(g,'wall',30,35);const salvage=g.state.salvage;
-  const result=ok(g.api.planLine('wall',30,35,32,35)),p=result.project;
-  assert.equal(p.tiles.length,2);assert.equal(result.rejected.length,1);
-  assert.equal(g.state.salvage,salvage);exhaust(g);
-  assert.equal(ok(g.api.approveProject(p.id)).cost,20);assert.equal(g.state.salvage,salvage-20);
-  assert.equal(ok(g.api.cancelProject(p.id)).refund,20);assert.equal(g.state.salvage,salvage);
-  assert.equal(g.z.structures.length,1);
-});
-
-test('construction: bounded work completes tiles in drag order and refunds only unbuilt salvage',()=>{
-  const g=zombieGame(),p=project(g,'wall',30,35);
-  g.z.labour.spent=g.z.labour.total-1;const salvage=g.state.salvage;
-  ok(g.api.approveProject(p.id));assert.equal(p.tiles[0].progress,1);assert.equal(p.tiles[0].done,false);
-  assert.equal(g.z.structures.length,0);assert.equal(g.z.labour.spent,g.z.labour.total);
-  assert.equal(g.api.constructionForecast()[0].finishesThisPreparation,false);
-  assert.equal(ok(g.api.cancelProject(p.id)).refund,10);assert.equal(g.state.salvage,salvage);
-  const q=ok(g.api.planLine('wall',30,35,32,35)).project;
-  g.z.labour.spent=g.z.labour.total-3;ok(g.api.approveProject(q.id));
-  assert.deepEqual(q.tiles.map(t=>[t.done,t.progress]),[[true,2],[false,1],[false,0]]);
-  const finished=g.z.structures[0];assert.equal(finished.cost,10);
-  assert.equal(ok(g.api.cancelProject(q.id)).refund,20);assert.equal(g.z.structures.length,1);
-  assert.equal(ok(g.api.demolish(finished.x,finished.y)).refund,10);
-});
-
-test('construction: High beats Normal then queue order; builders alter remaining capacity',()=>{
-  const g=zombieGameAt(4);ok(g.api.assignWorkers('construction',0));assert.equal(g.z.labour.total,64);
-  exhaust(g);
-  const low=ok(g.api.planLine('highwall',20,36,40,36)).project,high=project(g,'wall',34,35);
-  ok(g.api.approveProject(low.id));ok(g.api.approveProject(high.id));ok(g.api.setPriority(high.id,'high'));
-  refreshLabour(g.state,{newPreparation:true});
-  assert.equal(high.tiles[0].done,true);assert.ok(low.tiles.some(t=>!t.done));assert.equal(g.z.labour.spent,64);
-  ok(g.api.assignWorkers('construction',6));assert.equal(g.z.labour.total,100);
-  assert.ok(low.tiles.every(t=>t.done));
-  ok(g.api.moveProject(high.id,'up'));assert.equal(g.z.projects[0].id,high.id);
-});
-
-test('construction: distant sites pay the configured walking surcharge',()=>{
-  const g=zombieGame(),p=project(g,'wall',20,20);ok(g.api.approveProject(p.id));
-  assert.equal(p.tiles[0].progress,CONFIG.zombie.construction.work.wall*CONFIG.zombie.construction.distantFactor);
-});
-
-test('construction: siege, Continue and save reload preserve progress without replaying work',()=>{
-  const g=zombieGameAt(4),p=project(g,'highwall',30,35);
-  g.z.labour.spent=g.z.labour.total-1;ok(g.api.approveProject(p.id));
-  const saved=g.api.saveZombie(),copy=zombieGame();ok(copy.api.loadZombie(saved));
-  assert.deepEqual(copy.z.projects,g.z.projects);assert.deepEqual(copy.z.labour,g.z.labour);assert.equal(copy.z.structures.length,0);
-  quietSiege(copy);copy.api.step(1/60);ok(copy.api.continue());
-  assert.equal(copy.z.projects[0].tiles[0].done,true);assert.equal(copy.z.labour.spent,3);
-  const after=copy.api.saveZombie(),again=zombieGame();ok(again.api.loadZombie(after));
-  assert.equal(again.z.labour.spent,3);assert.equal(again.z.structures.length,1);
-});
-
-test('construction: span plans use queued anchors and wait until both anchors stand',()=>{
-  const g=zombieGameAt(7);exhaust(g);
-  const a=project(g,'wall',35,35),b=project(g,'wall',39,35);
-  const span=ok(g.api.planBridge(35,35,39,35)).project;
-  assert.equal(span.tiles.length,3);ok(g.api.approveProject(span.id));
-  assert.match(g.api.constructionForecast().find(p=>p.id===span.id).status,/waiting: Anchors/);
-  ok(g.api.approveProject(a.id));ok(g.api.approveProject(b.id));
-  refreshLabour(g.state,{newPreparation:true});
-  assert.ok(span.tiles.every(t=>t.done));
-  const pieces=g.z.structures.filter(s=>s.type==='bridge');
-  assert.equal(pieces.length,3);assert.equal(new Set(pieces.map(s=>s.span)).size,1);
-  const copy=zombieGame();ok(copy.api.loadZombie(g.api.saveZombie()));
-});
-
-test('construction: unreachable sites wait without consuming work',()=>{
-  const g=zombieGame();line(g,'wall',29,37,32,37);line(g,'wall',29,40,32,40);
-  line(g,'wall',29,38,29,39);line(g,'wall',32,38,32,39);
-  const p=project(g,'farm',30,38),spent=g.z.labour.spent;ok(g.api.approveProject(p.id));
-  assert.equal(p.tiles[0].done,false);assert.equal(g.z.labour.spent,spent);
-  assert.match(g.api.constructionForecast()[0].status,/unreachable/);
-});
-
-test('construction: atomic settlement footprints and planned stair rotation share instant placement rules',()=>{
-  const g=zombieGame(),farm=project(g,'farm',30,35);ok(g.api.approveProject(farm.id));
-  assert.equal(g.z.structures.filter(s=>s.type==='farm').length,4);
-  const wall=project(g,'wall',35,35),stairs=project(g,'stairs',35,35,{dir:'n'});
-  ok(g.api.rotateProject(stairs.id,'w'));ok(g.api.approveAllAffordable());
-  assert.equal(wall.tiles[0].done,true);assert.equal(stairs.tiles[0].done,true);
-  assert.equal(g.z.structures.find(s=>s.x===35&&s.y===35).dir,'w');
-});
-
-test('construction: real logistics preview responds to Locked and Automatic gates',()=>{
-  const g=zombieGame();g.state.salvage=4000;
-  line(g,'wall',25,36,37,36);const gate=place(g,'gate',31,36),farm=place(g,'farm',31,41);
-  const before=g.api.saveZombie(),locked=g.api.logisticsPreview({id:gate.id,mode:'locked'});
-  const a=locked.before.find(s=>s.building===farm.building),b=locked.after.find(s=>s.building===farm.building);
-  assert.ok(b.steps>a.steps);assert.ok(b.factor<a.factor);assert.equal(g.api.saveZombie(),before);
-  ok(g.api.setGateMode(gate.id,'locked'));
-  const auto=g.api.logisticsPreview({id:gate.id,mode:'auto'});
-  assert.ok(auto.after.find(s=>s.building===farm.building).steps<auto.before.find(s=>s.building===farm.building).steps);
-});
-
-test('construction: v5 Order A defaults and strict project/labour validation',()=>{
-  const g=zombieGame(),legacy=JSON.parse(g.api.saveZombie());delete legacy.state.zombie.projects;delete legacy.state.zombie.labour;
-  const copy=zombieGame();ok(copy.api.loadZombie(JSON.stringify(legacy)));assert.equal(copy.z.labour.total,100);
-  const p=project(g,'wall',30,35),saved=JSON.parse(g.api.saveZombie());
-  for(const corrupt of [s=>s.zombie.projects[0].tiles[0].progress=-1,s=>s.zombie.projects[0].id=s.zombie.civilians[0].id,s=>s.zombie.labour.spent=-1,
-    s=>{s.zombie.projects[0].tiles[0].cost=10000;s.zombie.projects[0].salvage=10000;}]) {
-    const bad=structuredClone(saved);corrupt(bad.state);assert.equal(copy.api.loadZombie(JSON.stringify(bad)).ok,false);
+test('construction: preview validates placement and salvage, and one wall builds immediately', () => {
+  const g = zombieGame(), price = R.prices.wall;
+  const initial = g.api.saveZombie();
+  assert.equal(ok(g.api.preview('wall', 30, 35)).cost, price);
+  assert.equal(g.api.saveZombie(), initial);
+  for (const [x, y] of [[-1, 35], [9, 12], [30, 30], [R.keepDoor.x, R.keepDoor.y]]) {
+    assert.equal(g.api.place('wall', x, y).ok, false);
   }
-  assert.equal(p.tiles[0].done,false);
+  assert.equal(g.api.saveZombie(), initial);
+  g.state.salvage = price - 1;
+  assert.match(g.api.place('wall', 30, 35).reason, /salvage/i);
+  assert.equal(g.z.structures.length, 0);
+  g.state.salvage = price;
+  const wall = place(g, 'wall', 30, 35);
+  assert.equal(g.state.salvage, 0);
+  assert.deepEqual(wall.invest, [{ prep: 1, salvage: price }]);
+  assert.equal(graph(g.state).walk[tile(30, 35)], 0);
+  assert.match(g.api.place('wall', 30, 35).reason, /occupied/i);
+  quietSiege(g);
+  assert.match(g.api.place('wall', 31, 35).reason, /preparation/i);
 });
 
-test('construction: debug instant completion, labour bypass and campaign isolation',()=>{
-  const g=zombieGame(),campaign=g.api.saveZombie();ok(g.api.debugEnter());exhaust(g);
-  const p=project(g,'wall',30,35);ok(g.api.approveProject(p.id));assert.equal(p.tiles[0].done,false);
-  ok(g.api.debugCompleteConstruction());assert.equal(p.tiles[0].done,true);
-  exhaust(g);const q=project(g,'wall',31,35);ok(g.api.approveProject(q.id));ok(g.api.debugSet('ignoreLabour',true));assert.equal(q.tiles[0].done,true);
-  assert.equal(g.api.saveZombie(),null);ok(g.api.debugExit());assert.equal(g.api.saveZombie(),campaign);
+test('construction: an L drag builds valid affordable tiles in drag order', () => {
+  const g = zombieGame(), price = R.prices.wall;
+  place(g, 'wall', 31, 35);
+  g.state.salvage = price * 3;
+  const coords = [[30, 35], [31, 35], [32, 35], [32, 36], [32, 37]];
+  const expected = coords.map(([x, y], i) => [x, y, [0, 2, 3].includes(i)]);
+  const preview = ok(g.api.previewLine('wall', 30, 35, 32, 37));
+  assert.deepEqual(preview.tiles.map(({ x, y, ok }) => [x, y, ok]), expected);
+  assert.equal(preview.cost, price * 3);
+  assert.equal(g.z.structures.length, 1);
+  const result = line(g, 'wall', 30, 35, 32, 37);
+  assert.deepEqual(result.tiles.map(({ x, y, ok }) => [x, y, ok]), expected);
+  assert.equal(result.cost, preview.cost);
+  assert.equal(g.state.salvage, 0);
+  assert.equal(g.z.structures.length, 4);
+  assert.equal(g.api.history().undo.label, 'Build 3 Steel Walls');
 });
 
-test('construction: supply previews leave homes untouched and planned forecasts include affordable work',()=>{
-  const g=zombieGame(),p=project(g,'house',34,35),before=g.api.saveZombie();
-  assert.equal(g.api.constructionForecast()[0].finishesThisPreparation,true);
-  ok(g.api.logisticsPreview({type:'granary',x:40,y:35}));
-  assert.equal(g.api.saveZombie(),before);assert.equal(p.status,'planned');
+test('demolition: single piece quote and removal agree', () => {
+  const g = zombieGame(), initial = g.state.salvage;
+  const wall = place(g, 'wall', 30, 35);
+  assert.deepEqual(g.api.refundOf(30, 35), { refund: R.prices.wall, pieces: [wall.id] });
+  assert.equal(ok(g.api.demolish(30, 35)).refund, R.prices.wall);
+  assert.equal(g.state.salvage, initial);
+  assert.equal(g.z.structures.length, 0);
+  assert.equal(g.api.demolish(30, 35).ok, false);
 });
 
-test('construction: an approved conversion waits if demolition removes its paid base structure',()=>{
-  const g=zombieGameAt(4),wall=place(g,'wall',30,35);exhaust(g);
-  const p=project(g,'highwall',30,35);assert.equal(p.salvage,18);ok(g.api.approveProject(p.id));
-  ok(g.api.demolish(wall.x,wall.y));refreshLabour(g.state,{newPreparation:true});
-  assert.equal(g.z.structures.length,0);assert.equal(p.tiles[0].progress,0);
-  assert.match(g.api.constructionForecast()[0].status,/Placement cost changed/);
-  assert.equal(ok(g.api.cancelProject(p.id)).refund,18);
+test('demolition: repeated tiles dedupe, buildings count once, and the keep and door are excluded', () => {
+  const g = zombieGame(), house = place(g, 'house', 35, 35), wall = place(g, 'wall', 38, 35);
+  const housePieces = g.z.structures.filter(s => s.building === house.building);
+  for (const piece of housePieces) piece.hp = piece.maxHp / 2;
+  wall.hp = wall.maxHp / 4;
+  const tiles = [
+    { x: 35, y: 35 }, { x: 35, y: 36 }, { x: 35, y: 35 },
+    { x: 38, y: 35 }, { x: 38, y: 35 }, { x: 31, y: 31 }, { ...R.keepDoor },
+  ];
+  const before = g.api.saveZombie(), salvage = g.state.salvage;
+  const preview = ok(g.api.previewDemolishMany(tiles));
+  assert.equal(preview.count, 2);
+  assert.equal(preview.refund, Math.floor(R.economy.prices.house / 2) + Math.floor(R.prices.wall / 4));
+  assert.deepEqual(new Set(preview.pieces.map(s => s.id)), new Set([...housePieces, wall].map(s => s.id)));
+  assert.equal(preview.pieces.length, 5);
+  assert.deepEqual(preview.excluded.map(({ x, y }) => [x, y]), [[31, 31], [R.keepDoor.x, R.keepDoor.y]]);
+  assert.ok(preview.excluded.every(({ reason }) => typeof reason === 'string' && reason.length));
+  assert.equal(g.api.saveZombie(), before);
+  const result = ok(g.api.demolishMany(tiles));
+  assert.deepEqual(result, { ok: true, count: 2, refund: preview.refund, label: 'Demolish 2 Structures' });
+  assert.equal(g.z.structures.length, 0);
+  assert.equal(g.state.salvage, salvage + preview.refund);
 });
 
-test('construction: priority spans revisit newly finished anchors within the same preparation',()=>{
-  const g=zombieGameAt(7);exhaust(g);
-  project(g,'wall',35,35);project(g,'wall',39,35);
-  const p=ok(g.api.planBridge(35,35,39,35)).project;ok(g.api.setPriority(p.id,'high'));
-  ok(g.api.approveAllAffordable());refreshLabour(g.state,{newPreparation:true});
-  assert.ok(p.tiles.every(t=>t.done));
+test('demolition: an anchor is excluded alone and removed when the whole span is selected', () => {
+  const g = zombieGameAt(7);
+  const left = place(g, 'wall', 35, 35), right = place(g, 'wall', 39, 35);
+  const bridge = ok(g.api.placeBridge(35, 35, 39, 35));
+  assert.equal(g.api.history().undo.label, 'Build Flying Bridge');
+  const spanPieces = structuredClone(g.z.structures.filter(p => p.span === bridge.span));
+  assert.equal(ok(g.api.undo()).salvageDelta, bridge.cost);
+  assert.deepEqual(g.z.structures.map(p => p.id), [left.id, right.id]);
+  assert.equal(ok(g.api.redo()).salvageDelta, -bridge.cost);
+  assert.deepEqual(g.z.structures.filter(p => p.span === bridge.span), spanPieces);
+  const anchor = { x: 35, y: 35 }, span = { x: 37, y: 35 };
+  const refused = g.api.previewDemolishMany([anchor]);
+  assert.equal(refused.ok, false);
+  assert.equal(refused.count, 0);
+  assert.match(refused.excluded[0].reason, /anchor|bridge|span/i);
+  assert.equal(g.api.demolish(anchor.x, anchor.y).ok, false);
+  const preview = ok(g.api.previewDemolishMany([anchor, span, { x: 38, y: 35 }, span]));
+  assert.equal(preview.count, 2);
+  assert.equal(preview.pieces.length, 4);
+  assert.ok(preview.pieces.some(p => p.id === left.id));
+  assert.equal(preview.refund, bridge.cost + R.prices.wall);
+  ok(g.api.demolishMany([anchor, span]));
+  assert.deepEqual(g.z.structures.map(p => p.id), [right.id]);
+  ok(g.api.undo());
+  assert.equal(g.z.structures.filter(p => p.span === bridge.span).length, 3);
+  assert.ok(g.z.structures.some(p => p.id === left.id));
 });
 
-test('construction: sandbox economy tools add people, preserve food toggles and damage whole buildings',()=>{
-  const g=zombieGame();ok(g.api.debugEnter());
-  ok(g.api.debugSet('unlimitedFood',false));ok(g.api.debugSet('unlimitedSalvage',false));
-  const food=g.z.keep.food;ok(g.api.takeInSurvivor());assert.equal(g.z.keep.food,food-CONFIG.zombie.economy.foodCosts.survivor);
-  ok(g.api.debugSet('unlimitedFood',true));assert.equal(g.z.keep.food,CONFIG.zombie.economy.keepCapacity);
-  ok(g.api.debugAddCivilians(3,'construction'));assert.equal(g.z.civilians.length,10);
-  const farm=place(g,'farm',35,35),house=place(g,'house',38,35),granary=place(g,'granary',41,35);
-  ok(g.api.debugDamageBuilding(house.building,20));assert.ok(g.z.structures.filter(s=>s.building===house.building).every(s=>s.hp===140));
-  for(const s of [farm,house,granary]) {ok(g.api.debugDestroyBuilding(s.building));assert.ok(g.z.structures.filter(p=>p.building===s.building).every(p=>p.destroyed));}
-  ok(g.api.debugEvacuate());assert.ok(g.z.civilians.every(c=>c.evacuation));
+test('demolition: preview warns of standing soldiers and posts losing the route to the keep', () => {
+  const g = zombieGame();
+  place(g, 'stairs', 35, 34, { dir: 'w' });
+  place(g, 'wall', 35, 35);
+  ok(g.api.post(g.z.archers[0].id, 35, 34, 1));
+  ok(g.api.post(g.z.archers[1].id, 35, 35, 1));
+  const before = g.api.saveZombie();
+  const tiles = [{ x: 35, y: 34 }];
+  const preview = ok(g.api.previewDemolishMany(tiles));
+  assert.match(preview.warnings.join(' '), /stand|standing/i);
+  assert.match(preview.warnings.join(' '), /route|access/i);
+  assert.equal(g.api.saveZombie(), before);
+  ok(g.api.demolishMany(tiles));
+});
+
+test('demolition: preview warns when removal of a granary cuts off a farm and house', () => {
+  const g = zombieGame();
+  for (const side of [[39, 37, 49, 37], [49, 38, 49, 44], [48, 44, 39, 44], [39, 43, 39, 38]]) {
+    line(g, 'wall', ...side);
+  }
+  place(g, 'house', 41, 39);
+  place(g, 'farm', 44, 41);
+  place(g, 'granary', 46, 39);
+  const preview = ok(g.api.previewDemolishMany([{ x: 46, y: 39 }]));
+  assert.match(preview.warnings.join(' '), /farm/i);
+  assert.match(preview.warnings.join(' '), /house/i);
+});
+
+test('refunds: whole salvage table for current and earlier investments', () => {
+  const g = zombieGameAt(3), wall = place(g, 'wall', 30, 35);
+  for (const [fraction, current, earlier] of [[1, 100, 75], [.75, 75, 56], [.5, 50, 37], [.25, 25, 18], [0, 0, 0]]) {
+    wall.hp = wall.maxHp * fraction;
+    wall.destroyed = fraction === 0;
+    for (const [prep, refund] of [[3, current], [2, earlier]]) {
+      wall.invest = [{ prep, salvage: 100 }];
+      assert.deepEqual(g.api.refundOf(30, 35), { refund, pieces: [wall.id] }, `${fraction} hp, prep ${prep}`);
+    }
+  }
+  wall.hp = wall.maxHp;
+  wall.destroyed = false;
+  wall.rubble = true;
+  assert.equal(g.api.refundOf(30, 35).refund, 0);
+  const ditch = place(g, 'ditch', 31, 35);
+  ditch.hp /= 2;
+  assert.equal(g.api.refundOf(31, 35).refund, R.prices.ditch);
+});
+
+test('refunds: high wall upgrades retain investment age and damaged-wall gates inherit only remaining value', () => {
+  const g = zombieGameAt(3), wall = place(g, 'wall', 30, 35);
+  for (const x of [34, 35, 36]) place(g, 'wall', x, 35);
+  const gateSite = g.z.structures.find(p => p.x === 35);
+  gateSite.hp /= 2;
+  g.state.siegeIndex++;
+  const upgraded = ok(g.api.place('highwall', wall.x, wall.y));
+  assert.deepEqual(wall.invest, [{ prep: 3, salvage: R.prices.wall }, { prep: 4, salvage: upgraded.cost }]);
+  assert.equal(g.api.refundOf(wall.x, wall.y).refund, Math.floor(R.prices.wall * R.refunds.earlier + upgraded.cost));
+  const gate = place(g, 'gate', gateSite.x, gateSite.y);
+  const inherited = R.prices.wall / 2, payment = R.prices.gate - inherited;
+  assert.deepEqual(gate.invest, [{ prep: 3, salvage: inherited }, { prep: 4, salvage: payment }]);
+  assert.equal(g.api.refundOf(gate.x, gate.y).refund, Math.floor(inherited * R.refunds.earlier + payment));
+});
+
+test('refunds: current repair HP returns its payment and expires at the next preparation', () => {
+  const g = zombieGameAt(5), wall = place(g, 'highwall', 30, 35);
+  wall.invest[0].prep = 4;
+  wall.hp /= 2;
+  const salvage = g.state.salvage, damagedRefund = g.api.refundOf(30, 35).refund;
+  const repair = ok(g.api.repair(30, 35));
+  assert.deepEqual(wall.repair, { prep: 5, hp: wall.maxHp / 2, salvage: repair.cost });
+  assert.equal(g.api.refundOf(30, 35).refund, damagedRefund + repair.cost);
+  g.state.siegeIndex++;
+  assert.equal(g.api.refundOf(30, 35).refund, Math.floor(R.prices.highwall * R.refunds.earlier));
+  g.state.siegeIndex--;
+  ok(g.api.demolish(30, 35));
+  assert.equal(g.state.salvage, salvage + damagedRefund);
+});
+
+test('refunds: repeated repairs accumulate only within one preparation', () => {
+  const g = zombieGameAt(4), wall = place(g, 'highwall', 30, 35);
+  wall.hp = wall.maxHp / 2;
+  const first = ok(g.api.repair(30, 35));
+  wall.hp = wall.maxHp * .75;
+  const second = ok(g.api.repair(30, 35));
+  assert.deepEqual(wall.repair, { prep: 4, hp: wall.maxHp * .75, salvage: first.cost + second.cost });
+  g.state.siegeIndex++;
+  wall.hp = wall.maxHp * .75;
+  const third = ok(g.api.repair(30, 35));
+  assert.deepEqual(wall.repair, { prep: 5, hp: wall.maxHp * .25, salvage: third.cost });
+});
+
+test('construction: logistics preview reads the live gate mode without changing layout or homes', () => {
+  const g = zombieGame();
+  line(g, 'wall', 25, 36, 37, 36);
+  const gate = place(g, 'gate', 31, 36), farm = place(g, 'farm', 31, 41);
+  place(g, 'house', 34, 38);
+  const entry = records => records.find(s => s.building === farm.building);
+  const before = g.api.saveZombie(), locked = g.api.logisticsPreview({ id: gate.id, mode: 'locked' });
+  assert.ok(entry(locked.after).steps > entry(locked.before).steps);
+  assert.ok(entry(locked.after).factor < entry(locked.before).factor);
+  ok(g.api.logisticsPreview({ type: 'granary', x: 40, y: 35 }));
+  assert.equal(g.api.saveZombie(), before);
+  ok(g.api.setGateMode(gate.id, 'locked'));
+  const auto = g.api.logisticsPreview({ id: gate.id, mode: 'auto' });
+  assert.ok(entry(auto.after).steps < entry(auto.before).steps);
+});
+
+test('construction saves: v5 refunds only approved unfinished tiles and canonical v6 loads without another refund', () => {
+  const g = zombieGame(), wall = place(g, 'wall', 30, 35);
+  const legacy = JSON.parse(g.api.saveZombie());
+  legacy.version = 5;
+  const { state } = legacy;
+  const z = state.zombie;
+  delete z.structures[0].invest;
+  Object.assign(z.civilians[0], { job: 'construction', site: 'keep' });
+  const tile = (x, cost, done = false, progress = 0) => ({ x, y: 35, cost, work: 2, done, progress });
+  const project = (status, tiles) => ({
+    id: state.nextId++, type: 'wall', name: 'Steel Wall', status, priority: 'normal', tiles,
+    salvage: tiles.reduce((sum, tile) => sum + tile.cost, 0),
+  });
+  z.projects = [
+    project('planned', [tile(34, 10)]),
+    project('approved', [tile(30, 10, true, 2), tile(31, 10, false, 1), tile(32, 10)]),
+  ];
+  z.labour = { preparation: 1, total: 100, spent: 3 };
+  state.salvage -= 20;
+  const copy = zombieGame();
+  ok(copy.api.loadZombie(JSON.stringify(legacy)));
+  assert.equal(copy.state.salvage, state.salvage + 20);
+  assert.equal(copy.z.structures.length, 1);
+  assert.deepEqual(copy.z.structures[0], { ...wall, invest: [{ prep: 0, salvage: wall.cost }] });
+  assert.deepEqual(copy.api.refundOf(wall.x, wall.y), { refund: Math.floor(wall.cost * R.refunds.earlier), pieces: [wall.id] });
+  assert.equal(copy.z.civilians[0].job, 'idle');
+  assert.equal(copy.z.civilians[0].site, null);
+  assert.equal(Object.hasOwn(copy.z, 'projects'), false);
+  assert.equal(Object.hasOwn(copy.z, 'labour'), false);
+  const canonical = copy.api.saveZombie();
+  assert.equal(JSON.parse(canonical).version, 6);
+  for (let i = 0; i < 2; i++) {
+    ok(copy.api.loadZombie(canonical));
+    assert.equal(copy.api.saveZombie(), canonical);
+  }
+});
+
+test('construction saves: v6 rejects missing and invalid ledgers and future or fractional prep indices', () => {
+  const g = zombieGame();
+  place(g, 'wall', 30, 35);
+  const text = g.api.saveZombie();
+  for (const invest of [undefined, [{ prep: 1, salvage: -1 }], [{ prep: 1, salvage: '10' }],
+    [{ prep: 1, salvage: null }], [{ prep: -1, salvage: 10 }], [{ prep: 2, salvage: 10 }],
+    [{ prep: .5, salvage: 10 }]]) {
+    const invalid = JSON.parse(text);
+    invalid.state.zombie.structures[0].invest = invest;
+    assert.equal(g.api.loadZombie(JSON.stringify(invalid)).ok, false, JSON.stringify(invest));
+    assert.equal(g.api.saveZombie(), text);
+  }
+});
+
+test('construction: sandbox economy tools add idle people, preserve food toggles and damage whole buildings', () => {
+  const g = zombieGame();
+  ok(g.api.debugEnter());
+  ok(g.api.debugSet('unlimitedFood', false));
+  ok(g.api.debugSet('unlimitedSalvage', false));
+  const food = g.z.keep.food;
+  ok(g.api.takeInSurvivor());
+  assert.equal(g.z.keep.food, food - R.economy.foodCosts.survivor);
+  ok(g.api.debugSet('unlimitedFood', true));
+  assert.equal(g.z.keep.food, R.economy.keepCapacity);
+  assert.equal(g.api.debugAddCivilians(3, 'construction').ok, false);
+  ok(g.api.debugAddCivilians(3, 'idle'));
+  assert.equal(g.z.civilians.length, 10);
+  const farm = place(g, 'farm', 35, 35), house = place(g, 'house', 38, 35), granary = place(g, 'granary', 41, 35);
+  ok(g.api.debugDamageBuilding(house.building, 20));
+  assert.ok(g.z.structures.filter(s => s.building === house.building).every(s => s.hp === 140));
+  for (const s of [farm, house, granary]) {
+    ok(g.api.debugDestroyBuilding(s.building));
+    assert.ok(g.z.structures.filter(p => p.building === s.building).every(p => p.destroyed));
+  }
+  ok(g.api.debugEvacuate());
+  assert.ok(g.z.civilians.every(c => c.evacuation));
 });

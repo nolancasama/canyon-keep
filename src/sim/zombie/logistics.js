@@ -4,7 +4,6 @@ import { N, W, doorNodes, groundLayout, isGate } from './graph.js';
 const cache = new WeakMap();
 const branch = state => state.zombie ?? state;
 const standing = piece => !piece.destroyed && !piece.rubble && piece.hp > 0;
-const complete = piece => standing(piece) && !piece.blueprint && piece.complete !== false;
 const tileOf = piece => piece.y * W + piece.x;
 const compareIds = (a, b) => typeof a === 'number' && typeof b === 'number'
   ? a - b : String(a) < String(b) ? -1 : String(a) > String(b) ? 1 : 0;
@@ -60,7 +59,7 @@ export function logistics(state) {
   const door = doorNodes().ground;
   const stores = [{ id: 'keep', tiles: walk[door] ? [door] : [] }];
   const granaries = new Map();
-  for (const piece of z.structures) if (piece.type === 'granary' && complete(piece)) {
+  for (const piece of z.structures) if (piece.type === 'granary' && standing(piece)) {
     const id = piece.building ?? piece.id;
     if (!granaries.has(id)) granaries.set(id, []);
     granaries.get(id).push(piece);

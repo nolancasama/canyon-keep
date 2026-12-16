@@ -146,14 +146,15 @@ test('bridge landings: exact prices cover affordability, weighted repair, rebuil
   assert.equal(pieces.reduce((sum, p) => sum + p.cost, 0), total);
   assert.equal(end.cost, R.prices.bridge + R.bridgeLandingCost);
   end.hp = end.maxHp / 2;
+  assert.equal(g.api.refundOf(22, 20).refund, total - end.cost / 2);
   const repair = end.cost * R.repairRate / 2, before = g.state.salvage;
   assert.equal(g.api.repairPrice(22, 20), repair); assert.equal(g.api.repair(22, 20).cost, repair);
   assert.equal(before - g.state.salvage, repair);
+  g.state.siegeIndex++;
   destroyPiece(g.state, pieces[0]);
   assert.equal(g.api.repairPrice(22, 20), total); assert.equal(g.api.repair(22, 20).cost, total);
   assert.equal(graph(g.state).landings.length, 1);
-  end.hp = end.maxHp / 2;
-  assert.equal(g.api.demolish(22, 20).refund, total - end.cost / 2);
+  assert.equal(g.api.demolish(22, 20).refund, total, 'a rebuilt span refunds that preparation’s repair payment');
   assert.equal(graph(g.state).landings.length, 0);
 });
 

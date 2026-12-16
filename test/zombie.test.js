@@ -49,8 +49,9 @@ test('zombie: preview, drag lines, proportional demolition refunds and between-s
   assert.equal(g.api.repairPrice(25,24),2.5);
   assert.deepEqual(g.api.repair(25,24),{ok:true,cost:2.5});
   assert.equal(wall.hp,wall.maxHp);
-  wall.hp=wall.maxHp/2;
-  const refund=g.api.demolish(25,24);
+  const damaged=g.z.structures.find(s=>s.x===26&&s.y===24);
+  damaged.hp=damaged.maxHp/2;
+  const refund=g.api.demolish(26,24);
   assert.equal(refund.ok,true);assert.equal(refund.refund,5);
   assert.equal(g.state.salvage,salvage-50-2.5+5);
   const ruin=g.z.structures.find(s=>s.x===24&&s.y===24);

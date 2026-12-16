@@ -2473,56 +2473,50 @@ damage and no structure lost, each pusher does 1 HP/s to its gate and masonry
 takes at least 1.2 HP/s from anyone working on it, until something gives. Without
 it a few survivors in dead ground could hold up the end of a siege for ever.
 
-### 16.18 Settlement economy, blueprints and civilians (2026-12-08)
+### 16.18 Settlement economy, instant construction and civilians (2026-12-16)
 
-Frozen design; decisions and rejected alternatives: DESIGN_DECISIONS 2026-12-08.
-Principle: *the player can design a fortress at once, but building it takes
-salvage, people, access and time.* Every number below lives in
-`CONFIG.zombie.economy` (or `.construction`, `.civilians`) and is a starting
-balance value, not a promise.
+The settlement economy follows the 2026-12-08 design decisions. The
+2026-12-16 design decisions govern construction, refunds and undo. Balance
+values live in `CONFIG.zombie`. This section supersedes earlier Zombie Siege
+demolition refund and save version rules.
 
 **Modules.** `src/sim/zombie/economy.js` (resources, housing, storage, harvest,
 recruitment costs), `buildings.js` (farm, house, granary placement and damage),
-`logistics.js` (walking distances, cached), `construction.js` (blueprints,
-approval, labour, queue), `civilians.js` (people, assignments, evacuation). All
-pure and deterministic like the rest of `src/sim/`.
+`logistics.js` (walking distances, cached), `construction.js` (refunds,
+demolition and history), `civilians.js` (people, assignments, evacuation).
+All are pure and deterministic like the rest of `src/sim/`.
 
 #### Resources
-- **Salvage** replaces gold everywhere in Zombie Siege (state field `salvage`;
-  `gold` no longer exists on a Zombie Siege state). Same numbers: every price,
-  refund, repair and reward that was N G is now N salvage. No storage cap.
+- **Salvage** is the currency for construction, repairs and rewards. It uses
+  the state field `salvage` and has no storage cap. Refunds follow the investment
+  rules below.
 - **Food** is held in *stores*: the keep (capacity 60) and each granary
   (capacity 100). Total food = the sum of the stores. Never negative.
 - **Population** = living soldiers + living civilians. **Housing** = keep 20 +
   `legacyHousing` + each standing house's supported capacity (below). When
   population ≥ housing nobody can be recruited or taken in; nobody is evicted,
   starved or killed for it.
-- **Work** is a per-preparation capacity, not a stock: garrison labour 64 +
-  6 per civilian assigned to Construction. Unspent work is lost at Start Siege.
 - Fuel stays per-siege flamethrower bursts. No fuel resource, chip or tool yet.
   No water, power, morale upkeep, ammunition industry, food upkeep or starvation.
 
 #### Starting values (new campaign)
-1500 salvage, 40 food (in the keep), 12 archers, 6 civilians (all on
-Construction, living in the keep). Prep 1 work = 64 + 36 = 100.
+1500 salvage, 40 food (in the keep), 12 archers and 6 idle civilians living
+in the keep.
 
 #### Costs
-| Thing | Salvage | Food | Work |
-|---|---:|---:|---:|
-| Archer / Sniper / Flamethrower recruit | existing price | 10 / 15 / 15 | — |
-| Take in a civilian | — | 8 | — |
-| Pallet barricade (halfwall) / Trench (ditch) | 4 / 6 | — | 1 / 1 per tile |
-| Steel wall (wall) / Stairs | 10 / 15 | — | 2 / 3 |
-| Concrete wall (highwall) / High stairs | 28 / 33 | — | 4 / 5 |
-| Gate / High gate | 40 / 70 | — | 5 / 8 |
-| Flying bridge / Drawbridge (per tile) | 20 / 45 | — | 2 / 4 |
-| Scuttle connector / Charge | 30 / 70 | — | 3 / 1 |
-| House (2×2) | 35 | — | 12 |
-| Farm (2×2) | 40 | — | 6 |
-| Granary (2×2) | 50 | — | 10 |
-
-Internal type names do not change; only displayed names do. Construction sites
-more than 16 walking tiles from the keep door cost ×1.25 work.
+| Thing | Salvage | Food |
+|---|---:|---:|
+| Archer / Sniper / Flamethrower recruit | existing price | 10 / 15 / 15 |
+| Take in a civilian | — | 8 |
+| Pallet barricade (`halfwall`) / Trench (`ditch`) | 4 / 6 | — |
+| Steel wall (`wall`) / Stairs | 10 / 15 | — |
+| Concrete wall (`highwall`) / High stairs | 28 / 33 | — |
+| Gate / High gate | 40 / 70 | — |
+| Flying bridge / Drawbridge (per tile) | 20 / 45 | — |
+| Scuttle connector / Charge | 30 / 70 | — |
+| House (2×2) | 35 | — |
+| Farm (2×2) | 40 | — |
+| Granary (2×2) | 50 | — |
 
 #### Buildings (2×2, on clear '.' tiles, not the keep or its door)
 Each is four structures sharing a `building` id, with one shared HP pool: damage
@@ -2549,11 +2543,13 @@ to any tile lowers all four; at 0 all four collapse together.
 
 #### Logistics (`logistics.js`)
 Walking distance = steps on the friendly ground graph (the same gate semantics
-as soldiers: Automatic and Hold Open pass, Locked does not; blueprints and
-unfinished tiles do not exist). Sources/targets: the keep door's ground tile and
-every ground tile next to a standing granary. Results are cached by structure
-revision and gate modes; nothing is recomputed per frame.
+as soldiers: Automatic and Hold Open pass, Locked does not). Sources and targets
+are the keep door's ground tile and every ground tile next to a standing granary.
+Results are cached by structure revision and gate modes.
 Access tiers: ≤8 steps 1.0, 9–16 0.75, >16 0.5, unreachable 0.
+`logisticsPreview(candidate)` compares the live layout with the candidate and
+returns `{ok,before,after}` with rows `{building,type,steps,factor,housing}`.
+A gate candidate can specify `id` and `mode`.
 
 #### Harvest (once per survived siege, at Continue)
 `yield = floor(baseYield 30 × meanCrop × min(1, workers/2) × access)` for every
@@ -2572,16 +2568,20 @@ unreachable 0. Disconnected houses house nobody new. Spending food takes it from
 first (nearest to the keep first) and from the keep last.
 
 #### Civilians (`civilians.js`)
-`z.civilians = [{id, job:'construction'|'farm'|'idle', site, home}]`. The player
-assigns *numbers* (Farm A 2/2, Construction 3, Idle 1); the sim picks people.
-A person has one job. Homes are assigned automatically (nearest house with
-room, else the keep). Replenishment: "Take in survivor" (8 food, needs housing).
+`z.civilians = [{id, job:'farm'|'idle', site, home}]`. The player sets how many
+civilians work on each farm. `assignWorkers(job,count,site)` retains current
+workers, then prefers idle civilians and lower IDs. Each person has one job.
+Homes are assigned automatically to the nearest house with room, falling back
+to the keep. Home ties use the building ID. Farm workplaces use the northwest
+tile. Idle civilians start on their home perimeter. `takeInSurvivor()` adds
+one idle civilian for 8 food if housing is available. `workerCounts()`,
+`commuteRoutes()` and `evacuationForecast()` are read helpers.
 - *Preparation:* workers are drawn walking between home and workplace. That is
   a render-only animation over cached routes, capped at 40 figures; nothing
   waits on it.
-- *Siege:* at Start Siege each civilian appears at its workplace (builders at
-  the keep door) and walks to its home on the friendly ground graph, speed 1.2.
-  On arrival it is sheltered (off the map). A civilian with no route stays put
+- *Siege:* at Start Siege civilians appear at their workplace or, if idle, at
+  the home perimeter. They walk home on the friendly ground graph at speed 1.2.
+  On arrival they shelter off the map. A civilian with no route stays put
   and the feed warns once ("3 civilians cannot reach shelter"); preparation
   readiness warns about it beforehand. An unsheltered civilian with a living,
   non-neutralised zombie within 0.6 tiles for 1 s total dies. Zombie AI does not
@@ -2589,107 +2589,114 @@ room, else the keep). Replenishment: "Take in survivor" (8 food, needs housing).
   collapses come out on the nearest ground tile and walk to the keep. Deaths
   reduce the workforce; they never cause defeat. Results list civilians lost.
 
-#### Blueprints and construction (`construction.js`)
-- In a campaign, preparation placement creates **projects**, never structures.
-  A dragged line is one project ("West wall, 14 tiles"); a building is one.
-  `z.projects = [{id, name, type, tiles:[{x,y,dir?,work,done}], priority,
-  status:'planned'|'approved', salvage}]`.
-- Planned projects are free, editable and deletable. They have no collision, no
-  deck, no path effect and no sight effect. Validity is checked against standing
-  structures plus earlier projects in queue order (the *projected layout*).
-- **Approve** (one project, or *Approve all affordable* in queue order) charges
-  the project's whole salvage. Invalid or duplicate tiles are never charged.
-- **Labour** is spent immediately: on approval, on reprioritising, and at the
-  start of every preparation (with the new budget). It goes to approved
-  projects in order (priority High > Normal > Low, then queue position), tile
-  by tile in drag order. A finished tile becomes a real structure at once
-  (no second charge; its recorded cost is its share of the project's salvage, so
-  refunds stay correct). A tile waits if its site is unreachable from the keep
-  door on the friendly graph, or if a span's anchors are not standing yet.
-- **Cancel**: planned → nothing to refund. Approved → full salvage of unbuilt
-  tiles back; work spent is lost; finished tiles stay.
-- Progress persists across sieges and in saves. Unfinished tiles are never
-  structures and are drawn faintly (or not at all) in battle.
-- Repairs, demolition, keep repair and replant stay instant and salvage-only.
-- The existing instant `build*` api remains for construction completion, the
-  debug sandbox and test fixtures; the campaign UI never calls it directly.
+#### Instant construction
+`place`, `placeLine` and `placeBridge` spend salvage and build immediately in
+preparation. Buildings and spans build as a unit. Lines keep the existing
+straight or L-shaped rule. Tile validation, unlocks, conversions and repair
+prices follow the rules for the corresponding piece. Construction, demolition,
+repair, undo and redo preserve corpses. Navigation and climb data update after
+each change.
+
+#### Investment and refunds
+Each piece stores `invest:[{prep,salvage}]`. `prep` is the siege index when
+salvage was paid. Conversions append the paid delta. A gate cut into a plain
+wall carries forward the wall's investment scaled by its remaining HP fraction
+and appends the gate payment. The piece repair record `repair:{prep,hp,salvage}`
+accumulates health restored and salvage spent in one preparation.
+
+For an intact piece, value each investment at 100% in the preparation that
+paid for it and 75% in later preparations (`CONFIG.zombie.refunds`). Multiply
+the sum by `(hp − restored HP this preparation) / maxHp`, then add the salvage
+paid for those repairs. A record from an earlier preparation has no effect.
+Trenches disregard health. Rubble and destroyed pieces return zero. Add the
+refunds for a building or span's pieces before rounding that structure's
+refund down. `refundOf(x,y)` returns `{refund,pieces:[ids]}`.
+
+#### Demolition gestures
+`previewDemolishMany(tiles)` returns `{ok,pieces,count,refund,excluded,warnings}`.
+Pieces contain `{id,x,y,type}`. Exclusions contain `{x,y,reason}`. Repeated
+tiles count once, and selecting any tile of a building or span selects that
+whole structure. The keep and its door cannot be selected. An anchor is
+eligible only if the selection includes every span it supports. In that case,
+remove those spans before their anchors.
+
+Warnings cover soldiers standing on the selected pieces, posts losing their
+route to the keep, and farms or houses losing food access. Warnings are
+informational. `demolishMany(tiles)` applies a gesture in one transaction and
+returns `{ok,count,refund,label}` on success. `demolish(x,y)` uses the same
+rules for a single tile. Pointer drags interpolate between sampled tiles.
+
+#### Undo and redo
+Every successful construction, conversion, demolition or repair gesture,
+including keep repair, records one transaction. It stores deep snapshots of
+the affected pieces, the salvage delta, changes to keep HP and the positions
+of soldiers the gesture displaced. Labels use displayed structure names and
+structure counts, such as “Build 12 Steel Walls” or “Demolish 4 Structures”.
+
+`undo()` and `redo()` restore the saved sides of the transaction. They keep
+the original piece IDs, HP and investment and repair records, and apply the
+exact salvage delta in the appropriate direction. IDs that have been allocated
+remain reserved. A soldier moves back only if they are still at the recorded
+position. Recruitment, orders, stances, farm assignment, replanting and gate
+modes are outside construction history. Navigation, gates, homes and posts
+recompute after restoration.
+
+The action is refused if an affected piece's construction fingerprint has
+changed, a tile to be restored is occupied, or a debit exceeds current
+salvage. The fingerprint includes piece identity, type, position, HP, damage
+flags, direction, investment and repair records, building and span links,
+and crop or food contents. Gate motion and openness are excluded.
+`undo()` and `redo()` return `{ok,reason?,label,salvageDelta}`. `history()`
+returns `{undo,redo}` where each entry is either `null` or `{label,ok,reason?}`
+with the current safety result. Undo and redo are available in preparation only.
+
+History retains up to 100 gestures in the current session. A new transaction
+clears redo. Start Siege, Continue, Retry, loading a save and entering,
+resetting or restarting the debug sandbox clear history.
 
 #### Recruitment and rewards
 Recruiting needs housing room, salvage and food. The siege-based garrison cap
 (`capGrowth`) is replaced by housing; unlocks are unchanged. Victory still pays
 300 salvage + recovery (1 per corpse) with fire and blast losses as before.
 
-#### Save v5
-Order B API/fields: `plan(type,x,y,{dir,name})`, `planLine(type,x0,y0,x1,y1)`
-and `planBridge(x0,y0,x1,y1,type)` create free projects. Campaign placement
-consumers must use these; the existing UI remains on legacy instant `place*`
-until Order C. Explicit instant aliases are `build`, `buildLine`, `buildBridge`.
-`approveProject(id)`, `approveAllAffordable()`, `cancelProject(id)`,
-`editProject(id,{tiles,dir,name})`, `rotateProject(id,dir)`,
-`setPriority(id,'high'|'normal'|'low')`, `moveProject(id,'up'|'down')` manage
-the queue. Edits/rotation apply only to planned projects. Buildings are one
-atomic construction unit representing their entire 2x2 footprint, preserving
-the shared building invariants; line/span units complete in drag order.
-Each project tile stores `cost`, base `work`, spent `progress`, and `done`;
-`z.labour={preparation,total,spent}` preserves the preparation budget. Changing
-builders changes total capacity without resetting spent work, including when
-spent exceeds the reduced total. Completion retains conversion investment in
-the existing structure cost. If a later layout change alters a paid tile's
-placement price, it waits for cancellation and replanning. Waiting units spend
-no work. Approval revalidates
-against earlier queued projects; invalid units are excluded from its price.
-`projectedState()` returns an isolated placement view and
-`logisticsPreview(candidate)` returns `{ok,before,after}` arrays of
-`{building,type,steps,factor,housing}` (candidate may specify gate `id,mode`).
-`constructionForecast()` returns tiles/work done and needed, derived status,
-and `finishesThisPreparation` using remaining work in priority order.
-`assignWorkers(job,count,site)` sets an exact site count, retaining current
-workers then preferring idle civilians and lower ids. `workerCounts()`,
-`commuteRoutes()` and `evacuationForecast()` are pure read helpers. Home ties
-use building id; farm workplaces use the northwest tile, builders the keep
-door, idle civilians their home perimeter. Evacuation-only position, contact
-and route fields are excluded from saves. Missing Order B fields in v5 saves
-default to an empty queue and a fresh budget; existing budgets never resolve
-again on load. Sandbox tools: `debugCompleteConstruction()`,
-`debugSet('ignoreLabour'|'unlimitedFood',boolean)`,
-`debugAddCivilians(count,job)`, `debugDamageBuilding(id,damage)`,
-`debugDestroyBuilding(id)` and `debugEvacuate()`.
-
-Order A field/API details: keep food is `z.keep.food`; one (northwest) granary
-tile owns its `food` store, identified by `building`. `z.harvested` records the
-last harvested siege. Instant placement uses `place(type,x,y,{dir})` with the
-northwest footprint origin; `setStairDir(ladderId,dir)` rotates a house ladder,
-moving it to the clockwise exterior corner (N/NW, E/NE, S/SE, W/SW).
-`replant(x,y)` accepts any farm tile; `takeInSurvivor()` adds one idle civilian.
-Farm workers are civilians with `job:'farm', site:buildingId`; assignment UI
-and civilian movement remain later orders. `projectedHarvest(state)` returns
-`{harvest,waste,stored,farms,stores}` without mutation; results expose `harvest`
+#### Economy state
+Keep food is `z.keep.food`. One northwest granary tile owns its `food` store,
+identified by `building`. `z.harvested` records the last harvested siege.
+`place(type,x,y,{dir})` uses the northwest footprint origin.
+`setStairDir(ladderId,dir)` rotates a house ladder, moving it to the clockwise
+exterior corner (N/NW, E/NE, S/SE, W/SW). `replant(x,y)` accepts any farm tile.
+Farm workers have `job:'farm', site:buildingId`. `projectedHarvest(state)` returns
+`{harvest,waste,stored,farms,stores}` without mutation. Results expose `harvest`
 and `waste`, and Continue returns those totals after storing the food.
 Salvage result fields are `victorySalvage`, `recoverySalvage`, `salvagePayout`
 and `salvageAfter`. Food stores and civilians use the existing `nextId` sequence
 for building/person identifiers.
 
-Adds `salvage`, food stores, `legacyHousing`, civilians, projects, building ids,
-crop values and `harvested`. Migration from v1–v4: salvage = gold; 40 food in
-the keep; 6 civilians on Construction in the keep; `legacyHousing = max(0,
-oldCap + 6 − 20)` where oldCap = 12 + 2 × survived, so no save loses recruit
-headroom. Structures, soldiers, unlocks, leadership and progress are kept.
+#### Save v6
+V6 saves include the investment ledger and repair records. Ledger amounts
+must be finite and non-negative. Preparation indices must be integers from
+zero through the saved siege index. History and evacuation-only position,
+contact and route fields are session state.
+
+On migration from v1–v5, discard planned projects and refund the recorded cost
+of each approved but unfinished unit. Keep finished pieces and give every
+piece missing a ledger `invest:[{prep:0,salvage:cost}]`. These investments count
+as earlier preparations. Drop projects and labour and set former builders to
+idle. A v6 save already includes the migration refund.
+
+V1–v4 additionally convert gold to salvage, add 40 food and 6 idle civilians
+to the keep, and set `legacyHousing = max(0, oldCap + 6 − 20)` where
+`oldCap = 12 + 2 × survived`. Migration retains soldiers, unlocks, leadership
+and campaign progress.
 
 #### Debug sandbox
-Instant-complete approved construction, ignore labour, unlimited food and
-salvage, add civilians, show worker/supply/construction-access routes, damage or
-destroy a chosen farm/house/granary, test evacuation. Never saved.
+Unlimited food and salvage, add idle civilians, damage or destroy a chosen
+farm, house or granary, and test evacuation. Sandbox state is never saved.
 
-#### UI (extends the 2026-12-06 layout)
-HUD chips in preparation: Salvage, Food n/cap, Population n/housing, Work
-left/total; each opens a details popover. Keep HP and Siege stay. The context
-panel gets three preparation views (Blueprints, Construction, Economy) that keep
-camera and selection. Palette groups: Fortifications, Settlement (Farm, House),
-Storage (Granary), Management (Inspect, Cancel blueprint, Repair, Demolish).
-Blueprint ghosts show cost, work, validity and "finishes this prep / next prep";
-gate ghosts show the real worker-route change. A collapsible construction queue
-with priority and ↑/↓. Inspector cards for farm, house, granary and blueprint.
-Overlays: **Logistics** (supply and worker routes, store links, with line
-styles as well as colours) and **Construction** (sites, status, reachability).
-Battle: palette and queue hidden, civilian evacuation alerts, threatened farm
-and granary alerts, rate-limited.
+#### UI (follow-up slice)
+Preparation shows Salvage, Food, Population, Keep HP and Siege. Keep the
+Logistics overlay with supply and worker routes and store links. Demolition
+shows the count, refund and warnings inline, with excluded anchors in amber.
+Show undo and redo labels and reasons from history. Use one dust puff, floating
+salvage amount and short build or demolition cue per gesture. Battle hides the
+palette and shows rate-limited civilian evacuation, farm and granary alerts.

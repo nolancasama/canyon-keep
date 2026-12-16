@@ -77,11 +77,11 @@ function workplace(state, c) {
 
 /** Counts refer to living people, never the preparation animation cap. */
 export function workerCounts(state) {
-  const counts = { construction: 0, idle: 0, farms: [], total: 0 }, farms = new Map();
+  const counts = { idle: 0, farms: [], total: 0 }, farms = new Map();
   for (const c of state.zombie.civilians) if (living(c)) {
     counts.total++;
     if (c.job === 'farm') farms.set(c.site, (farms.get(c.site) ?? 0) + 1);
-    else counts[c.job]++;
+    else counts.idle++;
   }
   counts.farms = [...farms].sort(([a], [b]) => a - b).map(([site, count]) => ({ site, count }));
   return counts;
@@ -90,19 +90,20 @@ export function workerCounts(state) {
 /** Set an exact job/site count, retaining current workers before selecting IDs. */
 export function assignWorkers(state, job, count, site = null) {
   if (state.phase !== 'prep') return { ok: false, reason: 'Preparation only' };
-  if (!['farm', 'construction', 'idle'].includes(job) || !Number.isSafeInteger(count) || count < 0) return { ok: false, reason: 'Choose a valid worker count' };
+  if (!['farm', 'idle'].includes(job) || !Number.isSafeInteger(count) || count < 0) return { ok: false, reason: 'Choose a valid worker count' };
   if (job === 'farm' && (count > CONFIG.zombie.economy.workersPerFarm || !buildings(state, 'farm').some(s => s.building === site && standing(s)))) return { ok: false, reason: 'Choose an intact farm with at most two workers' };
-  site = job === 'farm' ? site : job === 'construction' ? 'keep' : null;
+  site = job === 'farm' ? site : null;
   const people = state.zombie.civilians.filter(living).sort(byId);
   if (count > people.length) return { ok: false, reason: 'Not enough civilians' };
   const current = people.filter(c => c.job === job && c.site === site);
+  if (job === 'idle' && count < current.length) return { ok: false, reason: 'Assign idle civilians to a farm' };
   const selected = current.slice(0, count);
   const candidates = people.filter(c => !current.includes(c)).sort((a, b) => (a.job !== 'idle') - (b.job !== 'idle') || byId(a, b));
   selected.push(...candidates.slice(0, count - selected.length));
   const chosen = new Set(selected);
   for (const c of current) if (!chosen.has(c)) {
-    c.job = job === 'idle' ? 'construction' : 'idle';
-    c.site = c.job === 'construction' ? 'keep' : null;
+    c.job = 'idle';
+    c.site = null;
   }
   for (const c of selected) { c.job = job; c.site = site; }
   assignHomes(state);
@@ -245,7 +246,7 @@ export function validateCivilians(state) {
     if (c.job === 'farm') {
       const count = (counts.get(c.site) ?? 0) + 1; counts.set(c.site, count);
       if (!buildings(state, 'farm').some(s => s.building === c.site) || count > CONFIG.zombie.economy.workersPerFarm) throw new Error('Invalid farm worker allocation');
-    } else if (c.site !== (c.job === 'construction' ? 'keep' : null)) throw new Error('Invalid civilian workplace');
+    } else if (c.site !== null) throw new Error('Invalid civilian workplace');
     if (c.alive === false || runtimeFields.some(key => Object.hasOwn(c, key))) throw new Error('Invalid saved civilian runtime');
   }
 }

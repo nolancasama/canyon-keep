@@ -12,8 +12,7 @@ const roster = (page, id) => page.locator(`#zombie-side [data-action="archer"][d
 const archerIds = page => ui(page, () => window.__game.state.zombie.archers.filter(a => a.hp > 0).map(a => a.id));
 const sideTab = (page, name) => page.locator(`[data-action="sideTab"][data-value="${name}"]`);
 const resource = (page, name) => page.locator(`[data-action="resource"][data-value="${name}"]`);
-const projects = page => ui(page, () => structuredClone(window.__game.state.zombie.projects));
-const projectRow = (page, id) => page.locator(`#zombie-economy [data-project="${id}"]`);
+const structures = page => ui(page, () => structuredClone(window.__game.state.zombie.structures));
 async function clickSoldier(page, id) {
   const point = await page.evaluate(async id => {
     const { soldierGeometry, VIEW } = await import('/src/render/zombie-renderer.js');
@@ -43,7 +42,7 @@ test('tabs retain selection and exit build tools before map selection', async ({
   await clickSoldier(page, id);
   await expect.poll(() => selected(page)).toEqual([id]);
   expect(await ui(page, () => window.__zombieUi.tool)).toBe('select');
-  expect(await projects(page)).toHaveLength(0);
+  expect(await structures(page)).toHaveLength(0);
   for (const tab of ['economy', 'build']) {
     await sideTab(page, tab).click();
     expect(await selected(page)).toEqual([id]);
@@ -115,10 +114,10 @@ test('a build gesture does not context switch during a drag', async ({ page }) =
     await expect(sideTab(page, 'build')).toHaveAttribute('aria-pressed', 'true');
     expect(await ui(page, () => window.__zombieUi.tool)).toBe('wall');
   });
-  await expect.poll(async () => (await projects(page)).length).toBe(1);
+  await expect.poll(async () => (await structures(page)).length).toBe(5);
 });
 
-test('preparation: a wall drag plans for free, approval charges salvage and completes reachable tiles', async ({ page }) => {
+test('preparation: a wall drag builds instantly and charges salvage', async ({ page }) => {
   await startZombie(page);
   await page.locator('#zombie-palette [data-tool="wall"]').click();
   await expect(page.locator('#zombie-info')).toContainText(/Steel Wall[\s\S]*10 salvage per tile/);
@@ -126,19 +125,8 @@ test('preparation: a wall drag plans for free, approval charges salvage and comp
   await dragTiles(page, [24, 27], [28, 27], async () => {
     await expect(page.locator('#zombie-status')).toContainText(/5 valid tiles.*50 salvage/);
   });
-  await expect.poll(async () => (await projects(page)).length).toBe(1);
-  const [project] = await projects(page);
-  expect(project.tiles).toHaveLength(5);
-  expect(await ui(page, () => window.__game.state.salvage)).toBe(before.salvage);
-  expect(await ui(page, () => window.__game.state.zombie.structures.length)).toBe(before.count);
-  await page.locator(`[data-action="approveProject"][data-value="${project.id}"]`).first().click();
   await expect.poll(() => ui(page, () => window.__game.state.salvage)).toBe(before.salvage - 50);
   await expect.poll(() => ui(page, () => window.__game.state.zombie.structures.length)).toBe(before.count + 5);
-  await sideTab(page, 'build').click();
-  const queue = page.locator('#zombie-economy details.economy-queue');
-  if (!(await queue.evaluate(el => el.open))) await queue.locator('summary').click();
-  await expect(projectRow(page, project.id)).toContainText(/10.*10/);
-  await expect(projectRow(page, project.id)).toContainText(/complete|finishes this preparation/i);
   await sideTab(page, 'build').click();
   await page.locator('#zombie-palette [data-tool="wall"]').click();
   await clickTile(page, 31, 31);
@@ -147,50 +135,73 @@ test('preparation: a wall drag plans for free, approval charges salvage and comp
   await startSiege(page);
 });
 
-test('construction: priority and queue order persist, unfinished work warns, cancellation refunds only unfinished tiles', async ({ page }) => {
+test('construction: undo and redo cover a gesture and history clears at siege', async ({ page }) => {
   await startZombie(page);
-  await canvas(page).focus();
-  await page.keyboard.press('v');
+  const undo = page.locator('[data-action="undo"]');
+  const redo = page.locator('[data-action="redo"]');
+  await expect(undo).toBeDisabled();
+  await expect(redo).toBeDisabled();
   await page.locator('#zombie-palette [data-tool="wall"]').click();
-  await dragTiles(page, [20, 12], [43, 12]);
-  await dragTiles(page, [20, 50], [43, 50]);
-  const [first, second] = await projects(page);
-  expect(first.tiles).toHaveLength(24);
-  expect(second.tiles).toHaveLength(24);
-  await sideTab(page, 'build').click();
-  await page.locator(`#zombie-economy [data-project-priority="${second.id}"]`).selectOption('high');
-  await expect.poll(async () => (await projects(page)).find(p => p.id === second.id).priority).toBe('high');
-  await page.locator(`#zombie-economy [data-action="moveProject"][data-value="${second.id}:up"]`).click();
-  await expect.poll(async () => (await projects(page)).map(p => p.id)).toEqual([second.id, first.id]);
-  await page.locator(`#zombie-economy [data-action="moveProject"][data-value="${second.id}:down"]`).click();
-  await expect.poll(async () => (await projects(page)).map(p => p.id)).toEqual([first.id, second.id]);
-  await sideTab(page, 'build').click();
-  await page.locator('[data-action="approveAll"]').click();
-  await sideTab(page, 'build').click();
-  await expect(projectRow(page, first.id)).toContainText(/unfinished at siege/i);
-  await expect(page.locator('#zombie-phase-actions')).toContainText(/unfinished/i);
-  const pending = (await projects(page)).find(p => p.id === first.id);
-  expect(pending.tiles.some(t => t.done)).toBe(true);
-  expect(pending.tiles.some(t => !t.done)).toBe(true);
-  const refund = pending.tiles.filter(t => !t.done).reduce((sum, tile) => sum + tile.cost, 0);
-  const salvage = await ui(page, () => window.__game.state.salvage);
-  const built = await ui(page, () => window.__game.state.zombie.structures.length);
-  await projectRow(page, first.id).locator('[data-action="cancelProject"]').click();
-  await expect.poll(async () => (await projects(page)).some(p => p.id === first.id)).toBe(false);
-  expect(await ui(page, () => window.__game.state.salvage)).toBe(salvage + refund);
-  expect(await ui(page, () => window.__game.state.zombie.structures.length)).toBe(built);
+  await dragTiles(page, [24, 27], [28, 27]);
+  await expect(undo).toContainText(/Undo: Build 5 Steel Walls/i);
+  await undo.click();
+  await expect.poll(async () => (await structures(page)).length).toBe(0);
+  await expect(redo).toContainText(/Redo: Build 5 Steel Walls/i);
+  await redo.click();
+  await expect.poll(async () => (await structures(page)).length).toBe(5);
+  await page.keyboard.press('Control+z');
+  await expect.poll(async () => (await structures(page)).length).toBe(0);
+  await page.keyboard.press('Control+Shift+z');
+  await expect.poll(async () => (await structures(page)).length).toBe(5);
+  await startSiege(page);
+  expect(await ui(page, () => window.__game.api.zombie.history())).toEqual({ undo: null, redo: null });
 });
 
-test('settlement: farm, house and granary plans, Economy worker steppers, view persistence and Logistics overlay', async ({ page }) => {
+test('demolition drag follows turns, previews refund and cancels on right click', async ({ page }) => {
+  await startZombie(page, { pieces: [['wall', 24, 27], ['wall', 25, 27], ['wall', 26, 27], ['wall', 26, 28], ['wall', 26, 29]] });
+  await page.locator('#zombie-palette [data-tool="demolish"]').click();
+  const a = await tilePoint(page, 24, 27), b = await tilePoint(page, 26, 27), c = await tilePoint(page, 26, 29);
+  const salvage = await ui(page, () => window.__game.state.salvage);
+  await page.mouse.move(a.x, a.y);
+  await page.mouse.down();
+  await page.mouse.move(b.x, b.y);
+  await page.mouse.move(c.x, c.y);
+  await expect.poll(() => ui(page, () => window.__zombieUi.cursorLabel)).toMatch(/5 pieces.*\+50 salvage/);
+  expect(await ui(page, () => window.__zombieUi.previewCells.filter(p => p.ok).length)).toBe(5);
+  await page.mouse.click(c.x, c.y, { button: 'right' });
+  await page.mouse.up();
+  expect(await ui(page, () => window.__game.state.salvage)).toBe(salvage);
+  expect(await structures(page)).toHaveLength(5);
+  await page.mouse.move(a.x, a.y);
+  await page.mouse.down();
+  await page.mouse.move(b.x, b.y);
+  await page.mouse.move(c.x, c.y);
+  await page.mouse.up();
+  await expect.poll(async () => (await structures(page)).length).toBe(0);
+  expect(await ui(page, () => window.__game.state.salvage)).toBe(salvage + 50);
+});
+
+test('an unaffordable build preview is distinct and does not spend salvage', async ({ page }) => {
+  await startZombie(page);
+  // A low-salvage preparation fixture exercises the otherwise expensive edge case.
+  await page.evaluate(() => { window.__game.state.salvage = 0; });
+  await page.locator('#zombie-palette [data-tool="wall"]').click();
+  const point = await tilePoint(page, 24, 27);
+  await page.mouse.move(point.x, point.y);
+  await expect.poll(() => ui(page, () => window.__zombieUi.previewCells.some(p => p.unaffordable))).toBe(true);
+  await page.mouse.click(point.x, point.y);
+  expect(await ui(page, () => window.__game.state.salvage)).toBe(0);
+  expect(await structures(page)).toHaveLength(0);
+});
+
+test('settlement: instant buildings, Economy worker steppers, view persistence and Logistics overlay', async ({ page }) => {
   await startZombie(page);
   const before = await ui(page, () => window.__game.state.salvage);
   for (const [tool, x, y] of [['farm', 27, 35], ['house', 35, 31], ['granary', 35, 35]]) {
     await page.locator(`#zombie-palette [data-tool="${tool}"]`).click();
     await clickTile(page, x, y);
   }
-  expect((await projects(page)).map(p => p.type)).toEqual(['farm', 'house', 'granary']);
-  expect(await ui(page, () => window.__game.state.salvage)).toBe(before);
-  await page.locator('[data-action="approveAll"]').click();
+  expect(await ui(page, () => window.__game.state.salvage)).toBe(before - 125);
   await expect.poll(() => ui(page, () => window.__game.state.zombie.structures.filter(s => s.building != null).length)).toBe(12);
   await page.locator('#zombie-palette [data-tool="select"]').click();
   const [soldier] = await archerIds(page);
@@ -205,8 +216,6 @@ test('settlement: farm, house and granary plans, Economy worker steppers, view p
   await expect.poll(() => ui(page, site => window.__game.state.zombie.civilians.filter(c => c.job === 'farm' && c.site === site).length, farm)).toBe(1);
   await page.locator(`[data-action="workers"][data-value="farm:${farm}:2"]`).click();
   await expect.poll(() => ui(page, site => window.__game.state.zombie.civilians.filter(c => c.job === 'farm' && c.site === site).length, farm)).toBe(2);
-  await page.locator('[data-action="workers"][data-value="construction:keep:3"]').click();
-  await expect.poll(() => ui(page, () => window.__game.api.zombie.workerCounts().idle)).toBe(1);
   const overlay = page.locator('[data-action="economyOverlay"][data-value="logistics"]');
   await overlay.click();
   await expect(overlay).toHaveAttribute('aria-pressed', 'true');
@@ -227,7 +236,7 @@ test('settlement: farm, house and granary plans, Economy worker steppers, view p
 
 test('resource details open with pointer and keyboard without issuing canvas commands', async ({ page }) => {
   await startZombie(page);
-  for (const name of ['salvage', 'food', 'population', 'work']) {
+  for (const name of ['salvage', 'food', 'population']) {
     const chip = resource(page, name);
     await expect(chip).toHaveAttribute('title', /.+/);
     await chip.click();
@@ -238,11 +247,12 @@ test('resource details open with pointer and keyboard without issuing canvas com
     await chip.focus();
     await page.keyboard.press('Enter');
     await expect(chip).toHaveAttribute('aria-expanded', 'true');
-    await expect(page.locator('#zombie-resource-details')).toContainText(name === 'food' ? /harvest|stores/i : name === 'population' ? /civilians|housing/i : name === 'work' ? /builders|labour/i : /salvage/i);
+    await expect(page.locator('#zombie-resource-details')).toContainText(name === 'food' ? /harvest|stores/i : name === 'population' ? /civilians|housing/i : /salvage/i);
     await page.keyboard.press('Enter');
     await expect(chip).toHaveAttribute('aria-expanded', 'false');
   }
-  expect(await projects(page)).toHaveLength(0);
+  expect(await structures(page)).toHaveLength(0);
+  await expect(page.locator('[data-value="work"], [data-action="approveAll"], [data-action="approveProject"], [data-value="construction"]')).toHaveCount(0);
 });
 
 test('gate ghost describes the real route and efficiency change through a wall line', async ({ page }) => {
@@ -427,18 +437,16 @@ test('debug: I opens the drawer and closes it again without leaving space', asyn
 
 test.describe('touch', () => {
   test.use({ hasTouch: true });
-  test('a touch tap places a free blueprint', async ({ page }) => {
+  test('a touch tap builds and charges salvage', async ({ page }) => {
     await startZombie(page);
     const salvage = await ui(page, () => window.__game.state.salvage);
     await page.locator('#zombie-palette [data-tool="wall"]').tap();
     const point = await tilePoint(page, 27, 36);
     await page.touchscreen.tap(point.x, point.y);
-    await expect.poll(async () => (await projects(page)).length).toBe(1);
-    const [project] = await projects(page);
-    expect(project.status).toBe('planned');
-    expect(project.tiles.map(t => [t.x, t.y])).toEqual([[27, 36]]);
-    expect(await ui(page, () => window.__game.state.salvage)).toBe(salvage);
-    expect(await ui(page, () => window.__game.state.zombie.structures.length)).toBe(0);
+    await expect.poll(async () => (await structures(page)).length).toBe(1);
+    const [wall] = await structures(page);
+    expect([wall.x, wall.y]).toEqual([27, 36]);
+    expect(await ui(page, () => window.__game.state.salvage)).toBe(salvage - 10);
   });
   test('a tap selects a soldier and a pinch zooms without issuing an order', async ({ page }) => {
     await startZombie(page);

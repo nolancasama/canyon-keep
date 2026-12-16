@@ -297,7 +297,7 @@ test('high gate 8: damage, repair, demolition and destruction use standard gate 
   const { g, gate } = yard('highgate'); gate.hp = gate.maxHp / 2;
   assert.equal(g.api.repairPrice(gate.x, gate.y), R.prices.highgate / 4);
   ok(g.api.repair(gate.x, gate.y)); assert.equal(gate.hp, gate.maxHp);
-  assert.equal(ok(g.api.demolish(gate.x, gate.y)).refund, R.prices.highgate);
+  assert.equal(ok(g.api.demolish(gate.x, gate.y)).refund, Math.floor(R.prices.highgate / 2 + R.prices.highgate / 4));
   assert.equal(graph(g.state).walk[gateNode], 1);
   const next = place(g, 'highgate', gate.x, gate.y); battle(g, []); next.hp = 1;
   for (let i = 0; i < 24; i++) zombie(g, 31, 39, { speed: 0, hp: 1e9 }); assert.ok(until(g, () => next.destroyed, 5));

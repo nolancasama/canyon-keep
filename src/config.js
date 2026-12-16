@@ -300,10 +300,7 @@ CONFIG.zombie = {
     access:[{max:8,factor:1,housing:4},{max:16,factor:.75,housing:4},{max:Infinity,factor:.5,housing:2}],
     legacyCap:12, legacyGrowth:2, debugHousing:1000,
   },
-  construction: {
-    garrisonLabour:64, civilianLabour:6, distantAfter:16, distantFactor:1.25,
-    work:{halfwall:1,ditch:1,wall:2,stairs:3,highwall:4,highstairs:5,gate:5,highgate:8,bridge:2,drawbridge:4,connector:3,charge:1,house:12,farm:6,granary:10},
-  },
+  refunds: { current: 1, earlier: 0.75 },
   civilians: { speed:1.2, contactRadius:.6, contactSeconds:1, commuteCap:40 },
   keepHp: 2200, keepDamageFactor: 0.5, keepHeight: 3.5,
   wallHeight: 2, highWallHeight: 3, halfWallHeight: 0.55, wallHp: 150,

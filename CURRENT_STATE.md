@@ -1,6 +1,25 @@
 # Current State
 
 ## Status
+**Zombie Siege instant construction, undo/redo and drag demolition
+(2026-12-16).** The user's 10-section plan, accepted with amendments
+(DESIGN_DECISIONS 2026-12-16; rules SPEC §16.18). Blueprints, approval, the
+labour queue and builder jobs are removed; old saves migrate to v6, refunding
+unfinished paid work once. Preparation building is instant (click, or drag a
+line) with valid/invalid/unaffordable previews and a cost label. Demolish is a
+freehand drag with a red highlight, count/refund label and inline warnings.
+Undo/Redo (pinned in the Build tab; Ctrl/Cmd+Z, Ctrl/Cmd+Y,
+Ctrl/Cmd+Shift+Z) work on whole gestures through snapshot transactions with a
+safety check. History is cleared at Start Siege, Continue, Retry and load.
+Refunds come from a per-piece investment ledger: 100% this preparation, 75%
+earlier (`CONFIG.zombie.refunds`), × health. Repairs made this preparation
+refund at cost, which closes a repair-then-demolish gain. Corpses are untouched.
+Implemented by Codex (sim slice, then UI slice and one correction round).
+Claude pinned Undo/Redo and fixed the demolish text. `npm test` 692/705 (the
+same 13 Frontier failures); `npm run e2e` 26/26 on hardware Chromium (Apple A18
+Pro); build/demolish/undo checked from 1366×768 screenshots. Not
+human-playtested.
+
 **Zombie Siege sidebar tabs and frame-loop hardening (2026-12-09).** One
 sidebar with Build / Economy / Garrison tabs in both phases (DESIGN_DECISIONS
 2026-12-09). Map clicks switch tabs by context. Build tools can't stay active
@@ -799,13 +818,16 @@ No browser suites, controller acceptance checks or screenshots were run/produced
 UI layout at 1366×768 and final aesthetics remain for controller/Claude review.
 
 ## Known Issues / Next Steps
-- **Settlement economy (2026-12-08) needs a human playtest.** Siege 1 with
-  labour: no walls loses in about 80 s; a gated radius-5 ring (100 work) won 4/5
-  headless seeds with naive posting. Is that too tight against the old 1500 G
-  instant build? Tune `construction.garrisonLabour` / `civilianLabour`, not
-  combat. Also open: is a salvage surplus piling up (labour, not salvage, is now
-  the bottleneck)? Are farm yield 30 and the 8/16-step access tiers felt? Are
-  civilians (small figures) legible?
+- **Instant construction (2026-12-16) needs a human playtest.** Labour is gone,
+  so siege 1 is back to 1500 salvage of instant building. Headless: a gated
+  radius-5 ring won 4/5 seeds and left 1060 salvage unspent. Siege 1 is likely
+  easy again, and salvage may pile up. Watch sieges 1–3 before touching combat
+  (the plan forbids compensating automatically). Are the 75% earlier-preparation
+  refund and the drag-demolish warnings felt? Known rounding: a repair followed
+  by demolition can return under 1 salvage more than demolishing alone (once
+  per damaged piece, not repeatable).
+- Settlement economy (2026-12-08) open questions: are farm yield 30 and the
+  8/16-step access tiers felt? Are civilians (small figures) legible?
 - Economy limits: zombies damage houses and granaries only when those lie on
   their breach route (no targeting change); repairs and replanting are instant;
   there are no salvage sites or fuel resource; the farm commute is shown but does
