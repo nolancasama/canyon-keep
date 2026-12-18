@@ -19,12 +19,13 @@
       <div id="zombie-resources" class="resources"></div>
       <section id="zombie-resource-details" class="zombie-resource-details" aria-label="Resource details" hidden></section>
       <div id="zombie-phase-actions" class="zombie-phase-actions"></div>
-      <button id="zombie-debug-toggle" class="quiet" data-action="debug" title="Debug [I]" aria-label="Debug" aria-controls="zombie-debug" aria-expanded="false">⚙</button>
-      <button id="zombie-sound-toggle" class="quiet" data-action="mute" title="Toggle sound" aria-label="Mute sound" aria-pressed="false">♫</button>
+      <button class="quiet" data-action="menu">Menu <kbd>Esc</kbd></button>
     </header>
     <main class="zombie-workspace">
       <section class="theater zombie-theater" aria-label="Zombie Siege battlefield">
-        <div class="canvas-wrap zombie-wrap"><canvas id="zombie-canvas" width="1280" height="800" tabindex="0" aria-label="Zombie Siege map. Click or Shift-click soldiers, or drag a selection box." ></canvas><div id="zombie-command-feed" class="zombie-command-feed" aria-label="Battle feed" aria-live="polite" hidden></div><div id="zombie-pending" role="status" hidden></div><div id="zombie-modal" class="results" hidden></div></div>
+        <div class="canvas-wrap zombie-wrap"><canvas id="zombie-canvas" width="1280" height="800" tabindex="0" aria-label="Zombie Siege map. Click or Shift-click soldiers, or drag a selection box." ></canvas><div id="zombie-command-feed" class="zombie-command-feed" aria-label="Battle feed" aria-live="polite" hidden></div><div id="zombie-pending" role="status" hidden></div><div id="zombie-modal" class="results" hidden></div><div id="zombie-menu" class="results" hidden><div class="result-card zombie-menu-card" role="dialog" aria-modal="true" aria-label="Menu"><h2>Menu</h2><button class="primary" data-action="resume">Resume</button><button class="quiet" data-action="mute"></button><button class="quiet" data-action="debug" aria-controls="zombie-debug">Debug drawer [I]</button><button class="quiet" data-action="title">Return to title</button><details class="zombie-controls"><summary>Controls</summary><dl>
+              <dt>Click / Shift-click</dt><dd>Select / add or remove a soldier</dd><dt>Left-drag</dt><dd>Box-select or build with a tool</dd><dt>E / M</dt><dd>Choose a move destination</dd><dt>H</dt><dd>Toggle Hold Ground / Keep Distance</dd><dt>F</dt><dd>Set fallback positions</dd><dt>B</dt><dd>Fall Back</dd><dt>K</dt><dd>Move to the keep</dd><dt>R</dt><dd>Rally in battle. Rotate stairs or repair in preparation</dd><dt>O</dt><dd>Toggle Command panel</dd><dt>Z</dt><dd>Focus selected soldiers. Double-click a roster entry to focus it</dd><dt>V</dt><dd>Toggle map overview</dd><dt>C</dt><dd>Toggle firing coverage in preparation</dd><dt>P / 1, 2, 4</dt><dd>Pause or resume / set battle speed</dd><dt>G / Shift+G</dt><dd>Toggle gate mode or operate a drawbridge / lock a gate</dd><dt>I</dt><dd>Toggle Debug drawer</dd><dt>X</dt><dd>Demolish in preparation or detonate in battle</dd><dt>Enter</dt><dd>Start siege from the map</dd><dt>Esc / right-click</dt><dd>Cancel</dd><dt>Wheel / pinch / + and −</dt><dd>Zoom</dd><dt>Middle-drag / Space-drag</dt><dd>Pan</dd><dt>WASD / arrows</dt><dd>Pan</dd>
+            </dl></details></div></div></div>
         <div class="zombie-map-status"><div id="zombie-status" class="status" role="status"></div><span id="zombie-clock"></span></div>
       </section>
       <aside class="zombie-sidebar">
@@ -32,7 +33,7 @@
           <div id="zombie-alert-announcement" class="zombie-alert-announcement" role="status"></div>
           <section id="zombie-alerts" aria-label="Battlefield alerts" hidden></section>
           <nav id="zombie-side-tabs" class="economy-tabs" aria-label="Sidebar">
-            <button data-action="sideTab" data-value="build" aria-pressed="true">Build</button><button data-action="sideTab" data-value="economy" aria-pressed="false">Economy</button><button data-action="sideTab" data-value="garrison" aria-pressed="false">Garrison</button>
+            <button data-action="sideTab" data-value="build" aria-pressed="true" aria-expanded="true" title="Build"><span class="tab-full">Build</span><span class="tab-short" aria-hidden="true">Build</span></button><button data-action="sideTab" data-value="economy" aria-pressed="false" aria-expanded="true" title="Economy"><span class="tab-full">Economy</span><span class="tab-short" aria-hidden="true">Econ</span></button><button data-action="sideTab" data-value="garrison" aria-pressed="false" aria-expanded="true" title="Garrison"><span class="tab-full">Garrison</span><span class="tab-short" aria-hidden="true">Guard</span></button>
           </nav>
           <div id="zombie-tab-content">
           <aside id="zombie-palette" class="palette zombie-palette" aria-label="Zombie Siege tools"></aside>
@@ -64,33 +65,6 @@
             </div>
           </section></details>
           </div>
-          <details class="zombie-section zombie-controls">
-            <summary>Controls</summary>
-            <dl>
-              <dt>Click / Shift-click</dt><dd>Select / add or remove a soldier</dd>
-              <dt>Left-drag</dt><dd>Box-select or build with a tool</dd>
-              <dt>E / M</dt><dd>Choose a move destination</dd>
-              <dt>H</dt><dd>Toggle Hold Ground / Keep Distance</dd>
-              <dt>F</dt><dd>Set fallback positions</dd>
-              <dt>B</dt><dd>Fall Back</dd>
-              <dt>K</dt><dd>Move to the keep</dd>
-              <dt>R</dt><dd>Rally in battle. Rotate stairs or repair in preparation</dd>
-              <dt>O</dt><dd>Toggle Command panel</dd>
-              <dt>Z</dt><dd>Focus selected soldiers. Double-click a roster entry to focus it</dd>
-              <dt>V</dt><dd>Toggle map overview</dd>
-              <dt>C</dt><dd>Toggle firing coverage in preparation</dd>
-              <dt>P / 1, 2, 4</dt><dd>Pause or resume / set battle speed</dd>
-              <dt>G / Shift+G</dt><dd>Toggle gate mode or operate a drawbridge / lock a gate</dd>
-              <dt>I</dt><dd>Toggle Debug drawer</dd>
-              <dt>X</dt><dd>Demolish in preparation or detonate in battle</dd>
-              <dt>Enter</dt><dd>Start siege from the map</dd>
-              <dt>Esc / right-click</dt><dd>Cancel</dd>
-              <dt>Wheel / pinch / + and −</dt><dd>Zoom</dd>
-              <dt>Middle-drag / Space-drag</dt><dd>Pan</dd>
-              <dt>WASD / arrows</dt><dd>Pan</dd>
-            </dl>
-            <button class="quiet" data-action="title">Return to title</button>
-          </details>
         </div>
         <section id="zombie-debug" class="zombie-section zombie-debug" aria-labelledby="zombie-debug-title" hidden>
           <div class="zombie-command-heading"><h2 id="zombie-debug-title">Developer testing</h2><button type="button" class="quiet" data-action="debug" aria-label="Close debug panel">Close</button></div>

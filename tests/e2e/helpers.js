@@ -81,8 +81,8 @@ export async function tilePoint(page, x, y) {
   const point = await canvas(page).evaluate((element, { x, y }) => {
     const { camera } = window.__zombieUi;
     const rect = element.getBoundingClientRect();
-    const px = rect.left + ((x + .5) * 20 - camera.x) * camera.zoom * rect.width / 1280;
-    const py = rect.top + ((y + .5) * 20 - camera.y) * camera.zoom * rect.height / 800;
+    const px = rect.left + ((x + .5) * 20 - camera.x) * camera.zoom * rect.width / element.width;
+    const py = rect.top + ((y + .5) * 20 - camera.y) * camera.zoom * rect.height / element.height;
     return { x: px, y: py, onCanvas: document.elementFromPoint(px, py) === element };
   }, { x, y });
   precondition(point.onCanvas, `tile (${x}, ${y}) maps to an unobstructed point on the canvas`).toBe(true);

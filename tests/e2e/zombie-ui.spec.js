@@ -13,6 +13,80 @@ const archerIds = page => ui(page, () => window.__game.state.zombie.archers.filt
 const sideTab = (page, name) => page.locator(`[data-action="sideTab"][data-value="${name}"]`);
 const resource = (page, name) => page.locator(`[data-action="resource"][data-value="${name}"]`);
 const structures = page => ui(page, () => structuredClone(window.__game.state.zombie.structures));
+test('sidebar rail and pause menu preserve cancellation and battle speed', async ({ page }) => {
+  const errors = [];
+  page.on('pageerror', error => errors.push(error.message));
+  // A missing favicon is the browser's request, not an interface error; any
+  // other failed resource is still reported by URL.
+  page.on('console', message => { if (message.type() === 'error' && !message.text().startsWith('Failed to load resource')) errors.push(message.text()); });
+  page.on('response', response => { if (response.status() >= 400 && !response.url().endsWith('/favicon.ico')) errors.push(`${response.status()} ${response.url()}`); });
+  const menu = page.locator('#zombie-menu');
+  await startZombie(page, { pieces: [['wall', 24, 24]] });
+  // An active build tool is cancelled first; only the next Esc opens the menu.
+  await page.locator('#zombie-palette [data-tool="wall"]').click();
+  await page.keyboard.press('Escape');
+  await expect(menu).toBeHidden();
+  expect(await ui(page, () => window.__zombieUi.tool)).toBe('select');
+  await page.keyboard.press('Escape');
+  await expect(menu).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(menu).toBeHidden();
+  // Right-click cancels but never opens the menu, even when idle.
+  await canvas(page).click({ button: 'right', position: { x: 200, y: 200 } });
+  await expect(menu).toBeHidden();
+  const width = await canvas(page).evaluate(el => el.getBoundingClientRect().width);
+  for (const tab of ['build', 'economy', 'garrison']) {
+    if (await sideTab(page, tab).getAttribute('aria-pressed') !== 'true') await sideTab(page, tab).click();
+    await sideTab(page, tab).click();
+    await expect(sideTab(page, tab)).toHaveAttribute('aria-expanded', 'false');
+    await sideTab(page, tab).click();
+    await expect(sideTab(page, tab)).toHaveAttribute('aria-expanded', 'true');
+  }
+  await sideTab(page, 'garrison').click();
+  await expect.poll(() => canvas(page).evaluate(el => el.getBoundingClientRect().width)).toBeGreaterThan(width + 150);
+  await clickSoldier(page, (await archerIds(page))[0]);
+  await expect(sideTab(page, 'garrison')).toHaveAttribute('aria-expanded', 'true');
+  await page.keyboard.press('Escape');
+  await expect(page.locator('#zombie-menu')).toBeHidden();
+  await page.keyboard.press('Escape');
+  await expect(page.locator('#zombie-menu')).toBeVisible();
+  await expect(action(page, 'resume')).toBeFocused();
+  await page.locator('#zombie-menu [data-action="mute"]').click();
+  await expect(page.locator('#zombie-menu [data-action="mute"]')).toHaveText('Sound off');
+  await page.keyboard.press('Escape');
+  await startSiege(page);
+  for (const speed of [4, 2, 0]) {
+    if (speed) await action(page, 'speed').filter({ hasText: `${speed}×` }).click();
+    else await action(page, 'pause').click();
+    await page.keyboard.press('Escape');
+    await expect.poll(() => ui(page, () => window.__game.state.speed)).toBe(0);
+    await action(page, 'resume').click();
+    await expect.poll(() => ui(page, () => window.__game.state.speed)).toBe(speed);
+  }
+  // A pending move destination, then the selection, are cancelled before the menu opens.
+  await clickSoldier(page, (await archerIds(page))[0]);
+  await page.keyboard.press('e');
+  expect(await ui(page, () => window.__zombieUi.movePending)).toBe(true);
+  await page.keyboard.press('Escape');
+  await expect(menu).toBeHidden();
+  expect(await ui(page, () => [window.__zombieUi.movePending, window.__zombieUi.selectedIds.size])).toEqual([false, 1]);
+  await page.keyboard.press('Escape');
+  await expect(menu).toBeHidden();
+  expect(await selected(page)).toEqual([]);
+  await page.keyboard.press('Escape');
+  await expect(menu).toBeVisible();
+  await page.keyboard.press('Escape');
+  await page.keyboard.press('Escape');
+  await page.locator('#zombie-menu [data-action="debug"]').click();
+  await expect(page.locator('#zombie-debug')).toBeVisible();
+  await page.keyboard.press('i');
+  await expect(page.locator('#zombie-debug')).toBeHidden();
+  page.once('dialog', dialog => dialog.accept());
+  await page.keyboard.press('Escape');
+  await page.locator('#zombie-menu [data-action="title"]').click();
+  await expect.poll(() => phase(page)).toBe('title');
+  expect(errors).toEqual([]);
+});
 async function clickSoldier(page, id) {
   const point = await page.evaluate(async id => {
     const { soldierGeometry, VIEW } = await import('/src/render/zombie-renderer.js');
@@ -197,7 +271,6 @@ test('preparation: a wall drag builds instantly and charges salvage', async ({ p
   });
   await expect.poll(() => ui(page, () => window.__game.state.salvage)).toBe(before.salvage - 50);
   await expect.poll(() => ui(page, () => window.__game.state.zombie.structures.length)).toBe(before.count + 5);
-  await sideTab(page, 'build').click();
   await page.locator('#zombie-palette [data-tool="wall"]').click();
   await clickTile(page, 31, 31);
   await expect(banner(page)).toContainText(/keep is permanent/i);

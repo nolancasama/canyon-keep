@@ -1,6 +1,24 @@
 # Current State
 
 ## Status
+**Zombie Siege collapsible sidebar, Esc menu, Keep-climbing diagnostics
+(2026-12-18).** DESIGN_DECISIONS 2026-12-18. Clicking the active Build /
+Economy / Garrison tab collapses the sidebar to a 52 px rail. The battlefield
+then widens: its logical width follows the theater aspect, 1.6–2.4, with
+height fixed at 800. Selecting something re-expands the sidebar, and alerts
+float over the map while it is collapsed. A topbar "Menu [Esc]" button
+replaces ⚙/♫. The menu holds Resume, Sound, Debug drawer, Return to title and
+Controls. Esc cancels the innermost unfinished action first (unchanged chain;
+`cancel()` now returns whether it cancelled anything) and opens the menu only
+when idle. Right-click never opens it. Opening the menu in a siege pauses the
+battle, and Resume restores the previous 1×/2×/4× speed. Keep climbing: new
+`test/zombie-climb-{tracker,probe}.js` plus `zombie-climb.test.js` (15 tests)
+over scenarios A–I. No climbing bug was reproduced, and no sim code changed.
+`npm run test:zombie` 470/470. `npm test` 673/686, the same 13 Frontier
+failures. `npm run e2e` 36/36 on hardware Chromium (GTX 1080, D3D11). The
+1366×768 screenshots (expanded, collapsed, menu, siege) were reviewed. Not
+human-playtested.
+
 **Zombie Siege progressive trenches, crossing congestion and Repair All
 categories (2026-12-16).** The user's 10-section plan, accepted with
 amendments (DESIGN_DECISIONS 2026-12-16 "Progressive trenches…"; rules SPEC
@@ -891,6 +909,13 @@ No browser suites, controller acceptance checks or screenshots were run/produced
 UI layout at 1366×768 and final aesthetics remain for controller/Claude review.
 
 ## Known Issues / Next Steps
+- **Sidebar rail / Esc menu (2026-12-18) need a playtest.** Does auto-expand
+  on selection fight players who collapsed on purpose? Are the rail labels
+  (Build / Econ / Guard) clear? The wider collapsed view shows more map at the
+  same zoom. Check that 2.4:1 on ultrawide screens does not feel stretched.
+  If the user sees zombies "looping" on the Keep again, run
+  `node test/zombie-climb-probe.js all` against that layout first. Tests show
+  the apparent loop is a stream of different zombies on one stair.
 - **Trenches / Repair All categories (2026-12-16) need a playtest.** Do empty
   trenches now hold too long (about 2 s more per crossing than before)? Does
   the horde visibly spread to other crossings? Can players read the four fill

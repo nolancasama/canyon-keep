@@ -2966,3 +2966,63 @@ Implemented by Claude directly (the user said no router).
 - On this PC (Node 24), `npm test` (a directory argument) skipped ten zombie
   test files that pass under `npm run test:zombie`. The cause has not been
   investigated.
+
+## 2026-12-18 — Collapsible sidebar, Esc menu, Keep-climbing diagnostics
+
+The user's two-part plan (UI declutter + Keep-climbing tests), accepted with
+amendments.
+
+- *"Collapsible panels" means one collapsible sidebar.* Build, Economy and
+  Garrison were already three tabs of a single 290 px sidebar, so only one was
+  ever open. Clicking the active tab collapses the sidebar to a slim tab rail
+  and gives the column to the battlefield. Clicking any tab expands it.
+  Rejected: three independent floating panels. They would be more clutter,
+  which is the opposite of the plan's goal.
+- *Deliberate selection re-expands the sidebar.* The selection info and
+  contextual commands live there. Selecting a unit or structure, recruiting,
+  focusing an alert or picking a tool therefore expands it on the right tab, so
+  no common action costs an extra click. Rejected: a separate compact
+  selection card for the collapsed state, which would duplicate UI.
+- *Alerts stay visible while the sidebar is collapsed.* They float over the
+  top-right of the battlefield.
+- *Esc menu with a visible Menu button.* Sound, Controls (the help list),
+  Debug and Return to Title move into a modal Esc menu. One "Menu [Esc]"
+  button in the topbar replaces the ⚙ and ♫ buttons, so mouse players can
+  reach the menu too. Start Siege, Pause, the speeds and all building and
+  command controls stay in the HUD. The I hotkey still toggles Debug.
+- *Esc opens the menu only when nothing is left to cancel.* The existing
+  cancellation chain is kept and now reports whether it cancelled something.
+  Right-click shares the chain but never opens the menu.
+- *Opening the menu in a siege pauses it and remembers the speed.* Resume
+  restores exactly that speed (1×, 2× or 4×). A siege that was already paused
+  stays paused. Outside a siege the menu changes no state.
+- *Keep-climbing: observe first, change nothing without a reproduction.*
+  Instrumentation is test-only (a tracker that reads `unit.climb` after each
+  step) and adds no production hooks. Climbing AI changes only if a test
+  reproduces a real failure. See the verification note below.
+- *The battlefield adopts the theater's aspect (added in review).* The canvas
+  had a fixed 1280×800 logical view, and CSS kept that aspect. On a
+  height-limited screen (1366×768) a collapsed sidebar only letterboxed the
+  map, so it gained nothing. The logical height stays 800. The width follows
+  the available area, clamped between 1.6 (the old shape, so the expanded
+  layout is unchanged) and 2.4. The camera keeps its centre. Rejected: scaling
+  the 1280×800 picture up, which would only zoom it and show no more of the
+  field.
+
+### Verification (2026-12-18)
+- *Keep climbing: no bug reproduced; climbing AI unchanged.* Probe:
+  `node test/zombie-climb-probe.js [A…H|I|all]`. Scenarios A–I (10, 50 and 200
+  zombies, congestion, gate ring, trench ring, wall with a filled trench,
+  mid-climb orders and gate opening, timesteps) all show 0 restarts, 0
+  aborts, 0 same-zombie repeats, 0 roof descents and re-climbs, 0 stuck or
+  stale climbs. The apparent loop is many different zombies on one climb
+  point: up to 48 distinct zombies used the same Keep stair edge in the
+  congestion scenario. Game speed cannot affect climb timers. 2× and 4× run
+  2 or 4 fixed `SIM_DT` ticks per frame (src/main.js), so the timestep never
+  changes.
+- *The tracker was proven both ways.* It fails scenario A when combat.js is
+  mutated to restart 1% of climbs, and passes on the real code.
+- *Limits.* G did not reproduce the earlier synthetic roof descents. H
+  exercises one archer move and one gate opening, not every event. Fixtures
+  make archers immortal and silent so climbs can be watched, and they continue
+  past a roof-overrun defeat.

@@ -88,9 +88,9 @@ export class ZombieInterface {
   constructor(game,canvas,audio) {
     this.game=game;this.canvas=canvas;this.audio=audio;
     this.root=document.getElementById('zombie-app');
-    this.el=Object.fromEntries(['resources','palette','side','status','pending','phase-actions','keep','clock','modal','info','actions','alerts','alert-announcement','unlocks','debug-toggle','sound-toggle'].map(id=>[id,document.getElementById(`zombie-${id}`)]));
+    this.el=Object.fromEntries(['resources','palette','side','status','pending','phase-actions','keep','clock','modal','menu','info','actions','alerts','alert-announcement','unlocks'].map(id=>[id,document.getElementById(`zombie-${id}`)]));
     this.camera={x:(WORLD-VIEW.width)/2,y:(WORLD-VIEW.height)/2,zoom:1};
-    this.tool='select';this.sideTab='build';this.rosterFilter='all';this.hover=null;this.pointer=null;this.hoverUnitId=null;this.hoverElapsed=0;this.intent={kind:'none'};this.previewCells=[];this.lineCost=0;
+    this.tool='select';this.sideTab='build';this.sideCollapsed=false;this.menuOpen=false;this.menuSpeed=null;this.rosterFilter='all';this.hover=null;this.pointer=null;this.hoverUnitId=null;this.hoverElapsed=0;this.intent={kind:'none'};this.previewCells=[];this.lineCost=0;
     // The stair preview faces the side with the shortest walk from the keep
     // until R chooses a direction by hand.
     this.stairDir='n';this.stairAuto=true;this.accessPlan=null;this.cutStairs=new Set();
@@ -104,10 +104,11 @@ export class ZombieInterface {
     this.unlockPanelOpen=false;this.command=new CommandPanel(this);this.debug=new DebugPanel(this);this.economy=new EconomyPanel(this);
     document.getElementById('zombie-advanced').addEventListener('toggle',e=>{if(this.command.open!==e.currentTarget.open)this.command.toggle(e.currentTarget.open);});
     this.root.addEventListener('change',e=>{if(e.target.matches?.('[data-sniper-mode]')){const r=this.api.setTargetMode([...this.selectedIds],e.target.value);this.handleResult(r,r.ok?`Snipers target ${MODE_NAME[e.target.value].toLowerCase()} first`:null);if(this.state.phase==='prep')this.save();this.refresh();}});
-    this.root.addEventListener('click',e=>{const button=e.target.closest('[data-action]');if(button&&!button.disabled&&(button.getAttribute('aria-disabled')!=='true'||['undo','redo'].includes(button.dataset.action))){this.audio?.unlock();this.rosterClick(button.dataset.action,button.dataset.value,e.shiftKey,e.detail);}});
+    this.root.addEventListener('click',e=>{const button=e.target.closest('[data-action]');if(this.menuOpen&&!this.el.menu.contains?.(button))return;if(button&&!button.disabled&&(button.getAttribute('aria-disabled')!=='true'||['undo','redo'].includes(button.dataset.action))){this.audio?.unlock();this.rosterClick(button.dataset.action,button.dataset.value,e.shiftKey,e.detail);}});
     this.root.addEventListener('pointerover',e=>{const on=!!e.target.closest?.('[data-action="repairAll"]:enabled');if(on!==this.repairAllHover)this.repairAllHover=on;});
     this.root.addEventListener('pointerleave',()=>{this.repairAllHover=false;});
-    this.el.palette.addEventListener('click',e=>{const button=e.target.closest('[data-tool]');if(button&&!button.disabled)this.select(button.dataset.tool);});
+    this.el.palette.addEventListener('click',e=>{if(this.menuOpen)return;const button=e.target.closest('[data-tool]');if(button&&!button.disabled)this.select(button.dataset.tool);});
+    document.addEventListener('focusin',e=>{if(this.menuOpen&&!this.el.menu.contains?.(e.target))this.el.menu.querySelector?.('[data-action="resume"]')?.focus();});
     const startHint=e=>{
       if(!this.active()||!e.target.closest('[data-action="start"]:enabled'))return;
       this.showHint('start',()=>this.readiness?.ok,3200);this.renderPending();
@@ -119,8 +120,9 @@ export class ZombieInterface {
     canvas.addEventListener('pointerup',e=>this.pointerUp(e));
     canvas.addEventListener('pointercancel',e=>{this.pointers.delete(e.pointerId);this.drag=null;this.box=null;this.deploy=null;this.pan=null;this.pinch=null;this.commandPress=null;this.refreshPointer();});
     canvas.addEventListener('pointerleave',()=>{this.pointer=null;this.hoverUnitId=null;this.hoverElapsed=0;this.intent={kind:'none'};if(!this.drag&&!this.pan){this.hover=null;this.previewCells=[];}this.updateCursor();});
-    canvas.addEventListener('wheel',e=>{if(!this.active())return;e.preventDefault();const p=this.canvasPoint(e);this.zoomAt(p.x,p.y,e.deltaY<0?1.15:1/1.15);},{passive:false});
+    canvas.addEventListener('wheel',e=>{if(!this.active()||this.menuOpen)return;e.preventDefault();const p=this.canvasPoint(e);this.zoomAt(p.x,p.y,e.deltaY<0?1.15:1/1.15);},{passive:false});
     canvas.addEventListener('contextmenu',e=>e.preventDefault());
+    if(typeof ResizeObserver!=='undefined'&&canvas.parentElement?.parentElement)new ResizeObserver(()=>this.fitView()).observe(canvas.parentElement.parentElement);
     document.addEventListener('keydown',e=>{if(this.active())this.keydown(e);});
     document.addEventListener('keyup',e=>this.keyup(e));
     window.addEventListener('blur',()=>{this.spaceHeld=false;this.pointers.clear();this.pan=null;this.drag=null;this.box=null;this.deploy=null;this.pinch=null;this.commandPress=null;this.refreshPointer();});
@@ -200,7 +202,7 @@ export class ZombieInterface {
   select(tool){
     if(this.state.phase!=='prep'&&tool!=='select')return;
     if(tool==='post')this.setSideTab('garrison');
-    else if(tool!=='select'&&this.sideTab!=='build')this.setSideTab('build');
+    else if(tool!=='select')this.setSideTab('build');
     const locked=pieces.has(tool)&&lockedTool(this.state,tool);
     if(locked){this.handleResult(locked);return;}
     this.audio?.unlock();this.tool=tool;this.stairAuto=true;this.movePending=false;this.fallbackPending=false;this.previewCells=[];
@@ -211,8 +213,26 @@ export class ZombieInterface {
   // A build tool can only be active while Build shows; Post (placing soldiers)
   // is the Garrison's one tool. Leaving drops the tool and any unfinished gesture.
   toolAllowed(tool=this.tool,tab=this.sideTab){return tool==='select'||(tool==='post'?tab==='garrison':tab==='build');}
-  setSideTab(tab){
+  setSideCollapsed(collapsed){
+    if(this.sideCollapsed===collapsed)return;this.sideCollapsed=collapsed;this.root.classList.toggle('sidebar-collapsed',collapsed);
+    const parent=collapsed?document.querySelector?.('.zombie-wrap'):document.querySelector?.('.zombie-context');
+    if(parent){if(collapsed){parent.append(this.el['alert-announcement'],this.el.alerts);}else{parent.prepend(this.el.alerts);parent.prepend(this.el['alert-announcement']);}}
+    if(typeof Event!=='undefined')window.dispatchEvent?.(new Event('resize'));
+    this.fitView();
+  }
+  // The battlefield takes the shape of the space it has: logical height stays
+  // 800, width follows the theater's aspect (1.6 = the original 1280×800, up to
+  // 2.4), so collapsing the sidebar widens the view instead of letterboxing it.
+  fitView(){
+    const wrap=this.canvas.parentElement,theater=wrap?.parentElement;if(!theater?.clientWidth)return;
+    const narrow=typeof window!=='undefined'&&window.innerWidth<=760,status=parseFloat(getComputedStyle(theater).getPropertyValue('--zombie-status-height'))||34;
+    const aspect=narrow?1.6:Math.max(1.6,Math.min(2.4,theater.clientWidth/Math.max(1,theater.clientHeight-status-8)));
+    const width=Math.round(800*aspect);if(width===VIEW.width)return;
+    const c=this.camera;c.x+=(VIEW.width-width)/2/c.zoom;VIEW.width=width;wrap.style.setProperty('--zombie-aspect',String(width/800));this.clamp();
+  }
+  setSideTab(tab,expand=true){
     if(!['build','economy','garrison'].includes(tab))return;
+    if(expand)this.setSideCollapsed(false);
     if(tab!=='garrison'&&this.reserveSelection.size){this.reserveSelection.clear();this.previewCells=[];this.groupPlan=null;this.deploy=null;}
     if(!this.toolAllowed(this.tool,tab)){
       this.tool='select';this.previewCells=[];this.previewAnchors=[];this.bridgePlan=null;this.drag=null;this.deploy=null;this.box=null;this.accessPlan=null;this.economy.previewData=null;
@@ -272,7 +292,7 @@ export class ZombieInterface {
   // Left: select, box-select, build, deploy, order. Middle or Space+drag: pan.
   // Right (anywhere, any time): cancel the unfinished action, nothing more.
   pointerDown(e){
-    if(!this.active())return;
+    if(!this.active()||this.menuOpen)return;
     if(e.button===2){e.preventDefault?.();this.cancel();return;}
     if(['victory','defeat'].includes(this.state.phase))return;
     this.audio?.unlock();this.canvas.focus({preventScroll:true});const p=this.canvasPoint(e);
@@ -294,7 +314,7 @@ export class ZombieInterface {
     else this.box={x0:p.x,y0:p.y,x1:p.x,y1:p.y,shift:e.shiftKey};
   }
   pointerMove(e){
-    if(!this.active())return;
+    if(!this.active()||this.menuOpen)return;
     // A second mouse button pressed during a drag is delivered as pointermove.
     if(e.button===2&&(this.drag||this.deploy||this.box)){e.preventDefault?.();this.cancel();return;}
     const p=this.canvasPoint(e);this.pointer=p;this.pointerShift=!!e.shiftKey;if(this.pointers.has(e.pointerId))this.pointers.set(e.pointerId,p);
@@ -309,6 +329,7 @@ export class ZombieInterface {
       if(this.groupPlan||this.tool==='stairs'){this.messageUntil=0;this.toast=null;}}this.refreshPointer();
   }
   pointerUp(e){
+    if(this.menuOpen)return;
     this.pointers.delete(e.pointerId);if(this.pinch){if(this.pointers.size<2)this.pinch=null;return;}
     if(!this.active()||e.button===2)return;
     const p=this.canvasPoint(e);this.pointer=p;this.pointerShift=!!e.shiftKey;this.hover=this.tileAt(p);
@@ -444,19 +465,30 @@ export class ZombieInterface {
     this.refresh();
   }
   /**
-   * Right-click and Escape: drop the one unfinished thing, innermost first —
-   * a drag or box, a pending destination, the active tool, then the selection.
+   * Right-click and Escape cancel the innermost unfinished action or selection.
+   * An idle Escape opens the menu; right-click never opens it.
    * Never builds, refunds, moves, swings gates or lights fuses.
    */
   cancel(){
-    if(this.reserveSelection.size){this.reserveSelection.clear();this.deploy=null;this.previewCells=[];this.groupPlan=null;this.refresh();return;}
-    if(this.command.cancelPick()){this.notify('Cancelled');this.refresh();return;}
+    if(this.reserveSelection.size){this.reserveSelection.clear();this.deploy=null;this.previewCells=[];this.groupPlan=null;this.refresh();return true;}
+    if(this.command.cancelPick()){this.notify('Cancelled');this.refresh();return true;}
+    const cancelled=!!(this.drag||this.deploy||this.box||this.movePending||this.fallbackPending||this.tool!=='select'||this.selectedIds.size||this.selectedStructureId!=null);
     this.groupPlan=null;this.accessPlan=null;this.cursorLabel='';this.demolitionPreview=null;
     if(this.drag||this.deploy||this.box){this.drag=null;this.deploy=null;this.box=null;this.previewCells=[];this.previewAnchors=[];this.bridgePlan=null;this.lineCost=0;this.notify('Cancelled');}
     else if(this.movePending||this.fallbackPending){this.movePending=false;this.fallbackPending=false;this.movePlan=null;this.previewCells=[];this.notify('Order cancelled');}
     else if(this.tool!=='select'){this.tool='select';this.previewCells=[];this.previewAnchors=[];this.bridgePlan=null;}
     else if(this.selectedIds.size||this.selectedStructureId!=null){this.selectedIds.clear();this.selectedStructureId=null;}
-    this.refresh();
+    this.refresh();return cancelled;
+  }
+  openMenu(){
+    if(this.menuOpen||!['prep','siege'].includes(this.state.phase)||this.startReserveModal||this.personnelModal)return;
+    this.menuOpen=true;this.menuState=this.state;this.menuPhase=this.state.phase;this.menuSpeed=this.menuPhase==='siege'&&this.state.speed>0?this.state.speed:null;
+    if(this.menuSpeed!=null)this.api.setSpeed(0);this.spaceHeld=false;this.pointers.clear();this.pan=null;this.pinch=null;this.el.menu.hidden=false;this.refresh();this.el.menu.querySelector?.('[data-action="resume"]')?.focus();
+  }
+  closeMenu(restore=true){
+    if(!this.menuOpen)return;const speed=this.menuSpeed;this.menuOpen=false;this.menuSpeed=null;this.el.menu.hidden=true;
+    if(restore&&speed!=null&&this.state===this.menuState&&this.state.phase===this.menuPhase)this.api.setSpeed(speed);
+    if(restore)this.canvas.focus({preventScroll:true});
   }
   // Destination markers for a confirmed order, shown briefly.
   markOrder(result,kind='move'){this.orderMarks={kind,cells:(result.assignments??[]).map(p=>({x:Math.floor(p.x),y:Math.floor(p.y),ok:true})),until:performance.now()+1600};}
@@ -571,7 +603,9 @@ export class ZombieInterface {
     if(!this.active())return;const api=this.api;let result;
     if(this.economy.action(action,value))return;
     switch(action){
-      case 'sideTab':this.setSideTab(value);break;
+      case 'sideTab':if(!this.sideCollapsed&&value===this.sideTab)this.setSideCollapsed(true);else this.setSideTab(value);break;
+      case 'menu':this.openMenu();break;
+      case 'resume':this.closeMenu();break;
       case 'rosterFilter':this.rosterFilter=value;break;
       case 'unlocks':if(this.state.phase==='prep')this.unlockPanelOpen=!this.unlockPanelOpen;break;
       case 'dismissUnlocks':this.unlockPanelOpen=false;break;
@@ -584,7 +618,7 @@ export class ZombieInterface {
       case 'zoomIn':this.zoomAt(VIEW.width/2,VIEW.height/2,1.25);break;
       case 'zoomOut':this.zoomAt(VIEW.width/2,VIEW.height/2,1/1.25);break;
       case 'mute':this.audio?.toggle();break;
-      case 'debug':this.debug.toggle();if(!this.debug.open&&this.debug.root.contains?.(document.activeElement))this.el['debug-toggle'].focus();break;
+      case 'debug':this.debug.toggle();if(this.debug.open)this.setSideCollapsed(false);if(this.menuOpen)this.closeMenu();else if(!this.debug.open&&this.debug.root.contains?.(document.activeElement))this.canvas.focus({preventScroll:true});break;
       case 'selectKeep':if(this.el.info.contains?.(document.activeElement))this.canvas.focus({preventScroll:true});this.setSideTab(this.state.phase==='prep'?'build':'garrison');this.selectedIds.clear();this.selectedStructureId='keep';break;
       case 'repairKeep':result=api.repairKeep(value==='full'?undefined:Number(value));if(result.ok){if(this.el.info.contains?.(document.activeElement))this.canvas.focus({preventScroll:true});this.handleResult(result,`Keep repaired · ${Math.round(result.restored)} HP for ${salvage(result.cost)}`);result=null;}break;
       case 'start':if(this.state.zombie.reserve.some(a=>a.hp>0)){this.startReserveModal=true;break;} // falls through when no reserves
@@ -649,7 +683,7 @@ export class ZombieInterface {
       case 'archer':this.reserveSelection.clear();if(shift){const id=Number(value);if(!this.selectedIds.delete(id))this.selectedIds.add(id);}else this.selectedIds=new Set([Number(value)]);this.selectedConnectorId=null;this.setSideTab('garrison');if(this.state.phase==='prep')this.tool='post';break;
       case 'continue':result=api.continue();if(result.ok){this.selectedConnectorId=null;this.tool='select';this.save();}break;
       case 'retry':result=api.retry();if(result.ok){this.selectedIds.clear();this.selectedConnectorId=null;this.tool='select';this.save();}break;
-      case 'title':if(this.state.phase==='siege'&&!window.confirm('Return to title and leave this siege?'))break;if(this.state.phase==='prep')this.save();api.returnToTitle();break;
+      case 'title':if(this.state.phase==='siege'&&!window.confirm('Return to title and leave this siege?'))break;if(this.state.phase==='prep')this.save();this.closeMenu(false);api.returnToTitle();break;
     }
     if(result)this.handleResult(result);this.syncData();
     // Turning a stair, a gate or a bridge changes what the pointer is over.
@@ -663,9 +697,11 @@ export class ZombieInterface {
   keydown(e){
     if(this.personnelModal){if(e.key==='Escape'){e.preventDefault();this.canvas.focus({preventScroll:true});this.action('personnelCancel');}return;}
     if(this.startReserveModal){if(e.key==='Escape'||e.key==='Enter'){e.preventDefault();this.canvas.focus({preventScroll:true});this.action(e.key==='Escape'?'continueDeployment':'confirmStart');}return;}
+    if(this.menuOpen){if(e.key==='Escape'){e.preventDefault();this.closeMenu();return;}if(e.key==='Tab'){const items=[...this.el.menu.querySelectorAll('button:not([disabled]),summary')].filter(item=>item.getClientRects().length);if(items.length){const i=items.indexOf(document.activeElement);if(e.shiftKey&&i<=0){e.preventDefault();items[items.length-1].focus();}else if(!e.shiftKey&&(i<0||i===items.length-1)){e.preventDefault();items[0].focus();}}}return;}
     if(e.key==='Escape'&&this.economy.resource){this.economy.resource=null;this.refresh();return;}
     if(e.key==='Escape'&&this.command.picking){this.cancel();return;}
     if(/INPUT|TEXTAREA|SELECT/.test(e.target.tagName)||e.target.isContentEditable)return;
+    if(e.key==='Escape'){e.preventDefault();if(!this.cancel())this.openMenu();return;}
     if((e.ctrlKey||e.metaKey)&&!e.altKey&&this.state.phase==='prep'&&(e.key.toLowerCase()==='z'||e.key.toLowerCase()==='y')){e.preventDefault();this.action(e.key.toLowerCase()==='y'||e.shiftKey?'redo':'undo');return;}
     if(e.altKey||e.ctrlKey||e.metaKey)return;
     if(e.key==='Enter'&&e.target.closest?.('button,summary'))return;
@@ -680,7 +716,6 @@ export class ZombieInterface {
     if(['d','arrowright'].includes(k)){c.x+=step;this.clamp();e.preventDefault();return;}
     if(k==='v'){this.overview();return;}if(k==='='||k==='+'){this.zoomAt(VIEW.width/2,VIEW.height/2,1.2);return;}if(k==='-'){this.zoomAt(VIEW.width/2,VIEW.height/2,1/1.2);return;}
     if(k==='z'){this.focusUnits();return;}
-    if(k==='escape'){this.cancel();return;}
     if(k==='c'){this.action('coverage');return;}
     if(k==='o'){this.setSideTab('garrison');this.command.toggle();document.getElementById('zombie-advanced').open=this.command.open;this.refresh();return;}
     if(k==='i'){this.action('debug');return;}
@@ -692,18 +727,19 @@ export class ZombieInterface {
   keyup(e){if(e.code==='Space')this.spaceHeld=false;this.pointerShift=!!e.shiftKey;this.refreshPointer();}
   update(dt){
     this.gestureEffects=this.gestureEffects.filter(e=>performance.now()-e.at<1200);
-    const on=this.active();this.root.hidden=!on;if(!on){this.lastPhase='';this.lastState=null;this.debug.toggle(false);return;}
+    const on=this.active();this.root.hidden=!on;if(!on){this.closeMenu(false);this.lastPhase='';this.lastState=null;this.debug.toggle(false);return;}
     const s=this.state,entered=this.lastState!==s;
+    if(this.menuOpen&&(s!==this.menuState||s.phase!==this.menuPhase))this.closeMenu(false);
     if(entered){this.selectedIds.clear();this.reserveSelection.clear();this.startReserveModal=false;this.personnelModal=null;this.repairAllHover=false;this.selectedConnectorId=null;this.dataKey='';this.tool='select';this.previewCells=[];this.movePending=false;this.fallbackPending=false;this.badFallbacks=null;this.knownCutStairs=null;this.lastKeepHP=null;this.keepFlashUntil=0;this.alertMemory=null;this.alertNew.clear();this.bannerFailure=null;this.hint=null;this.lastState=s;}
     if(this.lastPhase!==s.phase||entered){
-      this.setSideTab(s.phase==='prep'?'build':'garrison');
+      this.setSideTab(s.phase==='prep'?'build':'garrison',false);
       this.groupPlan=null;this.accessPlan=null;this.previewCells=[];
       if(entered||s.phase==='prep')this.debug.inspect(null);
       this.unlockPanelOpen=s.phase==='prep'&&!s.zombie.debug&&this.api.seeUnlocks().shown;
       if(s.phase==='prep'){this.save();this.dataKey='';if(entered||this.framedSiege!==s.siegeIndex){this.framedSiege=s.siegeIndex;this.frameEntries();}}
       this.lastPhase=s.phase;this.syncData(true);this.knownCutStairs??=new Set(this.cutStairs);this.refresh();
     }
-    if(!this.toolAllowed())this.setSideTab(this.sideTab);
+    if(!this.toolAllowed())this.setSideTab(this.sideTab,false);
     this.observationClock+=dt;this.refreshClock+=dt;this.syncData();this.refreshPointer();if(this.hoverUnitId!=null)this.hoverElapsed+=dt;
     for(const id of this.selectedIds)if(!s.zombie.archers.some(a=>a.id===id&&a.hp>0))this.selectedIds.delete(id);
     if(this.refreshClock>=.15){this.refreshClock=0;this.refresh();}
@@ -735,10 +771,8 @@ export class ZombieInterface {
         button.classList.toggle('active',active);button.setAttribute('aria-pressed',String(active));
       }
     }
-    this.el['debug-toggle'].setAttribute?.('aria-expanded',String(this.debug.open));
-    const sound=this.el['sound-toggle'],muted=!!this.audio?.muted,glyph=muted?'🔇':'♫';
-    sound.setAttribute?.('aria-pressed',String(muted));
-    if(sound.textContent!==glyph)sound.textContent=glyph;
+    const sound=this.el.menu.querySelector?.('[data-action="mute"]');if(sound){sound.textContent=this.audio?.muted?'Sound off':'Sound on';sound.setAttribute('aria-pressed',String(!this.audio?.muted));}
+    this.el.menu.querySelector?.('[data-action="debug"]')?.setAttribute('aria-expanded',String(this.debug.open));
   }
   renderAlerts(battle){
     const el=this.el.alerts,now=performance.now();
@@ -799,7 +833,7 @@ export class ZombieInterface {
     this.renderAlerts(battle);
     this.el.clock.textContent=`${battle?`${Math.floor(s.time/60)}:${String(Math.floor(s.time%60)).padStart(2,'0')} · `:''}Zoom ${Math.round(this.camera.zoom*100)}%`;
     const tab=this.sideTab,build=tab==='build',economy=tab==='economy',garrison=tab==='garrison';
-    for(const button of document.getElementById('zombie-side-tabs').querySelectorAll('[data-action="sideTab"]'))button.setAttribute('aria-pressed',String(button.dataset.value===tab));
+    for(const button of document.getElementById('zombie-side-tabs').querySelectorAll('[data-action="sideTab"]')){button.setAttribute('aria-pressed',String(button.dataset.value===tab));button.setAttribute('aria-expanded',String(!this.sideCollapsed));}
     this.el.palette.hidden=!prep||!build;
     if(prep)this.buildPalette();
     for(const button of this.el.palette.querySelectorAll('[data-tool]')){
