@@ -299,6 +299,10 @@ CONFIG.zombie = {
     tramplePerSecond:.04, bruteTrample:3, lossOnDestroyed:1,
     access:[{max:8,factor:1,housing:4},{max:16,factor:.75,housing:4},{max:Infinity,factor:.5,housing:2}],
     legacyCap:12, legacyGrowth:2, debugHousing:1000,
+    // New games start with one free House and Farm (DESIGN_DECISIONS
+    // 2026-12-19). Ranges are tiles between the keep's outer edge and the
+    // footprint; a range widens by `expandStep` up to `maxRange` if empty.
+    startingSettlement: { house:{min:3,max:6}, farm:{min:5,max:9}, clearance:2, expandStep:2, maxRange:24 },
   },
   refunds: { current: 1, earlier: 0.75 },
   civilians: { speed:1.2, contactRadius:.6, contactSeconds:1, commuteCap:40 },

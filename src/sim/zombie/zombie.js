@@ -16,7 +16,7 @@ import { inspectZombie, navigationOverlay } from './diagnostics.js';
 import { zoneApi, loadZones, resetZones } from './zones.js';
 import { commandApi, loadCommand } from './command.js';
 import { stepOrders, warnGates, resetOrders, noteManual, soundAlarm, groupFallBack } from './orders.js';
-import { isBuilding, buildings, previewBuilding, placeBuilding, rotateHouseLadder, replant } from './buildings.js';
+import { isBuilding, buildings, previewBuilding, placeBuilding, rotateHouseLadder, replant, placeStartingSettlement } from './buildings.js';
 import { initializeEconomy, validateEconomy, recruitmentCheck, spendFood, harvest, projectedHarvest } from './economy.js';
 import { clearHistory, constructionHistory, forgetSoldierMoves, investment, logisticsPreview, migrateConstruction, refundOf, replayConstruction, selectDemolition, spanPieces, structurePieces, transact, validateInvestments } from './construction.js';
 import { assignWorkers, assignHomes, workerCounts, commuteRoutes, evacuationForecast, startEvacuation, stepCivilians, resetCivilians, validateCivilians, civilianRecords } from './civilians.js';
@@ -59,7 +59,11 @@ function prepareEncounter(state) {
   z.announcement=encounter.announcement;
 }
 
-export function createZombieState(seed=CONFIG.seed) {
+// A `settlementSeed` places the starting House and Farm (DESIGN_DECISIONS
+// 2026-12-19). The title screen's New passes a fresh one every game, while
+// the siege seed stays fixed. Without it the field is bare, as mechanics
+// fixtures and the debug sandbox expect.
+export function createZombieState(seed=CONFIG.seed,{settlementSeed}={}) {
   const keep={...ZOMBIE_MAP.keep,hp:rules().keepHp,maxHp:rules().keepHp,door:{hp:rules().doorHp,maxHp:rules().doorHp}};
   const state={stageId:'zombie',phase:'prep',siegeIndex:1,salvage:rules().startingSalvage,time:0,tick:0,speed:1,rng:createRng(seed),nextId:1,
     zombie:{keep,structures:[],archers:[],reserve:[],zombies:[],corpses:new Float32Array(N),structureRevision:0,rampRevision:0,postingRevision:0,
@@ -68,6 +72,7 @@ export function createZombieState(seed=CONFIG.seed) {
   prepareEncounter(state);
   for(let i=0;i<rules().startingArchers;i++) state.zombie.reserve.push(newArcher(state));
   initializeEconomy(state);
+  if(Number.isInteger(settlementSeed)) {placeStartingSettlement(state,settlementSeed>>>0);assignHomes(state);}
   return state;
 }
 // Soldier kinds share one model (SPEC §16.12); only HP, price and weapon differ.

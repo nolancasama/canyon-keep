@@ -2989,3 +2989,32 @@ be rebuilt yet (anchors down). The notice reports per category ("1 repaired,
 2 rebuilt, 1 restored · 63 salvage spent.") and anything waiting for anchors.
 
 Saves: no format change (still v7).
+
+### 16.23 Starting settlement (2026-12-19)
+
+A New campaign starts with one House and one Farm. Both are complete, at full
+HP, with crops planted, and free. Starting salvage, food, civilians and
+archers are unchanged, and nothing is walled in.
+
+Placement (`placeStartingSettlement`, config `economy.startingSettlement`):
+
+- Distance is the number of empty tiles between the keep's outer edge and the
+  2×2 footprint (Chebyshev gap). House 3–6, Farm 5–9. The House is placed
+  first, then the Farm.
+- A candidate site passes `previewBuilding` (open ground, clear of the keep,
+  the door and structures; the House ladder needs clear ground). It keeps at
+  least `clearance` (2) empty tiles from the other building. Its one-tile ring
+  is open ground ('.', no structure, door or keep, inside the map). Its
+  `buildingAccess` reaches a store on foot.
+- The distance is drawn uniformly among the distances that have a valid site,
+  then a site and a ladder direction at that distance. An empty range widens
+  by `expandStep` (2) up to `maxRange` (24). A building with no valid site is
+  left out.
+- Randomness comes from `settlementSeed ^ 0x5e771e` on its own generator;
+  `state.rng` is never advanced. The title screen's New passes a fresh
+  32-bit seed. Without one (tests, debug sandbox) the field is bare.
+- Starting pieces have `invest: [{prep:0, salvage:0}]`, so demolition refunds
+  nothing. Their `cost` is the normal quarter price, so repairs and rebuilds
+  are charged normally. Otherwise they are ordinary buildings.
+
+Saves: no format change (v7). Loading never adds a settlement.

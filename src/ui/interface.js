@@ -103,7 +103,8 @@ export class Interface {
     if(['briefing','journal','scoutReport','start','retry','title','stageCanyon','stageFrontier','generateFrontier','playSeed','replayFrontier'].includes(action))this.guardsOpen=false;
     // Castle Builder owns its own screen (src/ui/castle-interface.js).
     if(action==='debugZombie'){api.zombie.debugEnter();globalThis.__zombieUi?.debug.toggle(true);this.refresh();return;}
-    if(action==='stageZombie'){api.selectStage('zombie');this.refresh();return;}
+    // A fresh settlement seed each New game; the siege seed stays fixed.
+    if(action==='stageZombie'){const values=new Uint32Array(1);const settlementSeed=globalThis.crypto?.getRandomValues?globalThis.crypto.getRandomValues(values)[0]:Math.floor(Math.random()*0x100000000);api.selectStage('zombie',{settlementSeed});this.refresh();return;}
     if(action==='continueZombie'){const loaded=api.zombie.loadZombie(zombieSave.load());if(!loaded.ok)this.notify(loaded.reason);this.refresh();return;}
     if(action==='stageCastle'){api.startCastle({skills:this.career.record.skills});this.refresh();return;}
     if(action==='continueCastle'){const saved=globalThis.__castleSave?.load?.();const loaded=saved?api.loadCastle(saved):{ok:false,reason:'No saved castle'};if(!loaded.ok)this.notify(loaded.reason);this.refresh();return;}

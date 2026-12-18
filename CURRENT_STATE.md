@@ -1,6 +1,17 @@
 # Current State
 
 ## Status
+**Zombie Siege starting settlement (2026-12-19).** DESIGN_DECISIONS
+2026-12-19 "Starting settlement"; SPEC §16.23. New from the title screen
+starts with one free, complete House (3–6 tiles from the keep's edge) and
+Farm (5–9), placed from a fresh `settlementSeed` on its own generator. The
+siege seed, encounters, resources and units are unchanged. Starting pieces
+refund nothing; repairs are priced normally. Fixtures, debug sandbox and
+saves stay bare. Enclosing the settlement costs 490–950 of the 1500 salvage
+(median 650). New `test/zombie-starting-settlement.test.js` (9 tests,
+mutation-checked), plus one e2e spec. `npm run test:zombie` 479/479.
+Not human-playtested.
+
 **Zombie Siege build-first sidebar (2026-12-19).** DESIGN_DECISIONS
 2026-12-19. Announced entries, the empty economy box on Build, Unlocks and
 Overview are gone. The build palette fills the sidebar height, from 634px at

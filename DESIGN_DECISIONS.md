@@ -3055,3 +3055,45 @@ The user's sidebar-cleanup plan, accepted with amendments.
   height, and the palette keeps at least 160px. Below 1100px the sidebar wraps
   under the map and keeps its stacked flow. Rejected: keeping the 45% cap on
   inspection, because it cut off Repair/Demolish on a selected wall.
+
+## 2026-12-19 — Starting settlement: one free House and Farm, placed from a seed
+
+The user's plan (sent twice; the second revision's ranges and balance check
+win), accepted with amendments. Rules: SPEC §16.23.
+
+- *What a New game gets.* One complete House and one complete Farm beside the
+  keep, at full HP, with crops planted. Salvage, food, civilians and archers
+  are unchanged. Nothing is walled in.
+- *A separate settlement seed.* Every Zombie Siege campaign used the fixed
+  `CONFIG.seed`, so "use the map seed" alone would have given every game the
+  same layout. The title screen's New now draws a fresh `settlementSeed`. The
+  siege seed stays fixed, and placement uses its own salted generator, so
+  encounters and battle randomness are exactly what they were. The same
+  settlement seed always gives the same layout. Rejected: randomising the
+  game seed, which would also change every siege's entries.
+- *Opt-in at creation.* `createZombieState(seed, {settlementSeed})` places the
+  settlement only when given a seed. Test fixtures, the e2e harness, the debug
+  sandbox and loaded saves keep the bare field, so the 470 existing mechanics
+  tests stay untouched and no save can gain buildings. Rejected: on by
+  default, which broke 39 fixtures that build next to the keep.
+- *Ranges: House 3–6, Farm 5–9 empty tiles from the keep's outer edge.* They
+  are in config (`economy.startingSettlement`). The distance is drawn evenly
+  first, then a site at that distance; outer rings hold about 1.5× the sites,
+  and drawing sites directly would favour the outer edge. The buildings keep
+  2 clear tiles between them. Every candidate also needs a one-tile ring of
+  open ground, which keeps it off rocks, forests, entries, the door and the
+  edge, and leaves room for a wall. The ordinary placement rules apply, and
+  both buildings must be reachable on foot (`buildingAccess`). An empty range
+  widens by 2 up to 24. A building that still has no site is left out.
+- *Balance check.* A rectangular wall ring with one tile of clearance around
+  the keep, House and Farm, plus a gate, costs 490–950 salvage (median 650)
+  out of 1500. That leaves 550–1010 for other defences. Walling the keep alone
+  costs 270–430. The first plan's 4–8/6–12 ranges reached 1090 (410 left).
+  The revised ranges were kept as given, with no economy changes.
+- *No free refund.* Starting pieces carry `invest: [{prep:0, salvage:0}]`, so
+  demolition refunds nothing. Their `cost` is the normal quarter price, so
+  repairs and rebuilding cost what they would for a bought building.
+- *Workers stay the player's choice.* All civilians start idle. The Farm
+  yields once the player staffs it in Economy, like any farm.
+- *Opening camera.* Settlement buildings are framed from up to 24 tiles
+  away, instead of 10, so a Farm 9 tiles out is visible on the first screen.

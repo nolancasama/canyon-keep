@@ -1,6 +1,8 @@
 import { CONFIG } from '../../config.js';
 import { ZOMBIE_MAP } from '../../data/zombie/map.js';
 import { W, N, graph, groundLayout, stairEntry } from './graph.js';
+import { buildingAccess } from './logistics.js';
+import { random } from '../rng.js';
 
 const E = () => CONFIG.zombie.economy;
 export const isBuilding = s => ['house','farm','granary'].includes(s?.type);
@@ -27,7 +29,7 @@ export function rotateHouseLadder(state,s,dir) {
   return {ok:true,dir,id:ladder.id};
 }
 export function previewBuilding(state,type,x,y,options={}) {
-  const cost=E().prices[type], fail=reason=>({ok:false,reason,cost});
+  const cost=E().prices[type], fail=reason=>({ok:false,reason,cost}), free=options?.starting===true;
   if(state.phase!=='prep') return fail('Preparation only');
   if(!isBuilding({type})) return fail('Choose a settlement building');
   if(!Number.isInteger(x)||!Number.isInteger(y)) return fail('Unbuildable ground');
@@ -44,20 +46,79 @@ export function previewBuilding(state,type,x,y,options={}) {
     const corner=ladderCorner(x,y,dir);
     if(stairEntry(groundLayout(state),corner.y*W+corner.x,dir,CONFIG.zombie.wallHeight)===null) return fail('Ladder entrance needs clear ground outside the house');
   }
-  return state.salvage<cost?fail('Not enough salvage'):{ok:true,cost,dir};
+  return !free&&state.salvage<cost?fail('Not enough salvage'):{ok:true,cost,dir,free};
 }
+// `starting` places a free settlement building: nothing is charged, and its
+// investment ledger is zero, so demolition refunds nothing. `cost` still
+// prices repairs and rebuilding like any other building.
 export function placeBuilding(state,type,x,y,options) {
   const check=previewBuilding(state,type,x,y,options); if(!check.ok) return check;
   const building=state.nextId++,hp=E().hp[type];
   const ladder=type==='house'?ladderCorner(x,y,check.dir):null;
   for(let dy=0;dy<2;dy++) for(let dx=0;dx<2;dx++) state.zombie.structures.push({
     id:state.nextId++,building,type,x:x+dx,y:y+dy,hp,maxHp:hp,cost:check.cost/4,destroyed:false,rubble:false,
-    invest:[{prep:state.siegeIndex,salvage:check.cost/4}],
+    invest:[check.free?{prep:0,salvage:0}:{prep:state.siegeIndex,salvage:check.cost/4}],
     ...(type==='farm'?{crop:1}:{}),...(type==='house'?{ladder:x+dx===ladder.x&&y+dy===ladder.y,...(x+dx===ladder.x&&y+dy===ladder.y?{dir:check.dir}:{})}:{}),
     ...(type==='granary'&&dx===0&&dy===0?{food:0}:{})});
-  state.salvage-=check.cost;
+  if(!check.free) state.salvage-=check.cost;
   const placed=state.zombie.structures.slice(-4);
-  return {ok:true,id:(type==='house'?placed.find(s=>s.ladder):placed[0]).id,building,cost:check.cost};
+  return {ok:true,id:(type==='house'?placed.find(s=>s.ladder):placed[0]).id,building,cost:check.free?0:check.cost};
+}
+
+// ---- Starting settlement (DESIGN_DECISIONS 2026-12-19) ----
+// Gap in tiles between two rectangles (0 = touching or overlapping).
+const gap=(a,b)=>Math.max(0,a.x-(b.x+b.w),b.x-(a.x+a.w),a.y-(b.y+b.h),b.y-(a.y+a.h));
+// Its own generator, salted from the seed, so state.rng (encounters, battle
+// randomness) is untouched and older seeds play exactly as before.
+const SETTLEMENT_SALT=0x5e771e;
+function shuffled(list,rng) {
+  for(let i=list.length-1;i>0;i--) {const j=Math.floor(random(rng)*(i+1));[list[i],list[j]]=[list[j],list[i]];}
+  return list;
+}
+// Every tile in a one-tile ring around the footprint must be open ground, so
+// a wall can always be raised against the building and nothing is wedged
+// against a rock, a forest, an entry or the map edge.
+function ringClear(state,x,y) {
+  const k=state.zombie.keep,d=CONFIG.zombie.keepDoor;
+  for(let b=y-1;b<=y+2;b++) for(let a=x-1;a<=x+2;a++) {
+    if(a<0||b<0||a>=W||b>=W||ZOMBIE_MAP.map[b][a]!=='.'||a>=k.x&&a<k.x+k.w&&b>=k.y&&b<k.y+k.h||a===d.x&&b===d.y) return false;
+    if(state.zombie.structures.some(s=>s.x===a&&s.y===b)) return false;
+  }
+  return true;
+}
+function tryStarting(state,type,x,y,dir) {
+  const z=state.zombie,count=z.structures.length,nextId=state.nextId;
+  const result=placeBuilding(state,type,x,y,{dir,starting:true});
+  if(!result.ok) return null;
+  z.structureRevision++;
+  if(buildingAccess(state,z.structures.slice(count))[0]) return result;
+  z.structures.length=count;state.nextId=nextId;z.structureRevision++;
+  return null;
+}
+/** One complete House and Farm around the keep, chosen from `seed`. The
+ * distance is drawn first, evenly over the range, then a site at that
+ * distance: outer rings hold more tiles, and drawing sites directly would
+ * favour the edge of the range. A range with no valid site widens by
+ * `expandStep` up to `maxRange`; a building still without one is left out
+ * rather than placed badly. Returns the placed building ids by type. */
+export function placeStartingSettlement(state,seed) {
+  const cfg=E().startingSettlement,k=state.zombie.keep,rng={seed:(seed^SETTLEMENT_SALT)>>>0},placed={},sites=[];
+  for(const type of ['house','farm']) {
+    const {min}=cfg[type];let found=null,tried=min-1;
+    for(let max=cfg[type].max;!found&&max<=Math.max(cfg[type].max,cfg.maxRange);max+=cfg.expandStep) {
+      const rings=new Map();
+      for(let y=0;y<W-1;y++) for(let x=0;x<W-1;x++) {
+        const box={x,y,w:2,h:2},d=gap(box,k);
+        if(d>tried&&d<=max&&sites.every(s=>gap(box,s)>=cfg.clearance)&&ringClear(state,x,y)) rings.set(d,[...(rings.get(d)??[]),box]);
+      }
+      tried=Math.max(tried,max);
+      search: for(const d of shuffled([...rings.keys()].sort((a,b)=>a-b),rng)) for(const box of shuffled(rings.get(d),rng)) {
+        for(const dir of type==='house'?shuffled(['n','e','s','w'],rng):['n']) if((found=tryStarting(state,type,box.x,box.y,dir))) {sites.push(box);break search;}
+      }
+    }
+    if(found) placed[type]=found.building;
+  }
+  return placed;
 }
 export function damageBuilding(state,s,damage) {
   const hp=Math.max(0,s.hp-damage);

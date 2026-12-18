@@ -825,3 +825,33 @@ for (const viewport of VIEWPORTS) {
     expect(await phase(page)).toBe('siege');
   });
 }
+
+test('new game: the title New button starts with one House and one Farm, placed differently each game', async ({ page }) => {
+  const errors = [];
+  page.on('pageerror', error => errors.push(error.message));
+  page.on('console', message => { if (message.type() === 'error' && !message.text().startsWith('Failed to load resource')) errors.push(message.text()); });
+  await page.goto('/');
+  await page.waitForFunction(() => window.__game && window.__zombieUi, null, { timeout: 10_000 });
+  const settlement = () => ui(page, () => {
+    const { state } = window.__game, z = state.zombie, groups = new Map();
+    for (const s of z.structures) if (s.building != null) groups.set(s.building, [...(groups.get(s.building) ?? []), s]);
+    return { salvage: state.salvage, total: z.structures.length,
+      buildings: [...groups.values()].map(p => ({ type: p[0].type, x: Math.min(...p.map(s => s.x)), y: Math.min(...p.map(s => s.y)), whole: p.length === 4 && p.every(s => s.hp === s.maxHp) })) };
+  });
+  const layouts = [];
+  for (let i = 0; i < 3; i++) {
+    if (i) await ui(page, () => { window.__game.api.returnToTitle(); window.__zombieUi.refresh?.(); });
+    await page.locator('[data-action="stageZombie"]').click();
+    await expect.poll(() => ui(page, () => window.__game.state.stageId)).toBe('zombie');
+    const s = await settlement();
+    expect(s.salvage).toBe(1500);
+    expect(s.total).toBe(8);
+    expect(s.buildings.map(b => b.type).sort()).toEqual(['farm', 'house']);
+    expect(s.buildings.every(b => b.whole)).toBe(true);
+    layouts.push(JSON.stringify(s.buildings));
+  }
+  expect(new Set(layouts).size, 'three New games, three settlements').toBeGreaterThan(1);
+  await expect(canvas(page)).toBeVisible();
+  await page.screenshot({ path: test.info().outputPath('new-game-settlement.png') });
+  expect(errors).toEqual([]);
+});

@@ -265,9 +265,11 @@ export class ZombieInterface {
   frameEntries(){
     const z=this.state.zombie,k=z.keep,cx=k.x+k.w/2,cy=k.y+k.h/2,pad=3;
     let x0=k.x,y0=k.y,x1=k.x+k.w,y1=k.y+k.h;
-    const include=(x,y,w=1,h=1)=>{if(Math.hypot(x+w/2-cx,y+h/2-cy)>10)return;x0=Math.min(x0,x);y0=Math.min(y0,y);x1=Math.max(x1,x+w);y1=Math.max(y1,y+h);};
+    // Settlement buildings (the starting House and Farm lie up to 11 tiles
+    // out) are framed from further away; the zoom floor still holds.
+    const include=(x,y,w=1,h=1,reach=10)=>{if(Math.hypot(x+w/2-cx,y+h/2-cy)>reach)return;x0=Math.min(x0,x);y0=Math.min(y0,y);x1=Math.max(x1,x+w);y1=Math.max(y1,y+h);};
     for(const a of z.archers)if(a.hp>0)include(a.x-.5,a.y-.5);
-    for(const s of z.structures)if(s.hp>0&&!s.destroyed)include(s.x,s.y);
+    for(const s of z.structures)if(s.hp>0&&!s.destroyed)include(s.x,s.y,1,1,s.building!=null?24:10);
     this.camera.zoom=Math.max(1.35,Math.min(1.8,VIEW.width/((x1-x0+2*pad)*TILE),VIEW.height/((y1-y0+2*pad)*TILE)));
     this.centerOn({x:x0-pad,y:y0-pad,w:x1-x0+2*pad,h:y1-y0+2*pad});this.workingCamera={...this.camera};this.overviewCamera=null;
   }
