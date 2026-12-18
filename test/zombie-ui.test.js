@@ -105,7 +105,8 @@ test('zombie UI: preparation resource details and views preserve camera and sold
     ui.action('sideTab',view);
     assert.deepEqual(ui.camera,camera);
     assert.deepEqual([...ui.selectedIds],[id]);
-    assert.match(ui.economy.el.innerHTML,new RegExp(`data-side-view="${view}"`));
+    // Build shows no economy box: the build palette owns that space.
+    if(view==='build')assert.equal(ui.economy.el.hidden,true);else assert.match(ui.economy.el.innerHTML,new RegExp(`data-side-view="${view}"`));
   }
   for(const [resource,text] of [['salvage',/1500 salvage/],['food',/Keep: 40\/60/],['population',/Civilians: 6.*Soldiers: 12/]]){
     ui.action('resource',resource);
@@ -146,13 +147,13 @@ test('zombie UI: Economy jobs, logistics overlay and instant buildings use the p
   assert.doesNotMatch(ui.economy.el.innerHTML,/approve|blueprint|construction:keep/i);
 });
 
-test('zombie UI: locked tools collapse by category, and briefings reopen after reload',t=>{
+test('zombie UI: locked tools collapse by category, and each siege announces its unlocks once',t=>{
   const {game,ui,event}=interfaceFixture(t),api=game.api.zombie;
   const halfWallButton=()=>ui.el.palette.innerHTML.match(/<button [^>]*data-tool="halfwall"[^>]*>.*?<\/button>/)?.[0]??'';
   assert.equal(halfWallButton(),'');
-  assert.match(ui.el.palette.innerHTML,/Half Wall · Siege 2.*locked, see Unlocks/);
-  assert.match(ui.el.unlocks.innerHTML,/Siege 1 — First Contact/);
-  assert.equal(ui.el.unlocks.hidden,false);
+  assert.match(ui.el.palette.innerHTML,/Half Wall · Siege 2[^"]*">\d+ more in later sieges/);
+  assert.match(ui.toast?.text??'',/^Siege 1 — First Contact · New: /,'the briefing is a passing toast');
+  assert.equal('unlocks' in ui.el,false,'no permanent unlocks panel');
 
   ui.select('wall');
   ui.select('halfwall');
@@ -163,12 +164,8 @@ test('zombie UI: locked tools collapse by category, and briefings reopen after r
   assert.equal(game.state.salvage,1490,'placement charges immediately');
 
   assert.equal(api.loadZombie(zombieSave.load()).ok,true);
-  ui.update(0);
-  assert.equal(ui.el.unlocks.hidden,true,'the preparation save records that the briefing was shown');
-  ui.action('unlocks');
-  assert.equal(ui.el.unlocks.hidden,false);
-  ui.action('dismissUnlocks');
-  assert.equal(ui.el.unlocks.hidden,true);
+  ui.toast=null;ui.update(0);
+  assert.doesNotMatch(ui.toast?.text??'',/First Contact/,'the preparation save records that the briefing was shown');
 
   ui.action('start');
   const z=game.state.zombie;
@@ -177,8 +174,7 @@ test('zombie UI: locked tools collapse by category, and briefings reopen after r
   assert.match(ui.el.modal.innerHTML,/\+190 XP/);
   assert.match(ui.el.modal.innerHTML,/Promoted to<\/span><b>Sergeant/);
   ui.action('continue');ui.update(0);
-  assert.equal(ui.el.unlocks.hidden,false);
-  assert.match(ui.el.unlocks.innerHTML,/Siege 2.*Half Wall/s);
+  assert.match(ui.toast?.text??'',/^Siege 2 .* · New: .*Half Wall/);
   assert.match(halfWallButton(),/low stone obstacles/);
   ui.select('halfwall');
   assert.equal(ui.tool,'halfwall');

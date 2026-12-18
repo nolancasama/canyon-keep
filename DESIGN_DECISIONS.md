@@ -3026,3 +3026,32 @@ amendments.
   exercises one archer move and one gate opening, not every event. Fixtures
   make archers immortal and silent so climbs can be watched, and they continue
   past a roof-overrun defeat.
+
+## 2026-12-19 — Build-first sidebar: four sections removed, palette fills the column
+
+The user's sidebar-cleanup plan, accepted with amendments.
+
+- *Removed: Announced entries, the empty box, Unlocks, Overview.* The empty box
+  was the economy panel, which rendered an empty view on the Build tab. It now
+  shows only on Economy. "Overview" lived in the contextual-actions box beside
+  stair rotation, Coverage [C] and Detonate [X]. Only the Unlocks button and the
+  Overview/zoom group were removed; the box hides itself when it has no
+  commands. V, +/−, the wheel and pinch still zoom and frame the map.
+- *Where the information went, all through existing channels.* Entry sides and
+  blocked entries are drawn on the map. Open-route readiness sits beside Start
+  Siege. The siege announcement ("Expect runners…") is the preparation
+  default of the status line under the map. A siege's new tools are announced
+  once as an 8-second map toast ("Siege 3 — Divided Forces · New: …"), and
+  `seeUnlocks` still records that it was shown. Locked tools read "N more in
+  later sieges"; the tooltip keeps names, sieges and purposes. Lost: the
+  unlock briefing's "why" paragraph, and the "Keep damaged · repair it" link.
+  The Keep is still clickable on the map, and Repair and Repair All cover it.
+- *The briefing toast is passive.* It never takes the status line. That line
+  carries live build previews such as "5 valid tiles · 50 salvage", and an
+  8-second briefing there hid them during the first drags.
+- *The palette fills the Build tab (≥1100px wide).* The sidebar becomes a flex
+  column and the palette is its only scroller (it was capped at 260px inside a
+  scrolling sidebar). A selection's inspection sits beneath it at natural
+  height, and the palette keeps at least 160px. Below 1100px the sidebar wraps
+  under the map and keeps its stacked flow. Rejected: keeping the 45% cap on
+  inspection, because it cut off Repair/Demolish on a selected wall.

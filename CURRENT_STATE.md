@@ -1,6 +1,15 @@
 # Current State
 
 ## Status
+**Zombie Siege build-first sidebar (2026-12-19).** DESIGN_DECISIONS
+2026-12-19. Announced entries, the empty economy box on Build, Unlocks and
+Overview are gone. The build palette fills the sidebar height, from 634px at
+1366×768 up to 946px at 1920×1080, and is the only scroller. New tools are
+announced once per siege by a passive 8-second map toast. The siege
+announcement is the preparation status line. `npm run test:zombie` 470/470.
+`npm run e2e` 36/36 on hardware Chromium (GTX 1080). Screenshots reviewed at
+1366×768, 1280×720 and 1920×1080. Not human-playtested.
+
 **Zombie Siege collapsible sidebar, Esc menu, Keep-climbing diagnostics
 (2026-12-18).** DESIGN_DECISIONS 2026-12-18. Clicking the active Build /
 Economy / Garrison tab collapses the sidebar to a 52 px rail. The battlefield
@@ -909,6 +918,9 @@ No browser suites, controller acceptance checks or screenshots were run/produced
 UI layout at 1366×768 and final aesthetics remain for controller/Claude review.
 
 ## Known Issues / Next Steps
+- **Build-first sidebar (2026-12-19) needs a playtest.** Is 8 s long enough to
+  read a siege's unlock toast, and is losing the briefing's "why" line felt? Do
+  players miss the Overview/zoom buttons (V and +/− remain)?
 - **Sidebar rail / Esc menu (2026-12-18) need a playtest.** Does auto-expand
   on selection fight players who collapsed on purpose? Are the rail labels
   (Build / Econ / Guard) clear? The wider collapsed view shows more map at the

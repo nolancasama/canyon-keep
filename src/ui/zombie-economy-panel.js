@@ -77,7 +77,7 @@ export class EconomyPanel {
   warning(){return '';}
   stepper(job,count,site='keep',max=this.workers.total){return `<div class="economy-stepper">${button('workers','−',`${job}:${site}:${Math.max(0,count-1)}`,`aria-label="Fewer farm ${site} workers" ${count?'':'disabled'}`)}<b>${count}/2</b>${button('workers','+',`${job}:${site}:${count+1}`,`aria-label="More farm ${site} workers" ${count>=max?'disabled':''}`)}</div>`;}
   render(){
-    if(!this.el)return;const prep=this.state.phase==='prep',view=this.ui.sideTab??this.view;this.el.hidden=!['build','economy'].includes(view);
+    if(!this.el)return;const prep=this.state.phase==='prep',view=this.ui.sideTab??this.view;this.el.hidden=view!=='economy';
     if(this.el.hidden){this.renderPopover();return;}
     let body='';
     if(view==='build')body='';

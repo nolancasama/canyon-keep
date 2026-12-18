@@ -88,7 +88,7 @@ export class ZombieInterface {
   constructor(game,canvas,audio) {
     this.game=game;this.canvas=canvas;this.audio=audio;
     this.root=document.getElementById('zombie-app');
-    this.el=Object.fromEntries(['resources','palette','side','status','pending','phase-actions','keep','clock','modal','menu','info','actions','alerts','alert-announcement','unlocks'].map(id=>[id,document.getElementById(`zombie-${id}`)]));
+    this.el=Object.fromEntries(['resources','palette','side','status','pending','phase-actions','keep','clock','modal','menu','info','actions','alerts','alert-announcement'].map(id=>[id,document.getElementById(`zombie-${id}`)]));
     this.camera={x:(WORLD-VIEW.width)/2,y:(WORLD-VIEW.height)/2,zoom:1};
     this.tool='select';this.sideTab='build';this.sideCollapsed=false;this.menuOpen=false;this.menuSpeed=null;this.rosterFilter='all';this.hover=null;this.pointer=null;this.hoverUnitId=null;this.hoverElapsed=0;this.intent={kind:'none'};this.previewCells=[];this.lineCost=0;
     // The stair preview faces the side with the shortest walk from the keep
@@ -101,7 +101,7 @@ export class ZombieInterface {
     this.lastState=null;this.lastPhase='';this.dataKey='';this.observationClock=0;this.refreshClock=0;
     this.toast=null;this.message='';this.messageUntil=0;this.movePending=false;this.saved=false;
     this.seenHints=readHints();this.alerts=[];this.alertNew=new Map();
-    this.unlockPanelOpen=false;this.command=new CommandPanel(this);this.debug=new DebugPanel(this);this.economy=new EconomyPanel(this);
+    this.command=new CommandPanel(this);this.debug=new DebugPanel(this);this.economy=new EconomyPanel(this);
     document.getElementById('zombie-advanced').addEventListener('toggle',e=>{if(this.command.open!==e.currentTarget.open)this.command.toggle(e.currentTarget.open);});
     this.root.addEventListener('change',e=>{if(e.target.matches?.('[data-sniper-mode]')){const r=this.api.setTargetMode([...this.selectedIds],e.target.value);this.handleResult(r,r.ok?`Snipers target ${MODE_NAME[e.target.value].toLowerCase()} first`:null);if(this.state.phase==='prep')this.save();this.refresh();}});
     this.root.addEventListener('click',e=>{const button=e.target.closest('[data-action]');if(this.menuOpen&&!this.el.menu.contains?.(button))return;if(button&&!button.disabled&&(button.getAttribute('aria-disabled')!=='true'||['undo','redo'].includes(button.dataset.action))){this.audio?.unlock();this.rosterClick(button.dataset.action,button.dataset.value,e.shiftKey,e.detail);}});
@@ -142,7 +142,7 @@ export class ZombieInterface {
     return this.api.price(key);
   }
   buildPalette(){
-    const category=(name,buttons,locks)=>`<section class="zombie-tool-category"><h2>${esc(name)}</h2>${buttons.join('')}${locks.length?`<p class="zombie-hint" title="${esc(locks.map(key=>`${UNLOCKS[key].name} · Siege ${UNLOCKS[key].siege}. ${UNLOCKS[key].purpose}`).join(' '))}">${locks.length} locked, see Unlocks</p>`:''}</section>`;
+    const category=(name,buttons,locks)=>`<section class="zombie-tool-category"><h2>${esc(name)}</h2>${buttons.join('')}${locks.length?`<p class="zombie-hint" title="${esc(locks.map(key=>`${UNLOCKS[key].name} · Siege ${UNLOCKS[key].siege}. ${UNLOCKS[key].purpose}`).join(' '))}">${locks.length} more in later sieges</p>`:''}</section>`;
     const categories=toolCategories.map(([name,keys])=>{
       const locks=keys.filter(key=>lockedTool(this.state,key));
       if(keys.includes('stairs')&&!unlocked(this.state,'highstairs'))locks.push('highstairs');
@@ -553,11 +553,12 @@ export class ZombieInterface {
       this.previewCells=[{...this.hover,ok:!!s&&this.state.salvage>=cost,cost,reason:!s?'Choose a wall piece':this.state.salvage<cost?'Not enough salvage':null}];}
     if(pieces.has(this.tool)){this.previewCells=this.previewCells.map(c=>({...c,unaffordable:!c.ok&&/salvage|afford/i.test(c.reason??'')}));this.cursorLabel=this.tool==='connector'?connectorLabel(this.previewCells,this.lineCost):`${salvage(this.lineCost)}`;}
   }
-  notify(text,banner=false){
-    if(!text)return;this.message=text;this.messageUntil=performance.now()+3200;let x=this.hover?.x??this.state.zombie.keep.x,y=this.hover?.y??this.state.zombie.keep.y;
-    if(banner)this.bannerFailure={text,until:this.messageUntil};
+  // passive: a map toast only. It never takes the status line, which carries live build previews.
+  notify(text,banner=false,ms=3200,passive=false){
+    if(!text)return;const until=performance.now()+ms;if(!passive){this.message=text;this.messageUntil=until;}let x=this.hover?.x??this.state.zombie.keep.x,y=this.hover?.y??this.state.zombie.keep.y;
+    if(banner)this.bannerFailure={text,until};
     if(this.selectedIds.size){let n=0;x=0;y=0;for(const a of this.state.zombie.archers)if(this.selectedIds.has(a.id)&&a.hp>0){x+=a.x;y+=a.y;n++;}if(n){x/=n;y/=n;}else{x=this.state.zombie.keep.x;y=this.state.zombie.keep.y;}}
-    this.toast={text,x,y,until:this.messageUntil};
+    this.toast={text,x,y,until};
   }
   handleResult(result,success,banner=false){
     if(!result)return;
@@ -607,8 +608,6 @@ export class ZombieInterface {
       case 'menu':this.openMenu();break;
       case 'resume':this.closeMenu();break;
       case 'rosterFilter':this.rosterFilter=value;break;
-      case 'unlocks':if(this.state.phase==='prep')this.unlockPanelOpen=!this.unlockPanelOpen;break;
-      case 'dismissUnlocks':this.unlockPanelOpen=false;break;
       case 'coverage':if(this.state.phase==='prep')this.coverageVisible=!this.coverageVisible;break;
       case 'rotateStair':{let s=this.selectedStructure();if(this.state.phase!=='prep')break;if(this.tool==='stairs'||this.tool==='house'){this.stairAuto=false;this.stairDir=directions[(directions.indexOf(this.stairDir)+1)%4];this.preview();}else if(s?.type==='house'||stairTypes.has(s?.type)){if(s.type==='house')s=this.state.zombie.structures.find(p=>p.building===s.building&&p.ladder);const start=directions.indexOf(s.dir);for(let i=1;i<4;i++){result=api.setStairDir(s.id,directions[(start+i)%4]);if(result.ok)break;}}break;}
       case 'undo':case 'redo':if(this.state.phase==='prep')result=api[action]();break;
@@ -689,10 +688,6 @@ export class ZombieInterface {
     // Turning a stair, a gate or a bridge changes what the pointer is over.
     if(this.state.phase==='prep'&&!this.drag)this.preview();
     this.refresh();
-    if(action==='unlocks'||action==='dismissUnlocks'){
-      const focus=this.unlockPanelOpen?this.el.unlocks.querySelector('[data-action="dismissUnlocks"]'):this.el.actions.querySelector('[data-action="unlocks"]');
-      focus?.focus();
-    }
   }
   keydown(e){
     if(this.personnelModal){if(e.key==='Escape'){e.preventDefault();this.canvas.focus({preventScroll:true});this.action('personnelCancel');}return;}
@@ -705,7 +700,7 @@ export class ZombieInterface {
     if((e.ctrlKey||e.metaKey)&&!e.altKey&&this.state.phase==='prep'&&(e.key.toLowerCase()==='z'||e.key.toLowerCase()==='y')){e.preventDefault();this.action(e.key.toLowerCase()==='y'||e.shiftKey?'redo':'undo');return;}
     if(e.altKey||e.ctrlKey||e.metaKey)return;
     if(e.key==='Enter'&&e.target.closest?.('button,summary'))return;
-    if(e.code==='Space'&&e.target.closest?.('button:focus-visible,summary,[data-debug],[data-action="debug"],[data-action="repairKeep"],[data-action="selectKeep"],[data-action="unlocks"],[data-action="dismissUnlocks"],[data-alarm-focus]'))return;
+    if(e.code==='Space'&&e.target.closest?.('button:focus-visible,summary,[data-debug],[data-action="debug"],[data-action="repairKeep"],[data-action="selectKeep"],[data-alarm-focus]'))return;
     const k=e.key.toLowerCase(),c=this.camera,step=120/c.zoom;
     this.pointerShift=!!e.shiftKey;
     if(k==='shift'){this.refreshPointer();return;}
@@ -735,7 +730,8 @@ export class ZombieInterface {
       this.setSideTab(s.phase==='prep'?'build':'garrison',false);
       this.groupPlan=null;this.accessPlan=null;this.previewCells=[];
       if(entered||s.phase==='prep')this.debug.inspect(null);
-      this.unlockPanelOpen=s.phase==='prep'&&!s.zombie.debug&&this.api.seeUnlocks().shown;
+      // A siege's new tools are announced once, as a passing toast; they then sit in their Build categories.
+      if(s.phase==='prep'&&!s.zombie.debug&&this.api.seeUnlocks().shown)this.notify(this.unlockBriefing(),false,8000,true);
       if(s.phase==='prep'){this.save();this.dataKey='';if(entered||this.framedSiege!==s.siegeIndex){this.framedSiege=s.siegeIndex;this.frameEntries();}}
       this.lastPhase=s.phase;this.syncData(true);this.knownCutStairs??=new Set(this.cutStairs);this.refresh();
     }
@@ -848,9 +844,6 @@ export class ZombieInterface {
       recruit.classList.toggle('unaffordable',short);
       recruit.title=`${alive>=cap?'Garrison is full. ':short?'Not enough salvage. ':''}${SOLDIER_HINT[kind]}`;
     }
-    const showUnlocks=prep&&this.unlockPanelOpen;
-    html(this.el.unlocks,showUnlocks?this.unlockPanel():'');
-    this.el.unlocks.hidden=!showUnlocks;
     const piece=this.selectedStructure(),connector=connectorTypes.has(piece?.type)?piece:null;
     const selected=z.archers.filter(a=>a.hp>0&&this.selectedIds.has(a.id));
     if(selected.length)this.showHint('soldier',()=>this.selectedIds.size>0&&!this.movePending&&!this.fallbackPending);
@@ -874,18 +867,18 @@ export class ZombieInterface {
     this.el.side.hidden=!garrison;recruitment.hidden=!garrison||!prep;
     document.getElementById('zombie-group-section').hidden=!garrison;
     const advanced=document.getElementById('zombie-advanced');advanced.hidden=!garrison;if(advanced.open!==this.command.open)advanced.open=this.command.open;
-    const entries=document.getElementById('zombie-entries');entries.hidden=!build||!prep;html(document.getElementById('zombie-entries-content'),prep?this.preparationInfo():'');
     for(const button of this.el.side.querySelectorAll('[data-action="archer"]')){
       button.classList.toggle('active',this.selectedIds.has(Number(button.dataset.value)));
     }
     const stairButtons=this.selectedStair&&!piece.destroyed&&piece.hp>0?'<button data-action="rotateStair">Rotate entrance [R]</button><button data-action="unstair">Convert back to wall</button>':'';
-    html(this.el.actions,`${prep&&build?`<button data-action="unlocks" aria-controls="zombie-unlocks" aria-expanded="${showUnlocks}">Unlocks</button>`:''}${garrison&&prep?`<button data-action="coverage" aria-pressed="${this.coverageVisible}">Coverage [C]</button>`:''}${build?stairButtons:''}${garrison&&battle&&connector?`<button class="danger" data-action="detonate" ${connector.hp<=0||connector.destroyed||connector.rubble||connector.fuse!==undefined?'disabled':''}>Detonate [X]</button>`:''}<div class="zombie-map-tools"><button data-action="overview">Overview [V]</button><button data-action="zoomOut" aria-label="Zoom out">−</button><button data-action="zoomIn" aria-label="Zoom in">+</button></div>`);
-    this.el.actions.querySelector('[data-action="unlocks"]')?.setAttribute('aria-expanded',String(showUnlocks));
+    // Contextual commands only; the box disappears when there are none.
+    const actions=`${garrison&&prep?`<button data-action="coverage" aria-pressed="${this.coverageVisible}">Coverage [C]</button>`:''}${build?stairButtons:''}${garrison&&battle&&connector?`<button class="danger" data-action="detonate" ${connector.hp<=0||connector.destroyed||connector.rubble||connector.fuse!==undefined?'disabled':''}>Detonate [X]</button>`:''}`;
+    html(this.el.actions,actions);this.el.actions.hidden=!actions;
     this.el.actions.querySelector('[data-action="coverage"]')?.setAttribute('aria-pressed',String(this.coverageVisible));
     for(const button of this.el.actions.querySelectorAll('[data-action="economyOverlay"]'))button.setAttribute('aria-pressed',String(this.economy[`${button.dataset.value}Visible`]));
-    this.el.unlocks.hidden=!showUnlocks||!build;
     const content=document.getElementById('zombie-tab-content');
-    const order=build?[this.el.palette,this.el.info,this.el.economy??document.getElementById('zombie-economy'),entries,this.el.actions,this.el.unlocks]:economy?[this.el.info,document.getElementById('zombie-economy'),this.el.actions]:[this.el.info,this.el.side,recruitment,document.getElementById('zombie-group-section'),advanced,this.el.actions];
+    this.root.classList.toggle('build-fill',build&&prep);
+    const order=build?[this.el.palette,this.el.info,this.el.actions]:economy?[this.el.info,document.getElementById('zombie-economy'),this.el.actions]:[this.el.info,this.el.side,recruitment,document.getElementById('zombie-group-section'),advanced,this.el.actions];
     if(this.layoutTab!==tab){for(const element of order)content.append(element);this.layoutTab=tab;}
     this.economy.render();this.command.render(true);this.debug.render();
     const reserveCount=z.reserve.filter(a=>a.hp>0).length;
@@ -922,10 +915,6 @@ export class ZombieInterface {
     return `${valid.length} ${valid.length===1?'tile':'tiles'} · ${salvage(valid.reduce((cost,tile)=>cost+tile.cost,0))}${blocked?` · ${blocked} blocked`:''}`;
   }
   moraleLabel(a){const m=Math.round(a.morale??100);return a.moraleState==='routing'?(a.lastStand?`Cornered · last stand (${m})`:`Fleeing (${m})`):a.moraleState==='shaken'?`Shaken (${m})`:`Steady (${m})`;}
-  preparationInfo(){
-    const z=this.state.zombie,entries=this.observation?.entries??z.entries;
-    return `<h2>Announced entries</h2><p>${esc(z.announcement)}</p><ul class="zombie-entry-list">${entries.map(entry=>`<li class="${this.blockedEntries.includes(entry.id)?'blocked':''}">${esc(entry.name)}${this.blockedEntries.includes(entry.id)?' · BLOCKED':''}</li>`).join('')}</ul><p class="zombie-readiness ${this.readiness?.ok?'':'blocked'}">${this.readiness?.ok?'✓ All entries have an open ground route':esc(this.readiness?.reason??'Checking approach routes…')}</p>${z.keep.hp<z.keep.maxHp?'<button data-action="selectKeep">Keep damaged · repair it</button>':''}`;
-  }
   selectionStance(selected){
     const first=selected[0].stance==='distance'?'distance':'hold';
     return selected.every(a=>(a.stance==='distance'?'distance':'hold')===first)?first:null;
@@ -1157,18 +1146,19 @@ export class ZombieInterface {
       if(!p.ok)return p.reason;const via=this.state.phase==='prep'&&p.access?.ok?this.accessText(p.access):'';
       return `${via}${n} archer${n===1?'':'s'} ${p.fallback?'will fall back here':this.state.phase==='prep'?'will stand here':'will go here'}${refused.length?` · cannot go: ${refused.map(r=>`#${r.id} (${r.reason})`).join(', ')}`:''} · right-click cancels`;}
     if(this.hover&&this.state.phase!=='prep'){const pile=this.pileText(this.api.pileAt(this.hover.x,this.hover.y)?.progress);if(pile)return pile;}
-    return this.state.phase==='prep'?(this.state.zombie.debug?'Debug sandbox: nothing is saved.':this.saved?'Saved between sieges.':'Saving unavailable in this browser.'):'';
+    // The siege's announcement (where and what attacks) is the default preparation line; entry arrows on the map show the sides.
+    const announcement=this.state.zombie.announcement?`${this.state.zombie.announcement} · `:'';
+    return this.state.phase==='prep'?(this.state.zombie.debug?'Debug sandbox: nothing is saved.':announcement+(this.saved?'Saved between sieges.':'Saving unavailable in this browser.')):'';
   }
   surfaceName(access){const h=access.height;return h===CONFIG.zombie.keepHeight?'Keep roof':h>0?`${h===CONFIG.zombie.highWallHeight?'High battlement':'Battlement'}, height ${h}`:'Ground';}
   accessText(access){const n=access.stairs.length;return `${this.surfaceName(access)} · reached from the keep${n?` by ${n} staircase${n>1?'s':''}`:''} · `;}
-  unlockPanel(){
+  // Plain text: shown as a canvas toast and in the status line, never as markup.
+  unlockBriefing(){
     const siege=Object.keys(SIEGE_UNLOCKS).map(Number).reverse().find(index=>index<=this.state.siegeIndex&&
       releasedUnlocks(index).some(key=>unlocked(this.state,key)));
     const briefing=SIEGE_UNLOCKS[siege];
     if(!briefing)return '';
-    const names=releasedUnlocks(siege).map(key=>UNLOCKS[key].name).join(' · ');
-    return `<div class="zombie-unlock-heading"><h2>${esc(briefing.title)}</h2><button class="quiet" data-action="dismissUnlocks">Dismiss</button></div>
-      <p class="zombie-unlock-items">${esc(names)}</p><p>${esc(briefing.why)}</p>`;
+    return `${briefing.title} · New: ${releasedUnlocks(siege).map(key=>UNLOCKS[key].name).join(', ')}`;
   }
   resultsCard(){
     const r=this.api.results();if(!r)return '';const won=r.result==='victory',before=this.state.snapshot?.zombie.archers.filter(a=>a.hp>0).length??r.archersAlive,lost=before-r.archersAlive;
