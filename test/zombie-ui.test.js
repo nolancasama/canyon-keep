@@ -118,6 +118,19 @@ test('zombie UI: preparation resource details and views preserve camera and sold
   }
 });
 
+test('zombie UI: repeated recruitment adds soldiers to the reserve selection',t=>{
+  const {game,ui}=interfaceFixture(t),api=game.api.zombie;
+  assert.equal(api.recruitQuote('archer').ok,true);
+  ui.action('recruit','archer');
+  const first=[...ui.reserveSelection];
+  assert.equal(first.length,1);
+  ui.action('recruit','archer');
+  assert.equal(ui.reserveSelection.size,2);
+  assert.ok(ui.reserveSelection.has(first[0]));
+  assert.ok([...ui.reserveSelection].every(id=>game.state.zombie.reserve.some(s=>s.id===id)));
+  assert.equal(ui.sideTab,'garrison');
+});
+
 test('zombie UI: gate hover shows the live logistics route and access changes',t=>{
   const {game,ui,event}=interfaceFixture(t),api=game.api.zombie;
   assert.equal(api.placeLine('wall',25,36,37,36).ok,true);
@@ -142,7 +155,7 @@ test('zombie UI: Economy jobs, logistics overlay and instant buildings use the p
   assert.match(ui.economy.el.innerHTML,/Jobs · 4 idle/);
   assert.match(ui.economy.el.innerHTML,/Harvest forecast/);
   ui.action('economyOverlay','logistics');assert.equal(ui.economy.logisticsVisible,true);
-  ui.action('sideTab','build');ui.select('house');ui.pointerDown(event(35,31));ui.pointerUp(event(35,31));
+  ui.action('sideTab','economy');ui.select('house');ui.pointerDown(event(35,31));ui.pointerUp(event(35,31));
   assert.equal(game.state.zombie.structures.filter(s=>s.type==='house').length,4);
   assert.doesNotMatch(ui.economy.el.innerHTML,/approve|blueprint|construction:keep/i);
 });
@@ -582,8 +595,8 @@ test('zombie UI: box selection spans heights; a drag deploys a group; a battle c
   ui.pointerDown(event(21,19));ui.pointerMove(event(25,24));assert.ok(ui.box);ui.pointerUp(event(25,24));
   assert.deepEqual([...ui.selectedIds].sort((p,q)=>p-q),[a.id,b.id,c.id,d.id].sort((p,q)=>p-q));
   assert.match(ui.toast.text,/4 archers selected/);
-  // Archer post tool: drag along the wall to lay the four out evenly.
-  ui.select('post');ui.selectedIds=new Set([a.id,b.id,c.id,d.id]);
+  // A raised start automatically lays the selected soldiers along the wall.
+  ui.selectedIds=new Set([a.id,b.id,c.id,d.id]);
   ui.pointerDown(event(20,20));ui.pointerMove(event(26,20));
   assert.equal(ui.previewCells.filter(p=>p.ok).length,4,'preview shows four positions');
   assert.equal(c.layer,0,'preview moves nobody');
@@ -628,7 +641,7 @@ test('zombie UI: right-click and Escape cancel only the unfinished action; panni
   ui.select('demolish');ui.hover={x:20,y:25};ui.preview();const armed=snapshot();
   ui.pointerDown(event(20,25,{button:2}));ui.pointerUp(event(20,25,{button:2}));assert.equal(snapshot(),armed);assert.equal(ui.tool,'select');
   // Group deployment drag cancelled.
-  const [a,b]=game.state.zombie.archers;ui.select('post');ui.selectedIds=new Set([a.id,b.id]);
+  const [a,b]=game.state.zombie.archers;ui.selectedIds=new Set([a.id,b.id]);
   ui.pointerDown(event(30,40));ui.pointerMove(event(34,40));const deploy=snapshot();
   ui.pointerDown(event(34,40,{button:2}));ui.pointerUp(event(34,40));assert.equal(snapshot(),deploy);assert.equal(ui.deploy,null);
   // Battle: a pending move is cancelled first, then the selection.

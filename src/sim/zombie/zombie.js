@@ -1,6 +1,6 @@
 import { CONFIG } from '../../config.js';
 import { ZOMBIE_MAP } from '../../data/zombie/map.js';
-import { CAMPAIGN_UNLOCK_KEYS } from '../../data/zombie/progression.js';
+import { CAMPAIGN_UNLOCK_KEYS, UNLOCKS } from '../../data/zombie/progression.js';
 import { createRng } from '../rng.js';
 import { W, N, nodeOf, centerOf, graph, friendlyGraph, canStand, route, flow, groundReadiness, keepBaseNodes, keepRoofNodes, carriesDeck, blocksGround, pileHeight, doorNodes, doorSecure, levelNeighbours, sectionNeighbours, sectionNodes, isSpan, isGate, isConnector, pieceHeight, ditchDepth, stairEntry } from './graph.js';
 import { GATE_MODES, setGateMode, gateStatus, settleGates, tickGates } from './gates.js';
@@ -16,7 +16,7 @@ import { inspectZombie, navigationOverlay } from './diagnostics.js';
 import { zoneApi, loadZones, resetZones } from './zones.js';
 import { commandApi, loadCommand } from './command.js';
 import { stepOrders, warnGates, resetOrders, noteManual, soundAlarm, groupFallBack } from './orders.js';
-import { isBuilding, buildings, previewBuilding, placeBuilding, rotateHouseLadder, replant, placeStartingSettlement } from './buildings.js';
+import { isBuilding, buildings, previewBuilding, placeBuilding, rotateHouseLadder, placeStartingSettlement } from './buildings.js';
 import { initializeEconomy, validateEconomy, recruitmentCheck, spendFood, harvest, projectedHarvest } from './economy.js';
 import { clearHistory, constructionHistory, forgetSoldierMoves, investment, logisticsPreview, migrateConstruction, refundOf, replayConstruction, selectDemolition, spanPieces, structurePieces, transact, validateInvestments } from './construction.js';
 import { assignWorkers, assignHomes, workerCounts, commuteRoutes, evacuationForecast, startEvacuation, stepCivilians, resetCivilians, validateCivilians, civilianRecords } from './civilians.js';
@@ -99,8 +99,10 @@ const isDoorTile=(x,y)=>{const d=rules().keepDoor;return x===d.x&&y===d.y;};
 const repairCost=p=>p.destroyed||p.rubble||p.hp<=0?p.cost:p.cost*rules().repairRate*(1-p.hp/p.maxHp);
 // The validation a structure's repair needs, shared by Repair and Repair All.
 function repairCheck(state,s) {
-  if(!s||s.type==='charge'||s.type==='farm') return fail('Choose a wall piece');
-  const pieces=structurePieces(state,s),prices=pieces.map(repairCost),cost=prices.reduce((sum,price)=>sum+price,0);
+  if(!s||s.type==='charge') return fail('Choose a wall piece');
+  const pieces=structurePieces(state,s);
+  const farmCost=s.type==='farm'?Math.ceil(rules().economy.replantCost*(1-pieces.reduce((sum,p)=>sum+p.crop,0)/pieces.length)-1e-9):null;
+  const prices=farmCost===null?pieces.map(repairCost):pieces.map(()=>farmCost/pieces.length),cost=prices.reduce((sum,price)=>sum+price,0);
   if(isSpan(s)&&!s.anchors.every(p=>anchorAt(state,p.x,p.y))) return fail('Rebuild both bridge anchors first');
   if(isSpan(s)) {
     const heights=s.anchors.map(p=>pieceHeight(at(state,p.x,p.y))),height=s.height??Math.min(...heights);
@@ -121,32 +123,47 @@ function restorePieces(state,pieces,prices) {
   for(const [i,p] of pieces.entries()) {
     const hp=p.maxHp-p.hp,price=prices[i];
     if(hp>0||price>0) {
-      const previous=p.repair?.prep===state.siegeIndex?p.repair:null;
+      const previous=p.type==='farm'&&(p.destroyed||p.hp<=0)?null:p.repair?.prep===state.siegeIndex?p.repair:null;
       p.repair={prep:state.siegeIndex,hp:(previous?.hp??0)+hp,salvage:(previous?.salvage??0)+price};
     }
     p.hp=p.maxHp;p.destroyed=false;p.rubble=false;delete p.fuse;
+    if(p.type==='farm') {p.crop=1;p.burning=0;delete p.exposure;delete p.burnedFor;delete p.spread;}
   }
 }
 // Repair All priority (SPEC §16.20): keep, defences, access, settlement, other.
 const REPAIR_TIERS={wall:2,highwall:2,halfwall:2,ditch:2,gate:2,highgate:2,connector:2,highconnector:2,
-  stairs:3,highstairs:3,bridge:3,drawbridge:3,house:4,granary:4};
+  stairs:3,highstairs:3,bridge:3,drawbridge:3,house:4,granary:4,farm:4};
 // Three categories (SPEC §16.20): damaged (standing, below full health, and
 // the keep), destroyed (ruins: any piece at zero) and scuttled (connectors
 // the player detonated, left as rubble). Demolished pieces are gone from the
-// list, so they are never recreated; farms (Replant) and charges are skipped.
+// list, so they are never recreated; charges are skipped.
 export const REPAIR_CATEGORIES=['damaged','destroyed','scuttled'];
 const ruined=p=>p.destroyed||p.rubble||p.hp<=0;
+function repairOffer(state,x,y) {
+  const s=at(state,x,y),check=repairCheck(state,s);
+  if(!check.ok) return {...check,action:null,cost:null,label:null};
+  const action=s.type==='farm'?(check.pieces.some(ruined)?'restoreFarm':'replant'):
+    check.pieces.some(p=>p.rubble&&isConnector(p))?'restore':check.pieces.some(ruined)?'rebuild':'repair';
+  const names={wall:'Steel Wall',highwall:'Concrete Wall',halfwall:'Pallet Barricade',ditch:'Trench',highconnector:'High Scuttle Connector',connector:'Scuttle Connector'};
+  const name=names[s.type]??UNLOCKS[s.type]?.name??(s.type[0].toUpperCase()+s.type.slice(1));
+  const label=`${{repair:'Repair',rebuild:'Rebuild',restore:'Restore',replant:'Replant',restoreFarm:'Restore'}[action]} ${name}`;
+  const needed=check.pieces.some(p=>p.hp!==p.maxHp||p.destroyed||p.rubble||p.fuse!==undefined||p.type==='farm'&&p.crop<1);
+  if(!needed&&s.type==='farm') return {ok:false,action,cost:check.cost,reason:'Nothing to repair',label};
+  if(state.phase!=='prep') return {ok:false,action,cost:check.cost,reason:'Preparation only',label};
+  if(state.salvage<check.cost) return {ok:false,action,cost:check.cost,reason:'Not enough salvage',label};
+  return {ok:true,action,cost:check.cost,reason:null,label};
+}
 function repairCategory(pieces) {
   if(pieces.some(p=>p.rubble&&isConnector(p))) return 'scuttled';
   if(pieces.some(ruined)) return 'destroyed';
-  return pieces.some(p=>p.hp<p.maxHp)?'damaged':null;
+  return pieces.some(p=>p.hp<p.maxHp||p.type==='farm'&&p.crop<1)?'damaged':null;
 }
 function repairCandidates(state) {
   const z=state.zombie,plan=[],seen=new Set();
   const missing=z.keep.maxHp-z.keep.hp;
   if(missing>0) plan.push({keep:true,category:'damaged',tier:1,rank:0,id:0,hp:missing,cost:keepRepairCost(missing)});
   for(const s of z.structures) {
-    if(s.type==='charge'||s.type==='farm') continue;
+    if(s.type==='charge') continue;
     const key=isBuilding(s)?`b${s.building}`:isSpan(s)?`s${s.type}:${s.span}`:`p${s.id}`;
     if(seen.has(key)) continue;seen.add(key);
     const pieces=structurePieces(state,s),category=repairCategory(pieces);
@@ -359,6 +376,7 @@ export function deserializeZombie(text) {
   const g=graph(state);
   if(z.archers.some(a=>!supported(g,nodeOf(a)))||z.archers.filter(a=>isRoof(state,nodeOf(a))).length>rules().roofCapacity) throw new Error('Invalid archer location');
   for(const house of buildings(state,'house')) if(z.archers.filter(a=>a.layer===1&&at(state,nodeOf(a)%W,Math.floor(nodeOf(a)%N/W))?.building===house.building).length>rules().economy.roofCapacity) throw new Error('Invalid house roof occupancy');
+  assignHomes(state);
   return state;
 }
 
@@ -593,19 +611,20 @@ export function zombieApi(getState,setState,returnToTitle) {
     redo:read(state=>replayConstruction(state,'redo',settleConstruction)),
     history:read(constructionHistory),
     repairPrice:run((state,x,y)=>{
-      const s=at(state,x,y);if(!s||s.type==='charge'||s.type==='farm') return null;
-      return structurePieces(state,s).reduce((sum,p)=>sum+repairCost(p),0);
+      const check=repairCheck(state,at(state,x,y));return check.ok?check.cost:null;
     }),
+    repairQuote:run((state,x,y)=>repairOffer(state,x,y)),
     repair:construct('repair',(state,record,x,y)=>{
       if(!prep(state)) return fail('Preparation only');
       const s=at(state,x,y),check=repairCheck(state,s);if(!check.ok) return check;
       const {pieces,prices,cost}=check;
+      const offer=repairOffer(state,x,y);if(!offer.ok) return offer;
       if(state.salvage<cost) return fail('Not enough salvage');
-      if(!pieces.some(p=>p.hp!==p.maxHp||p.destroyed||p.rubble||p.fuse!==undefined)) return {ok:true,cost};
+      if(!pieces.some(p=>p.hp!==p.maxHp||p.destroyed||p.rubble||p.fuse!==undefined||p.type==='farm'&&p.crop<1)) return {ok:true,cost,action:offer.action,label:offer.label};
       record(pieces,pieces);
       state.salvage-=cost;
       restorePieces(state,pieces,prices);
-      return {ok:true,cost};
+      return {ok:true,cost,action:offer.action,label:offer.label};
     }),
     // Repair All (SPEC §16.20). `categories` ({damaged, destroyed, scuttled},
     // each on unless false) picks what is included. The quote gives every
@@ -754,6 +773,14 @@ export function zombieApi(getState,setState,returnToTitle) {
       if(!rallied.length) return {...fail(refused[0].reason),refused};
       return {ok:true,rallied,refused};
     }),
+    recruitQuote:run((state,kind)=>{
+      if(![...SOLDIER_KINDS,'survivor'].includes(kind)) return {kind,ok:false,reason:'Unknown recruit'};
+      const salvage=kind==='survivor'?0:recruitCostOf(kind),food=rules().economy.foodCosts[kind];
+      const locked=kind==='survivor'?null:lockedTool(state,UNIT_KEY[kind]);
+      const check=recruitmentCheck(state,1,kind,salvage,garrisonCap(state));
+      return {kind,salvage,food,housing:1,unlocked:!locked,unlockSiege:kind==='survivor'?null:UNLOCKS[UNIT_KEY[kind]]?.siege??null,
+        ok:!locked&&check.ok,reason:locked?'Not yet unlocked':check.reason==='Housing capacity reached'?'Housing full':check.reason??null};
+    }),
     recruit:run((state,count=1,kind='archer')=>{
       if(!prep(state)) return fail('Preparation only');
       if(!SOLDIER_KINDS.includes(kind)) return fail('Unknown soldier');
@@ -771,7 +798,7 @@ export function zombieApi(getState,setState,returnToTitle) {
       spendFood(state,check.food);const id=state.nextId++;
       state.zombie.civilians.push({id,job:'idle',site:null,home:'keep'});assignHomes(state);return {ok:true,id,food:check.food};
     }),
-    replant:run((state,x,y)=>{const result=replant(state,at(state,x,y));if(result.ok) changed(state);return result;}),
+    replant:(x,y)=>current()?.zombie.structures.some(s=>s.x===x&&s.y===y&&s.type==='farm')?api.repair(x,y):fail('Choose a farm in preparation'),
     projectedHarvest:run(state=>projectedHarvest(state)),
     // A sniper's own target preference (SPEC §16.12); a group's prioritize order overrides it.
     setTargetMode:run((state,ids,mode)=>{

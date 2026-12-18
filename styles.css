@@ -345,14 +345,33 @@
 .zombie-app .zombie-repair-cat.on{color:inherit;border-color:#5f7a58;background:#22322a}
 .zombie-app .zombie-repair-cat small{font-size:10px;color:var(--muted);white-space:nowrap}
 .zombie-app .zombie-repair-block .zombie-hint{margin:3px 0 0}
+.zombie-app .zombie-context{display:flex;flex-direction:column;overflow:hidden}
+.zombie-app #zombie-tab-content{flex:1 1 auto;min-height:0;overflow:auto}
+.zombie-app #zombie-info{max-height:180px;overflow:auto}
+/* The tab content is the one scroller below the pinned toolbar; the palette
+   inside it takes its natural height and fills the column (no inner scroll). */
+.zombie-app #zombie-tab-content .zombie-palette{max-height:none;overflow:visible}
+.zombie-management{flex:none;padding:3px 0}
+.zombie-management[hidden]{display:none}
+/* Toolbar: Undo/Redo share the first row; Repair · Repair All · Demolish the
+   second, with Demolish set apart by a gap and danger colours. */
+.zombie-management-row{display:flex;align-items:stretch;gap:4px;margin-bottom:4px}
+.zombie-history-row>button{flex:1 1 0;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.zombie-app .zombie-management button{width:auto;min-height:34px;margin:0;padding:3px 6px;font-size:11px}
+.zombie-management [data-tool="repair"]{flex:none}
+.zombie-management .danger{flex:none;margin-left:6px;border-color:#bd6152;color:#ffd6c6;background:#532821}
+.zombie-management .zombie-repair-block{margin:0;flex:1 1 auto;min-width:0}
+.zombie-app .zombie-management .zombie-repair-all{width:100%;min-height:34px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.zombie-management-row:not(.zombie-history-row){align-items:flex-start}
+.zombie-app #zombie-info .economy-stepper{margin:2px 0 4px}
+.zombie-app #zombie-info .economy-stepper button{min-height:26px;padding:0}
+.zombie-app #zombie-info p{margin:2px 0}
+.zombie-management summary{cursor:pointer;font-size:11px;min-height:0!important;margin-top:2px}
+.zombie-app #zombie-civilian-recruitment{padding:4px;margin-bottom:4px}
+.zombie-app #zombie-civilian-recruitment button{margin:0}
+.zombie-app #zombie-recruitment small,.zombie-app #zombie-civilian-recruitment small{display:block;font-size:11px;opacity:.85}
+.zombie-app :is(#zombie-recruitment,#zombie-civilian-recruitment) .recruit-reason{color:#f0b9a3}
 /* Build tab in preparation: the palette takes every pixel the sidebar has and
    is its only scroller. Selection info and contextual commands sit beneath it
    at natural height; the palette keeps at least 160px, and only past that does
    a very long inspection scroll on its own. */
-@media (min-width:1100px){
-  .zombie-app.build-fill:not(.sidebar-collapsed) .zombie-context{display:flex;flex-direction:column;overflow:hidden}
-  .zombie-app.build-fill:not(.sidebar-collapsed) #zombie-tab-content{flex:1 1 auto;min-height:0;display:flex;flex-direction:column}
-  .zombie-app.build-fill:not(.sidebar-collapsed) #zombie-tab-content>[hidden]{display:none}
-  .zombie-app.build-fill .zombie-palette{flex:1 1 0;min-height:160px;max-height:none;margin-bottom:6px}
-  .zombie-app.build-fill #zombie-tab-content>:is(#zombie-info,#zombie-actions){flex:0 1 auto;min-height:0;overflow:auto}
-}

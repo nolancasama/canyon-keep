@@ -81,11 +81,11 @@ test('starting settlement: resources, units and food match a bare start; the Hou
   assert.equal(state.zombie.reserve.length, R.startingArchers);
   assert.equal(state.zombie.civilians.length, E.startingCivilians);
   assert.equal(state.zombie.keep.food, E.startingFood);
-  assert.ok(state.zombie.civilians.every(c => c.job === 'idle'), 'farm workers are the player\'s choice');
+  assert.equal(state.zombie.civilians.filter(c => c.job === 'farm').length, E.workersPerFarm);
   const house = settlement(state).house[0], farm = settlement(state).farm[0];
   const tier = buildingAccess(state, buildingPieces(state, house))[0].access.housing;
   assert.equal(housing(state), housing(bare) + tier);
-  assert.equal(projectedHarvest(state).harvest, 0, 'no workers, no harvest');
+  assert.ok(projectedHarvest(state).harvest > 0, 'starting farm is staffed');
   ok(api.zombie.assignWorkers('farm', E.workersPerFarm, farm.building));
   assert.ok(projectedHarvest(state).harvest > 0, 'a staffed starting farm yields food');
 });

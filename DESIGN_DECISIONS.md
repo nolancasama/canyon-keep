@@ -3097,3 +3097,71 @@ win), accepted with amendments. Rules: SPEC §16.23.
   yields once the player staffs it in Economy, like any farm.
 - *Opening camera.* Settlement buildings are framed from up to 24 tiles
   away, instead of 10, so a Farm 9 tiles out is visible on the first screen.
+
+## 2026-12-19 — Economy, construction and deployment overhaul (Zombie Siege)
+
+The user's 13-section plan, accepted with amendments (frozen design kept in
+`.ai/overhaul-design.md` during the work; rules in SPEC §16.18–16.20, §16.23).
+Goal: the game handles routine administration; the player keeps the decisions
+about what to build, protect and where soldiers fight.
+
+- *Automatic farm staffing (reverses "Workers stay the player's choice",
+  2026-12-19 Starting settlement, at the user's request).* In preparation,
+  every change that reaches `assignHomes` first runs `autoAssignWorkers`:
+  workers of farms that are not standing go idle, a farm above its target
+  sheds its highest-id extras, then idle civilians (by id) fill standing farms
+  in supply order (best access factor, then shortest walk, then building id).
+  A worker is never moved between two standing farms. Event-driven, never per
+  frame; no new civilians, no yield change. Rejected: rebalancing all workers
+  every time (it steals workers and makes manual choices pointless).
+- *Manual overrides as per-farm targets.* `zombie.farmTargets` maps a farm to
+  0–1 workers; a missing key means automatic (full). The farm inspector's −/+
+  sets it; raising it back to 2 deletes it. Targets survive destruction and
+  restoration and are removed with the farm. Saves carry the field; older
+  saves load with `{}`, so their empty places fill. Rejected: inferring
+  overrides from understaffed farms in old saves (old players never had
+  automatic staffing, so a gap there meant "never got round to it").
+- *Repair is the one restoration tool; Replant is gone.* A farm is one
+  building priced with the old replant rule (`replantCost` × missing crop);
+  a healthy farm is refused. It goes through construction history (undo/redo)
+  and writes a repair record. That closes a real exploit: replanting a
+  destroyed farm (10) and demolishing it used to refund up to 30–40.
+  `api.replant` remains as an alias. The hover names the action ("Replant
+  Farm · 6 salvage", "Rebuild Gate", "Restore Scuttle Connector") from
+  `api.repairQuote`. Repair All includes farms at the settlement tier.
+- *Tabs: Defenses · Economy · Garrison.* Economy holds Recruit Civilian (was
+  "Take in survivor"), House/Farm/Granary and compact employment and food
+  lines; per-farm steppers moved to the farm inspector. The Keep opens Economy
+  in preparation (Garrison in battle). Contextual inspectors sit above the
+  tab's list, capped at 180 px. The tab content is one scroller and the
+  palette inside it takes its natural height, so the build-first "palette
+  fills the column" layout is kept.
+- *Pinned management toolbar.* Undo · Redo on one row; Repair · Repair All ·
+  Demolish on the next, Demolish set apart in danger colours. Present on all
+  tabs in preparation, hidden in battle. Repair and Demolish no longer change
+  tab. Undo/Redo keep their visible step label (979a14b); long labels
+  ellipsize. Repair All's short state reads "Repair Affordable" (never a silent
+  partial repair); its category chips live in a collapsed "Repair All
+  options", whose open state belongs to the interface so re-renders cannot
+  close it.
+- *Click hierarchy.* Construction tool → Repair/Demolish → pending command
+  pick → selected soldiers or reserves → inspection. With soldiers selected,
+  every tile, including all four tiles of a house roof, is a destination;
+  only another soldier is selectable. This fixes posting on house roofs (the
+  click used to open the house inspector and drop the selection). Kept: in
+  battle, gates, connectors, drawbridges and charges stay clickable controls
+  even with soldiers selected. A failed order keeps the selection.
+- *No Soldier Post tool.* Posting is what a click does while soldiers are
+  selected in preparation. A drag that starts on a raised walkway (wall top,
+  keep roof, house roof, bridge deck) or on a selected soldier posts along the
+  line; a drag from the ground is a box selection. Rejected: any drag posting
+  (it would remove box-selection while soldiers are selected).
+- *Recruitment.* Every recruit button shows salvage (omitted when 0), food and
+  "1 housing" on a second line from `api.recruitQuote`, and the reason when
+  disabled (Not enough salvage / food, Housing full, Unlocks at Siege N).
+  Locked kinds are shown disabled instead of hidden. A new soldier joins the
+  current reserve selection, so repeated recruiting forms one group to deploy.
+- *Implementation.* Simulation and interface slices by Codex via the router;
+  Claude reviewed, added recruit-refusal tests, and fixed the toolbar's
+  stale-under-focus rendering, the Repair All options closing on re-render,
+  the palette height regression and the toolbar/recruit layout.

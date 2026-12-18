@@ -161,7 +161,7 @@ test('undo: changed HP invalidates the construction fingerprint', () => {
   assert.equal(g.api.saveZombie(), after);
 });
 
-test('redo: replanting a restored farm and spending food from a restored granary block demolition replay', () => {
+test('redo: farm repair clears demolition redo; spending restored granary food blocks it', () => {
   for (const type of ['farm', 'granary']) {
     const g = zombieGame(), p = place(g, type, 35, 35);
     if (type === 'farm') p.crop = .5;
@@ -171,6 +171,7 @@ test('redo: replanting a restored farm and spending food from a restored granary
     if (type === 'farm') ok(g.api.replant(p.x, p.y));
     else ok(g.api.recruit(1));
     const after = g.api.saveZombie(), status = g.api.history().redo;
+    if (type === 'farm') { assert.equal(status, null); continue; }
     assert.equal(status.ok, false, type);
     assert.match(status.reason, /changed/i);
     assert.equal(g.api.redo().reason, status.reason);

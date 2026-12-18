@@ -27,7 +27,7 @@ function fixture(t,siege=7,cssWidth=1280){
   Object.defineProperty(globalThis,'document',{configurable:true,value:doc});
   Object.defineProperty(globalThis,'window',{configurable:true,value:element()});
   Object.defineProperty(globalThis,'localStorage',{configurable:true,value:{getItem:key=>stored.get(key)??null,setItem:(key,value)=>stored.set(key,value)}});
-  const {game}=zombieGameAt(siege,42),canvas=element(),ui=new ZombieInterface(game,canvas,{unlock(){},toggle(){return false;}});
+  const {game}=zombieGameAt(siege,42),canvas=element(),ui=new ZombieInterface(game,canvas,{unlock(){},event(){},toggle(){return false;}});
   ui.update(0);
   const api=game.api.zombie,z=game.state.zombie;
   const screen=(x,y)=>({x:(x-ui.camera.x)*ui.camera.zoom,y:(y-ui.camera.y)*ui.camera.zoom});
@@ -99,6 +99,27 @@ test('zombie pointer: selected soldiers can still post to a free adjacent wall t
   assert.equal(ui.archerAt(p)?.id,a.id,'precondition: an occupied neighbour contributes only its outer ring');
   assert.equal(ui.pointerIntent(p).kind,'destination');assert.equal(ui.pointerIntent(p).valid,true);
   click(p);assert.equal(b.x,24.5);assert.equal(b.y,28.5);assert.equal(b.layer,1);assert.equal(ui.selectedIds.size,1);
+});
+
+test('zombie pointer: house roofs are destinations for deployed and reserve selections',t=>{
+  const {api,ui,z,tile,click,isolate,place}=fixture(t),[a,b,c]=z.archers;
+  const house=place('house',35,35,{dir:'n'});isolate(a);ui.camera.zoom=1;ui.centerOn(house);
+  for(const y of [35,36])for(const x of [35,36])assert.equal(ui.layerAt({x,y}),1);
+  click(tile(36,35));assert.equal(ui.selectedStructureId,z.structures.find(s=>s.x===36&&s.y===35).id);
+  ui.selectedIds=new Set([a.id]);assert.equal(ui.pointerIntent(tile(35,35)).kind,'destination');click(tile(35,35));
+  assert.equal(a.layer,1);assert.equal(Math.floor(a.x),35);assert.equal(Math.floor(a.y),35);
+  assert.equal(api.returnToReserve([b.id]).ok,true);ui.selectedIds.clear();ui.reserveSelection=new Set([b.id]);click(tile(36,36));
+  assert.equal(z.archers.find(unit=>unit.id===b.id)?.layer,1);
+  ui.selectedIds=new Set([c.id]);click(tile(36,35));assert.deepEqual([...ui.selectedIds],[c.id]);assert.notEqual(c.layer,1);
+});
+
+test('zombie pointer: selected soldiers drag from a wall to post without a tool',t=>{
+  const {ui,z,tile,event,isolate,place}=fixture(t),[a,b]=z.archers;
+  place('wall',24,30);place('stairs',24,30,{dir:'e'});place('wall',24,29);place('wall',24,28);
+  isolate(a);ui.selectedIds=new Set([a.id,b.id]);ui.camera.zoom=1;ui.centerOn({x:24,y:29});
+  const start=tile(24,29),end=tile(24,28);ui.pointerDown(event(start));assert.ok(ui.deploy);ui.pointerMove(event(end));ui.pointerUp(event(end));
+  assert.equal(a.layer,1);assert.equal(b.layer,1);
+  const ground=tile(25,29);ui.pointerDown(event(ground));assert.ok(ui.box);ui.pointerUp(event(ground));
 });
 
 test('zombie pointer: construction, repair, demolish and destinations ignore soldiers',t=>{

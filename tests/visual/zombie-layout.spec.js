@@ -25,8 +25,11 @@ test('capture sidebar tabs in preparation and Garrison in battle', async ({ page
   await startZombie(page, { pieces: [['farm', 27, 35], ['house', 35, 31], ['granary', 35, 35]] });
   const farm = await page.evaluate(() => window.__game.state.zombie.structures.find(s => s.type === 'farm').building);
   await page.locator('[data-action="sideTab"][data-value="economy"]').click();
+  // A farm's inspector holds its worker override; hold it at 1 for the capture.
+  await clickTile(page, 27, 35);
   await page.locator(`[data-action="workers"][data-value="farm:${farm}:1"]`).click();
-  await page.locator(`[data-action="workers"][data-value="farm:${farm}:2"]`).click();
+  await page.screenshot({ path: testInfo.outputPath('zombie-prep-farm-inspector-1366x768.png') });
+  await page.keyboard.press('Escape');
   await page.locator('[data-action="sideTab"][data-value="build"]').click();
   await page.locator('#zombie-palette [data-tool="wall"]').click();
   await clickTile(page, 27, 32);
@@ -59,9 +62,9 @@ test('capture trench fill stages and Repair All categories', async ({ page }, te
     z.rampRevision++; z.structureRevision++;
     const ui = window.__zombieUi; ui.camera.zoom = 4; ui.camera.x = 27 * 20 - 1280 / 8; ui.camera.y = 24.5 * 20 - 800 / 8; ui.clamp();
   }, xs);
-  const repairAll = page.locator('#zombie-palette [data-action="repairAll"]');
+  const repairAll = page.locator('#zombie-management [data-action="repairAll"]');
   await expect(repairAll).toContainText('3 structures');
-  await page.locator('#zombie-palette .zombie-repair-block').scrollIntoViewIfNeeded();
+  await page.locator('#zombie-management summary').click();
   await page.screenshot({ path: testInfo.outputPath('trench-stages-repair-categories.png') });
   const a = await tilePoint(page, 24, 26), b = await tilePoint(page, 29, 26), half = (b.x - a.x) / 10;
   await page.screenshot({ path: testInfo.outputPath('trench-stages-close.png'), clip: { x: a.x - half * 2, y: a.y - half * 4, width: b.x - a.x + half * 4, height: half * 6 } });

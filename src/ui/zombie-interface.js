@@ -5,7 +5,6 @@ import { VIEW, TILE, soldierGeometry } from '../render/zombie-renderer.js';
 import { carriesDeck, fromKeep, graph, N, pieceHeight, surfaceHeight, trenchStatus } from '../sim/zombie/graph.js';
 import { allUnlocked, campaignStage, garrisonCap, lockedTool, siegeTitle, unlocked, unlocksAt } from '../sim/zombie/progression.js';
 import { zombieSave } from './zombie-save.js';
-import { recruitCostOf } from '../sim/zombie/zombie.js';
 import { rangeOf, sniperModes } from '../sim/zombie/combat.js';
 import { CommandPanel } from './zombie-command-panel.js';
 import { DebugPanel } from './zombie-debug-panel.js';
@@ -63,9 +62,6 @@ const releasedUnlocks=siege=>unlocksAt(siege).filter(key=>CAMPAIGN_UNLOCK_KEYS.h
 const tools={select:['Inspect / select','↖','Click a soldier, wall, gate or bridge to inspect it.'],wall:['Wall','▥','Drag a wall line. Leave a ground route or gate to the keep.'],gate:['Gate','⛩','Automatic friendly passage; Hold Open lets everyone through; Locked refuses passage.'],highgate:['High Gate','⛩','Drag between high battlements, or upgrade a standard gate. Deck height 3.'],bridge:['Flying Bridge','⌒','Drag from wall to wall across open ground. Units cross above while the ground stays open below.'],drawbridge:['Drawbridge','⊓','A shorter, dearer span you can raise in battle (3 s) to cut the walkway. Anyone still on it falls.'],connector:['Scuttle Connector','╫','A marked wall joint. Build on open ground, or drag over walls to convert them: a high wall becomes a high connector. Detonate in battle to leave a blocking rubble plug.'],post:['Soldier post','➶','Select soldiers (click, Shift-click or drag a box), then click a spot or drag along a wall to spread them out. The keep roof is always reachable through its own door.'],demolish:['Demolish','×','Click or drag across structures. Full refund for work built this preparation, 75% for older work, scaled by remaining health.'],repair:['Repair','+','Repair damaged pieces or rebuild ruins and rubble.']};
 const toolCategories=[
   ['Fortifications',['halfwall','ditch','wall','highwall','gate','highgate','stairs','bridge','drawbridge','connector','charge']],
-  ['Settlement',['farm','house']],
-  ['Storage',['granary']],
-  ['Management',['select','post','repair','demolish','replant']],
 ];
 
 Object.assign(tools,{
@@ -104,10 +100,9 @@ export class ZombieInterface {
     this.command=new CommandPanel(this);this.debug=new DebugPanel(this);this.economy=new EconomyPanel(this);
     document.getElementById('zombie-advanced').addEventListener('toggle',e=>{if(this.command.open!==e.currentTarget.open)this.command.toggle(e.currentTarget.open);});
     this.root.addEventListener('change',e=>{if(e.target.matches?.('[data-sniper-mode]')){const r=this.api.setTargetMode([...this.selectedIds],e.target.value);this.handleResult(r,r.ok?`Snipers target ${MODE_NAME[e.target.value].toLowerCase()} first`:null);if(this.state.phase==='prep')this.save();this.refresh();}});
-    this.root.addEventListener('click',e=>{const button=e.target.closest('[data-action]');if(this.menuOpen&&!this.el.menu.contains?.(button))return;if(button&&!button.disabled&&(button.getAttribute('aria-disabled')!=='true'||['undo','redo'].includes(button.dataset.action))){this.audio?.unlock();this.rosterClick(button.dataset.action,button.dataset.value,e.shiftKey,e.detail);}});
+    this.root.addEventListener('click',e=>{if(this.toggleRepairOptions(e))return;const button=e.target.closest('[data-action]');if(this.menuOpen&&!this.el.menu.contains?.(button))return;if(button&&!button.disabled&&(button.getAttribute('aria-disabled')!=='true'||['undo','redo'].includes(button.dataset.action))){this.audio?.unlock();this.rosterClick(button.dataset.action,button.dataset.value,e.shiftKey,e.detail);}const tool=e.target.closest('[data-tool]');if(!this.menuOpen&&tool?.dataset.tool&&!tool.disabled)this.select(tool.dataset.tool);});
     this.root.addEventListener('pointerover',e=>{const on=!!e.target.closest?.('[data-action="repairAll"]:enabled');if(on!==this.repairAllHover)this.repairAllHover=on;});
     this.root.addEventListener('pointerleave',()=>{this.repairAllHover=false;});
-    this.el.palette.addEventListener('click',e=>{if(this.menuOpen)return;const button=e.target.closest('[data-tool]');if(button&&!button.disabled)this.select(button.dataset.tool);});
     document.addEventListener('focusin',e=>{if(this.menuOpen&&!this.el.menu.contains?.(e.target))this.el.menu.querySelector?.('[data-action="resume"]')?.focus();});
     const startHint=e=>{
       if(!this.active()||!e.target.closest('[data-action="start"]:enabled'))return;
@@ -127,6 +122,13 @@ export class ZombieInterface {
     document.addEventListener('keyup',e=>this.keyup(e));
     window.addEventListener('blur',()=>{this.spaceHeld=false;this.pointers.clear();this.pan=null;this.drag=null;this.box=null;this.deploy=null;this.pinch=null;this.commandPress=null;this.refreshPointer();});
   }
+  // The Repair All options disclosure survives toolbar re-renders: it is
+  // toggled here, synchronously, so a re-render between press and the async
+  // toggle event cannot close it again.
+  toggleRepairOptions(e){
+    const summary=e.target.closest?.('.zombie-repair-block summary');if(summary?.tagName!=='SUMMARY')return false;
+    e.preventDefault?.();this.repairOptionsOpen=!this.repairOptionsOpen;if(summary.parentElement)summary.parentElement.open=this.repairOptionsOpen;return true;
+  }
   get state(){return this.game.state;}
   get selectedConnectorId(){return connectorTypes.has(this.selectedStructure()?.type)?this.selectedStructureId:null;}
   set selectedConnectorId(id){this.selectedStructureId=id;}
@@ -143,25 +145,31 @@ export class ZombieInterface {
   }
   buildPalette(){
     const category=(name,buttons,locks)=>`<section class="zombie-tool-category"><h2>${esc(name)}</h2>${buttons.join('')}${locks.length?`<p class="zombie-hint" title="${esc(locks.map(key=>`${UNLOCKS[key].name} · Siege ${UNLOCKS[key].siege}. ${UNLOCKS[key].purpose}`).join(' '))}">${locks.length} more in later sieges</p>`:''}</section>`;
-    const categories=toolCategories.map(([name,keys])=>{
+    const categories=(this.sideTab==='economy'?[['Settlement',['house','farm','granary']]]:toolCategories).map(([name,keys])=>{
       const locks=keys.filter(key=>lockedTool(this.state,key));
       if(keys.includes('stairs')&&!unlocked(this.state,'highstairs'))locks.push('highstairs');
       const buttons=keys.filter(key=>!locks.includes(key)).map(key=>{
         const [label,icon,description]=tools[key];
         const price=pieces.has(key)?`<small class="tool-price">${salvage(this.toolPrice(key))}</small>`:'';
         const button=`<button class="tool" data-tool="${key}" title="${esc(description)}"><span class="tool-icon" aria-hidden="true">${icon}</span><span class="tool-name">${label}${price}</span></button>`;
-        return key==='repair'?button+this.repairAllButton():button;
+        return button;
       });
       return category(name,buttons,locks);
     });
     const history=this.api.history();
-    const controls=['undo','redo'].map(action=>{const entry=history[action],name=action==='undo'?'↶ Undo':'↷ Redo';return `<button data-action="${action}" ${entry?'':'disabled'} aria-disabled="${!!entry&&!entry.ok}" title="${esc(entry?.reason??(action==='undo'?'Undo (Ctrl+Z)':'Redo (Ctrl+Y)'))}">${name}${entry?`: ${esc(entry.label)}`:''}</button>`;}).join('');
-    html(this.el.palette,`<div class="zombie-history">${controls}</div>${categories.join('')}`);
-    for(const action of ['undo','redo']){const button=this.el.palette.querySelector(`[data-action="${action}"]`),entry=history[action];if(button){button.textContent=`${action==='undo'?'↶ Undo':'↷ Redo'}${entry?`: ${entry.label}`:''}`;button.disabled=!entry;button.setAttribute('aria-disabled',String(!!entry&&!entry.ok));button.title=entry?.reason??(action==='undo'?'Undo (Ctrl+Z)':'Redo (Ctrl+Y)');}}
-    // The palette skips re-rendering while it holds focus; keep Repair All current in place.
-    const live=this.el.palette.querySelector('.zombie-repair-block');
-    if(live){const next=document.createElement('div');next.innerHTML=this.repairAllButton();const b=next.firstElementChild;
-      if(live.innerHTML!==b.innerHTML)live.innerHTML=b.innerHTML;}
+    // Toolbar labels stay short; the title names the step Undo/Redo would replay.
+    const historyTitle=(action,entry)=>entry?.reason??`${action==='undo'?'Undo':'Redo'}${entry?` ${entry.label}`:''} (${action==='undo'?'Ctrl+Z':'Ctrl+Y'})`;
+    const controls=['undo','redo'].map(action=>`<button data-action="${action}" disabled>${action==='undo'?'↶ Undo':'↷ Redo'}</button>`).join('');
+    const historyText=(action,entry)=>`${action==='undo'?'↶ Undo':'↷ Redo'}${entry?`: ${entry.label}`:''}`;
+    html(this.el.palette,categories.join(''));
+    const management=document.getElementById('zombie-management');
+    html(management,`<div class="zombie-management-row zombie-history-row">${controls}</div><div class="zombie-management-row"><button data-tool="repair" title="Repair, rebuild, restore or replant one structure. R selects.">Repair</button>${this.repairAllButton()}<button class="danger" data-tool="demolish" title="Click or drag across structures to demolish them. X selects.">Demolish</button></div>`);
+    // The toolbar skips re-rendering while it holds focus, so its live state is patched in place.
+    for(const action of ['undo','redo']){const button=management?.querySelector(`[data-action="${action}"]`),entry=history[action];if(button){if(button.textContent!==historyText(action,entry))button.textContent=historyText(action,entry);button.disabled=!entry;button.setAttribute('aria-disabled',String(!!entry&&!entry.ok));button.title=historyTitle(action,entry);}}
+    for(const button of management?.querySelectorAll('[data-tool]')??[]){button.classList.toggle('active',this.tool===button.dataset.tool);button.setAttribute('aria-pressed',String(this.tool===button.dataset.tool));}
+    const live=management?.querySelector('.zombie-repair-block');
+    if(live){const next=document.createElement('div');next.innerHTML=this.repairAllButton();const fresh=next.firstElementChild;
+      if(fresh&&live.innerHTML!==fresh.innerHTML)live.innerHTML=fresh.innerHTML;}
     this.paletteKey=this.unlockKey();
   }
   // Repair All (SPEC §16.20). The quote is cached per layout, treasury, keep
@@ -184,8 +192,8 @@ export class ZombieInterface {
     let button;
     if(!q.count)button=`<button class="zombie-repair-all" data-action="repairAll" disabled title="${any?'Nothing to repair':'Choose at least one category'}">✚ Repair All<small>${any?'Nothing to repair':'Nothing selected'}</small></button>`;
     else if(q.affordable)button=`<button class="zombie-repair-all" data-action="repairAll" title="Repair, rebuild and restore the chosen categories in one step. Corpses stay where they lie. Undo reverses it.">✚ Repair All · ${whole(q.cost)} salvage<small>${plural(q.count)} · you have ${whole(q.salvage)}</small></button>`;
-    else button=`<button class="zombie-repair-all short" data-action="repairAll" data-value="partial" ${q.partial.count?'':'disabled'} title="Not enough salvage for all ${q.count} (${whole(q.cost)} salvage, you have ${whole(q.salvage)}). Takes the keep first, then walls and gates, access, then housing and stores, skipping what does not fit.">✚ Repair What I Can · ${whole(q.partial.cost)} salvage<small>${q.partial.count} of ${q.count} · all needs ${whole(q.cost)}, you have ${whole(q.salvage)}</small></button>`;
-    return `<div class="zombie-repair-block">${button}<div class="zombie-repair-cats" role="group" aria-label="Repair All categories">${rows}</div>${note}</div>`;
+    else button=`<button class="zombie-repair-all short" data-action="repairAll" data-value="partial" ${q.partial.count?'':'disabled'} title="Not enough salvage for all ${q.count} (${whole(q.cost)} salvage, you have ${whole(q.salvage)}).">Repair Affordable · ${whole(q.partial.cost)} salvage<small>${q.partial.count} of ${q.count}</small></button>`;
+    return `<div class="zombie-repair-block">${button}<details${this.repairOptionsOpen?' open':''}><summary>Repair All options</summary><div class="zombie-repair-cats" role="group" aria-label="Repair All categories">${rows}</div></details>${note}</div>`;
   }
   // Tiles Repair All would touch while its button is hovered; amber ones are out of reach.
   get repairHighlight(){
@@ -199,20 +207,24 @@ export class ZombieInterface {
     this.audio?.tone?.(300,.14,'triangle',.04,420);this.audio?.noise?.(.12,.02,900);
   }
   unlockKey(){return `${this.state.siegeIndex}:${allUnlocked(this.state)}`;}
+  recruitButton(kind){
+    const q=this.api.recruitQuote(kind),civilian=kind==='survivor',name=civilian?'Civilian':SOLDIER_NAME[kind];
+    const reason=q.reason==='Not yet unlocked'?`Unlocks at Siege ${q.unlockSiege}`:q.reason;
+    return `<button data-action="${civilian?'survivor':'recruit'}" data-value="${kind}" ${q.ok?'':'disabled'} title="${esc(reason||SOLDIER_HINT[kind]||'Recruit Civilian')}">${civilian?'':'%GLYPH% '}Recruit ${name}<small class="recruit-cost">${q.salvage?`${q.salvage} salvage · `:''}${q.food} food · ${q.housing} housing</small>${reason?`<small class="recruit-reason">${esc(reason)}</small>`:''}</button>`.replace('%GLYPH%',SOLDIER_GLYPH[kind]??'');
+  }
   select(tool){
     if(this.state.phase!=='prep'&&tool!=='select')return;
-    if(tool==='post')this.setSideTab('garrison');
-    else if(tool!=='select')this.setSideTab('build');
+    if(pieces.has(tool))this.setSideTab(['farm','house','granary'].includes(tool)?'economy':'build');
     const locked=pieces.has(tool)&&lockedTool(this.state,tool);
     if(locked){this.handleResult(locked);return;}
-    this.audio?.unlock();this.tool=tool;this.stairAuto=true;this.movePending=false;this.fallbackPending=false;this.previewCells=[];
+    this.audio?.unlock();this.tool=this.tool===tool?'select':tool;this.stairAuto=true;this.movePending=false;this.fallbackPending=false;this.previewCells=[];
     if(pieces.has(tool)||['repair','demolish','replant'].includes(tool))this.selectedConnectorId=null;
     if(tool==='wall')this.showHint('wall',()=>this.tool==='wall');
     this.preview();this.refresh();
   }
   // A build tool can only be active while Build shows; Post (placing soldiers)
   // is the Garrison's one tool. Leaving drops the tool and any unfinished gesture.
-  toolAllowed(tool=this.tool,tab=this.sideTab){return tool==='select'||(tool==='post'?tab==='garrison':tab==='build');}
+  toolAllowed(tool=this.tool,tab=this.sideTab){return ['select','repair','demolish'].includes(tool)||(tool==='post'?tab==='garrison':['farm','house','granary'].includes(tool)?tab==='economy':tab==='build');}
   setSideCollapsed(collapsed){
     if(this.sideCollapsed===collapsed)return;this.sideCollapsed=collapsed;this.root.classList.toggle('sidebar-collapsed',collapsed);
     const parent=collapsed?document.querySelector?.('.zombie-wrap'):document.querySelector?.('.zombie-context');
@@ -306,13 +318,11 @@ export class ZombieInterface {
     // Wait for release so a drag or second finger cannot place a target.
     if(this.intent.kind==='command'){this.commandPress={id:e.pointerId,x:e.clientX,y:e.clientY,pick:this.command.pick};return;}
     const prep=this.state.phase==='prep';
-    if(prep&&this.reserveSelection.size){this.deploy={start:{...this.hover},layer:this.layerAt(this.hover),p0:p,moved:0,reserve:true};this.preview();}
-    else if(this.intent.kind==='build'){this.drag={start:{...this.hover},tiles:[{...this.hover}]};this.preview();}
-    // With archers chosen, a press on open ground or on one of the chosen
-    // (a wall usually starts under one) begins a deployment line.
+    if(this.intent.kind==='build'){this.drag={start:{...this.hover},tiles:[{...this.hover}]};this.preview();}
+    else if(prep&&this.reserveSelection.size&&this.intent.kind==='destination'){this.deploy={start:{...this.hover},layer:this.layerAt(this.hover),p0:p,moved:0,reserve:true};this.preview();}
     // Set Fallback: a click or a drag along a wall marks the fallback positions.
     else if(this.fallbackPending&&this.selectedIds.size){this.deploy={start:{...this.hover},layer:this.layerAt(this.hover),p0:p,moved:0,fallback:true};this.preview();}
-    else if(prep&&this.tool==='post'&&this.selectedIds.size&&(this.intent.kind==='destination'||this.intent.kind==='unit'&&this.selectedIds.has(this.intent.unit.id))){this.deploy={start:{...this.hover},layer:this.layerAt(this.hover),p0:p,moved:0,shift:e.shiftKey};this.preview();}
+    else if(prep&&this.selectedIds.size&&(this.intent.kind==='destination'&&this.layerAt(this.hover)===1||this.intent.kind==='unit'&&this.selectedIds.has(this.intent.unit.id))){this.deploy={start:{...this.hover},layer:this.layerAt(this.hover),p0:p,moved:0,shift:e.shiftKey};this.preview();}
     else this.box={x0:p.x,y0:p.y,x1:p.x,y1:p.y,shift:e.shiftKey};
   }
   pointerMove(e){
@@ -385,22 +395,25 @@ export class ZombieInterface {
     if(!this.active())return {kind:'none'};
     if(this.pan||this.spaceHeld)return {kind:'pan'};
     if(!p)return {kind:this.command.picking?'command':this.movePending||this.fallbackPending?'destination':this.state.phase==='prep'&&(pieces.has(this.tool)||this.tool==='repair'||this.tool==='demolish')?'build':'none'};
-    if(this.command.picking){
-      const tile=this.commandTileAt(p);
-      return {kind:'command',valid:!!tile&&this.command.pickLayer(tile)!==undefined};
-    }
     const tile=this.tileAt(p),structure=this.structureAt(tile),prep=this.state.phase==='prep',ids=[...this.selectedIds],layer=this.layerAt(tile);
-    if(prep&&this.reserveSelection.size)return {kind:'destination',structure,valid:this.api.previewDeploy([...this.reserveSelection],tile.x,tile.y,tile.x,tile.y,layer).ok};
     if(prep&&(pieces.has(this.tool)||['repair','demolish','replant'].includes(this.tool))){
       const current=this.hover?.x===tile.x&&this.hover?.y===tile.y&&this.previewCells.length;
       const cost=this.tool==='repair'?this.api.repairPrice(tile.x,tile.y):null;
       const valid=current?this.previewCells.some(c=>c.ok):this.tool==='replant'?structure?.type==='farm':this.tool==='demolish'?!!structure:this.tool==='repair'?this.onKeep(tile)||cost!=null&&this.state.salvage>=cost:this.api.preview(this.tool,tile.x,tile.y,{dir:this.stairDir}).ok;
       return {kind:'build',structure,valid};
     }
+    if(this.command.picking){
+      const target=this.commandTileAt(p);
+      return {kind:'command',valid:!!target&&this.command.pickLayer(target)!==undefined};
+    }
     if((this.movePending||this.fallbackPending)&&ids.length){
       return {kind:'destination',structure,valid:this.destinationValid(ids,tile,layer)};
     }
     const hit=this.unitHit(p),interactive=['gate','highgate','connector','highconnector','drawbridge','charge'].includes(structure?.type);
+    if(prep&&this.reserveSelection.size){
+      if(hit)return {kind:'unit',unit:hit.unit};
+      return {kind:'destination',structure,valid:this.api.previewDeploy([...this.reserveSelection],tile.x,tile.y,tile.x,tile.y,layer).ok};
+    }
     const freeTop=prep&&ids.length&&layer===1&&!this.archerOn(tile,1);
     // A wall archer is drawn over the wall top north of its own. While posting,
     // the tile decides: a free top is a position, a taken one is its archer.
@@ -408,8 +421,8 @@ export class ZombieInterface {
     const zombie=!ids.length&&this.debug.zombieAt(p);if(zombie)return {kind:'zombie',unit:zombie};
     const holder=prep&&ids.length&&layer===1?this.archerOn(tile,1):null;
     if(holder)return {kind:'unit',unit:holder};
-    if(interactive&&(!prep||!shift)&&(hit||!prep||!ids.length))return {kind:'structure',structure};
-    if(structure&&(['farm','house','granary'].includes(structure.type)||!ids.length))return {kind:'structure',structure};
+    if(interactive&&(!prep||!ids.length)&&(!prep||!shift)&&(hit||!prep||!ids.length))return {kind:'structure',structure};
+    if(structure&&!ids.length)return {kind:'structure',structure};
     if(ids.length)return {kind:'destination',structure,valid:this.destinationValid(ids,tile,layer)};
     return structure?{kind:'structure',structure}:this.onKeep(tile)?{kind:'keep'}:{kind:'none'};
   }
@@ -454,7 +467,7 @@ export class ZombieInterface {
       this.afterOrder(result);
       return;
     }
-    this.selectedStructureId=s?.id??(this.onKeep(tile)?'keep':null);if(this.selectedStructureId!=null)this.setSideTab(s&&['farm','house','granary'].includes(s.type)?'economy':prep?'build':'garrison');this.refresh();
+    this.selectedStructureId=s?.id??(this.onKeep(tile)?'keep':null);if(this.selectedStructureId!=null)this.setSideTab(prep&&(this.selectedStructureId==='keep'||s&&['farm','house','granary'].includes(s.type))?'economy':prep?'build':'garrison');this.refresh();
   }
   // Every living archer whose figure (drawn at its own height) lies in the box.
   boxSelect(box){
@@ -550,9 +563,11 @@ export class ZombieInterface {
       if(spans.has(this.tool)){this.bridgePlan=r;this.previewAnchors=r.anchors??[];if(!r.tiles.length&&r.reason)this.previewCells=[{...this.hover,ok:false,reason:r.reason}];}}
     else if(this.tool==='replant'){this.previewCells=[{...this.hover,ok:this.structureAt(this.hover)?.type==='farm'}];}
     else if(this.tool==='demolish'){const r=this.api.previewDemolishMany(this.drag?.tiles??[this.hover]);this.previewCells=[...r.pieces.map(p=>({...p,ok:true})),...r.excluded.filter(p=>!this.onKeep(p)).map(p=>({...p,ok:false,excluded:true}))];this.cursorLabel=`${r.count} pieces · +${Math.floor(r.refund)} salvage${r.warnings.length?' · '+r.warnings.join(' · '):''}${r.excluded.length?' · '+r.excluded.map(p=>p.reason).join(' · '):''}`;this.demolitionPreview=r;}
-    else if(this.tool==='repair'){const s=this.structureAt(this.hover),cost=this.api.repairPrice(this.hover.x,this.hover.y);
-      if(this.tool==='repair'&&this.onKeep(this.hover)){this.previewCells=[{...this.hover,ok:true,keep:true}];return;}
-      this.previewCells=[{...this.hover,ok:!!s&&this.state.salvage>=cost,cost,reason:!s?'Choose a wall piece':this.state.salvage<cost?'Not enough salvage':null}];}
+    else if(this.tool==='repair'){
+      if(this.onKeep(this.hover)){const k=this.api.keepRepair();this.cursorLabel=k.missing>0?`Repair Keep · click for options`:'Keep undamaged';this.previewCells=[{...this.hover,ok:k.missing>0,keep:true,reason:k.missing>0?null:'Keep undamaged'}];return;}
+      const q=this.api.repairQuote(this.hover.x,this.hover.y);
+      this.cursorLabel=q.label?`${q.label} · ${salvage(q.cost)}`:q.reason??'';
+      this.previewCells=[{...this.hover,ok:q.ok,cost:q.cost,reason:q.reason,keep:this.onKeep(this.hover)}];}
     if(pieces.has(this.tool)){this.previewCells=this.previewCells.map(c=>({...c,unaffordable:!c.ok&&/salvage|afford/i.test(c.reason??'')}));this.cursorLabel=this.tool==='connector'?connectorLabel(this.previewCells,this.lineCost):`${salvage(this.lineCost)}`;}
   }
   // passive: a map toast only. It never takes the status line, which carries live build previews.
@@ -620,7 +635,7 @@ export class ZombieInterface {
       case 'zoomOut':this.zoomAt(VIEW.width/2,VIEW.height/2,1/1.25);break;
       case 'mute':this.audio?.toggle();break;
       case 'debug':this.debug.toggle();if(this.debug.open)this.setSideCollapsed(false);if(this.menuOpen)this.closeMenu();else if(!this.debug.open&&this.debug.root.contains?.(document.activeElement))this.canvas.focus({preventScroll:true});break;
-      case 'selectKeep':if(this.el.info.contains?.(document.activeElement))this.canvas.focus({preventScroll:true});this.setSideTab(this.state.phase==='prep'?'build':'garrison');this.selectedIds.clear();this.selectedStructureId='keep';break;
+      case 'selectKeep':if(this.el.info.contains?.(document.activeElement))this.canvas.focus({preventScroll:true});this.setSideTab(this.state.phase==='prep'?'economy':'garrison');this.selectedIds.clear();this.selectedStructureId='keep';break;
       case 'repairKeep':result=api.repairKeep(value==='full'?undefined:Number(value));if(result.ok){if(this.el.info.contains?.(document.activeElement))this.canvas.focus({preventScroll:true});this.handleResult(result,`Keep repaired · ${Math.round(result.restored)} HP for ${salvage(result.cost)}`);result=null;}break;
       case 'start':if(this.state.zombie.reserve.some(a=>a.hp>0)){this.startReserveModal=true;break;} // falls through when no reserves
       case 'confirmStart':this.startReserveModal=false;result=api.startSiege();if(result.ok){this.reserveSelection.clear();this.toast=null;this.messageUntil=0;this.tool='select';this.setSideTab('garrison');this.movePending=false;this.fallbackPending=false;}else{this.blockedEntries=result.blockedEntries??[];this.notify(result.reason);}break;
@@ -645,7 +660,7 @@ export class ZombieInterface {
           const waiting=r.skipped.filter(s=>!/salvage/.test(s.reason)).length,wait=waiting?` ${waiting} waiting for anchors.`:'';
           this.handleResult(r,r.complete?`${what} · ${spent} salvage spent.${wait}`:done.length===1?`${r.count} of ${r.total} ${things(r.total)} ${done[0][1]} · Insufficient salvage.${wait}`:`${r.count} of ${r.total} done: ${what} · Insufficient salvage.${wait}`);}
         else result=r;break;}
-      case 'recruit':result=api.recruit(1,value||'archer');if(result.ok){this.selectedIds.clear();this.selectedStructureId=null;this.setSideTab('garrison');this.tool='select';this.reserveSelection=new Set(result.ids);}break;
+      case 'recruit':result=api.recruit(1,value||'archer');if(result.ok){this.selectedIds.clear();this.selectedStructureId=null;this.setSideTab('garrison');this.tool='select';for(const id of result.ids)this.reserveSelection.add(id);}break;
       case 'move':if(!this.selectedIds.size)break;this.movePending=!this.movePending;this.fallbackPending=false;this.movePlan=null;this.preview();break;
       case 'setFallback':if(!this.selectedIds.size)break;this.fallbackPending=!this.fallbackPending;this.movePending=false;if(this.fallbackPending)this.showHint('fallback',()=>this.fallbackPending&&this.selectedIds.size>0);this.preview();break;
       case 'repairPiece':case 'demolishPiece':{
@@ -681,7 +696,7 @@ export class ZombieInterface {
       case 'pause':api.pause();break;
       case 'speed':api.setSpeed(Number(value));break;
       case 'selectAll':this.reserveSelection.clear();this.selectedIds=new Set(this.state.zombie.archers.filter(a=>a.hp>0).map(a=>a.id));this.selectedConnectorId=null;break;
-      case 'archer':this.reserveSelection.clear();if(shift){const id=Number(value);if(!this.selectedIds.delete(id))this.selectedIds.add(id);}else this.selectedIds=new Set([Number(value)]);this.selectedConnectorId=null;this.setSideTab('garrison');if(this.state.phase==='prep')this.tool='post';break;
+      case 'archer':this.reserveSelection.clear();if(shift){const id=Number(value);if(!this.selectedIds.delete(id))this.selectedIds.add(id);}else this.selectedIds=new Set([Number(value)]);this.selectedConnectorId=null;this.setSideTab('garrison');if(this.state.phase==='prep')this.tool='select';break;
       case 'continue':result=api.continue();if(result.ok){this.selectedConnectorId=null;this.tool='select';this.save();}break;
       case 'retry':result=api.retry();if(result.ok){this.selectedIds.clear();this.selectedConnectorId=null;this.tool='select';this.save();}break;
       case 'title':if(this.state.phase==='siege'&&!window.confirm('Return to title and leave this siege?'))break;if(this.state.phase==='prep')this.save();this.closeMenu(false);api.returnToTitle();break;
@@ -832,19 +847,14 @@ export class ZombieInterface {
     this.el.clock.textContent=`${battle?`${Math.floor(s.time/60)}:${String(Math.floor(s.time%60)).padStart(2,'0')} · `:''}Zoom ${Math.round(this.camera.zoom*100)}%`;
     const tab=this.sideTab,build=tab==='build',economy=tab==='economy',garrison=tab==='garrison';
     for(const button of document.getElementById('zombie-side-tabs').querySelectorAll('[data-action="sideTab"]')){button.setAttribute('aria-pressed',String(button.dataset.value===tab));button.setAttribute('aria-expanded',String(!this.sideCollapsed));}
-    this.el.palette.hidden=!prep||!build;
+    this.el.palette.hidden=!prep||garrison;
+    const management=document.getElementById('zombie-management');if(management)management.hidden=!prep;
     if(prep)this.buildPalette();
     for(const button of this.el.palette.querySelectorAll('[data-tool]')){
       const key=button.dataset.tool;
       button.classList.toggle('active',this.tool===key);
       button.setAttribute('aria-pressed',String(this.tool===key));
       button.classList.toggle('unaffordable',prep&&pieces.has(key)&&s.salvage<this.toolPrice(key));
-    }
-    for(const recruit of this.el.palette.querySelectorAll('[data-action="recruit"]')){
-      const kind=recruit.dataset.value,short=s.salvage<recruitCostOf(kind)||!z.debug?.unlimitedFood&&this.economy.food<CONFIG.zombie.economy.foodCosts[kind];
-      recruit.disabled=this.economy.population>=this.economy.housing||short;
-      recruit.classList.toggle('unaffordable',short);
-      recruit.title=`${alive>=cap?'Garrison is full. ':short?'Not enough salvage. ':''}${SOLDIER_HINT[kind]}`;
     }
     const piece=this.selectedStructure(),connector=connectorTypes.has(piece?.type)?piece:null;
     const selected=z.archers.filter(a=>a.hp>0&&this.selectedIds.has(a.id));
@@ -854,7 +864,7 @@ export class ZombieInterface {
     this.selectedFallbacks=selected.length?this.api.fallbacks(selected.map(a=>a.id))??[]:[];
     const tool=prep&&(pieces.has(this.tool)||['repair','demolish','replant'].includes(this.tool))?this.toolInfo(this.tool):'';
     const economicPiece=piece&&['farm','house','granary'].includes(piece.type);
-    const inspection=economy?(economicPiece?this.economy.buildingInfo(piece):''):garrison?(piece&&!economicPiece?this.structureInfo(piece):this.keepSelected?this.keepInfo():selected.length?this.archerInfo(selected,prep,battle):'<p class="zombie-hint">Select soldiers to issue orders.</p>'):build?(piece?(economicPiece?this.economy.buildingInfo(piece):this.structureInfo(piece)):this.keepSelected?this.keepInfo():''):'';
+    const inspection=economy?(economicPiece?this.economy.buildingInfo(piece):this.keepSelected?this.keepInfo():''):garrison?(piece&&!economicPiece?this.structureInfo(piece):this.keepSelected?this.keepInfo():selected.length?this.archerInfo(selected,prep,battle):'<p class="zombie-hint">Select soldiers to issue orders.</p>'):build?(piece?(economicPiece?this.economy.buildingInfo(piece):this.structureInfo(piece)):this.keepSelected?this.keepInfo():''):'';
     if(economy&&economicPiece)this.economy.renderInspector((build?tool:'')+inspection);
     else html(this.el.info,(build?tool:'')+inspection);
     this.el.info.hidden=!inspection&&!(build&&tool);
@@ -865,7 +875,9 @@ export class ZombieInterface {
     const reserves=z.reserve.filter(a=>a.hp>0),summary=Object.entries(SOLDIER_NAME).map(([kind,name])=>{const n=reserves.filter(a=>(a.kind??'archer')===kind).length;return n?`${n} ${name}${n===1?'':'s'}`:'';}).filter(Boolean).join(' · ');
     html(this.el.side,`<div class="zombie-section"><h2>Garrison</h2><p>Deployed ${alive} · Reserve ${reserves.length}</p><h2>Available Reserves</h2><p>${summary||'No reserves'}${battle?' · In the keep (noncombatant)':''}</p>${prep?`<button data-action="reserveAll" ${reserves.length?'':'disabled'}>Select all</button>${this.reserveSelection.size?`<p class="zombie-hint">Click or drag to deploy selected soldiers.</p>${this.personnelButtons()}`:''}`:''}<div class="zombie-reserves zombie-roster">${reserves.map(a=>prep?`<button data-action="reserve" data-value="${a.id}" aria-pressed="${this.reserveSelection.has(a.id)}" class="${this.reserveSelection.has(a.id)?'active':''}">${SOLDIER_GLYPH[a.kind??'archer']} ${SOLDIER_NAME[a.kind??'archer']} #${a.id}<small>${Math.ceil(a.hp)} HP</small></button>`:`<span>${SOLDIER_GLYPH[a.kind??'archer']} ${SOLDIER_NAME[a.kind??'archer']} #${a.id} · ${Math.ceil(a.hp)} HP</span>`).join('')}</div><h2>Deployed Soldiers</h2><button data-action="selectAll">Select all deployed</button>${kinds.length>1?`<div class="zombie-filters">${[['all','All'],...kinds.map(k=>[k,`${SOLDIER_NAME[k]}s`])].map(([k,n])=>`<button data-action="rosterFilter" data-value="${k}" aria-pressed="${this.rosterFilter===k}">${n}</button>`).join('')}</div>`:''}<div class="zombie-roster">${live.filter(a=>this.rosterFilter==='all'||(a.kind??'archer')===this.rosterFilter).map(a=>`<button data-action="archer" data-value="${a.id}" aria-pressed="${this.selectedIds.has(a.id)}" class="${this.selectedIds.has(a.id)?'active':''} morale-${a.moraleState??'steady'}" title="Select ${SOLDIER_NAME[a.kind??'archer']} ${a.id}: ${Math.ceil(a.hp)} HP · ${this.moraleLabel(a)}">${SOLDIER_GLYPH[a.kind??'archer']}${a.id}${a.moraleState==='routing'?' ⚠':a.moraleState==='shaken'||a.hp/a.maxHp<.35?' !':''}<small>${Math.ceil(a.hp)} HP</small></button>`).join('')}</div></div>`);
     const recruitment=document.getElementById('zombie-recruitment');
-    html(recruitment,`<h2>Recruitment</h2>${Object.entries(SOLDIER_UNLOCK).filter(([,key])=>unlocked(s,key)).map(([kind])=>`<button data-action="recruit" data-value="${kind}" ${this.economy.population>=this.economy.housing||s.salvage<recruitCostOf(kind)||!z.debug?.unlimitedFood&&this.economy.food<CONFIG.zombie.economy.foodCosts[kind]?'disabled':''} title="${esc(SOLDIER_HINT[kind])}">${SOLDIER_GLYPH[kind]} Recruit ${SOLDIER_NAME[kind]} · ${salvage(recruitCostOf(kind))}</button>`).join('')}`);
+    html(recruitment,`<h2>Recruitment</h2>${Object.keys(SOLDIER_NAME).map(kind=>this.recruitButton(kind)).join('')}`);
+    const civilianRecruitment=document.getElementById('zombie-civilian-recruitment');
+    html(civilianRecruitment,this.recruitButton('survivor'));if(civilianRecruitment)civilianRecruitment.hidden=!economy||!prep;
     this.el.side.hidden=!garrison;recruitment.hidden=!garrison||!prep;
     document.getElementById('zombie-group-section').hidden=!garrison;
     const advanced=document.getElementById('zombie-advanced');advanced.hidden=!garrison;if(advanced.open!==this.command.open)advanced.open=this.command.open;
@@ -880,7 +892,7 @@ export class ZombieInterface {
     for(const button of this.el.actions.querySelectorAll('[data-action="economyOverlay"]'))button.setAttribute('aria-pressed',String(this.economy[`${button.dataset.value}Visible`]));
     const content=document.getElementById('zombie-tab-content');
     this.root.classList.toggle('build-fill',build&&prep);
-    const order=build?[this.el.palette,this.el.info,this.el.actions]:economy?[this.el.info,document.getElementById('zombie-economy'),this.el.actions]:[this.el.info,this.el.side,recruitment,document.getElementById('zombie-group-section'),advanced,this.el.actions];
+    const order=build?[this.el.info,this.el.palette,this.el.actions]:economy?[this.el.info,civilianRecruitment,this.el.palette,document.getElementById('zombie-economy'),this.el.actions]:[this.el.info,recruitment,this.el.side,document.getElementById('zombie-group-section'),advanced,this.el.actions];
     if(this.layoutTab!==tab){for(const element of order)content.append(element);this.layoutTab=tab;}
     this.economy.render();this.command.render(true);this.debug.render();
     const reserveCount=z.reserve.filter(a=>a.hp>0).length;
@@ -1002,7 +1014,7 @@ export class ZombieInterface {
   }
   // Keep repair (SPEC §16.15). Prices come from the api's own quote.
   keepInfo(){
-    const r=this.api.keepRepair(),head=`<h2>Keep · Centre</h2><div class="zombie-inspection-hp">${health(r.hp,r.maxHp)}</div>${this.doorLine()}`;
+    const r=this.api.keepRepair(),head=`<h2>Keep · Centre</h2><div class="zombie-inspection-hp">${health(r.hp,r.maxHp)}</div>${this.state.phase==='prep'?`<p>Housing ${this.economy.population}/${this.economy.housing} · Food held ${this.state.zombie.keep.food}/${CONFIG.zombie.economy.keepCapacity}</p>`:this.doorLine()}`;
     const threats=[...(this.alertMemory?.active.values()??[])].filter(({alert})=>alert.keep);
     if(!r.available)return head+(threats.length?`<ul class="zombie-keep-threats" aria-label="Active keep threats">${threats.map(({alert})=>`<li>${esc(alert.text)}</li>`).join('')}</ul>`:'');
     if(!(r.missing>0))return head;
@@ -1128,12 +1140,7 @@ export class ZombieInterface {
       const action=singles.has(this.tool)?'click to build':'drag to build';
       return `${tools[this.tool][0]} · ${action} · ${salvage(this.toolPrice(this.tool))}${singles.has(this.tool)?'':' per tile'}${cancel}`;
     }
-    if(this.tool==='post'||this.tool==='select'&&this.selectedIds.size){
-      const instruction=this.selectedIds.size
-        ? this.tool==='post'?'click a position or drag along a wall':'click a position'
-        : 'select soldiers';
-      return `Soldier post · ${instruction}${cancel}`;
-    }
+    if(this.tool==='post'||this.tool==='select'&&this.selectedIds.size)return `Post soldiers · click a position or drag along a walkway${cancel}`;
     if(this.tool==='repair'||this.tool==='demolish')return `${tools[this.tool][0]} · ${this.tool==='demolish'?'click or drag across structures':'click a structure'}${cancel}`;
     return '';
   }
@@ -1143,7 +1150,7 @@ export class ZombieInterface {
       return p.ok?`${name} · ${p.tiles.length}-tile span · ${salvage(p.cost)} · both ends connect${p.landing?' · internal stair included · no ground access':''} · ground passage stays open`:`${name}${p.tiles.length?` · ${p.tiles.length} tiles · ${salvage(p.cost)}`:''} · ${ends}/2 ends connect · ${p.reason}`;}
     if(this.groupPlan?.reserve){const p=this.groupPlan,n=p.cells.length,total=this.reserveSelection.size;return p.ok?(n===total?`Deploy ${n}`:`Room for ${n} of ${total}`):p.reason;}
     if(this.state.phase==='prep'&&this.tool==='demolish'&&this.demolitionPreview)return `Demolish · refund ${salvage(this.demolitionPreview.refund)} · ${this.cursorLabel}`;
-    if(this.state.phase==='prep'&&this.previewCells.length){const bad=this.previewCells.find(cell=>!cell.ok);if(this.tool==='stairs'){const cell=this.previewCells[0];return cell.ok?`${cell.access?.message??'Ready'} · ${salvage(cell.cost)} · R rotates`:`${cell.reason} · R rotates`;}if(pieces.has(this.tool))return `${this.previewCells.filter(cell=>cell.ok).length} valid tiles · ${salvage(this.lineCost)}${bad?` · ${bad.reason}`:''}`;const cell=this.previewCells[0];if(cell.keep)return 'Click the keep for its repair options';if(this.tool==='repair')return cell.ok?`Repair / rebuild · ${salvage(cell.cost)}`:cell.reason;}
+    if(this.state.phase==='prep'&&this.previewCells.length){const bad=this.previewCells.find(cell=>!cell.ok);if(this.tool==='stairs'){const cell=this.previewCells[0];return cell.ok?`${cell.access?.message??'Ready'} · ${salvage(cell.cost)} · R rotates`:`${cell.reason} · R rotates`;}if(pieces.has(this.tool))return `${this.previewCells.filter(cell=>cell.ok).length} valid tiles · ${salvage(this.lineCost)}${bad?` · ${bad.reason}`:''}`;const cell=this.previewCells[0];if(this.tool==='repair')return this.cursorLabel||cell.reason;}
     if(this.groupPlan){const p=this.groupPlan,n=p.assignments?.length??0,refused=p.refused??[];
       if(!p.ok)return p.reason;const via=this.state.phase==='prep'&&p.access?.ok?this.accessText(p.access):'';
       return `${via}${n} archer${n===1?'':'s'} ${p.fallback?'will fall back here':this.state.phase==='prep'?'will stand here':'will go here'}${refused.length?` · cannot go: ${refused.map(r=>`#${r.id} (${r.reason})`).join(', ')}`:''} · right-click cancels`;}

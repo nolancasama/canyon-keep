@@ -47,7 +47,7 @@ test('zombie: preview, drag lines, proportional demolition refunds and between-s
   const wall=g.z.structures.find(s=>s.x===25&&s.y===24);
   wall.hp=wall.maxHp/2;
   assert.equal(g.api.repairPrice(25,24),2.5);
-  assert.deepEqual(g.api.repair(25,24),{ok:true,cost:2.5});
+  assert.deepEqual(g.api.repair(25,24),{ok:true,cost:2.5,action:'repair',label:'Repair Steel Wall'});
   assert.equal(wall.hp,wall.maxHp);
   const damaged=g.z.structures.find(s=>s.x===26&&s.y===24);
   damaged.hp=damaged.maxHp/2;

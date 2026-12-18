@@ -63,6 +63,7 @@ export function initializeEconomy(state,{legacy=false}={}) {
   z.keep.food=E().startingFood;
   z.legacyHousing=legacy?Math.max(0,E().legacyCap+E().legacyGrowth*z.survived+E().startingCivilians-E().keepHousing):0;
   z.harvested=z.survived;
+  z.farmTargets={};
   z.civilians=Array.from({length:E().startingCivilians},()=>({id:state.nextId++,job:'idle',site:null,home:'keep'}));
 }
 export function validateEconomy(state,ids) {
@@ -88,6 +89,9 @@ export function validateEconomy(state,ids) {
     }
     ids.add(id);
   }
+  if(!Object.hasOwn(z,'farmTargets')) z.farmTargets={};
+  if(!z.farmTargets||typeof z.farmTargets!=='object'||Object.getPrototypeOf(z.farmTargets)!==Object.prototype||Object.entries(z.farmTargets).some(([key,value])=>
+    !/^[1-9]\d*$/.test(key)||String(Number(key))!==key||groups.get(Number(key))?.[0].type!=='farm'||!Number.isSafeInteger(value)||value<0||value>E().workersPerFarm)) throw new Error('Invalid farm targets');
   for(const c of z.civilians) {
     if(!integer(c.id)||c.id===0||ids.has(c.id)||!['farm','idle'].includes(c.job)||
       !(c.home==='keep'||groups.get(c.home)?.[0].type==='house')||

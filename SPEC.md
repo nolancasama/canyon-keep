@@ -1155,8 +1155,8 @@ block sight lines, gates and walls do.
   Pointer priority, hover and camera controls are specified in §16.14.
 - *Preparation:* click one archer, then a destination, to post it exactly
   there. With several selected, a click spreads them over the nearest free
-  positions on that level; with the **Soldier post** tool, a drag along a
-  walkway (from open ground or from one of the selected archers) lays them
+  positions on that level; a drag starting on a raised walkway or one of the
+  selected archers lays them
   evenly along that section, round corners, ends included. A tile another
   archer holds is skipped. Every assignment is validated first; if the group
   doesn't fit, nobody moves and the reason says how many fit. Destinations
@@ -1905,7 +1905,7 @@ an isolated stair's arrow is amber, and work that cuts stairs off says so.
 
 **Deployment.** In preparation each archer needs its own free position with a
 route from the keep. `post` refuses an occupied tile. Pointing at a position
-with archers selected (Inspect or Soldier post) previews it (`previewPost`,
+with archers selected previews it (`previewPost`,
 `previewGroup`): destination tiles, the walk from the keep over ground, stairs
 and walkways, the stairs used, and the surface's height. A refusal names the
 cause and marks the piece to change: a stair facing away, a locked gate, a
@@ -2317,7 +2317,14 @@ cone uses `CONFIG.zombie.flamer.coneDegrees`, the same radius and its real
 
 One pointer-intent function returns `pan`, `build`, `destination`, `command`,
 `unit`, `structure` or `none`, with its unit/structure and validity where
-applicable. Hover, cursor and click read that result. Unit picking measures
+applicable. Hover, cursor and click read that result. Construction takes
+priority, then Repair or Demolish, then pending military commands. With
+soldiers or reserves selected, another soldier can be selected; other tiles
+are destinations, including every house-roof tile. Battle gate, connector,
+drawbridge and charge controls remain clickable. With nothing active, a click
+inspects. Failed destinations retain the selection and show their reason.
+In preparation a drag starting on a raised walkway or a selected soldier posts
+along a line; one starting on ground selects a box. Unit picking measures
 from the visible figure's body centre, within 14 CSS pixels after canvas
 display scaling, and never less than the figure's own extent. Nearest wins;
 equal distances break by id. The forgiving area outside the figure yields
@@ -2544,8 +2551,8 @@ to any tile lowers all four; at 0 all four collapse together.
   or burning neighbour reaching it, sets the tile burning; a burning tile goes to
   crop 0 and can spread to its farm neighbours through the existing fire caps.
   A farm whose four tiles are all at 0 is *destroyed*. Crop damage persists
-  until replanted: Replant costs 10 salvage × missing crop (whole farm, rounded
-  up), instant, in preparation.
+  until repaired: Repair restores the whole farm for 10 salvage × missing crop
+  (rounded up), instant and undoable in preparation.
 
 #### Logistics (`logistics.js`)
 Walking distance = steps on the friendly ground graph (the same gate semantics
@@ -2574,9 +2581,10 @@ unreachable 0. Disconnected houses house nobody new. Spending food takes it from
 first (nearest to the keep first) and from the keep last.
 
 #### Civilians (`civilians.js`)
-`z.civilians = [{id, job:'farm'|'idle', site, home}]`. The player sets how many
-civilians work on each farm. `assignWorkers(job,count,site)` retains current
-workers, then prefers idle civilians and lower IDs. Each person has one job.
+`z.civilians = [{id, job:'farm'|'idle', site, home}]`. In preparation idle
+civilians automatically fill standing farms in supply order. The player can set
+per-farm targets; existing workers are retained and never taken from another
+standing farm. Each person has one job.
 Homes are assigned automatically to the nearest house with room, falling back
 to the keep. Home ties use the building ID. Farm workplaces use the northwest
 tile. Idle civilians start on their home perimeter. `takeInSurvivor()` adds
@@ -2644,7 +2652,7 @@ the original piece IDs, HP and investment and repair records, and apply the
 exact salvage delta in the appropriate direction. IDs that have been allocated
 remain reserved. A displaced soldier moves back only if they are still
 deployed at the recorded position and have stayed deployed since the gesture.
-Recruitment, reserve transfers, orders, stances, farm assignment, replanting
+Recruitment, reserve transfers, orders, stances, farm assignment
 and gate modes are outside construction history. Navigation, gates, homes
 and posts recompute after restoration.
 
@@ -2666,13 +2674,16 @@ Recruiting needs housing room, salvage and food. The siege-based garrison cap
 (`capGrowth`) is replaced by housing; unlocks are unchanged. Victory still pays
 300 salvage + recovery (1 per corpse) with fire and blast losses as before.
 Recruits enter the keep reserve and do not need an open route from the keep.
+Recruit buttons show their salvage, food and one housing costs and visible
+availability reasons; locked military kinds remain visible as disabled rows.
+Recruiting a soldier adds it to the current reserve selection.
 
 #### Economy state
 Keep food is `z.keep.food`. One northwest granary tile owns its `food` store,
 identified by `building`. `z.harvested` records the last harvested siege.
 `place(type,x,y,{dir})` uses the northwest footprint origin.
 `setStairDir(ladderId,dir)` rotates a house ladder, moving it to the clockwise
-exterior corner (N/NW, E/NE, S/SE, W/SW). `replant(x,y)` accepts any farm tile.
+exterior corner (N/NW, E/NE, S/SE, W/SW). `replant(x,y)` aliases farm Repair.
 Farm workers have `job:'farm', site:buildingId`. `projectedHarvest(state)` returns
 `{harvest,waste,stored,farms,stores}` without mutation. Results expose `harvest`
 and `waste`, and Continue returns those totals after storing the food.
@@ -2706,8 +2717,15 @@ farm, house or granary, and test evacuation. Sandbox state is never saved.
 #### UI
 Preparation shows Salvage, Food, Population, Keep HP and Siege. The Logistics
 overlay shows supply and worker routes and store links. Demolition shows the
-count, refund and warnings inline, with excluded anchors in amber. The Build
-palette pins Undo and Redo with labels and availability reasons from history.
+count, refund and warnings inline, with excluded anchors in amber. Defenses
+contains defensive construction; Economy contains Recruit Civilian and economic
+construction, employment, harvest and Logistics; Garrison contains military
+recruitment and commands. Compact contextual inspectors appear above the tab
+content. Clicking the Keep with no active tool or selection opens its inspector
+in Economy during preparation; in battle it opens in Garrison. A preparation
+toolbar above the scrolling tab content pins Undo, Redo, Repair, Repair All and
+Demolish; Repair and Demolish do not switch tabs. Repair also replants farms,
+with the action and cost in its hover label. The toolbar is hidden in battle.
 Each build or demolition gesture produces one dust puff, floating salvage
 amount and short cue. Battle hides the palette and shows rate-limited civilian
 evacuation, farm and granary alerts.
@@ -2776,7 +2794,7 @@ confirmation that names the count and kinds; Escape cancels.
 `{available,count,cost,affordable,partial:{count,cost},pieces,tiles,keep,keepIncluded,structures}`.
 Eligible items are the damaged keep and each damaged, standing structure,
 counted once per building or span. They follow the single Repair's validation
-and prices. Excluded: farms (crops use Replant), charges, undamaged
+and prices. Farms are included at the settlement tier. Excluded: charges, undamaged
 structures, and any structure with a destroyed or rubble piece (ruins are
 rebuilt one at a time).
 
@@ -2786,7 +2804,7 @@ affordable. With `partial` it takes items in priority order:
 1. keep;
 2. walls, high walls, barricades, trenches, gates, high gates, connectors;
 3. stairs, high stairs, bridges, drawbridges;
-4. houses, granaries;
+4. houses, farms, granaries;
 5. anything else.
 
 Ties go to the lowest piece ID. It repairs whole structures only, skipping one
@@ -2798,8 +2816,8 @@ ammunition and soldiers are untouched. Salvage never goes below zero. The
 result is `{count,total,cost,complete,repaired}`. Undo and redo restore the
 pieces, keep HP and salvage exactly.
 
-UI: the button sits under the Repair tool in Build. It reads "Repair All · N
-salvage" with the damaged count, "Repair What I Can · N salvage · k of n" when
+UI: the button sits in the pinned preparation toolbar. It reads "Repair All · N
+salvage" with the damaged count, "Repair Affordable · N salvage · k of n" when
 short, and is disabled when nothing is damaged. Hovering it highlights the
 eligible tiles and the keep: green will be repaired, amber is out of reach.
 Running it shows dust puffs, a tone and a notice ("24 structures repaired ·
@@ -2942,8 +2960,8 @@ scuttled}`. Each is on unless it is `false`.
 - *scuttled*: detonated connectors (rubble), standard or high.
 
 Demolished pieces are no longer in the structure list, so they are never
-recreated. Farms (Replant), charges, food, crops, ammunition and soldiers are
-not restored.
+recreated. Farms and their crops are restored at the settlement tier. Charges,
+food, ammunition and soldiers are not restored.
 
 Candidates are ordered by tier (keep; defences; access; housing; other), then
 spans after the other structures in their tier, then piece ID. Evaluation
@@ -2980,10 +2998,10 @@ and unchanged, so in normal play Repair All runs on an empty field. A wall
 rebuilt beside a heap (debug sandbox, or future persistence) is immediately
 climbable if the heap reaches its ramp threshold.
 
-UI: under the Repair tool, the Repair All button shows the combined price,
-the structure count and the salvage in hand ("Repair What I Can · …, all
-needs N, you have M" when short). Below it are three toggle chips (Damaged /
-Ruins / Scuttled, `aria-pressed`), each with its count and price; all start
+UI: in the pinned toolbar, the Repair All button shows the combined price
+and structure count ("Repair Affordable · N salvage · k of n" when short).
+The collapsed Repair All options hold three toggle chips (Damaged / Ruins /
+Scuttled, `aria-pressed`), each with its count and price; all start
 on, and the full wording is in the tooltip. A note counts ruins that cannot
 be rebuilt yet (anchors down). The notice reports per category ("1 repaired,
 2 rebuilt, 1 restored · 63 salvage spent.") and anything waiting for anchors.
@@ -2994,7 +3012,8 @@ Saves: no format change (still v7).
 
 A New campaign starts with one House and one Farm. Both are complete, at full
 HP, with crops planted, and free. Starting salvage, food, civilians and
-archers are unchanged, and nothing is walled in.
+archers are unchanged, and nothing is walled in. Two starting civilians
+automatically work the Farm when it is placed.
 
 Placement (`placeStartingSettlement`, config `economy.startingSettlement`):
 

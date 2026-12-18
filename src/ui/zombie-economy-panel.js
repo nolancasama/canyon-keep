@@ -55,7 +55,6 @@ export class EconomyPanel {
       case 'prepView':this.view=value;break;
       case 'workers':{const [job,site,count]=value.split(':');r=api.assignWorkers(job,Number(count),site==='keep'?'keep':Number(site));break;}
       case 'survivor':r=api.takeInSurvivor();break;
-      case 'replant':{const s=ui.selectedStructure();if(s)r=api.replant(s.x,s.y);break;}
       default:return false;
     }
     if(r){ui.handleResult(r);if(r.ok)ui.save();}ui.refresh();return true;
@@ -81,7 +80,7 @@ export class EconomyPanel {
     if(this.el.hidden){this.renderPopover();return;}
     let body='';
     if(view==='build')body='';
-    if(view==='economy')body=prep?`<h2>Jobs · ${this.workers.idle} idle</h2>${buildings(this.state,'farm').filter(standing).map(f=>`<label>${label("farm",f.building)}${this.stepper('farm',this.workers.farms.find(w=>w.site===f.building)?.count??0,f.building,Math.min(2,this.workers.total))}</label>`).join('')}${button('survivor',`Take in survivor · ${CONFIG.zombie.economy.foodCosts.survivor} food`)}<p>Housing ${this.population}/${this.housing} · Food ${this.food}/${this.stores.reduce((n,s)=>n+s.capacity,0)}</p>${this.stores.map(t=>`<p>${storeName(t.id)}: ${t.holder.food}/${t.capacity} food</p>`).join('')}<p>Harvest forecast: ${this.harvest.harvest} food · Projected waste: ${this.harvest.waste}</p>${this.harvest.farms.map(f=>`<p>${label("farm",f.building)}: ${f.harvest} food</p>`).join('')}${this.harvest.waste?`<p class="pile-warning">Food storage full — ${this.harvest.waste} food will be wasted</p>`:''}<p>${this.evacuation?.blocked?`${this.evacuation.blocked} civilians cannot reach shelter`:'All civilians can reach shelter'}</p>${button('economyOverlay','Logistics [L]','logistics',`aria-pressed="${this.logisticsVisible}"`)}`:`<p>Civilians: ${this.civilianStatus.sheltered} sheltered · ${this.civilianStatus.atRisk} at risk · ${this.civilianStatus.lost} lost</p>${this.stores.map(t=>`<p>${storeName(t.id)}: ${t.holder.food}/${t.capacity} food</p>`).join('')}${button('economyOverlay','Logistics [L]','logistics',`aria-pressed="${this.logisticsVisible}"`)}`;
+    if(view==='economy')body=prep?`<h2>Jobs · ${this.workers.idle} idle</h2>${buildings(this.state,'farm').filter(standing).map(f=>`<p>${label("farm",f.building)} · Workers ${this.workers.farms.find(w=>w.site===f.building)?.count??0}/${CONFIG.zombie.economy.workersPerFarm}</p>`).join('')}<p>Housing ${this.population}/${this.housing} · Food ${this.food}/${this.stores.reduce((n,s)=>n+s.capacity,0)}</p>${this.stores.map(t=>`<p>${storeName(t.id)}: ${t.holder.food}/${t.capacity} food</p>`).join('')}<p>Harvest forecast: ${this.harvest.harvest} food · Projected waste: ${this.harvest.waste}</p>${button('economyOverlay','Logistics [L]','logistics',`aria-pressed="${this.logisticsVisible}"`)}`:`<p>Civilians: ${this.civilianStatus.sheltered} sheltered · ${this.civilianStatus.atRisk} at risk · ${this.civilianStatus.lost} lost</p>${this.stores.map(t=>`<p>${storeName(t.id)}: ${t.holder.food}/${t.capacity} food</p>`).join('')}${button('economyOverlay','Logistics [L]','logistics',`aria-pressed="${this.logisticsVisible}"`)}`;
     set(this.el,`<div class="economy-view" data-side-view="${view}">${body}</div>`);this.renderPopover();
   }
   buildingInfo(s){
@@ -90,8 +89,9 @@ export class EconomyPanel {
     const access=buildingAccess(this.state,pieces)[0],w=this.workers.farms.find(w=>w.site===s.building)?.count??0;
     let body=`<h2>${label(s.type,s.building)}</h2><p>${Math.ceil(s.hp)}/${s.maxHp} HP</p><p>Refund: ${Math.floor(this.ui.api.refundOf(s.x,s.y).refund)} salvage</p>`;
     if(s.type==='farm'){
-      const crop=pieces.reduce((n,p)=>n+p.crop,0)/pieces.length,price=Math.ceil(CONFIG.zombie.economy.replantCost*(1-crop));
-      body+=`<p>Crop ${Math.round(crop*100)}% · Workers ${w}/2</p>${prep?this.stepper('farm',w,s.building,Math.min(2,this.workers.total)):''}<p>Max yield ${CONFIG.zombie.economy.baseYield} · Expected ${this.harvest.farms.find(f=>f.building===s.building)?.harvest??0}</p><p>Delivery: ${access?storeName(access.store.id):'No reachable store'} · ${number(access?.distance??Infinity)} walking steps · Access ${Math.round((access?.access.factor??0)*100)}%</p>${prep?button('replant',`Replant · ${Number.isFinite(price)?price:Math.ceil(10*(1-crop))} salvage`):''}`;
+      const crop=pieces.reduce((n,p)=>n+p.crop,0)/pieces.length,target=this.state.zombie.farmTargets?.[s.building]??CONFIG.zombie.economy.workersPerFarm;
+      const short=w<CONFIG.zombie.economy.workersPerFarm?(target<CONFIG.zombie.economy.workersPerFarm?`Held at ${target} by you`:`${CONFIG.zombie.economy.workersPerFarm-w} worker${CONFIG.zombie.economy.workersPerFarm-w===1?'':'s'} short: no idle civilians`):'';
+      body+=`<p>Crop ${Math.round(crop*100)}% · Workers ${w}/${CONFIG.zombie.economy.workersPerFarm}</p>${this.stepper('farm',target,s.building,CONFIG.zombie.economy.workersPerFarm)}${short?`<p>${short}</p>`:''}<p>Projected harvest ${this.harvest.farms.find(f=>f.building===s.building)?.harvest??0} · Food access: ${access?storeName(access.store.id):'No reachable store'} (${Math.round((access?.access.factor??0)*100)}%)</p>`;
     }
     if(s.type==='house'){
       const ladder=pieces.find(p=>p.ladder),occupants=this.state.zombie.archers.filter(a=>a.hp>0&&a.layer===1&&pieces.some(p=>p.x===Math.floor(a.x)&&p.y===Math.floor(a.y))).length;

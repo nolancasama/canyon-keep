@@ -92,6 +92,14 @@ export function assignWorkers(state, job, count, site = null) {
   if (state.phase !== 'prep') return { ok: false, reason: 'Preparation only' };
   if (!['farm', 'idle'].includes(job) || !Number.isSafeInteger(count) || count < 0) return { ok: false, reason: 'Choose a valid worker count' };
   if (job === 'farm' && (count > CONFIG.zombie.economy.workersPerFarm || !buildings(state, 'farm').some(s => s.building === site && standing(s)))) return { ok: false, reason: 'Choose an intact farm with at most two workers' };
+  if (job === 'farm') {
+    state.zombie.farmTargets ??= {};
+    if (count === CONFIG.zombie.economy.workersPerFarm) delete state.zombie.farmTargets[site];
+    else state.zombie.farmTargets[site] = count;
+    assignHomes(state);
+    const selected = state.zombie.civilians.filter(c => living(c) && c.job === 'farm' && c.site === site).sort(byId);
+    return { ok: true, job, site, count: selected.length, ids: selected.map(c => c.id) };
+  }
   site = job === 'farm' ? site : null;
   const people = state.zombie.civilians.filter(living).sort(byId);
   if (count > people.length) return { ok: false, reason: 'Not enough civilians' };
@@ -110,8 +118,29 @@ export function assignWorkers(state, job, count, site = null) {
   return { ok: true, job, site, count, ids: selected.map(c => c.id) };
 }
 
+export function autoAssignWorkers(state) {
+  if (state.phase !== 'prep') return;
+  const targets = state.zombie.farmTargets ??= {};
+  const farms = buildings(state, 'farm'), existing = new Set(farms.map(s => String(s.building)));
+  for (const key of Object.keys(targets)) if (!existing.has(key)) delete targets[key];
+  const active = farms.filter(standing), ids = new Set(active.map(s => s.building));
+  const people = state.zombie.civilians.filter(living).sort(byId);
+  for (const c of people) if (c.job === 'farm' && !ids.has(c.site)) { c.job = 'idle'; c.site = null; }
+  for (const farm of active) {
+    const workers = people.filter(c => c.job === 'farm' && c.site === farm.building);
+    for (const c of workers.slice(targets[farm.building] ?? CONFIG.zombie.economy.workersPerFarm)) { c.job = 'idle'; c.site = null; }
+  }
+  const ordered = active.map(farm => ({ farm, route: buildingAccess(state, buildingPieces(state, farm))[0] }))
+    .sort((a,b) => (b.route?.access.factor ?? 0) - (a.route?.access.factor ?? 0) || (a.route?.distance ?? Infinity) - (b.route?.distance ?? Infinity) || a.farm.building - b.farm.building);
+  for (const {farm} of ordered) {
+    let missing = (targets[farm.building] ?? CONFIG.zombie.economy.workersPerFarm) - people.filter(c => c.job === 'farm' && c.site === farm.building).length;
+    for (const c of people) if (missing > 0 && c.job === 'idle') { c.job = 'farm'; c.site = farm.building; missing--; }
+  }
+}
+
 /** Nearest reachable supported house from each workplace; ties use building ID. */
 export function assignHomes(state) {
+  if (state.phase === 'prep') autoAssignWorkers(state);
   for (const c of state.zombie.civilians) if (c.job === 'farm' && !state.zombie.structures.some(s => s.type === 'farm' && s.building === c.site)) {
     c.job = 'idle'; c.site = null;
   }

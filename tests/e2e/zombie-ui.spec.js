@@ -107,6 +107,67 @@ test.afterEach(async ({ page }) => {
   }
 });
 
+test('preparation management and recruitment stay available in their contextual tabs', async ({ page }) => {
+  await startZombie(page);
+  const toolbar = page.locator('#zombie-management');
+  await expect(sideTab(page, 'build')).toContainText('Defenses');
+  await expect(page.locator('#zombie-app').locator('[data-tool="select"], [data-tool="post"], [data-tool="replant"]')).toHaveCount(0);
+  for (const tab of ['build', 'economy', 'garrison']) {
+    if (await sideTab(page, tab).getAttribute('aria-pressed') !== 'true') await sideTab(page, tab).click();
+    await expect(toolbar).toBeVisible();
+    for (const name of ['undo', 'redo', 'repairAll']) await expect(toolbar.locator(`[data-action="${name}"]`)).toBeVisible();
+    await expect(toolbar.locator('[data-tool="repair"]')).toBeVisible();
+    await expect(toolbar.locator('[data-tool="demolish"]')).toBeVisible();
+    await page.locator('#zombie-tab-content').evaluate(el => { el.scrollTop = el.scrollHeight; });
+    await expect(toolbar).toBeInViewport();
+  }
+  await toolbar.locator('[data-tool="repair"]').click();
+  await expect(sideTab(page, 'garrison')).toHaveAttribute('aria-pressed', 'true');
+  await toolbar.locator('[data-tool="demolish"]').click();
+  await expect(sideTab(page, 'garrison')).toHaveAttribute('aria-pressed', 'true');
+  await page.keyboard.press('Escape');
+  for (const kind of ['archer', 'sniper', 'flamer']) {
+    const quote = await ui(page, kind => window.__game.api.zombie.recruitQuote(kind), kind);
+    const button = page.locator(`#zombie-recruitment [data-action="recruit"][data-value="${kind}"]`);
+    await expect(button).toContainText(`${quote.salvage} salvage`);
+    await expect(button).toContainText(`${quote.food} food`);
+    await expect(button).toContainText('1 housing');
+    if (!quote.unlocked) {
+      await expect(button).toBeDisabled();
+      await expect(button).toContainText(new RegExp(`unlocks at Siege ${quote.unlockSiege}`, 'i'));
+    }
+  }
+  await sideTab(page, 'economy').click();
+  const civilian = page.locator('[data-action="survivor"]');
+  const quote = await ui(page, () => window.__game.api.zombie.recruitQuote('survivor'));
+  await expect(civilian).toContainText('Recruit Civilian');
+  if (quote.salvage) await expect(civilian).toContainText(`${quote.salvage} salvage`);
+  else await expect(civilian).not.toContainText('salvage');
+  await expect(civilian).toContainText(`${quote.food} food`);
+  await expect(civilian).toContainText('1 housing');
+  await startSiege(page);
+  await expect(toolbar).toBeHidden();
+});
+
+test('an unselected Keep opens Economy and repair previews name farm replanting', async ({ page }) => {
+  await startZombie(page, { pieces: [['farm', 27, 35]] });
+  await clickTile(page, 31, 31);
+  await expect(sideTab(page, 'economy')).toHaveAttribute('aria-pressed', 'true');
+  await expect(page.locator('#zombie-info')).toContainText(/keep/i);
+  await page.evaluate(() => {
+    const z = window.__game.state.zombie;
+    for (const piece of z.structures.filter(s => s.type === 'farm')) piece.crop = .4;
+    z.structureRevision++;
+  });
+  const quote = await ui(page, () => window.__game.api.zombie.repairQuote(27, 35));
+  expect(quote.action).toBe('replant');
+  await page.locator('#zombie-management [data-tool="repair"]').click();
+  const point = await tilePoint(page, 27, 35);
+  await page.mouse.move(point.x, point.y);
+  await expect.poll(() => ui(page, () => window.__zombieUi.cursorLabel)).toBe(`Replant Farm · ${quote.cost} salvage`);
+  await expect(page.locator('#zombie-management [data-action="repairAll"]')).toContainText('1 structure');
+});
+
 test('reserve deployment, cancellation, return and siege confirmation', async ({ page }) => {
   await startZombie(page, { deploy: false });
   const counts = () => ui(page, () => ({ reserve: window.__game.state.zombie.reserve.length, deployed: window.__game.state.zombie.archers.length }));
@@ -155,13 +216,16 @@ test('reserve recruitment and invalid deployment leave soldiers in the keep', as
   await recruit.click();
   await expect.poll(() => ui(page, () => window.__game.state.zombie.reserve.length)).toBe(13);
   await expect.poll(() => ui(page, () => window.__zombieUi.reserveSelection.size)).toBe(1);
+  await recruit.click();
+  await expect.poll(() => ui(page, () => window.__game.state.zombie.reserve.length)).toBe(14);
+  await expect.poll(() => ui(page, () => window.__zombieUi.reserveSelection.size)).toBe(2);
   const point = await tilePoint(page, 24, 24);
   await page.mouse.move(point.x, point.y);
   await expect.poll(() => ui(page, () => window.__zombieUi.previewCells.some(c => !c.ok))).toBe(true);
   await expect(banner(page)).not.toBeEmpty();
   await page.mouse.click(point.x, point.y);
   expect(await ui(page, () => window.__game.state.zombie.archers.length)).toBe(0);
-  expect(await ui(page, () => window.__game.state.zombie.reserve.length)).toBe(13);
+  expect(await ui(page, () => window.__game.state.zombie.reserve.length)).toBe(14);
 });
 
 test('reserve wall drag leaves a partial selection in reserve', async ({ page }) => {
@@ -234,21 +298,18 @@ test('building and tactical structure clicks choose their contextual tabs', asyn
   await expect.poll(() => ui(page, () => window.__game.state.zombie.structures.find(s => s.type === 'gate').mode)).toBe('open');
 });
 
-test('preparation posting: a roster pick arms Post in Garrison, leaving Garrison drops it, a map click posts', async ({ page }) => {
+test('preparation posting follows the selection across tabs without a Post tool', async ({ page }) => {
   await startZombie(page);
   const [id] = await archerIds(page);
   await sideTab(page, 'garrison').click();
   await roster(page, id).click();
-  await expect.poll(() => ui(page, () => window.__zombieUi.tool)).toBe('post');
+  await expect.poll(() => ui(page, () => window.__zombieUi.tool)).toBe('select');
   await sideTab(page, 'economy').click();
   await expect.poll(() => ui(page, () => window.__zombieUi.tool)).toBe('select');
   expect(await selected(page)).toEqual([id]);
-  await sideTab(page, 'garrison').click();
-  await roster(page, id).click();
-  await expect.poll(() => ui(page, () => window.__zombieUi.tool)).toBe('post');
   await clickTile(page, 33, 36);
   await expect.poll(() => ui(page, id => { const p = window.__game.state.zombie.archers.find(a => a.id === id).post; return [Math.floor(p.x), Math.floor(p.y)]; }, id)).toEqual([33, 36]);
-  await expect(sideTab(page, 'garrison')).toHaveAttribute('aria-pressed', 'true');
+  await expect(sideTab(page, 'economy')).toHaveAttribute('aria-pressed', 'true');
 });
 
 test('a build gesture does not context switch during a drag', async ({ page }) => {
@@ -271,7 +332,6 @@ test('preparation: a wall drag builds instantly and charges salvage', async ({ p
   });
   await expect.poll(() => ui(page, () => window.__game.state.salvage)).toBe(before.salvage - 50);
   await expect.poll(() => ui(page, () => window.__game.state.zombie.structures.length)).toBe(before.count + 5);
-  await page.locator('#zombie-palette [data-tool="wall"]').click();
   await clickTile(page, 31, 31);
   await expect(banner(page)).toContainText(/keep is permanent/i);
   await page.keyboard.press('Escape');
@@ -302,7 +362,7 @@ test('construction: undo and redo cover a gesture and history clears at siege', 
 
 test('repair all: price, hover highlight, partial repair, one undo', async ({ page }) => {
   await startZombie(page);
-  const repairAll = page.locator('#zombie-palette [data-action="repairAll"]');
+  const repairAll = page.locator('#zombie-management [data-action="repairAll"]');
   await expect(repairAll).toBeDisabled();
   await page.locator('#zombie-palette [data-tool="wall"]').click();
   await dragTiles(page, [24, 27], [28, 27]);
@@ -319,9 +379,9 @@ test('repair all: price, hover highlight, partial repair, one undo', async ({ pa
   await expect(repairAll).toContainText('4 structures');
   await repairAll.hover();
   await expect.poll(() => ui(page, () => window.__zombieUi.repairHighlight?.tiles.length)).toBe(3);
-  // Short of salvage: the button becomes Repair What I Can.
+  // Short of salvage: the button explicitly offers an affordable partial repair.
   await page.evaluate(() => { window.__game.state.salvage = 21; });
-  await expect(repairAll).toContainText('Repair What I Can');
+  await expect(repairAll).toContainText('Repair Affordable');
   await repairAll.click();
   await expect.poll(() => ui(page, () => window.__zombieUi.message)).toBe('1 of 4 structures repaired · Insufficient salvage.');
   await expect.poll(() => ui(page, () => window.__game.state.zombie.keep.hp === window.__game.state.zombie.keep.maxHp)).toBe(true);
@@ -349,7 +409,8 @@ test('repair all: categories show counts and prices, can be excluded, and rebuil
     a.hp = a.maxHp / 2; Object.assign(b, { hp: 0, destroyed: true });
     z.corpses[28 * 64 + 25] = 9; z.structureRevision++;
   });
-  const cats = page.locator('#zombie-palette [data-action="repairCategory"]');
+  await page.locator('#zombie-management summary').click();
+  const cats = page.locator('#zombie-management [data-action="repairCategory"]');
   await expect(cats).toHaveCount(3);
   await expect(cats.nth(0)).toContainText('Damaged');
   await expect(cats.nth(0)).toHaveAttribute('title', /Repair damaged structures/);
@@ -359,7 +420,7 @@ test('repair all: categories show counts and prices, can be excluded, and rebuil
   await expect(cats.nth(2)).toHaveAttribute('title', /Restore scuttled connectors/);
   await expect(cats.nth(1)).toHaveAttribute('aria-pressed', 'true');
   await expect(cats.nth(1)).toContainText('1 · 10');
-  const repairAll = page.locator('#zombie-palette [data-action="repairAll"]');
+  const repairAll = page.locator('#zombie-management [data-action="repairAll"]');
   await expect(repairAll).toContainText('2 structures');
   await page.screenshot({ path: test.info().outputPath('repair-categories.png') });
   await cats.nth(1).click();
@@ -426,7 +487,7 @@ test('personnel: convert and dismiss ask first and update the roster and populat
 
 test('demolition drag follows turns, previews refund and cancels on right click', async ({ page }) => {
   await startZombie(page, { pieces: [['wall', 24, 27], ['wall', 25, 27], ['wall', 26, 27], ['wall', 26, 28], ['wall', 26, 29]] });
-  await page.locator('#zombie-palette [data-tool="demolish"]').click();
+  await page.locator('#zombie-management [data-tool="demolish"]').click();
   const a = await tilePoint(page, 24, 27), b = await tilePoint(page, 26, 27), c = await tilePoint(page, 26, 29);
   const salvage = await ui(page, () => window.__game.state.salvage);
   await page.mouse.move(a.x, a.y);
@@ -463,6 +524,7 @@ test('an unaffordable build preview is distinct and does not spend salvage', asy
 
 test('settlement: instant buildings, Economy worker steppers, view persistence and Logistics overlay', async ({ page }) => {
   await startZombie(page);
+  await sideTab(page, 'economy').click();
   const before = await ui(page, () => window.__game.state.salvage);
   for (const [tool, x, y] of [['farm', 27, 35], ['house', 35, 31], ['granary', 35, 35]]) {
     await page.locator(`#zombie-palette [data-tool="${tool}"]`).click();
@@ -470,7 +532,7 @@ test('settlement: instant buildings, Economy worker steppers, view persistence a
   }
   expect(await ui(page, () => window.__game.state.salvage)).toBe(before - 125);
   await expect.poll(() => ui(page, () => window.__game.state.zombie.structures.filter(s => s.building != null).length)).toBe(12);
-  await page.locator('#zombie-palette [data-tool="select"]').click();
+  await page.keyboard.press('Escape');
   const [soldier] = await archerIds(page);
   await sideTab(page, 'garrison').click();
   await roster(page, soldier).click();
@@ -479,6 +541,9 @@ test('settlement: instant buildings, Economy worker steppers, view persistence a
   expect(await camera(page)).toEqual(cam);
   expect(await selected(page)).toEqual([soldier]);
   const farm = await ui(page, () => window.__game.state.zombie.structures.find(s => s.type === 'farm').building);
+  // Worker overrides live in the farm's inspector; with no soldier selected a click inspects it.
+  await page.keyboard.press('Escape');
+  await clickTile(page, 27, 35);
   await page.locator(`[data-action="workers"][data-value="farm:${farm}:1"]`).click();
   await expect.poll(() => ui(page, site => window.__game.state.zombie.civilians.filter(c => c.job === 'farm' && c.site === site).length, farm)).toBe(1);
   await page.locator(`[data-action="workers"][data-value="farm:${farm}:2"]`).click();
@@ -490,8 +555,6 @@ test('settlement: instant buildings, Economy worker steppers, view persistence a
   await expect(overlay).toHaveAttribute('aria-pressed', 'false');
   await sideTab(page, 'build').click();
   expect(await camera(page)).toEqual(cam);
-  expect(await selected(page)).toEqual([soldier]);
-  await page.locator('#zombie-palette [data-tool="farm"]').click();
   await page.keyboard.press('Escape');
   await clickTile(page, 27, 35);
   const fewer = page.locator('#zombie-info').getByRole('button', { name: `Fewer farm ${farm} workers` });
@@ -547,6 +610,7 @@ test('battle: a constructed gate with walls, farm, house and granary keeps rende
   page.on('pageerror', error => errors.push(error.message));
   await startZombie(page, { pieces: Array.from({ length: 13 }, (_, i) => ['wall', 25 + i, 36]) });
   for (const [tool, x, y] of [['gate', 31, 36], ['farm', 27, 40], ['house', 34, 40], ['granary', 30, 40]]) {
+    if (tool === 'farm') await sideTab(page, 'economy').click();
     await page.locator(`#zombie-palette [data-tool="${tool}"]`).click();
     await clickTile(page, x, y);
   }
@@ -713,7 +777,6 @@ test('alerts: a critical keep alert appears and a click selects the keep', async
 
 test('gates: the card mode buttons change the gate mode', async ({ page }) => {
   await startZombie(page, { pieces: [['wall', 30, 26], ['wall', 31, 26], ['wall', 32, 26], ['gate', 31, 26]] });
-  await page.locator('#zombie-palette [data-tool="select"]').click();
   await clickTile(page, 31, 26);
   const mode = () => ui(page, () => window.__game.state.zombie.structures.find(s => s.type === 'gate').mode);
   for (const next of ['open', 'locked', 'auto']) {

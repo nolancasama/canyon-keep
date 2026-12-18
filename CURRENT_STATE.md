@@ -1,6 +1,26 @@
 # Current State
 
 ## Status
+**Zombie Siege economy, construction and deployment overhaul (2026-12-19).**
+DESIGN_DECISIONS 2026-12-19 "Economy, construction and deployment overhaul";
+SPEC §16.18–16.20, §16.23. Idle civilians staff farms automatically
+(`autoAssignWorkers`, prep only, event-driven); per-farm worker targets
+(`zombie.farmTargets`, saved) are the manual override, set in the farm
+inspector. Repair replaces Replant (farm = one building, old replant price,
+undoable, closes the restore-then-demolish refund exploit); Repair All
+includes farms. Sidebar tabs are Defenses · Economy · Garrison under a pinned
+preparation toolbar (Undo · Redo · Repair · Repair All · Demolish; options
+collapsed; "Repair Affordable" when short). Recruit buttons show salvage,
+food, housing and refusal reasons (`api.recruitQuote`); "Recruit Civilian"
+lives in Economy. Clicking the Keep in preparation opens Economy. With
+soldiers selected every tile is a destination, so house-roof posting works;
+the Soldier Post button is gone (drag from a walkway or selected soldier posts
+a line, drag from ground box-selects). Implemented by Codex in two routed
+slices, reviewed and finished by Claude. `npm run test:zombie` 486/486;
+`npm run e2e` 39/39 and `npm run e2e:visual` 6/6 on hardware Chromium (GTX
+1080, D3D11); 1366×768 and 1920×1080 sidebar screenshots reviewed. Not
+human-playtested.
+
 **Zombie Siege starting settlement (2026-12-19).** DESIGN_DECISIONS
 2026-12-19 "Starting settlement"; SPEC §16.23. New from the title screen
 starts with one free, complete House (3–6 tiles from the keep's edge) and
@@ -929,6 +949,12 @@ No browser suites, controller acceptance checks or screenshots were run/produced
 UI layout at 1366×768 and final aesthetics remain for controller/Claude review.
 
 ## Known Issues / Next Steps
+- **Overhaul (2026-12-19) needs a playtest.** Does automatic staffing ever put
+  workers where the player did not want them (the fix is a farm target)? Is
+  "drag from a walkway posts, drag from ground box-selects" discoverable now
+  that there is no Soldier Post button? Does the two-row toolbar take too much
+  height at 1280×720? The narrow (≤760 px) phone layout was not re-checked
+  after the sidebar became one scroller.
 - **Build-first sidebar (2026-12-19) needs a playtest.** Is 8 s long enough to
   read a siege's unlock toast, and is losing the briefing's "why" line felt? Do
   players miss the Overview/zoom buttons (V and +/− remain)?
