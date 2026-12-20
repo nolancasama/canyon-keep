@@ -4,6 +4,7 @@ import { ZOMBIE_SIZE } from '../data/zombie/map.js';
 import { ACTIONS, CONDITIONS, LETTERS } from '../sim/zombie/command.js';
 import { canStand, carriesDeck, fromKeep, graph, N, nodeOf } from '../sim/zombie/graph.js';
 import { lockedTool, unlocked } from '../sim/zombie/progression.js';
+import { isVisiblePoint } from '../sim/zombie/fog.js';
 
 // Command groups, fallback plans, zones, alarms and conditional orders
 // (SPEC §16.11): the roster above the sidebar, the collapsible Command panel
@@ -441,9 +442,20 @@ export class CommandPanel {
   }
   renderFeed() {
     const s = this.state, battle = s.phase === 'siege', feedSeconds = CONFIG.zombie.command.feedSeconds;
+    const workKey=`${s.siegeIndex}:${s.phase}`;
+    if(this.workerFeedState!==s||this.workerFeedKey!==workKey){this.workerFeedState=s;this.workerFeedKey=workKey;this.workerStates=new Map();this.workerMessages=[];this.workerNoticeAt={};}
+    if(battle){
+      const workers=this.api.workInfo().workers,changes={retreating:0,resuming:0};
+      for(const worker of workers){const previous=this.workerStates.get(worker.id);if(previous&&previous!==worker.state){
+        if(worker.state==='retreating')changes.retreating++;
+        else if(['retreating','sheltered'].includes(previous)&&['walking','working','carrying'].includes(worker.state))changes.resuming++;
+      }this.workerStates.set(worker.id,worker.state);}
+      for(const [kind,count] of Object.entries(changes))if(count&&s.time-(this.workerNoticeAt[kind]??-Infinity)>=5){this.workerNoticeAt[kind]=s.time;this.workerMessages.push({kind:'info',time:s.time,text:`${count} worker${count===1?'':'s'} ${kind==='retreating'?'retreating to shelter':'resuming work'}`,count:1});}
+      this.workerMessages=this.workerMessages.filter(e=>s.time-e.time<feedSeconds);
+    }
     // Screams join the feed so they read without sound (SPEC §16.12).
-    const screams = battle ? (s.zombie.fire?.events ?? []).filter(e => s.time - e.time < feedSeconds).map(e => ({ kind: 'alarm', time: e.time, text: `A burning zombie cries out: “${e.line}”`, count: 1 })) : [];
-    const feed = battle ? [...this.api.commandFeed(), ...screams].sort((a, b) => a.time - b.time).slice(-CONFIG.zombie.command.feedLines) : [];
+    const screams = battle ? (s.zombie.fire?.events ?? []).filter(e => s.time - e.time < feedSeconds && isVisiblePoint(s,e.x,e.y)).map(e => ({ kind: 'alarm', time: e.time, text: `A burning zombie cries out: “${e.line}”`, count: 1 })) : [];
+    const feed = battle ? [...this.api.commandFeed(), ...screams,...this.workerMessages].sort((a, b) => a.time - b.time).slice(-CONFIG.zombie.command.feedLines) : [];
     if (!this.el.feed.contains?.(document.activeElement)) html(this.el.feed, feed.map(e => {
       const text = `${esc(e.text)}${e.count > 1 ? ` ×${e.count}` : ''}`;
       const at = e.kind === 'alarm' && Number.isFinite(e.at?.x) && Number.isFinite(e.at?.y) ? e.at : null;
@@ -453,7 +465,7 @@ export class CommandPanel {
     // Alarm and scream cues, played once each; mute is respected by the audio module.
     for (const [key, list] of [['command', s.zombie.command?.events], ['fire', s.zombie.fire?.events]]) {
       if (list !== this.eventsOf?.[key]) { (this.eventsOf ??= {})[key] = list; (this.seen ??= {})[key] = 0; }
-      for (; list && this.seen[key] < list.length; this.seen[key]++) this.ui.audio?.event(list[this.seen[key]]);
+      for (; list && this.seen[key] < list.length; this.seen[key]++){const event=list[this.seen[key]];if(key!=='fire'||isVisiblePoint(s,event.x,event.y))this.ui.audio?.event(event);}
     }
   }
 }

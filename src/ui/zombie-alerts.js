@@ -5,6 +5,7 @@ import { alarmList } from '../sim/zombie/command.js';
 import { encounterAt } from '../sim/zombie/encounters.js';
 import { pressureStatus } from '../sim/zombie/pressure.js';
 import { isBuilding } from '../sim/zombie/buildings.js';
+import { isVisiblePoint, visibleZombies } from '../sim/zombie/fog.js';
 
 const directions = ['East', 'South-east', 'South', 'South-west', 'West', 'North-west', 'North', 'North-east'];
 const severityRank = { info: 0, warning: 1, critical: 2 };
@@ -44,7 +45,7 @@ function structureAlerts(state, add) {
         add(`gate:${piece.id}`, 'warning', '⛩', `${label}: ${strain}`, target, selection);
       }
     }
-    const progress = pileProgress(state, piece.x, piece.y);
+    const progress = isVisiblePoint(state, piece.x, piece.y) ? pileProgress(state, piece.x, piece.y) : 0;
     if (progress >= .8) {
       const status = progress >= 1 ? 'corpse ramp climbable' : 'corpse ramp nearly climbable';
       add(`ramp:${piece.id}`, 'warning', '☠', `${location} ${piece.type === 'walkway' ? 'walkway' : 'wall'}: ${status}`, target, selection);
@@ -67,7 +68,7 @@ function economyAlerts(state, horde, add) {
   }
   const started = new Set(state.snapshot?.zombie.structures.filter(standing).map(piece => piece.id));
   for (const [id, pieces] of groups) {
-    const piece = pieces[0], target = { x: Math.min(...pieces.map(p => p.x)), y: Math.min(...pieces.map(p => p.y)), w: 2, h: 2 };
+    const piece = pieces[0], target = { x: Math.min(...pieces.map(p => p.x)), y: Math.min(...pieces.map(p => p.y)), w: Math.max(...pieces.map(p => p.x))-Math.min(...pieces.map(p => p.x))+1, h: Math.max(...pieces.map(p => p.y))-Math.min(...pieces.map(p => p.y))+1 };
     const location = compassLocation(keep, target), selection = { structureId: piece.id };
     const burning = pieces.some(p => p.burning > 0);
     if (pieces.every(p => !standing(p))) {
@@ -102,7 +103,7 @@ function soldierAlerts(state, observation, horde, add) {
   const { archers, groups, keep } = state.zombie;
   const byMember = new Map();
   for (const group of groups ?? []) for (const id of group.members) byMember.set(id, group);
-  const mounted = new Set(observation?.compromisedComponents);
+  const mounted = new Set(horde.filter(z=>z.layer===1).map(z=>observation?.battlementComponents?.[Math.floor(z.y)*W+Math.floor(z.x)]).filter(component=>component>=0));
   const threats = new Map();
   const report = (archer, kind, severity, icon, text) => {
     const group = byMember.get(archer.id);
@@ -141,7 +142,7 @@ function informationAlerts(state, keepTarget, add) {
     const alarm = z.command?.alarms?.[id];
     if (!alarm?.active) continue;
     const target = alarm.at ? { x: alarm.at.x, y: alarm.at.y } : keepTarget;
-    add(`alarm:${id}`, 'info', '⚑', `${name} raised (${compassLocation(z.keep, target)})`, target, id === 'keep' ? { keep: true } : undefined);
+    add(`alarm:${id}`, 'info', '⚑', `${name} raised`, target, id === 'keep' ? { keep: true } : undefined);
   }
 }
 
@@ -159,9 +160,9 @@ export function deriveZombieAlerts(state, observation, previous) {
     active.set(key, { alert, order: reannounce ? ++order : prior.order });
   };
 
-  const { keep, zombies } = state.zombie;
+  const { keep } = state.zombie;
   const keepTarget = { x: keep.x, y: keep.y, w: keep.w, h: keep.h };
-  const horde = zombies.filter(zombie => zombie.hp > 0 && !zombie.neutralised);
+  const horde = visibleZombies(state);
   if (keep.hp < .35 * keep.maxHp) add('keep-health', 'critical', '✚', 'Keep health below 35%', keepTarget, { keep: true });
   const door = observation?.door ?? { ...doorNodes(), secure: keep.door?.hp > 0 };
   const doorBroken = !door.secure, doorAttacked = horde.some(zombie => zombie._act === 'door');

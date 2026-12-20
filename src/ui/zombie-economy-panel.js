@@ -3,6 +3,7 @@ import { buildings, buildingPieces, standing } from '../sim/zombie/buildings.js'
 import { foodStores, population, housing } from '../sim/zombie/economy.js';
 import { buildingAccess } from '../sim/zombie/logistics.js';
 import { fromKeep, N, W } from '../sim/zombie/graph.js';
+import { salvageSiteStatus, workCommute } from './zombie-work-status.js';
 
 const names={wall:'Steel Wall',highwall:'Concrete Wall',halfwall:'Pallet Barricade',ditch:'Trench',stairs:'Stairs',highstairs:'High Stairs',walkway:'Walkway',walkwaystairs:'Walkway Stair',gate:'Gate',highgate:'High Gate',bridge:'Flying Bridge',drawbridge:'Drawbridge',connector:'Scuttle Connector',highconnector:'High Scuttle Connector',charge:'Explosive Charge',farm:'Farm',house:'House',granary:'Granary'};
 const esc=v=>String(v).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
@@ -17,7 +18,7 @@ const storeName=id=>id==='keep'?'Keep':label('granary',id);
 
 export function preparationEconomyKey(s){
   const z=s.zombie;
-  return JSON.stringify([s.phase,s.siegeIndex,s.salvage,z.structureRevision,z.keep.food,z.structures.filter(p=>p.building||p.mode).map(p=>[p.id,p.hp,p.food,p.crop,p.mode,p.burning]),z.civilians.map(c=>[c.id,c.job,c.site,c.home,c.alive]),z.archers.filter(a=>a.hp>0).length]);
+  return JSON.stringify([s.phase,s.siegeIndex,s.salvage,z.structureRevision,z.rubbleRevision,z.rampRevision,z.clearCrew,z.clearance,z.sites,z.farmTargets,z.keep.food,z.structures.filter(p=>p.building||p.mode).map(p=>[p.id,p.hp,p.food,p.crop,p.mode,p.burning]),z.civilians.map(c=>[c.id,c.job,c.site,c.home,c.alive]),z.archers.filter(a=>a.hp>0).length]);
 }
 
 // All expensive read models are keyed by economic inputs. No forecast or route
@@ -31,13 +32,16 @@ export class EconomyPanel {
   sync(){
     const s=this.state,z=s.zombie;
     const prep=s.phase==='prep';
-    const key=prep?preparationEconomyKey(s):JSON.stringify([s.phase,z.keep.food,z.structures.filter(p=>p.type==='granary'&&p.food!==undefined).map(p=>[p.building,p.hp,p.food]),z.civilians.map(c=>[c.alive,c.sheltered])]);
+    const key=prep?preparationEconomyKey(s):JSON.stringify([s.phase,z.structureRevision,z.rubbleRevision,z.rampRevision,z.clearCrew,z.sites,z.keep.food,z.structures.filter(p=>p.type==='granary'&&p.food!==undefined).map(p=>[p.building,p.hp,p.food]),z.civilians.map(c=>[c.id,c.job,c.site,c.home,c.alive,c.sheltered,c.work?.state])]);
     if(this.stateRef===s&&this.key===key)return;
     this.stateRef=s;this.key=key;this.previewKey=null;
+    this.workers=this.ui.api.workerCounts();
+    this.siteStatuses=new Map(z.sites.filter(site=>site.discovered).map(site=>[site.id,salvageSiteStatus(s,site)]));
     if(prep){
       this.stores=foodStores(s);this.food=this.stores.reduce((n,store)=>n+store.holder.food,0);this.population=population(s);this.housing=housing(s);this.workers=this.ui.api.workerCounts();
       this.harvest=this.ui.api.projectedHarvest();
-      this.routes=this.ui.api.commuteRoutes();this.commutes=this.routes;this.evacuation=this.ui.api.evacuationForecast();
+      const people=new Map(z.civilians.map(c=>[c.id,c]));
+      this.routes=this.ui.api.commuteRoutes().map(line=>['clear','salvage'].includes(people.get(line.id)?.job)?workCommute(s,people.get(line.id)):line);this.commutes=this.routes;this.evacuation=this.ui.api.evacuationForecast();
     }else{
       this.stores=[{id:'keep',holder:z.keep,capacity:CONFIG.zombie.economy.keepCapacity},...z.structures.filter(p=>p.type==='granary'&&p.food!==undefined&&standing(p)).map(p=>({id:p.building,holder:p,capacity:CONFIG.zombie.economy.granaryCapacity}))];
       this.food=this.stores.reduce((n,store)=>n+store.holder.food,0);
@@ -49,11 +53,17 @@ export class EconomyPanel {
     if(action==='resource'){this.resource=this.resource===value?null:value;ui.refresh();return true;}
     if(action==='closeResource'){this.resource=null;ui.refresh();return true;}
     if(action==='economyOverlay'){this[`${value}Visible`]=!this[`${value}Visible`];ui.refresh();return true;}
+    if(action==='inspectSite'){
+      const site=this.state.zombie.sites.find(s=>s.id===Number(value)&&s.discovered);if(!site)return true;
+      ui.selectedSiteId=site.id;ui.selectedStructureId=null;ui.selectedIds.clear();ui.reserveSelection.clear();ui.setSideTab('economy',false);ui.refresh();return true;
+    }
     if(this.state.phase!=='prep')return false;
     let r;
     switch(action){
       case 'prepView':this.view=value;break;
       case 'workers':{const [job,site,count]=value.split(':');r=api.assignWorkers(job,Number(count),site==='keep'?'keep':Number(site));break;}
+      case 'clearCrew':{const count=Number(value),reason=this.clearIncreaseReason();r=count>this.state.zombie.clearCrew&&reason?{ok:false,reason}:api.setClearCrew(count);break;}
+      case 'siteTarget':{const [id,count]=value.split(':').map(Number),site=this.state.zombie.sites.find(s=>s.id===id),reason=site&&this.siteIncreaseReason(site);r=!site?{ok:false,reason:'Choose a discovered site'}:count>site.target&&reason?{ok:false,reason}:api.setSiteTarget(id,count);break;}
       case 'survivor':r=api.takeInSurvivor();break;
       default:return false;
     }
@@ -73,7 +83,37 @@ export class EconomyPanel {
     if(this.resource==='population')content=`<p>Civilians: ${w.total} · Soldiers: ${z.archers.filter(a=>a.hp>0).length}</p><p>Housing: ${this.housing} · Idle civilians: ${w.idle}</p>`;
     this.popover.hidden=!content||s.phase!=='prep';set(this.popover,content?`<h2>${esc(this.resource)} details</h2>${content}${button('closeResource','Close')}`:'');
   }
-  warning(){return '';}
+  warning(){
+    const z=this.state.zombie,warnings=[];
+    if(Object.keys(z.clearance).length&&z.clearCrew===0)warnings.push('Clearance designated, but the clearance crew is 0');
+    for(const site of z.sites)if(site.discovered&&site.target>0&&this.siteStatuses?.get(site.id)==='Unreachable')warnings.push(`${this.siteName(site)}: staffed site is unreachable`);
+    return warnings.join(' · ');
+  }
+  siteName(site){return `${site.variant[0].toUpperCase()+site.variant.slice(1)} ${site.id}`;}
+  clearIncreaseReason(){
+    const farmWorkers=this.workers.farms.reduce((n,f)=>n+f.count,0);
+    return this.state.zombie.clearCrew>=this.workers.total-farmWorkers?'No civilians available after farm assignments':'';
+  }
+  siteIncreaseReason(site){
+    if(site.reserve<=0)return 'Site exhausted';
+    if(site.target>=site.slots)return 'All worker slots assigned';
+    const z=this.state.zombie,farms=this.workers.farms.reduce((n,f)=>n+f.count,0);
+    const clearance=Object.keys(z.clearance).length?z.clearCrew:0;
+    const targets=z.sites.filter(s=>s.discovered&&s.reserve>0).reduce((n,s)=>n+s.target,0);
+    return farms+clearance+targets>=this.workers.total?'No civilians available; reduce another crew target':'';
+  }
+  workStepper(action,target,value,label,reason){
+    const next=n=>value==null?String(n):`${value}:${n}`;
+    return `<div class="economy-stepper" role="group" aria-label="${esc(label)}">${button(action,'−',next(Math.max(0,target-1)),`aria-label="Fewer ${esc(label)}" ${target?'':'disabled'}`)}<b title="Worker target">${target}</b>${button(action,'+',next(target+1),`aria-label="More ${esc(label)}" ${reason?'disabled':''}`)}</div>${reason?`<p class="zombie-hint work-refusal">${esc(reason)}</p>`:''}`;
+  }
+  crewInfo(){
+    const z=this.state.zombie,target=z.clearCrew,count=this.workers.clear,prep=this.state.phase==='prep';
+    return `<section class="economy-work-row" aria-label="Clearance crew"><h3>Clearance crew</h3><p>${count} current / ${target} target · ${Object.keys(z.clearance).length} designated tiles</p>${prep?this.workStepper('clearCrew',target,null,'clearance crew',this.clearIncreaseReason()):''}</section>`;
+  }
+  siteInfo(site){
+    const count=this.workers.sites.find(s=>s.site===site.id)?.count??0,status=this.siteStatuses.get(site.id)??'Idle';
+    return `<section class="economy-work-row" data-site-id="${site.id}"><h3>${button('inspectSite',esc(this.siteName(site)),site.id)}</h3><p>${site.reserve} reserve · <b>${status}</b></p><p>Workers ${count}/${site.slots} slots · ${site.target} target</p>${this.state.phase==='prep'?this.workStepper('siteTarget',site.target,site.id,`${this.siteName(site)} workers`,this.siteIncreaseReason(site)):''}</section>`;
+  }
   stepper(job,count,site='keep',max=this.workers.total){return `<div class="economy-stepper">${button('workers','−',`${job}:${site}:${Math.max(0,count-1)}`,`aria-label="Fewer farm ${site} workers" ${count?'':'disabled'}`)}<b>${count}/2</b>${button('workers','+',`${job}:${site}:${count+1}`,`aria-label="More farm ${site} workers" ${count>=max?'disabled':''}`)}</div>`;}
   render(){
     if(!this.el)return;const prep=this.state.phase==='prep',view=this.ui.sideTab??this.view;this.el.hidden=view!=='economy';
@@ -81,6 +121,7 @@ export class EconomyPanel {
     let body='';
     if(view==='build')body='';
     if(view==='economy')body=prep?`<h2>Jobs · ${this.workers.idle} idle</h2>${buildings(this.state,'farm').filter(standing).map(f=>`<p>${label("farm",f.building)} · Workers ${this.workers.farms.find(w=>w.site===f.building)?.count??0}/${CONFIG.zombie.economy.workersPerFarm}</p>`).join('')}<p>Housing ${this.population}/${this.housing} · Food ${this.food}/${this.stores.reduce((n,s)=>n+s.capacity,0)}</p>${this.stores.map(t=>`<p>${storeName(t.id)}: ${t.holder.food}/${t.capacity} food</p>`).join('')}<p>Harvest forecast: ${this.harvest.harvest} food · Projected waste: ${this.harvest.waste}</p>${button('economyOverlay','Logistics [L]','logistics',`aria-pressed="${this.logisticsVisible}"`)}`:`<p>Civilians: ${this.civilianStatus.sheltered} sheltered · ${this.civilianStatus.atRisk} at risk · ${this.civilianStatus.lost} lost</p>${this.stores.map(t=>`<p>${storeName(t.id)}: ${t.holder.food}/${t.capacity} food</p>`).join('')}${button('economyOverlay','Logistics [L]','logistics',`aria-pressed="${this.logisticsVisible}"`)}`;
+    body+=`${this.crewInfo()}${this.state.zombie.sites.filter(site=>site.discovered).map(site=>this.siteInfo(site)).join('')}`;
     set(this.el,`<div class="economy-view" data-side-view="${view}">${body}</div>`);this.renderPopover();
   }
   buildingInfo(s){

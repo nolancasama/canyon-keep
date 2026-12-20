@@ -1,6 +1,8 @@
 import { CONFIG } from '../config.js';
 import { COMMAND_SLOTS, SIEGE_UNLOCKS } from '../data/zombie/progression.js';
 import { VIEW, unitPosition } from '../render/zombie-renderer.js';
+import { visibleZombies, zombieVisible } from '../sim/zombie/fog.js';
+import { terrainSize } from '../sim/zombie/terrain.js';
 
 // Developer panel (SPEC §16.16): the debug sandbox's controls and the zombie
 // navigation inspector. Everything here, overlays included, is off while the
@@ -41,6 +43,8 @@ export class DebugPanel {
   refreshData() {
     if (!this.open) { this.data = this.zombie = null; return; }
     this.data = this.layers.size ? this.api.navigation() : null;
+    const selected = this.ui.state.zombie.zombies.find(z => z.id === this.zombieId);
+    if (selected && !zombieVisible(this.ui.state, selected)) this.zombieId = null;
     this.zombie = this.zombieId != null ? this.api.inspectZombie(this.zombieId) : null;
   }
   /** The living zombie under a canvas point while the panel is open. */
@@ -48,8 +52,7 @@ export class DebugPanel {
     if (!this.open || this.ui.state.phase !== 'siege') return null;
     const c = this.ui.camera, rect = this.ui.canvas.getBoundingClientRect(), scale = rect.width / VIEW.width;
     let best = null, distance = 14;
-    for (const unit of this.ui.state.zombie.zombies) {
-      if (unit.hp <= 0) continue;
+    for (const unit of visibleZombies(this.ui.state)) {
       const at = unitPosition(this.ui.state, unit), d = Math.hypot((at.x - c.x) * c.zoom - p.x, (at.y - 2 - c.y) * c.zoom - p.y) * scale;
       if (d < distance) { best = unit; distance = d; }
     }
@@ -63,6 +66,11 @@ export class DebugPanel {
       case 'enter': ui.save(); result = api.debugEnter(); message = 'Debug sandbox: nothing here is saved'; break;
       case 'exit': result = api.debugExit(); message = 'Back to your campaign'; break;
       case 'unlockAll': case 'unlimitedSalvage': case 'unlimitedFood': result = api.debugSet(action, !status[action]); break;
+      case 'fog': result = api.setFog(!!ui.state.zombie.debug?.fogOff); break;
+      case 'revealMap': result = api.revealMap(); message = 'Map explored and sites revealed'; break;
+      case 'revealSites': result = api.revealSites(); message = 'Salvage sites revealed'; break;
+      case 'instantClearDesignated': result = api.instantClearDesignated(); message = result.ok ? `Cleared ${result.cleared} designated tiles · +${result.salvage} salvage` : null; break;
+      case 'addSalvage': result = api.debugAddSalvage(Number(this.root.querySelector('[data-debug="salvageAmount"]')?.value ?? 100)); message = 'Salvage added'; break;
       case 'addCivilians': {
         const count = Number(this.root.querySelector('[data-debug="civilianCount"]')?.value ?? 1);
         const job = this.root.querySelector('[data-debug="civilianJob"]')?.value ?? 'idle';
@@ -103,6 +111,11 @@ export class DebugPanel {
       ? `<p class="debug-note">Sandbox: your campaign is set aside and nothing here is saved.</p>${button('exit', 'Exit Debug Mode', 'class="debug-exit"')}
         <div class="debug-pair">${toggle('unlockAll', 'All Unlocks')}${toggle('unlimitedSalvage', 'Unlimited Salvage')}</div>
         <div class="debug-pair">${toggle('unlimitedFood', 'Unlimited Food')}</div>
+        <h3>Wasteland and fog</h3>
+        <div class="debug-pair">${button('fog', `Fog: ${s.zombie.debug.fogOff ? 'Off' : 'On'}`, `aria-pressed="${!s.zombie.debug.fogOff}"`)}${button('revealMap', 'Reveal map')}</div>
+        <div class="debug-pair">${button('revealSites', 'Reveal sites')}${button('instantClearDesignated', 'Instant clear designated', Object.keys(s.zombie.clearance ?? {}).length ? '' : 'disabled')}</div>
+        <label>Add salvage<input data-debug="salvageAmount" type="number" min="1" value="100"></label>
+        ${button('addSalvage', 'Add salvage')}
         <h3>Settlement economy</h3>
         <label>Add civilians<input data-debug="civilianCount" type="number" min="1" max="${CONFIG.zombie.economy.debugHousing}" value="1"></label>
         <div class="debug-pair">${button('addCivilians', 'Add civilians', s.phase === 'prep' ? '' : 'disabled')}${button('evacuate', 'Test evacuation', ['prep', 'siege'].includes(s.phase) ? '' : 'disabled')}</div>
@@ -116,7 +129,20 @@ export class DebugPanel {
       : `<p>Test any siege with everything unlocked, on a copy of this castle. Your campaign is not affected.</p>${button('enter', 'Enable Debug Mode', 'class="debug-exit"')}`)
       + `<h3>Economy routes</h3><div class="debug-layers">${Object.entries(ECONOMY_LAYERS).map(([id, [name, hint]]) => button('economyLayer', name, `data-value="${id}" aria-pressed="${this.economyLayers.has(id)}" title="${hint}"`)).join('')}</div>`
       + `<h3>Zombie navigation</h3><div class="debug-layers">${Object.entries(LAYERS).map(([id, [name, hint]]) => button('layer', name, `data-value="${id}" aria-pressed="${this.layers.has(id)}" title="${hint}"`)).join('')}</div>`);
-    this.set(this.el.zombie, this.zombieInfo());
+    this.set(this.el.zombie, this.terrainInfo(status.active) + this.workerInfo() + this.zombieInfo());
+  }
+  terrainInfo(active) {
+    const p = this.ui.hover;
+    if (!active) return '';
+    if (!p) return '<h3>Terrain inspector</h3><p class="debug-note">Hover a map tile to inspect rubble, clearance and vision.</p>';
+    const info = this.api.rubbleInfo(p.x, p.y), fog = this.api.fogInfo(p.x, p.y);
+    const { width } = terrainSize(this.ui.state), progress = this.ui.state.zombie.clearance?.[p.y * width + p.x];
+    const row = (label, value) => `<div class="debug-row"><dt>${label}</dt><dd>${value}</dd></div>`;
+    return `<h3>Terrain inspector · ${p.x}, ${p.y}</h3><dl>${row('Rubble', info.rubble ? 'Yes' : 'No')}${row('Speed factor', `${info.speed}×`)}${row('Designation', progress === undefined ? 'None' : progress > 0 ? `${Math.round(progress * 100)}% · in progress` : 'Queued · 0%')}${row('Visibility', ['Unexplored', 'Explored', 'Visible'][fog.state] ?? 'Unknown')}${row('Fog sources', fog.sources?.map(source => `${source.id} (radius ${source.radius})`).join(', ') || 'None')}</dl>`;
+  }
+  workerInfo() {
+    const workers = this.api.workInfo().workers;
+    return `<h3>Work crews</h3>${workers.length ? `<dl>${workers.map(worker => `<div class="debug-row"><dt>Civilian ${worker.id} · ${worker.job}</dt><dd>${worker.state} · ${worker.load} carried${worker.target != null ? ` · target ${worker.target}` : ''}</dd></div>`).join('')}</dl>` : '<p class="debug-note">No clearance or salvage workers assigned.</p>'}`;
   }
   zombieInfo() {
     const i = this.zombie;

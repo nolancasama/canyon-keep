@@ -3439,3 +3439,33 @@ salvage site is also a road for zombies. That trade-off is the point of
   persist discovery; explicit map reveal does both.
 - This slice supplies simulation, query and debug support and visible-only
   zombie counts; fog rendering remains for the interface slice.
+
+### Slice D implementation notes
+
+- Presentation consumes the existing terrain, work and fog APIs without changing
+  simulation rules. Rubble uses four low, muted variants in a cached terrain
+  layer; discovered salvage landmarks refresh that cache. A separate map-sized
+  fog canvas rebuilds on fog revision and draws once per frame with smoothing.
+- Economy adds Clear Rubble [Q] and Cancel Clearance [Shift+Q]. Click, line
+  drag and Shift rectangle gestures use `previewClearance`; Alt/right-drag
+  cancels clearance. Hatched designations include per-tile progress, and crew
+  and discovered-site controls reuse existing inspector and stepper patterns.
+- Construction previews retain the simulation's refusal text and tile validity,
+  including rubble foundations and walkway-to-steel-wall conversion pricing.
+  Farm art scales to the actual footprint, including saved 2×2 farms.
+- Civilian work figures show travel, tools, loads and retreat on ground and
+  decks. Site badges report workers, reserve and work status. Readiness warns
+  about zero clearance crews and unreachable staffed sites; worker retreat and
+  resumption feedback is rate-limited.
+- Results report delivered salvage, cleared rubble, victory reward and total
+  earnings; remains clearance carries no income row. They explain the shift
+  runs on Continue, with returned aftermath totals shown in the next preparation.
+- Enemy art, effects, picking, targeting lines, live counts and indicators use
+  visibility queries; hidden heaps use remembered mass. Announced entries stay
+  visible as briefing information. Debug exposes fog/reveal controls, instant
+  designated clearance, salvage/civilian additions, hovered terrain and workers.
+- Functional coverage adds clearance gestures, crew targets, rubble refusal,
+  rendered fog toggle and hidden-enemy DOM checks. A dedicated visual spec
+  captures settlement/site art, active designations, fog boundaries and a 4×4
+  farm at 1366×768. Browser captures and performance measurements are separate
+  acceptance work; this order validates with `npm run test:zombie` only.

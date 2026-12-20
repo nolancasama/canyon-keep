@@ -4,7 +4,12 @@ import { CONFIG } from '../src/config.js';
 import { compassLocation, deriveZombieAlerts } from '../src/ui/zombie-alerts.js';
 import { place, position, quietSiege, tile, zombie, zombieGame, zombieGameAt } from './zombie-helpers.js';
 
-const derive = (g, previous) => deriveZombieAlerts(g.state, g.api.observations(), previous);
+// Alert logic is tested with full vision; the fog test below covers hidden activity.
+const derive = (g, previous, { fog = false } = {}) => {
+  g.z.debug = { ...(g.z.debug ?? {}), fogOff: !fog };
+  try { return deriveZombieAlerts(g.state, g.api.observations(), previous); }
+  finally { if (Object.keys(g.z.debug).length === 1) delete g.z.debug; else g.z.debug.fogOff = false; }
+};
 const alertFor = (result, key) => result.memory.active.get(key)?.alert;
 
 function southGate(g) {
@@ -217,4 +222,14 @@ test('zombie alerts: farms and granaries report one building alert with escalati
   assert.match(alertFor(destroyed, `economy:loss:${granary.building}`).text, /granary destroyed/);
   assert.equal(alertFor(destroyed, `loss:${granary.id}`), undefined, 'buildings are never mislabeled as wall sections');
   assert.equal([...destroyed.memory.active.keys()].filter(key => key === `economy:loss:${granary.building}`).length, 1);
+});
+
+test('zombie alerts: fog hides ramp and horde alerts outside vision and reveals them in sight', () => {
+  const g = zombieGameAt(4), high = place(g, 'highwall', 20, 20), key = `ramp:${high.id}`;
+  quietSiege(g);
+  g.z.corpses[tile(20, 19)] = CONFIG.zombie.rampAtHigh;
+  g.z.rampRevision++;
+  assert.equal(g.api.visibility(20, 19), 0, 'the wall lies outside the keep vision');
+  assert.equal(alertFor(derive(g, undefined, { fog: true }), key), undefined, 'a hidden heap raises no alert');
+  assert.equal(alertFor(derive(g), key).text, 'North-west wall: corpse ramp climbable', 'with full vision the same heap alerts');
 });

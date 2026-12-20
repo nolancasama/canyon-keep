@@ -531,7 +531,7 @@ test('settlement: instant buildings, Economy worker steppers, view persistence a
     await clickTile(page, x, y);
   }
   expect(await ui(page, () => window.__game.state.salvage)).toBe(before - 125);
-  await expect.poll(() => ui(page, () => window.__game.state.zombie.structures.filter(s => s.building != null).length)).toBe(12);
+  await expect.poll(() => ui(page, () => window.__game.state.zombie.structures.filter(s => s.building != null).length)).toBe(24);
   await page.keyboard.press('Escape');
   const [soldier] = await archerIds(page);
   await sideTab(page, 'garrison').click();
@@ -609,7 +609,7 @@ test('battle: a constructed gate with walls, farm, house and granary keeps rende
   const errors = [];
   page.on('pageerror', error => errors.push(error.message));
   await startZombie(page, { pieces: Array.from({ length: 13 }, (_, i) => ['wall', 25 + i, 36]) });
-  for (const [tool, x, y] of [['gate', 31, 36], ['farm', 27, 40], ['house', 34, 40], ['granary', 30, 40]]) {
+  for (const [tool, x, y] of [['gate', 31, 36], ['farm', 27, 40], ['house', 34, 40], ['granary', 32, 40]]) {
     if (tool === 'farm') await sideTab(page, 'economy').click();
     await page.locator(`#zombie-palette [data-tool="${tool}"]`).click();
     await clickTile(page, x, y);
@@ -899,7 +899,7 @@ test('new game: the title New button starts with one House and one Farm, placed 
     const { state } = window.__game, z = state.zombie, groups = new Map();
     for (const s of z.structures) if (s.building != null) groups.set(s.building, [...(groups.get(s.building) ?? []), s]);
     return { salvage: state.salvage, total: z.structures.length,
-      buildings: [...groups.values()].map(p => ({ type: p[0].type, x: Math.min(...p.map(s => s.x)), y: Math.min(...p.map(s => s.y)), whole: p.length === 4 && p.every(s => s.hp === s.maxHp) })) };
+      buildings: [...groups.values()].map(p => ({ type: p[0].type, x: Math.min(...p.map(s => s.x)), y: Math.min(...p.map(s => s.y)), whole: p.length === (p[0].type === 'farm' ? 16 : 4) && p.every(s => s.hp === s.maxHp) })) };
   });
   const layouts = [];
   for (let i = 0; i < 3; i++) {
@@ -908,7 +908,7 @@ test('new game: the title New button starts with one House and one Farm, placed 
     await expect.poll(() => ui(page, () => window.__game.state.stageId)).toBe('zombie');
     const s = await settlement();
     expect(s.salvage).toBe(1500);
-    expect(s.total).toBe(8);
+    expect(s.total).toBe(20);
     expect(s.buildings.map(b => b.type).sort()).toEqual(['farm', 'house']);
     expect(s.buildings.every(b => b.whole)).toBe(true);
     layouts.push(JSON.stringify(s.buildings));
@@ -941,6 +941,87 @@ test('walkway: the palette tool drags a raised deck that leaves the ground open,
   await expect(page.locator('#zombie-info')).toContainText(/Walkway[\s\S]*Raised deck/);
   await page.keyboard.press('Escape');
   await startSiege(page);
-  await page.waitForTimeout(500);
+  await expect.poll(() => phase(page)).toBe('siege');
   expect(errors).toEqual([]);
+});
+
+test('clearance: real line and Shift rectangle gestures designate rubble, and the crew stepper changes its target', async ({ page }) => {
+  await startZombie(page);
+  const fixture = await page.evaluate(() => {
+    const api = window.__game.api.zombie;
+    const entered = api.debugEnter();
+    if (!entered.ok) return entered.reason;
+    for (let y = 36; y <= 38; y++) for (let x = 27; x <= 30; x++) if (!api.rubbleInfo(x, y).rubble) api.toggleRubble(x, y);
+    window.__zombieUi.update(0);
+    return null;
+  });
+  expect(fixture, 'HARNESS_PRECONDITION_FAILED: clearance fixture').toBeNull();
+  await sideTab(page, 'economy').click();
+  await page.locator('[data-tool="clearance"]').click();
+  await dragTiles(page, [27, 36], [30, 36], async () => {
+    await expect.poll(() => ui(page, () => window.__zombieUi.cursorLabel)).toContain('Clear 4 tiles');
+  });
+  const designated = () => ui(page, () => Object.keys(window.__game.state.zombie.clearance).map(Number).sort((a, b) => a - b));
+  const line = [27, 28, 29, 30].map(x => 36 * 64 + x);
+  await expect.poll(designated).toEqual(line);
+  await page.keyboard.down('Shift');
+  try { await dragTiles(page, [27, 37], [29, 38]); }
+  finally { await page.keyboard.up('Shift'); }
+  const rectangle = [37, 38].flatMap(y => [27, 28, 29].map(x => y * 64 + x));
+  await expect.poll(designated).toEqual([...line, ...rectangle]);
+  const before = await ui(page, () => window.__game.state.zombie.clearCrew);
+  await page.locator(`[data-action="clearCrew"][data-value="${before - 1}"]`).click();
+  await expect.poll(() => ui(page, () => window.__game.state.zombie.clearCrew)).toBe(before - 1);
+});
+
+test('rubble construction: the wall ghost and cursor explain the refusal', async ({ page }) => {
+  await startZombie(page);
+  await page.evaluate(() => {
+    const api = window.__game.api.zombie;
+    api.debugEnter();
+    if (!api.rubbleInfo(27, 36).rubble) api.toggleRubble(27, 36);
+    window.__zombieUi.update(0);
+  });
+  await page.locator('#zombie-palette [data-tool="wall"]').click();
+  const point = await tilePoint(page, 27, 36);
+  await page.mouse.move(point.x, point.y);
+  await expect.poll(() => ui(page, () => window.__zombieUi.cursorLabel)).toContain('Rubble: clear it first');
+  await expect(page.locator('#zombie-status')).toContainText('Rubble: clear it first');
+  expect(await ui(page, () => window.__zombieUi.previewCells[0])).toMatchObject({ ok: false, reason: 'Rubble: clear it first' });
+});
+
+test('fog: debug toggle changes the rendered flag and hidden zombies stay out of DOM readouts', async ({ page }) => {
+  await startZombie(page);
+  await canvas(page).focus();
+  await page.keyboard.press('i');
+  await page.locator('[data-debug="enter"]').click();
+  await expect(canvas(page)).toHaveAttribute('data-fog-enabled', 'true');
+  await page.locator('[data-debug="fog"]').click();
+  await expect(canvas(page)).toHaveAttribute('data-fog-enabled', 'false');
+  await page.locator('[data-debug="fog"]').click();
+  await expect(canvas(page)).toHaveAttribute('data-fog-enabled', 'true');
+  await canvas(page).focus();
+  await page.keyboard.press('i');
+  await startSiege(page);
+  await pauseSiege(page);
+  const hidden = await page.evaluate(async () => {
+    const { spawnZombie } = await import('/src/sim/zombie/combat.js');
+    const { visibility, visibleZombies } = await import('/src/sim/zombie/fog.js');
+    const state = window.__game.state;
+    const zombie = spawnZombie(state, { x: 2, y: 2, kind: 'brute' });
+    Object.assign(zombie, { x: 2.5, y: 2.5, id: 987654, speed: 0 });
+    const ui = window.__zombieUi;
+    ui.debug.toggle(true); ui.debug.inspect(zombie.id); ui.refresh();
+    return { visibility: visibility(state, zombie.x, zombie.y), listed: visibleZombies(state).some(z => z.id === zombie.id) };
+  });
+  expect(hidden.visibility, 'HARNESS_PRECONDITION_FAILED: zombie is outside vision').toBeLessThan(2);
+  expect(hidden.listed).toBe(false);
+  await expect(page.locator('#zombie-debug-zombie')).not.toContainText(/Brute 987654|Position[\s\S]*2, 2/);
+  await expect(page.locator('body')).not.toContainText('987654');
+  const visibleCount = await ui(page, async () => {
+    const { visibleZombies } = await import('/src/sim/zombie/fog.js');
+    return visibleZombies(window.__game.state).length;
+  });
+  const horde = page.locator('#zombie-resources .resource').filter({ hasText: 'Visible horde' });
+  await expect(horde.locator('strong')).toHaveText(String(visibleCount));
 });

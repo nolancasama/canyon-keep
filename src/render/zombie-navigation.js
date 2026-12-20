@@ -1,6 +1,7 @@
 import { ZOMBIE_SIZE } from '../data/zombie/map.js';
 import { surfaceHeight } from '../sim/zombie/graph.js';
 import { TILE, VIEW, unitPosition } from './zombie-renderer.js';
+import { isVisiblePoint } from '../sim/zombie/fog.js';
 
 // Debug overlays (SPEC §16.16): they draw api.navigation() and
 // api.inspectZombie() and work nothing out for themselves.
@@ -73,7 +74,7 @@ export function drawNavigation(c, nav, ui) {
     c.stroke();
     tag(c, data.door.secure ? 'DOOR SHUT' : 'DOOR OPEN', nodeX(data.door.ground), nodeY(nav, data.door.ground) + 4, data.door.secure ? '#ffd479' : COLOR.breach, text * .9);
   }
-  if (data && layers.has('crowds')) for (const crowd of data.crowds) if (visible(crowd.node)) {
+  if (data && layers.has('crowds')) for (const crowd of data.crowds) if (visible(crowd.node) && isVisiblePoint(ui.state, crowd.node % N % ZOMBIE_SIZE, Math.floor(crowd.node % N / ZOMBIE_SIZE))) {
     const x = nodeX(crowd.node), y = nodeY(nav, crowd.node);
     c.strokeStyle = c.fillStyle = crowd.stuck ? COLOR.breach : COLOR.crowd; c.globalAlpha = .35; c.fillRect(x - TILE / 2, y - TILE / 2, TILE, TILE);
     c.globalAlpha = 1; c.lineWidth = 1.5; c.strokeRect(x - TILE / 2 + 1, y - TILE / 2 + 1, TILE - 2, TILE - 2);
@@ -86,25 +87,28 @@ export function drawNavigation(c, nav, ui) {
 // The inspected zombie: its route, next step, destination and target.
 function selected(c, nav, ui, info, text) {
   const unit = ui.state.zombie.zombies.find(u => u.id === info.id);
-  if (!unit) return;
+  if (!unit || !isVisiblePoint(ui.state, unit.x, unit.y)) return;
   const at = unitPosition(nav, unit), color = info.chasing ? '#ff9df0' : '#ffe14d';
   if (info.path.length > 1) {
     c.lineJoin = 'round';
     for (const [style, width] of [['#10191bd0', 5], [color, 2.4]]) {
       c.strokeStyle = style; c.lineWidth = width; c.beginPath(); c.moveTo(at.x, at.y);
-      for (const p of info.path.slice(1)) c.lineTo(nodeX(p.node), nodeY(nav, p.node));
+      for (const p of info.path.slice(1)) {
+        if (!isVisiblePoint(ui.state, p.node % N % ZOMBIE_SIZE, Math.floor(p.node % N / ZOMBIE_SIZE))) break;
+        c.lineTo(nodeX(p.node), nodeY(nav, p.node));
+      }
       c.stroke();
     }
   }
-  if (info.next) {
+  if (info.next && isVisiblePoint(ui.state, info.next.node % N % ZOMBIE_SIZE, Math.floor(info.next.node % N / ZOMBIE_SIZE))) {
     c.strokeStyle = color; c.lineWidth = 2;
     c.strokeRect(nodeX(info.next.node) - TILE / 2 + 1, nodeY(nav, info.next.node) - TILE / 2 + 1, TILE - 2, TILE - 2);
   }
-  if (info.goal) {
+  if (info.goal && isVisiblePoint(ui.state, info.goal.node % N % ZOMBIE_SIZE, Math.floor(info.goal.node % N / ZOMBIE_SIZE))) {
     const x = nodeX(info.goal.node), y = nodeY(nav, info.goal.node);
     c.strokeStyle = color; c.lineWidth = 2; c.beginPath(); c.arc(x, y, 7, 0, TAU); c.moveTo(x - 10, y); c.lineTo(x + 10, y); c.moveTo(x, y - 10); c.lineTo(x, y + 10); c.stroke();
   }
-  if (info.breach?.x != null) {
+  if (info.breach?.x != null && isVisiblePoint(ui.state, info.breach.x, info.breach.y)) {
     const x = Math.floor(info.breach.x) * TILE, y = Math.floor(info.breach.y) * TILE;
     c.strokeStyle = COLOR.breach; c.lineWidth = 2.5; c.setLineDash([4, 3]); c.strokeRect(x, y, TILE, TILE); c.setLineDash([]);
     tag(c, 'BREACH', x + TILE / 2, y - 6, COLOR.breach, text);

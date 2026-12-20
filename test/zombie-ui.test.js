@@ -5,6 +5,7 @@ import { CONFIG } from '../src/config.js';
 import { zombieSave } from '../src/ui/zombie-save.js';
 import { ZombieInterface } from '../src/ui/zombie-interface.js';
 import { preparationEconomyKey } from '../src/ui/zombie-economy-panel.js';
+import { salvageSiteStatus, workCommute } from '../src/ui/zombie-work-status.js';
 import { ZombieRenderer, VIEW, TILE } from '../src/render/zombie-renderer.js';
 import { graph } from '../src/sim/zombie/graph.js';
 import { place, zombieGameAt } from './zombie-helpers.js';
@@ -16,6 +17,48 @@ test('zombie economy preparation key ignores civilian movement but tracks assign
   assert.equal(preparationEconomyKey(state),initial);
   civilian.job='farm';
   assert.notEqual(preparationEconomyKey(state),initial);
+});
+
+test('zombie economy preparation key tracks work targets, designations, terrain and discovery',()=>{
+  const state=createGame({stage:'zombie',seed:42,settlementSeed:42}).state,z=state.zombie;
+  for(const change of [()=>z.clearCrew++,()=>z.clearance[10]=0,()=>z.rubbleRevision++,()=>z.sites[0].target++,()=>z.sites[0].discovered=!z.sites[0].discovered]){
+    const before=preparationEconomyKey(state);change();assert.notEqual(preparationEconomyKey(state),before);
+  }
+});
+
+test('zombie UI: clearance and site steppers show targets, caps and readiness warnings',t=>{
+  const {game,ui}=interfaceFixture(t),z=game.state.zombie,api=game.api.zombie;
+  const site={id:1,variant:'depot',x:38,y:35,w:3,h:3,slots:4,reserve:400,target:0,discovered:true};
+  z.sites.push(site);z.rubble[35*64+38]=1;z.rubble[35*64+37]=1;z.rubbleRevision++;
+  ui.action('sideTab','economy');ui.action('clearCrew','3');
+  assert.equal(z.clearCrew,3);
+  assert.match(ui.economy.el.innerHTML,/0 current \/ 3 target/);
+  ui.action('siteTarget','1:1');assert.equal(site.target,1);
+  assert.match(ui.economy.siteInfo(site),/Workers 1\/4 slots · 1 target/);
+  ui.action('inspectSite','1');assert.equal(ui.selectedSiteId,1);
+  assert.equal(api.designateClearance({mode:'tile',from:{x:37,y:35}}).ok,true);
+  ui.action('clearCrew','0');assert.match(ui.economy.warning(),/crew is 0/);
+  ui.action('siteTarget','1:4');assert.equal(site.target,4);
+  assert.match(ui.economy.siteInfo(site),/All worker slots assigned/);
+  const snapshot=structuredClone(z);
+  assert.equal(salvageSiteStatus(game.state,site),'Working');
+  const civilian=z.civilians.find(c=>c.job==='salvage'),commute=workCommute(game.state,civilian);
+  assert.ok(commute.path.length>1);
+  assert.deepEqual(z,snapshot,'status and commute reads leave work state unchanged');
+  site.reserve=0;assert.equal(salvageSiteStatus(game.state,site),'Exhausted');
+});
+
+test('zombie UI: a staffed unreachable site warns, and opening its route refreshes status',t=>{
+  const {game,ui}=interfaceFixture(t),z=game.state.zombie,api=game.api.zombie;
+  const site={id:1,variant:'warehouse',x:44,y:35,w:3,h:3,slots:4,reserve:400,target:0,discovered:true};
+  z.sites.push(site);
+  for(let y=33;y<=39;y++)for(let x=42;x<=48;x++)if(x===42||x===48||y===33||y===39)place({api,z},'wall',x,y);
+  assert.equal(api.setSiteTarget(site.id,1).ok,true);ui.refresh();
+  assert.equal(ui.economy.siteStatuses.get(site.id),'Unreachable');
+  assert.match(ui.economy.warning(),/staffed site is unreachable/);
+  assert.equal(api.demolish(42,36).ok,true);ui.refresh();
+  assert.equal(ui.economy.siteStatuses.get(site.id),'Working');
+  assert.doesNotMatch(ui.economy.warning(),/unreachable/);
 });
 
 function storageFixture(t){

@@ -3235,9 +3235,20 @@ saved. All terrain balance values live under `CONFIG.zombie`.
 - **Debug and scope.** Sandbox `toggleRubble`, `clearRubbleRect` and
   `rubbleInfo` change or inspect terrain instantly without paying salvage.
   Clearing helpers credit no salvage; their caller owns any future payout.
-  `rubbleSalvage` (2 per tile) is reserved for the civilian-work slice.
-  This slice adds no rendering or interface changes, work designation,
-  civilian clearance, salvage sites or fog.
+  Civilian clearance pays `rubbleSalvage` (2 per tile), as specified in §16.29.
+- **Presentation.** Low ruined masonry, brick piles, collapsed corners and
+  urban debris use the four deterministic `rubbleVariant(state,tile)` variants
+  in a muted ground palette. Terrain and discovered 3×3 salvage landmarks are
+  cached offscreen; rubble revision or terrain seed changes rebuild the terrain
+  layer. Discovery refreshes cached site art. Units, corpses, ditches and
+  construction ghosts remain readable above rubble; cleared tiles return to
+  ordinary ground. Farm rows span their complete 4×4 footprint with an edge
+  fence/path and per-tile crop damage and fire; legacy 2×2 farms retain their art.
+  Refused construction ghosts and the cursor chip show the simulation's rubble
+  reason, including each blocked tile of a line. Walkways preview normally over
+  rubble. Steel Wall conversion previews show the price difference or
+  `Clear the rubble beneath first`. Construction tool hints explain cleared
+  foundations and the walkway exception.
 
 ### 16.29 Civilian work, rubble clearance and salvage sites (2026-12-20)
 
@@ -3245,7 +3256,23 @@ saved. All terrain balance values live under `CONFIG.zombie`.
 it accepts designations and crew targets, but never advances work or travel.
 Siege ticks and the headless aftermath shift share the same work step. All
 work and site tuning lives in `CONFIG.zombie.work` and `CONFIG.zombie.sites`.
-This slice adds simulation, saves and debug support without UI or rendering.
+
+The Economy tab offers **Clear Rubble [Q]** and **Cancel Clearance [Shift+Q]**.
+A click selects one tile, a drag follows construction's line gesture, and
+Shift+drag includes the whole rectangle. Alt/right-drag with the clearance
+tool also cancels. Live previews skip clear ground and site footprints and
+show a `Clear 23 tiles` count chip. Designated tiles show hatched outlines;
+progress bars distinguish active work from queued tiles in preparation and
+siege. The clearance crew stepper shows current/target workers and designation
+count. Each discovered salvage site has a name, reserve, status and target
+stepper in Economy and its map-click inspector. Increases respect civilian
+availability and site slots, with a refusal reason when unavailable.
+Site badges show workers/slots, remaining reserve and Working, Unsafe,
+Unreachable, Exhausted or Idle in both phases. Worker figures and commute
+overlays show clearance and salvage travel, tools at work, carried loads and
+retreats; deck workers draw above decks. Retreat and resumption feed messages
+are short and rate-limited. Preparation readiness warns about unstaffed
+designations and staffed unreachable sites.
 
 #### Clearance designations
 `z.clearance` maps tile indices to progress from 0 to 1. Preparation-only
@@ -3328,8 +3355,12 @@ snapshot, losing the failed siege's work. Corpse recovery still pays zero;
 killing zombies still pays zero; the 300 victory reward remains.
 
 Results add `salvageDelivered` and `rubbleCleared` for the siege plus aftermath,
-and `aftermathSalvage` and `aftermathCleared` for the shift alone. Existing
-results rendering remains in place.
+and `aftermathSalvage` and `aftermathCleared` for the shift alone. The results
+screen shows Salvage delivered, Rubble cleared (tiles), Victory reward and
+Total earned; Remains cleared is information, without a corpse recovery income
+row. It explains that the aftermath shift runs on Continue. After Continue
+returns its shift totals, the next preparation opens with an aftermath toast
+reporting delivered salvage and cleared tiles.
 
 Save format stays v8 with optional additions for `clearance` progress,
 `clearCrew`, all site fields, civilian jobs/site ids and `aftermathWorked`.
@@ -3343,6 +3374,10 @@ pays each successful tile's `rubbleSalvage`; `revealSites()` discovers all
 sites. `addCivilians(n)` respects only the debug housing limit. `workInfo()`
 returns per-worker `{id,job,target,state,load}`, with state `walking`,
 `working`, `carrying`, `retreating` or `sheltered`, plus designation progress.
+The debug drawer exposes Reveal sites, Instant clear designated, Add salvage
+and Add civilians. Its terrain inspector follows the hovered tile and shows
+rubble, movement speed factor, designation progress, visibility and fog
+sources; its worker list displays `workInfo()`.
 
 ### 16.30 Fog of war (2026-12-20)
 
@@ -3362,7 +3397,7 @@ walkways are not sources. During siege, sources are evaluated every 0.25
 seconds of simulation time; preparation changes that move sources and loading
 refresh them immediately. The implementation skips restamping when source
 tiles and radii are unchanged. A revision changes when visible or explored
-tiles change so a later renderer can cache its fog layer.
+tiles change so the renderer can cache its fog layer.
 Remembered heap masses still refresh at each evaluation when source stamps do
 not change.
 
@@ -3379,5 +3414,17 @@ Debug `setFog(on)` controls a display-only fog override; disabling fog makes
 visibility queries return visible everywhere without changing explored memory
 or permanently discovering sites.
 `revealMap()` explores all tiles and discovers all sites, and `fogInfo(x,y)`
-reports the tile state and contributing sources. This slice adds no fog
-rendering; presentation follows in a later slice.
+reports the tile state and contributing sources. The debug drawer exposes
+Fog on/off and Reveal map. The canvas publishes its rendered fog-enabled flag
+for functional verification.
+
+**Presentation.** A map-sized offscreen fog canvas stores one alpha per tile
+and rebuilds only when the fog revision changes. One smoothed, scaled draw per
+frame darkens unexplored terrain and rubble and gives explored ground a muted
+veil; visible tiles retain their ordinary appearance. Undiscovered sites stay
+absent. Zombies, health bars, flames, impacts, blood, hover/selection marks and
+targeting lines to hidden enemies are filtered by visibility. Flying arrows
+stop drawing when they enter hidden tiles. Hidden heaps use `seenHeapMass`
+memory instead of live corpse mass. DOM counts, zone readouts, debug zombie
+picking and live enemy edge indicators use `visibleZombies`; announced entry
+markers remain briefing information. Fog never changes simulation sensors.

@@ -366,6 +366,12 @@
 .zombie-app #zombie-info .economy-stepper{margin:2px 0 4px}
 .zombie-app #zombie-info .economy-stepper button{min-height:26px;padding:0}
 .zombie-app #zombie-info p{margin:2px 0}
+.zombie-app .economy-work-row{padding:7px 0;border-top:1px solid #3b4b40;min-width:0}
+.zombie-app .economy-work-row h3{font-size:12px;margin:0 0 3px}
+.zombie-app .economy-work-row h3 button{background:transparent;border:0;text-align:left;padding:0;min-height:24px;width:auto;color:#e1c68b}
+.zombie-app .economy-work-row p{margin:3px 0;overflow-wrap:anywhere}
+.zombie-app .economy-work-row .economy-stepper{margin:3px 0}
+.zombie-app .work-refusal{color:#d3b590;font-size:11px}
 .zombie-management summary{cursor:pointer;font-size:11px;min-height:0!important;margin-top:2px}
 .zombie-app #zombie-civilian-recruitment{padding:4px;margin-bottom:4px}
 .zombie-app #zombie-civilian-recruitment button{margin:0}

@@ -1,10 +1,12 @@
 import { CONFIG } from '../config.js';
 import { ZOMBIE_MAP, ZOMBIE_SIZE } from '../data/zombie/map.js';
 import { drawNavigation } from './zombie-navigation.js';
-import { graph, surfaceHeight, isTall, corpseMass, rampThreshold } from '../sim/zombie/graph.js';
+import { graph, surfaceHeight, isTall, rampThreshold } from '../sim/zombie/graph.js';
 import { dropOrigin, rangeOf } from '../sim/zombie/combat.js';
 import { pressureStatus } from '../sim/zombie/pressure.js';
 import { logistics, buildingAccess } from '../sim/zombie/logistics.js';
+import { rubbleVariant } from '../sim/zombie/terrain.js';
+import { visibility, isVisiblePoint, visibleZombies, seenHeapMass, siteDiscovered } from '../sim/zombie/fog.js';
 
 export const TILE = 20;
 export const VIEW = { width: 1280, height: 800 };
@@ -127,9 +129,11 @@ function terrain() {
 /** Presentation reads only the frozen Zombie Siege observation contract. */
 export class ZombieRenderer {
   constructor(canvas) {
-    this.canvas = canvas; this.terrain = terrain(); this.coverage = surface(); this.coverageSource = null;
+    this.canvas = canvas; this.ground = terrain(); this.terrain = surface(); this.terrainKey = ''; this.sites = surface(); this.siteKey = ''; this.coverage = surface(); this.coverageSource = null;
+    this.fog = document.createElement('canvas'); this.fog.width = this.fog.height = ZOMBIE_SIZE; this.fogKey = '';
     this.time = 0; this.cooldowns = new Map(); this.shots = [];
     this.piles = surface(); this.pileKey = '';
+    this.heapCounts = new Float32Array(N); this.heapHeights = new Float32Array(N);
   }
 
   draw(state, ui, dt = 0) {
@@ -138,10 +142,12 @@ export class ZombieRenderer {
     if (view.width !== VIEW.width || view.height !== VIEW.height) { view.width = VIEW.width; view.height = VIEW.height; }
     this.time += dt;
     this.nav = graph(state); this.state=state; this.cutStairs=ui.cutStairs;
+    this.visibleEnemies = visibleZombies(state);
+    this.cacheTerrain(state); this.cacheSites(state); this.cacheFog(state);
     c.setTransform(1, 0, 0, 1, 0, 0); c.fillStyle = '#182723'; c.fillRect(0, 0, view.width, view.height);
     // The interface uses precisely the inverse of this transform for all hits.
     c.setTransform(cam.zoom, 0, 0, cam.zoom, -cam.x * cam.zoom, -cam.y * cam.zoom);
-    c.imageSmoothingEnabled = true; c.drawImage(this.terrain, 0, 0);
+    c.imageSmoothingEnabled = true; c.drawImage(this.terrain, 0, 0); c.drawImage(this.sites, 0, 0);
     this.byTile = new Map(z.structures.map(s => [s.y * ZOMBIE_SIZE + s.x, s]));
     this.buildings = new Map();
     for (const s of z.structures) if (SETTLEMENT.has(s.type)) {
@@ -160,19 +166,21 @@ export class ZombieRenderer {
     this.keep(c, z.keep);
     this.door(c, z.keep, state.phase);
     this.economyOverlays(c, state, ui);
+    this.clearance(c, state, ui);
     const garrisonOverlay = ui.sideTab === 'garrison' || ui.coverageVisible;
     if (garrisonOverlay && state.phase === 'prep' && ui.selectedIds?.size) this.roofSlots(c, z);
     this.drawPiles(c, state, ui);
     if (state.phase === 'prep') this.entries(c, ui.observation?.entries ?? z.entries, ui.blockedEntries);
     if (garrisonOverlay) this.selectedRanges(c, state, ui);
-    this.zombies(c, z.zombies, 0);
+    this.zombies(c, this.visibleEnemies, 0);
     for (const a of z.archers) if (a.hp > 0 && a.layer !== 1&&!a.climb) this.archer(c, a, ui.selectedIds?.has(a.id), ui.hoverUnitId === a.id);
-    this.civilians(c, state, ui);
+    this.civilians(c, state, ui, 0);
     for (const s of z.structures) if (s.type === 'walkway') this.walkway(c, s, ui);
     for (const s of z.structures) if(SPANS.has(s.type)){c.save();c.translate(0,-Math.max(0,(this.nav.deckHeight[s.y*ZOMBIE_SIZE+s.x]||s.height||2)-2)*HEIGHT_PX);if(s.type==='bridge')this.bridge(c,s,ui);else this.drawbridge(c,s,ui);c.restore();}
     for (const landing of this.nav.landings ?? []) this.landing(c, {x:landing.anchor%ZOMBIE_SIZE,y:Math.floor(landing.anchor/ZOMBIE_SIZE),dir:landing.dir}, this.nav.deckHeight[landing.anchor]);
     if(state.phase==='prep'&&ui.coverageVisible&&ui.coverageData?.deckCounts)this.deckCoverage(c,ui.coverageData);
-    this.zombies(c, z.zombies, 1);
+    this.zombies(c, this.visibleEnemies, 1);
+    this.civilians(c, state, ui, 1);
     for (const a of z.archers) if (a.hp > 0 && (a.layer === 1||a.climb)) this.archer(c, a, ui.selectedIds?.has(a.id), ui.hoverUnitId === a.id);
     if (garrisonOverlay) {
       this.fallbacks(c, state, ui);
@@ -182,7 +190,9 @@ export class ZombieRenderer {
     this.arrows(c, state);
     this.blasts(c, z, state);
     if (state.phase === 'siege' && cam.zoom > VIEW.height / (ZOMBIE_SIZE * TILE)) this.strainMarks(c, z);
-    this.keepLabels(c, z.keep, z.archers, z.zombies, state.phase === 'siege');
+    this.keepLabels(c, z.keep, z.archers, this.visibleEnemies, state.phase === 'siege');
+    if (!z.debug?.fogOff) { c.imageSmoothingEnabled = true; c.drawImage(this.fog, 0, 0, WORLD, WORLD); }
+    this.siteBadges(c, state, ui);
     if (ui.debug?.open) drawNavigation(c, this.nav, ui);
     if (ui.keepSelected) { c.strokeStyle = '#ffe4a0'; c.lineWidth = 2; c.strokeRect(z.keep.x * TILE - 2, z.keep.y * TILE - 4, z.keep.w * TILE + 4, z.keep.h * TILE + 5); }
     this.preview(c, ui);
@@ -222,6 +232,120 @@ export class ZombieRenderer {
       c.strokeStyle = '#da8c63'; c.strokeRect(x - w / 2, y - 18, w, 30);
       this.label(c, ui.toast.text, x, y + 2, '#ffd5ac', '600 13px system-ui');
     }
+  }
+
+  cacheTerrain(state) {
+    const z = state.zombie, key = `${z.terrainSeed}:${z.rubbleRevision}`;
+    if (this.terrainState === z && this.terrainKey === key) return;
+    this.terrainState = z; this.terrainKey = key;
+    const c = this.terrain.getContext('2d'); c.clearRect(0, 0, WORLD, WORLD); c.drawImage(this.ground, 0, 0);
+    const rubbleAt = (x, y) => x >= 0 && y >= 0 && x < ZOMBIE_SIZE && y < ZOMBIE_SIZE && z.rubble?.[y * ZOMBIE_SIZE + x];
+    // Pass 1: dusty broken ground, so ruins read as a different surface from
+    // cleared grass at any zoom. Tones vary per tile; nothing rises above units.
+    for (let tile = 0; tile < (z.rubble?.length ?? 0); tile++) if (z.rubble[tile]) {
+      const x = tile % ZOMBIE_SIZE * TILE, y = Math.floor(tile / ZOMBIE_SIZE) * TILE, tone = hash(tile, 9, 1);
+      c.fillStyle = tone < .33 ? '#5b5749' : tone < .66 ? '#615c4d' : '#565345'; c.fillRect(x, y, TILE, TILE);
+      for (let i = 0; i < 5; i++) { c.fillStyle = i % 2 ? '#6c6655' : '#4c4a3e'; c.fillRect(x + hash(tile, i, 5) * 17, y + hash(tile, i, 6) * 17, 2 + hash(tile, i, 7) * 2, 2); }
+    }
+    // Pass 2: a soft shadowed lip where ruins meet cleared ground.
+    for (let tile = 0; tile < (z.rubble?.length ?? 0); tile++) if (z.rubble[tile]) {
+      const tx = tile % ZOMBIE_SIZE, ty = Math.floor(tile / ZOMBIE_SIZE), x = tx * TILE, y = ty * TILE;
+      c.fillStyle = '#2f2e2655';
+      if (!rubbleAt(tx, ty - 1) && ty > 0) c.fillRect(x, y, TILE, 2);
+      if (!rubbleAt(tx, ty + 1) && ty < ZOMBIE_SIZE - 1) c.fillRect(x, y + TILE - 2, TILE, 2);
+      if (!rubbleAt(tx - 1, ty) && tx > 0) c.fillRect(x, y, 2, TILE);
+      if (!rubbleAt(tx + 1, ty) && tx < ZOMBIE_SIZE - 1) c.fillRect(x + TILE - 2, y, 2, TILE);
+    }
+    // Pass 3: debris (brick piles, slabs, wall stubs, girders) over the dust.
+    for (let tile = 0; tile < (z.rubble?.length ?? 0); tile++) if (z.rubble[tile]) {
+      // About a third of the ruins are bare dust, which breaks up the tiling.
+      if (hash(tile, 3, 11) < .32) continue;
+      const x = tile % ZOMBIE_SIZE * TILE, y = Math.floor(tile / ZOMBIE_SIZE) * TILE, variant = rubbleVariant(state, tile);
+      c.fillStyle = '#3e3d3350'; c.beginPath(); c.ellipse(x + 10, y + 12, 8, 5, 0, 0, TAU); c.fill();
+      if (variant === 0) {
+        for (let i = 0; i < 7; i++) { c.fillStyle = i % 2 ? '#948d78' : '#7d7766'; c.fillRect(x + 2 + hash(tile, i, 2) * 12, y + 4 + hash(tile, i, 3) * 10, 4, 2.5); }
+      } else if (variant === 1) {
+        for (let i = 0; i < 6; i++) { c.fillStyle = i % 2 ? '#91664c' : '#7f6650'; c.fillRect(x + 3 + (i % 3) * 4, y + 5 + Math.floor(i / 3) * 5 + hash(tile, i) * 2, 3, 2); }
+        line(c, x + 4, y + 15, x + 15, y + 13, '#a39a80', 1);
+      } else if (variant === 2) {
+        line(c, x + 4, y + 15, x + 4, y + 5, '#8e8a76', 3); line(c, x + 4, y + 15, x + 15, y + 15, '#8e8a76', 3);
+        line(c, x + 6, y + 14, x + 13, y + 8, '#3f4038', 2); c.fillStyle = '#a3967a'; c.fillRect(x + 12, y + 5, 4, 3);
+      } else {
+        line(c, x + 2, y + 6, x + 17, y + 14, '#8f8b77', 2); line(c, x + 4, y + 14, x + 15, y + 5, '#3e4038', 2);
+        c.fillStyle = '#9b7f5f'; c.fillRect(x + 6, y + 9, 6, 4); c.fillStyle = '#33362f'; c.fillRect(x + 14, y + 14, 3, 2);
+      }
+    }
+  }
+
+  cacheSites(state) {
+    const z = state.zombie, sites = (z.sites ?? []).filter(site => siteDiscovered(state, site));
+    const key = `${z.terrainSeed}:${sites.map(s => `${s.id}:${s.variant}:${s.x}:${s.y}`).join('|')}`;
+    if (this.siteState === z && this.siteKey === key) return;
+    this.siteState = z; this.siteKey = key;
+    const c = this.sites.getContext('2d'); c.clearRect(0, 0, WORLD, WORLD);
+    for (const site of sites) {
+      const x = site.x * TILE, y = site.y * TILE, w = site.w * TILE, h = site.h * TILE;
+      c.fillStyle = '#555343'; c.fillRect(x + 2, y + 3, w - 4, h - 5);
+      c.strokeStyle = '#999077'; c.lineWidth = 1; c.setLineDash([4, 4]); c.strokeRect(x + 1, y + 1, w - 2, h - 2); c.setLineDash([]);
+      if (site.variant === 'scrapyard') {
+        for (let i = 0; i < 2; i++) {
+          const px = x + 8 + i * 24, py = y + 12 + i * 13;
+          c.fillStyle = i ? '#797461' : '#786657'; c.fillRect(px, py, 18, 10); c.fillStyle = '#3a443d'; c.fillRect(px + 5, py + 1, 8, 4);
+          for (const dx of [3, 14]) { circle(c, px + dx, py + 10, 2.3, '#323a33'); }
+        }
+        for (let i = 0; i < 8; i++) line(c, x + 6 + i * 5, y + 44 + i % 3 * 3, x + 14 + i * 4, y + 39 + i % 4 * 3, '#9a8870', 2);
+      } else if (site.variant === 'depot') {
+        for (let i = 0; i < 3; i++) { c.fillStyle = ['#7e7359', '#69736a', '#82755e'][i]; c.fillRect(x + 7 + i * 16, y + 9 + i % 2 * 9, 13, 31); for (let j = 0; j < 4; j++) line(c, x + 9 + i * 16, y + 14 + i % 2 * 9 + j * 6, x + 18 + i * 16, y + 14 + i % 2 * 9 + j * 6, '#a09575', 1); }
+        c.fillStyle = '#a18a62'; c.fillRect(x + 9, y + 44, 10, 9); c.strokeStyle = '#5e523c'; c.strokeRect(x + 9, y + 44, 10, 9);
+      } else if (site.variant === 'factory') {
+        c.fillStyle = '#867c65'; c.fillRect(x + 10, y + 8, 10, 28); c.fillStyle = '#4a4c3f'; c.fillRect(x + 11, y + 7, 8, 4);
+        for (let i = 0; i < 5; i++) line(c, x + 10, y + 13 + i * 5, x + 20, y + 13 + i * 5, '#625f4e');
+        line(c, x + 27, y + 15, x + 49, y + 47, '#96937d', 4); line(c, x + 27, y + 47, x + 49, y + 24, '#747b6d', 4); line(c, x + 7, y + 48, x + 52, y + 48, '#6c6b58', 3);
+      } else {
+        c.fillStyle = '#8d8369'; c.beginPath(); c.moveTo(x + 6, y + 15); c.lineTo(x + 30, y + 8); c.lineTo(x + 48, y + 24); c.lineTo(x + 39, y + 31); c.lineTo(x + 52, y + 45); c.lineTo(x + 9, y + 49); c.closePath(); c.fill();
+        for (let i = 0; i < 5; i++) line(c, x + 12 + i * 7, y + 19, x + 16 + i * 6, y + 44, '#625f50', 2);
+        line(c, x + 27, y + 10, x + 39, y + 31, '#b0a17e', 2);
+      }
+    }
+  }
+
+  cacheFog(state) {
+    const z = state.zombie, key = `${z.fog?.revision ?? -1}:${!!z.debug?.fogOff}`;
+    this.canvas.dataset.fogEnabled = String(!z.debug?.fogOff);
+    this.canvas.dataset.fogRevision = String(z.fog?.revision ?? -1);
+    if (this.fogState === z.fog && this.fogKey === key) return;
+    this.fogState = z.fog; this.fogKey = key;
+    const c = this.fog.getContext('2d'), pixels = c.createImageData(ZOMBIE_SIZE, ZOMBIE_SIZE);
+    for (let tile = 0; tile < N; tile++) {
+      const v = visibility(state, tile % ZOMBIE_SIZE, Math.floor(tile / ZOMBIE_SIZE)), i = tile * 4;
+      pixels.data[i] = v === 1 ? 34 : 10; pixels.data[i + 1] = v === 1 ? 40 : 15; pixels.data[i + 2] = v === 1 ? 44 : 16; pixels.data[i + 3] = v === 2 ? 0 : v === 1 ? 120 : 172;
+    }
+    c.putImageData(pixels, 0, 0);
+  }
+
+  siteBadges(c, state, ui) {
+    for (const site of state.zombie.sites ?? []) if (siteDiscovered(state, site)) {
+      const workers = state.zombie.civilians.filter(p => p.alive !== false && p.job === 'salvage' && p.site === site.id);
+      const supplied = ui.economy?.siteStatuses?.get?.(site.id) ?? ui.siteStatuses?.get?.(site.id) ?? ui.siteStatuses?.[site.id];
+      const status = supplied ?? (site.reserve <= 0 ? 'Exhausted' : workers.some(p => p.work?.warned) ? 'Unreachable' : workers.some(p => ['retreating', 'sheltered'].includes(p.work?.state)) ? 'Unsafe' : workers.length ? 'Working' : 'Idle');
+      const x = (site.x + site.w / 2) * TILE, y = (site.y + site.h) * TILE + 11;
+      const text = `${workers.length}/${site.slots} · ${Math.ceil(site.reserve)} · ${status}`;
+      c.font = '600 9px system-ui'; const w = c.measureText(text).width + 8;
+      c.fillStyle = '#18271ee8'; c.fillRect(x - w / 2, y - 10, w, 14); this.label(c, text, x, y, status === 'Unsafe' || status === 'Unreachable' ? '#efbb86' : '#dddbb4', '600 9px system-ui');
+      if (ui.selectedSiteId === site.id) { c.strokeStyle = '#ffce70'; c.lineWidth = 2; c.strokeRect(site.x * TILE, site.y * TILE, site.w * TILE, site.h * TILE); }
+    }
+  }
+
+  clearance(c, state, ui) {
+    c.save();
+    for (const [tile, progress] of Object.entries(state.zombie.clearance ?? {})) {
+      const x = Number(tile) % ZOMBIE_SIZE * TILE, y = Math.floor(Number(tile) / ZOMBIE_SIZE) * TILE;
+      c.fillStyle = progress > 0 ? '#e6cb8240' : '#e6cb8218'; c.fillRect(x + 1, y + 1, 18, 18);
+      c.strokeStyle = progress > 0 ? '#ffdfa0' : '#c4bd87'; c.lineWidth = progress > 0 ? 1.8 : 1; c.setLineDash([3, 2]); c.strokeRect(x + 1.5, y + 1.5, 17, 17); c.setLineDash([]);
+      for (let i = 0; i < 3; i++) line(c, x + 3 + i * 5, y + 16, x + 7 + i * 5, y + 4, '#d6cf9770');
+      if (progress > 0) { c.fillStyle = '#26352b'; c.fillRect(x + 3, y + 15, 14, 3); c.fillStyle = '#f3d48a'; c.fillRect(x + 3, y + 15, 14 * progress, 3); }
+    }
+    c.restore();
   }
 
   // Coverage classes from the simulation's own shot geometry: teal by how
@@ -557,7 +681,7 @@ export class ZombieRenderer {
         c.arc(o.x, o.y, r * (.92 + .08 * Math.sin(t * 40)), aim - half, aim + half); c.closePath(); c.fill();
         if (a.burstFrom) line(c, x, y, o.x, o.y, '#ffb35ccc', 2);
       }
-      if (a.lastShot && state.time - a.lastShot.t < .18) {
+      if (a.lastShot && state.time - a.lastShot.t < .18 && isVisiblePoint(state, a.lastShot.x, a.lastShot.y)) {
         const tx = a.lastShot.x * TILE, ty = a.lastShot.y * TILE - (a.lastShot.layer ? 7 : 2);
         const o = dropOrigin(state, a, a.lastShot);
         if (o) line(c, o.x * TILE, o.y * TILE - o.h * HEIGHT_PX, tx, ty, '#fff3c8e0', 1.2);
@@ -570,13 +694,13 @@ export class ZombieRenderer {
       c.quadraticCurveTo(x + size * .6, y - size * 2.2 * f, x + size, y); c.closePath();
     };
     c.fillStyle = '#ff8a1ee6'; c.beginPath();
-    for (const u of z.zombies) if (u.hp > 0 && u.burning > 0) { const p = unitPosition(this.nav, u, 0); flame(p.x, p.y - 2, 2.6, u.id); }
+    for (const u of this.visibleEnemies) if (u.burning > 0) { const p = unitPosition(this.nav, u, 0); flame(p.x, p.y - 2, 2.6, u.id); }
     for (const s of z.structures) if (s.burning > 0 && !s.destroyed && s.hp > 0) for (let i = 0; i < 3; i++) flame(s.x * TILE + 5 + i * 5, s.y * TILE + 14 - (s.type === 'gate' ? 4 : s.type === 'highgate' ? 8 : s.type === 'highwall' || s.type === 'highstairs' || s.type === 'highconnector' ? 12 : 8), 3, s.id * 3 + i);
     c.fill();
     c.fillStyle = '#ffe58ad0'; c.beginPath();
-    for (const u of z.zombies) if (u.hp > 0 && u.burning > 0) { const p = unitPosition(this.nav, u, 0); flame(p.x, p.y - 2, 1.2, u.id + 2); }
+    for (const u of this.visibleEnemies) if (u.burning > 0) { const p = unitPosition(this.nav, u, 0); flame(p.x, p.y - 2, 1.2, u.id + 2); }
     c.fill();
-    const screamer = z.fire?.screaming != null && z.zombies.find(u => u.id === z.fire.screaming);
+    const screamer = z.fire?.screaming != null && this.visibleEnemies.find(u => u.id === z.fire.screaming);
     if (screamer?.scream) {
       const p = unitPosition(this.nav, screamer, 0), text = `“${screamer.scream.line}”`;
       c.font = 'italic 600 12px Georgia, serif'; const w = c.measureText(text).width + 14;
@@ -711,11 +835,11 @@ export class ZombieRenderer {
     const x = s.x * TILE, y = s.y * TILE;
     if (s.type === 'farm') {
       const crop = Math.max(0, Math.min(1, s.crop ?? 1));
-      c.fillStyle = s.burning > 0 ? '#322c25' : '#67513b'; c.fillRect(x + 1, y + 1, 18, 18);
+      c.fillStyle = s.burning > 0 ? '#322c25' : '#67513b'; c.fillRect(x, y, TILE, TILE);
       // Each tile keeps its own crop condition: missing stalks and flattened
       // furrows communicate trampling independently of colour.
       for (let row = 0; row < 4; row++) {
-        line(c, x + 3, y + 4 + row * 4, x + 17, y + 4 + row * 4, '#352f23', 1.5);
+        line(c, x, y + 4 + row * 4, x + TILE, y + 4 + row * 4, '#352f23', 1.5);
         for (let col = 0; col < 4; col++) {
           const px = x + 4 + col * 4, py = y + 4 + row * 4;
           if ((row * 4 + col) / 16 < crop && !s.destroyed) {
@@ -723,6 +847,12 @@ export class ZombieRenderer {
             line(c, px - 1.5, py - 1, px + 1, py - 1, '#8fa95c', 1.4);
           } else line(c, px - 1, py, px + 2, py + 1, s.burning > 0 ? '#292721' : '#96836a', 1);
         }
+      }
+      // Borders follow the actual building footprint, including old 2×2 saves.
+      const has = (dx, dy) => pieces.some(p => p.x === s.x + dx && p.y === s.y + dy);
+      for (const [dx, dy, ax, ay, bx, by] of [[0, -1, 0, 1, 20, 1], [0, 1, 0, 19, 20, 19], [-1, 0, 1, 0, 1, 20], [1, 0, 19, 0, 19, 20]]) if (!has(dx, dy)) {
+        line(c, x + ax, y + ay, x + bx, y + by, '#a6996c', 2);
+        for (let t = 0; t <= 1; t += .5) circle(c, x + ax + (bx - ax) * t, y + ay + (by - ay) * t, 1.3, '#62553e');
       }
       if (selected) { c.strokeStyle = '#ffce70'; c.lineWidth = 1.5; c.strokeRect(x + 1, y + 1, 18, 18); }
       return;
@@ -765,8 +895,9 @@ export class ZombieRenderer {
     if (selected) { c.strokeStyle = '#ffce70'; c.lineWidth = 2; c.strokeRect(x - 1, y - 9, w + 2, h + 12); }
   }
 
-  civilian(c, x, y, id, blocked = false) {
-    const px = x * TILE, py = y * TILE, step = Math.sin(this.time * 6 + id) * 1.7;
+  civilian(c, x, y, id, blocked = false, person = null, layer = 0) {
+    const tile = Math.floor(y) * ZOMBIE_SIZE + Math.floor(x), lift = layer ? (this.nav.deckHeight[tile] || this.nav.height?.[tile] || CONFIG.zombie.wallHeight) * HEIGHT_PX : 0;
+    const px = x * TILE, py = y * TILE - lift, working = person?.work?.state === 'working', step = working ? 0 : Math.sin(this.time * 6 + id) * 1.7;
     circle(c, px, py + 1, 3.5, '#15221b55');
     line(c, px - 1, py - 2, px - 2 - step, py + 2, '#222d30', 1.5);
     line(c, px + 1, py - 2, px + 2 + step, py + 2, '#222d30', 1.5);
@@ -774,12 +905,19 @@ export class ZombieRenderer {
     circle(c, px, py - 9, 2.3, '#e2c5a2');
     // Broad hat and ochre clothing distinguish workers from armed soldiers.
     line(c, px - 3.8, py - 10, px + 3.8, py - 10, '#514c32', 1.8);
+    if (working) {
+      const swing = Math.sin(this.time * 7 + id) * 3;
+      line(c, px + 2, py - 5, px + 7, py - 6 + swing, '#d6c19a', 1.8);
+      line(c, px + 7, py - 10 + swing, px + 7, py - 2 + swing, '#4e4936', 1.5); line(c, px + 4, py - 10 + swing, px + 10, py - 10 + swing, '#b3b0a0', 1.8);
+    }
+    if ((person?.work?.load ?? 0) > 0) { c.fillStyle = '#a48858'; c.fillRect(px - 7, py - 6, 5, 6); line(c, px - 7, py - 3, px - 2, py - 3, '#e0c990'); }
+    if (person?.work?.state === 'retreating') { line(c, px - 7, py - 4, px - 11, py - 4, '#efba7b'); line(c, px - 8, py, px - 12, py, '#efba7b'); }
     if (blocked) this.label(c, '!', px, py - 14, '#ffc78b', 'bold 9px system-ui');
   }
 
-  civilians(c, state, ui) {
+  civilians(c, state, ui, layer = 0) {
     if (state.phase !== 'prep') {
-      for (const person of state.zombie.civilians ?? []) if (person.alive !== false && !person.sheltered && Number.isFinite(person.x) && Number.isFinite(person.y)) this.civilian(c, person.x, person.y, person.id, person.evacuation?.blocked);
+      for (const person of state.zombie.civilians ?? []) if (person.alive !== false && !person.sheltered && Number.isFinite(person.x) && Number.isFinite(person.y) && (person.layer === 1 ? 1 : 0) === layer) this.civilian(c, person.x, person.y, person.id, person.evacuation?.blocked || person.work?.warned, person, layer);
       return;
     }
     // Routes already carry the simulation's figure cap and cached ground
@@ -788,7 +926,8 @@ export class ZombieRenderer {
       const path = route.path; if (!path?.length) continue;
       const length = Math.max(1, path.length - 1), phase = (this.time * 1.2 + route.id * .73) % (length * 2), at = Math.min(path.length - 1, phase <= length ? phase : length * 2 - phase);
       const i = Math.floor(at), a = path[i], b = path[Math.min(path.length - 1, i + 1)], f = at - i;
-      this.civilian(c, a % ZOMBIE_SIZE + .5 + (b % ZOMBIE_SIZE - a % ZOMBIE_SIZE) * f, Math.floor(a / ZOMBIE_SIZE) + .5 + (Math.floor(b / ZOMBIE_SIZE) - Math.floor(a / ZOMBIE_SIZE)) * f, route.id);
+      const deck = a >= N ? 1 : 0; if (deck !== layer) continue;
+      this.civilian(c, a % N % ZOMBIE_SIZE + .5 + (b % N % ZOMBIE_SIZE - a % N % ZOMBIE_SIZE) * f, Math.floor(a % N / ZOMBIE_SIZE) + .5 + (Math.floor(b % N / ZOMBIE_SIZE) - Math.floor(a % N / ZOMBIE_SIZE)) * f, route.id, false, null, deck);
     }
   }
 
@@ -801,7 +940,7 @@ export class ZombieRenderer {
     c.save();
     const routeLine = (path, color, dash) => {
       if (!path?.length) return;
-      c.strokeStyle = '#172923bb'; c.lineWidth = 3; c.setLineDash(dash); c.beginPath(); path.forEach((n, i) => i ? c.lineTo(nodeX(n), nodeY(n)) : c.moveTo(nodeX(n), nodeY(n))); c.stroke();
+      c.strokeStyle = '#172923bb'; c.lineWidth = 3; c.setLineDash(dash); c.beginPath(); path.forEach((n, i) => { const y = nodeY(n) - (n >= N ? (this.nav.deckHeight[n % N] || CONFIG.zombie.wallHeight) * HEIGHT_PX : 0); i ? c.lineTo(nodeX(n), y) : c.moveTo(nodeX(n), y); }); c.stroke();
       c.strokeStyle = color; c.lineWidth = 1.3; c.stroke();
     };
     if (workersOn) for (const route of economy?.routes ?? economy?.commutes ?? []) routeLine(route.path, '#e3c78e', [1, 4]);
@@ -875,7 +1014,7 @@ export class ZombieRenderer {
   ditch(c,s,ui){
     // Depth reads from the shadowed back wall and the dark floor: both shrink
     // as bodies settle in, until a full trench is a level, filled seam.
-    const x=s.x*TILE,y=s.y*TILE,mass=corpseMass(this.state.zombie.corpses,s.y*ZOMBIE_SIZE+s.x),fill=Math.min(1,mass/CONFIG.zombie.ditchFillMass),depth=1-fill;
+    const tile=s.y*ZOMBIE_SIZE+s.x,x=s.x*TILE,y=s.y*TILE,mass=isVisiblePoint(this.state,s.x,s.y)?this.state.zombie.corpses[tile]??0:seenHeapMass(this.state,tile),fill=Math.min(1,mass/CONFIG.zombie.ditchFillMass),depth=1-fill;
     const mix=(a,b,t)=>`rgb(${a.map((v,i)=>Math.round(v+(b[i]-v)*t)).join(',')})`;
     c.fillStyle='#403d2a';c.fillRect(x,y,TILE,TILE);
     c.fillStyle=mix([23,30,25],[74,68,47],fill);c.fillRect(x+2,y+2,16,16);
@@ -935,6 +1074,7 @@ export class ZombieRenderer {
   // Blast marks stay for the siege; they are cheap filled ellipses.
   scorches(c, z, state) {
     for (const b of z.blasts ?? []) {
+      if (!isVisiblePoint(state, b.x, b.y)) continue;
       const age = state.time - b.t, x = b.x * TILE, y = b.y * TILE;
       c.fillStyle = `rgba(22,18,12,${Math.max(.28, .6 - age * .05)})`;
       c.beginPath(); c.ellipse(x, y, b.radius * TILE * .55, b.radius * TILE * .45, (b.id % 7) * .4, 0, TAU); c.fill();
@@ -947,6 +1087,7 @@ export class ZombieRenderer {
   // cap of 24 debris chips and 6 dust puffs per blast for 1.6 s.
   blasts(c, z, state) {
     for (const b of z.blasts ?? []) {
+      if (!isVisiblePoint(state, b.x, b.y)) continue;
       const age = state.time - b.t;
       if (age < 0 || age > 1.6) continue;
       const x = b.x * TILE, y = b.y * TILE, R = b.radius * TILE;
@@ -1077,15 +1218,22 @@ export class ZombieRenderer {
   // walls change. Live pulses for near-climbable and climbable piles are cheap
   // per-frame overlays on top.
   drawPiles(c, state, ui) {
-    const z = state.zombie, counts = ui.observation?.corpses ?? z.corpses, heights = ui.observation?.pileHeights;
+    const z = state.zombie, actualHeights = ui.observation?.pileHeights;
+    const counts = this.heapCounts, heights = this.heapHeights;
     let sum = 0, weighted = 0;
-    for (let n = 0; n < N; n++) if (counts[n]) { sum += counts[n]; weighted = (weighted + counts[n] * (n + 1)) % 1e9; }
-    const key = `${sum}:${weighted}:${z.structureRevision}`;
+    for (let n = 0; n < N; n++) {
+      const v = z.debug?.fogOff || z.fog?.visible[n] ? 2 : z.fog?.explored[n] ? 1 : 0;
+      counts[n] = v === 2 ? z.corpses[n] ?? 0 : v === 1 ? seenHeapMass(state, n) : 0;
+      heights[n] = v === 2 ? actualHeights?.[n] ?? counts[n] : Math.max(0, counts[n] - (this.byTile.get(n)?.type === 'ditch' ? CONFIG.zombie.ditchFillMass : 0));
+      if (counts[n]) { sum += counts[n]; weighted = (weighted + counts[n] * (n + 1)) % 1e9; }
+    }
+    const key = `${sum}:${weighted}:${z.structureRevision}:${z.fog?.revision}:${!!z.debug?.fogOff}`;
     if (key !== this.pileKey) { this.pileKey = key; this.paintPiles(counts, heights, z); }
     if (sum) c.drawImage(this.piles, 0, 0);
     if (!heights || ui.camera.zoom <= VIEW.height / (ZOMBIE_SIZE * TILE)) return;
     const pulse = .5 + .5 * Math.sin(this.time * 5);
     for (let n = 0; n < N; n++) {
+      if (!z.debug?.fogOff && !z.fog?.visible[n]) continue;
       const p = heights[n] / this.pileThreshold(n);
       if (p < .8) continue;
       // A heap beneath a standing walkway climbs straight up to its deck (SPEC §16.26).
@@ -1212,6 +1360,7 @@ export class ZombieRenderer {
       // The schedule and the horde retain spawn order throughout battle.
       for (let i = 0; i < (z.schedule?.length ?? 0); i++) {
         const unit = z.zombies[i];
+        // Entries are announced briefing information, not live positions (fog keeps them).
         if (i >= z.spawnIndex || unit?.hp > 0 && !unit.neutralised) threatened.add(z.schedule[i].id);
       }
     }
@@ -1404,12 +1553,14 @@ export class ZombieRenderer {
       // The simulation records whom each archer actually shot.
       const target = z.zombies.find(e => e.id === a.lastTargetId) ?? null;
       // A machicolation shot leaves from the opening on the wall face, not over the parapet.
-      if (target) {const drop=dropOrigin(state,a,target),g=soldierGeometry(this.nav,a),from=drop?{x:drop.x*TILE,y:drop.y*TILE-drop.h*HEIGHT_PX}:{x:g.x+7*SOLDIER_SCALE,y:g.y-8*SOLDIER_SCALE},to=unitPosition(this.nav,target,3);this.shots.push({x:from.x,y:from.y,tx:to.x,ty:to.y,at:this.time});}
+      if (target) {const drop=dropOrigin(state,a,target),g=soldierGeometry(this.nav,a),from=drop?{x:drop.x*TILE,y:drop.y*TILE-drop.h*HEIGHT_PX}:{x:g.x+7*SOLDIER_SCALE,y:g.y-8*SOLDIER_SCALE},to=unitPosition(this.nav,target,3);this.shots.push({x:from.x,y:from.y,tx:to.x,ty:to.y,gx:target.x,gy:target.y,at:this.time});}
     }
     for (let i = this.shots.length - 1; i >= 0; i--) {
       const s = this.shots[i], t = (this.time - s.at) / .18;
       if (t > 1) { this.shots.splice(i, 1); continue; }
       const p = Math.min(1, t), tail = Math.max(0, p - .15);
+      // A shot can enter fog; its displayed flight ends at the visibility edge.
+      if (!isVisiblePoint(state, s.x / TILE + (s.gx - s.x / TILE) * p, s.y / TILE + (s.gy - s.y / TILE) * p)) { this.shots.splice(i, 1); continue; }
       line(c, s.x + (s.tx - s.x) * tail, s.y + (s.ty - s.y) * tail, s.x + (s.tx - s.x) * p, s.y + (s.ty - s.y) * p, '#ffebac', 1.4);
     }
   }
@@ -1426,11 +1577,19 @@ export class ZombieRenderer {
     if (ui.groupPlan && ui.sideTab !== 'garrison' && !ui.coverageVisible) return;
     if (!ui.previewCells?.length) return;
     if (ui.accessPlan) this.accessPath(c, ui);
+    const footprint = ui.tool === 'farm' ? CONFIG.zombie.economy.farmSize ?? 4 : 2;
     const cells = SETTLEMENT.has(ui.tool) && ui.previewCells.length === 1 && !ui.previewCells[0].ok
-      ? Array.from({ length: 4 }, (_, i) => ({ ...ui.previewCells[0], x: ui.previewCells[0].x + i % 2, y: ui.previewCells[0].y + Math.floor(i / 2) }))
+      ? Array.from({ length: footprint * footprint }, (_, i) => ({ ...ui.previewCells[0], x: ui.previewCells[0].x + i % footprint, y: ui.previewCells[0].y + Math.floor(i / footprint) }))
       : ui.previewCells;
     for (const p of cells) {
       const x = p.x * TILE, y = p.y * TILE;
+      if (p.clearance) {
+        const color = p.cancel ? '#f0ac92' : '#f1d48c';
+        c.fillStyle = p.cancel ? '#d56d544d' : '#edcd6750'; c.fillRect(x + 1, y + 1, 18, 18);
+        c.strokeStyle = color; c.lineWidth = 1.5; c.setLineDash([3, 2]); c.strokeRect(x + 1, y + 1, 18, 18); c.setLineDash([]);
+        for (let i = 0; i < 3; i++) line(c, x + 3 + i * 5, y + 16, x + 7 + i * 5, y + 4, color);
+        continue;
+      }
       // A translucent copy of the soldier who will stand here.
       if (p.reserve && p.ok && p.unit) {
         c.save(); c.globalAlpha = .5 + .12 * Math.sin(this.time * 5); this.archer(c, p.unit, false); c.restore();

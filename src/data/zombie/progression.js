@@ -8,7 +8,7 @@ const descriptions = {
   archer: ['Archer', 'Shoot into the approaches and cover other defenders.'],
   stances: ['Stances', 'Hold a post or withdraw from approaching threats.'],
   basicFallback: ['Basic Fallback', 'Give each archer a position to retreat to.'],
-  corpseRecovery: ['Corpse Recovery', 'Recover usable remains for gold after a victory.'],
+  corpseRecovery: ['Corpse Clearance', 'After a victory the remains are cleared and burned. Salvage comes from rubble and salvage sites.'],
   halfwall: ['Half Wall', 'Delay the horde with low stone obstacles it must vault.'],
   orders: ['Conditional Orders', 'Let groups respond automatically when a condition is met.'],
   ditch: ['Ditch', 'Slow an approach until corpses fill the trench.'],
