@@ -3449,7 +3449,8 @@ walking to their posts, civilian work (`stepWork` without threats), re-staffing
 when a job ends, fog, and the countdown. Farm yield stays the abstract harvest
 at Continue; farmers stand in their fields.
 
-**Tactical pause.** Preparation holds while any pause reason stands. Reasons
+**Tactical pause** (*superseded by §16.33: only `manual`, `menu` and
+`dialog` remain*). Preparation holds while any pause reason stands. Reasons
 are independent: `manual` (Pause button or P) and automatic ones the interface
 reasserts every frame — `menu`, `dialog`, `construction` (any build tool or
 Replant), `demolition`, `repair`, `clearance`, `deployment` (reserves
@@ -3548,3 +3549,37 @@ Save v9 stores the pieces. Loading a v1–v8 save raises a building on every
 non-scrapyard site whose footprint is free of structures and soldiers; a
 built-over site stays an open yard. Older saves start preparation with the
 full countdown and no manual civilian orders.
+
+### 16.33 Preparation gates and the manual-only preparation pause (2026-12-20)
+
+**Supersedes** the automatic pause reasons of §16.31 and the preparation
+gate rule that held automatic gates shut.
+
+**Gates in preparation.** Running preparation uses the battle gate rules
+(§16.13): automatic gates open for any friendly unit whose next step is the
+passage — soldiers on routes and civilians on work paths (scavengers,
+clearance crews, farmers, manual orders) — in either direction. A gate stays
+open while a friendly unit stands in the passage or has it within its next
+`gateApproachSteps` route steps, then waits `gateHoldSeconds` and closes over
+`gateCloseSeconds`, so slow civilians on rubble are never shut out. Locked
+gates stay out of the friendly graph; Hold Open stays open. A mode command on
+an empty passage in preparation takes effect at once, even while paused; a
+Locked or Automatic gate with someone in the passage closes with battle timing
+once it clears. Gate state changes keep a civilian's in-progress timed step
+when its new route takes the same step. Gate messages name friendly units, not
+only soldiers; `obstructed` still reports `'soldier'` for the friendly side.
+
+**Countdown and pause.** The countdown (`prep.seconds`, 120 s) runs
+continuously. Building, demolishing, repairing, clearance, selecting or
+ordering soldiers and civilians, deployment, inspection and the Economy and
+Garrison tabs never pause. The only pause reasons are `manual` (the HUD
+Pause/Resume button beside the countdown, or P) and two blocking overlays the
+interface reasserts every frame: `menu` (the system menu) and `dialog` (the
+start-siege reserve and personnel confirmations). Closing an overlay never
+clears a manual pause. While any reason stands, every command remains
+available and nothing time-based advances: countdown, movement, farming and
+salvage, clearance progress, gate animation and fog. Paused time is dropped.
+At zero the siege starts through `startSiege` (route validation and
+"Waiting · <reason>" as in §16.31); Start Siege still starts it early.
+`setAutoPause`/`setPauseReason` refuse the removed reasons. Saves are
+unchanged (pause reasons were never saved).

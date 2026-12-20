@@ -901,23 +901,13 @@ export class ZombieInterface {
     if(this.el.pending.textContent!==pending)this.el.pending.textContent=pending;
     this.el.pending.hidden=!pending;
   }
-  // Tactical pausing (SPEC §16.31): while the player is building, ordering,
-  // inspecting or managing, preparation holds. Watching and moving the camera
-  // never pause; nor does the Build tab with no tool chosen.
+  // Preparation runs in real time (SPEC §16.33): building, ordering, selecting
+  // and the sidebar tabs never pause. Only blocking overlays hold the clock;
+  // the player's own Pause [P] is separate and outlives them.
   autoPauseReasons(){
     const r=[];
     if(this.menuOpen)r.push('menu');
     if(this.startReserveModal||this.personnelModal)r.push('dialog');
-    if(pieces.has(this.tool)||this.tool==='replant')r.push('construction');
-    if(this.tool==='demolish')r.push('demolition');
-    if(this.tool==='repair')r.push('repair');
-    if(clearanceTools.has(this.tool))r.push('clearance');
-    if(this.reserveSelection.size)r.push('deployment');
-    if(this.selectedIds.size||this.movePending||this.fallbackPending||this.command.picking)r.push('soldiers');
-    if(this.selectedCivilianId!=null||this.civilianPick)r.push('civilian');
-    if(!this.sideCollapsed&&this.sideTab==='economy')r.push('economy');
-    if(!this.sideCollapsed&&this.sideTab==='garrison')r.push('garrison');
-    if(this.selectedStructureId!=null||this.selectedSiteId!=null||this.economy.resource)r.push('inspection');
     return r;
   }
   syncPause(){if(this.active()&&this.state.phase==='prep')this.api.setAutoPause(this.autoPauseReasons());}

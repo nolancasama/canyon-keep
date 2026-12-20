@@ -1,15 +1,33 @@
 # Current State
 
 ## Status
+**Preparation gates and manual-only preparation pause (2026-12-20).** The
+user's two-part plan, accepted with amendments (DESIGN_DECISIONS same date;
+SPEC §16.33). Automatic gates now run in preparation, so civilians and
+walking soldiers cross them both ways (the old prep rule in `tickGates` held
+them shut and stranded scavengers). A gate mode command on an empty passage
+in preparation still closes instantly. A civilian's in-progress timed step
+survives graph revisions. Preparation pauses only for the manual
+Pause/Resume [P] beside the countdown, the system menu and modal
+confirmations; tools, orders, selections and tabs never pause. New
+`test/zombie-prep-gates.test.js` (10; 8 of 9 original cases fail on the old
+code). `npm run test:zombie` 607/607; `npm test`
+679/692 (13 known Frontier failures); `npm run e2e` 45/45 on hardware
+Chromium (GTX 1080, D3D11). The 1366×768 paused-HUD capture was reviewed.
+Known, pre-existing (fails identically on the previous HEAD):
+`tests/visual/zombie-wasteland.spec.js` fog-approach fixture expects an
+explored-but-not-visible tile that physical deployment no longer produces.
+Not human-playtested.
+
 **Active preparation, civilian control and elevated salvage buildings
 (2026-12-20).** The user's 15-section plan, accepted with amendments
 (DESIGN_DECISIONS same date; SPEC §16.31–16.32). Save v9.
 - **Preparation runs** on a 120 s HUD countdown (Pause [P], 1×/2×/4×, Start
   Siege early); the siege starts by itself at zero, or holds while no route
   reaches the keep. Civilians work, soldiers walk to posts, fog grows.
-- **Tactical pause** (`pauseState`, `setAutoPause`): tools, selections,
-  pending orders, menu, dialogs and the Economy/Garrison tabs hold the clock;
-  the Build tab with no tool and the camera do not. Paused time is dropped.
+- **Pause** (`pauseState`, `setAutoPause`): since §16.33 only the manual
+  pause, the system menu and modal dialogs hold the clock. Paused time is
+  dropped.
 - **Deployment walks** through the friendly graph; posts are recorded at once.
   Headless fixtures use `setInstantDeployment` (never set by the game).
 - **Fog** only in running time; orders, construction and loads never reveal.

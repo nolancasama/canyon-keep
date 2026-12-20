@@ -166,11 +166,14 @@ for (const mode of ['auto', 'locked']) test(`siege-start settlement clears a pre
   assert.equal(graph(g.state).walk[nodeOf(a)], 1);
 });
 
-test('preparation accepts a blocked closing mode and closes instantly once the passage clears', () => {
+// SPEC §16.33: running preparation uses battle gate timing, so a blocked
+// Locked gate closes over gateCloseSeconds once clear, not instantly.
+test('preparation accepts a blocked closing mode and closes once the passage clears', () => {
   const { g, gate, a } = yard(); ok(g.api.setGateMode(gate.id, 'open')); ok(g.api.post(a.id, 31, 38));
   ok(g.api.setGateMode(gate.id, 'locked')); assert.equal(gate.open, true);
   assert.equal(g.api.gateStatus(gate.id).obstructed, 'soldier');
-  ok(g.api.post(a.id, 31, 36)); assert.equal(gate.open, false); assert.equal(gate.motion ?? null, null);
+  ok(g.api.post(a.id, 31, 36)); assert.equal(g.api.gateStatus(gate.id).motion, 'closing');
+  g.api.prepTick(R.gateCloseSeconds + .2); assert.equal(gate.open, false); assert.equal(gate.motion ?? null, null);
 });
 
 test('automatic hold lasts 0.6 seconds and motion-only ticks preserve revision and cached navigation', () => {

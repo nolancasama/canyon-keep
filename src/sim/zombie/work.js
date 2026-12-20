@@ -111,7 +111,13 @@ function deliver(state, c) {
 /** No searches while following a valid cached route; timed graph edges retain their cost. */
 function walk(state, c, dt, width, size) {
   const w = c.work;
-  if (w.revision !== revision(state)) setPath(state, c, w.goals, w.state, width, size);
+  if (w.revision !== revision(state)) {
+    // Gates toggling or rubble clearing bump the revision often; a step in
+    // progress keeps its elapsed time when the new route takes the same step.
+    const next = w.path?.[w.index], transition = w.transition;
+    setPath(state, c, w.goals, w.state, width, size);
+    if (transition != null && w.path?.[w.index] === next) w.transition = transition;
+  }
   let seconds = dt;
   while (w.path && w.index < w.path.length && seconds > 1e-9) {
     const from = w.path[w.index - 1], next = w.path[w.index], target = point(next, width, size);

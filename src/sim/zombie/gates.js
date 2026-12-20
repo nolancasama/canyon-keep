@@ -18,11 +18,13 @@ function occupies(unit, tile, active = unit.hp > 0) {
 
 function useOf(state, gate) {
   const tile = tileOf(gate);
-  let users = 0, request = false, soldier = false, zombie = false;
+  // Every friendly unit counts: soldiers on routes and civilians on work
+  // paths. 'soldier' in `obstructed` names the friendly side (kept for saves/UI).
+  let users = 0, request = false, friendly = false, zombie = false;
   for (const unit of state.zombie.archers) {
     if (unit.hp <= 0) continue;
     const occupied = occupies(unit, tile);
-    if (occupied) soldier = true;
+    if (occupied) friendly = true;
     const path = unit.route ?? [], current = nodeOf(unit), offset = path[0] === current ? 1 : 0;
     if (path[offset] === tile) request = true;
     if (occupied || path.slice(offset, offset + CONFIG.zombie.gateApproachSteps).includes(tile)) users++;
@@ -30,12 +32,12 @@ function useOf(state, gate) {
   for (const unit of state.zombie.civilians ?? []) {
     if (unit.alive === false || unit.sheltered || !unit.work) continue;
     const occupied = occupies(unit, tile, true), path = unit.work.path ?? [], offset = unit.work.index;
-    if (occupied) soldier = true;
+    if (occupied) friendly = true;
     if (path[offset] === tile) request = true;
     if (occupied || path.slice(offset, offset + CONFIG.zombie.gateApproachSteps).includes(tile)) users++;
   }
   for (const unit of state.zombie.zombies) if (occupies(unit, tile)) { zombie = true; break; }
-  return { users, request, obstructed: soldier ? zombie ? 'both' : 'soldier' : zombie ? 'zombie' : null };
+  return { users, request, obstructed: friendly ? zombie ? 'both' : 'soldier' : zombie ? 'zombie' : null };
 }
 
 function physical(state, gate, open) {
@@ -45,7 +47,7 @@ function physical(state, gate, open) {
   changed(state);
 }
 
-/** Only a soldier whose NEXT step is the passage calls this. */
+/** Only a friendly unit (soldier or civilian) whose NEXT step is the passage calls this. */
 export function requestGateOpening(state, gate) {
   if (!intact(gate) || modeOf(gate) !== 'auto') return;
   gate._gateIdle = 0;
@@ -72,6 +74,9 @@ export function setGateMode(state, id, mode) {
     delete gate.motion; delete gate._gateIdle;
     physical(state, gate, true);
   } else {
+    // A preparation command on an empty passage takes effect at once, even
+    // while paused; after that, running preparation uses battle timing in
+    // tickGates (SPEC §16.33).
     const use = useOf(state, gate);
     if (state.phase === 'prep') {
       delete gate.motion;
@@ -99,12 +104,9 @@ export function tickGates(state, dt) {
     if (!intact(gate)) { delete gate.motion; delete gate._gateIdle; continue; }
     const mode = modeOf(gate);
     if (mode === 'open') continue;
+    // Preparation and battle share this timing: civilians and soldiers open
+    // automatic gates whenever time runs (SPEC §16.33).
     const use = useOf(state, gate);
-    if (state.phase === 'prep') {
-      delete gate.motion; delete gate._gateIdle;
-      if (!use.obstructed) physical(state, gate, false);
-      continue;
-    }
     if (mode === 'auto' && use.request) requestGateOpening(state, gate);
     if (gate.open) {
       if (use.obstructed || mode === 'auto' && use.users) {
@@ -145,13 +147,13 @@ export function gateStatus(state, id) {
   const progress = motion ? Math.max(0, Math.min(1, 1 - gate.motion.remaining / gate.motion.total)) : 0;
   let message;
   if (!intact(gate)) message = 'Destroyed. The passage is open.';
-  else if (obstructed) message = `Waiting to close: ${obstructed === 'both' ? 'soldiers and zombies are' : obstructed === 'soldier' ? 'a soldier is' : 'a zombie is'} in the passage.`;
-  else if (motion === 'opening') message = 'Opening for soldiers.';
+  else if (obstructed) message = `Waiting to close: ${obstructed === 'both' ? 'friendly units and zombies are' : obstructed === 'soldier' ? 'a friendly unit is' : 'a zombie is'} in the passage.`;
+  else if (motion === 'opening') message = 'Opening for friendly units.';
   else if (motion === 'closing') message = 'Closing.';
   else if (mode === 'open') message = 'Held open for everyone, zombies included.';
-  else if (mode === 'locked') message = 'Locked. Soldiers cannot use it.';
-  else if (gate.open) message = use.users ? 'Open for soldiers passing through.' : 'Open. Waiting to close.';
-  else message = 'Closed. Soldiers will open it when they need to pass.';
+  else if (mode === 'locked') message = 'Locked. Soldiers and civilians cannot use it.';
+  else if (gate.open) message = use.users ? 'Open for friendly units passing through.' : 'Open. Waiting to close.';
+  else message = 'Closed. Soldiers and civilians open it when they need to pass.';
   return { id: gate.id, type: gate.type, name: gate.type === 'highgate' ? 'High Gate' : 'Gate', mode,
     open: gate.open, motion, progress, obstructed, users: use.users, message, pressure: pressureStatus(gate) };
 }

@@ -49,18 +49,18 @@ test('tactical pause: any reason holds everything, reasons are independent, and 
   const g = zombieGame();
   ok(g.api.prepTick(1));
   const before = structuredClone({ civilians: g.z.civilians.map(c => [c.x, c.y]), remaining: g.z.prepRemaining, clearance: g.z.workTotals });
-  g.api.setAutoPause(['construction']);
+  g.api.setAutoPause(['menu']);
   assert.equal(g.api.pauseState().paused, true);
-  assert.equal(g.api.pauseState().label, 'Construction');
+  assert.equal(g.api.pauseState().label, 'Menu open');
   const held = g.api.prepTick(30);
   assert.equal(held.ran, 0);
   assert.deepEqual(g.z.civilians.map(c => [c.x, c.y]), before.civilians, 'nobody moves while paused');
   assert.equal(g.z.prepRemaining, before.remaining, 'the countdown is held');
   assert.equal(g.api.pause(), true);
   g.api.setAutoPause([]);
-  assert.equal(g.api.pauseState().paused, true, 'the manual pause outlives the automatic one');
+  assert.equal(g.api.pauseState().paused, true, 'closing the menu never resumes a manual pause');
   assert.equal(g.api.pauseState().label, 'Paused');
-  g.api.setAutoPause(['soldiers', 'economy']);
+  g.api.setAutoPause(['menu', 'dialog']);
   assert.equal(g.api.pauseState().label, 'Paused', 'a manual pause is what the player is told');
   assert.equal(g.api.pause(), true);
   assert.equal(g.api.pauseState().manual, false);
@@ -72,12 +72,12 @@ test('tactical pause: any reason holds everything, reasons are independent, and 
 
 test('tactical pause: commands still work while paused and take effect on resume', () => {
   const g = campaign();
-  g.api.setAutoPause(['soldiers']);
+  g.api.pause();
   const a = g.z.archers[0], from = { x: a.x, y: a.y };
   ok(g.api.post(a.id, 31, 37, 0));
   g.api.prepTick(5);
   assert.deepEqual({ x: a.x, y: a.y }, from, 'the order waits for the clock');
-  g.api.setAutoPause([]);
+  g.api.pause();
   for (let i = 0; i < 60 && (Math.floor(a.x) !== 31 || Math.floor(a.y) !== 37); i++) g.api.prepTick(.5);
   assert.deepEqual([Math.floor(a.x), Math.floor(a.y)], [31, 37], 'the soldier walked there once time ran');
 });
@@ -109,7 +109,7 @@ test('fog: orders, construction and demolition never reveal; running time does',
   for (let i = 0; i < 40; i++) g.api.prepTick(.5);
   assert.ok(explored(g) > before, 'walking in running time explores');
   const seen = explored(g);
-  g.api.setAutoPause(['construction']);
+  g.api.pause();
   ok(g.api.post(a.id, 31, 50, 0));
   g.api.prepTick(10);
   assert.equal(explored(g), seen, 'nothing is explored while paused');

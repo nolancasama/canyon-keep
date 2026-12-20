@@ -3573,3 +3573,35 @@ over keeps an open yard there. Civilians respawn at home after a load (their
 order, job and carried load persist). Clear orders in battle need an existing
 designation. Soldiers who were walking when saved replan from where they
 stood.
+
+## 2026-12-20 — Preparation gates and the manual-only preparation pause
+
+User plan (gate fix + simplified countdown), accepted with amendments.
+SPEC §16.33.
+
+- **Bug:** `tickGates` still had the pre-active-preparation rule that held
+  automatic gates shut and cancelled opening animations every preparation
+  tick, so a civilian (or walking soldier) asking a gate to open waited
+  forever. Preparation now uses battle gate timing. Already in place and kept:
+  civilians and soldiers both request openings, the approach window keeps the
+  gate open for slow walkers, Locked gates are excluded from friendly routing.
+- **Amendment — instant mode commands in preparation.** Choosing Locked or
+  Automatic on an empty open gate during preparation still closes it at once
+  (not over 0.8 s). It is a planning command; with the animation, a paused
+  player would see a half-closed gate and access readouts saying "connected".
+- **Addition — timed steps survive revisions.** Every gate toggle bumps the
+  structure revision and every civilian replans; a civilian on a stair/ditch
+  step used to restart it, which heavy gate traffic could repeat
+  indefinitely. The step's progress is kept when the new route takes it.
+- **Pause:** context-sensitive pausing (construction, orders, selection,
+  side tabs, inspection) removed; the countdown runs unless the player
+  presses Pause/Resume (already beside the countdown, key P).
+- **Amendment — blocking overlays still hold the clock.** The system menu
+  (Esc: settings, save, quit) and modal confirmations (reserve dialog at Start
+  Siege, dismiss/convert) still pause. They are not gameplay panels: the
+  player cannot act while they are open, and battle already pauses for the
+  menu. Rejected: letting the countdown run behind a modal, which can start
+  the siege under the Start Siege dialog. Closing either never resumes a
+  manual pause.
+- Rejected: a separate gate-traffic reservation system; the existing
+  approach-window counting already handles both directions and queues.

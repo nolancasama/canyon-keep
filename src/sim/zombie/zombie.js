@@ -469,12 +469,13 @@ export function stepZombie(state,dt=rules().dt) {
     finish(state,'victory',null);z.zombies=z.zombies.filter(a=>!a.neutralised);
   }
 }
-// ---- Active preparation (SPEC §16.31) ----
-// Pause reasons are interface state, not saved: the interface reasserts its
-// automatic reasons every frame, and 'manual' is the player's own pause. Any
-// reason stops the whole preparation simulation and its countdown.
-const PAUSE_LABEL={manual:'Paused',menu:'Menu open',construction:'Construction',demolition:'Demolition',repair:'Repair',clearance:'Rubble clearance',
-  soldiers:'Soldier orders',deployment:'Deployment',civilian:'Civilian orders',economy:'Economy',garrison:'Garrison',inspection:'Inspecting',dialog:'Decision pending',blocked:'Siege route blocked'};
+// ---- Active preparation (SPEC §16.31, §16.33) ----
+// Pause reasons are interface state, not saved: 'manual' is the player's own
+// Pause/Resume. The only automatic reasons are blocking overlays (the system
+// menu and a confirmation dialog), which the interface reasserts every frame;
+// building, ordering, selecting and the sidebar tabs never pause (SPEC §16.33).
+// Any reason stops the whole preparation simulation and its countdown.
+const PAUSE_LABEL={manual:'Paused',menu:'Menu open',dialog:'Decision pending',blocked:'Siege route blocked'};
 export const PAUSE_REASONS=Object.keys(PAUSE_LABEL);
 function pauseSet(state) {
   if(!state.zombie.pause) Object.defineProperty(state.zombie,'pause',{value:new Set(),writable:true,configurable:true});

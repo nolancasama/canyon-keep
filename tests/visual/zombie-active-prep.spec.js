@@ -22,16 +22,18 @@ test('capture active preparation, a selected civilian and the salvage building v
   expect(running.remaining).toBeLessThan(120);
   await page.screenshot({ path: testInfo.outputPath('prep-running-1366x768.png') });
 
-  // Select a civilian: the panel opens and preparation auto-pauses.
+  // Select a civilian: the panel opens. Preparation no longer auto-pauses
+  // (SPEC §16.33), so the manual pause holds the figure still for the capture.
   const picked = await page.evaluate(() => {
     const ui = window.__zombieUi, c = window.__game.state.zombie.civilians.find(p => p.alive !== false && !p.sheltered && Number.isFinite(p.x));
     if (!c) return null;
+    window.__game.api.zombie.pause();
     ui.camera.zoom = 2.2; ui.centerOn({ x: c.x, y: c.y });
     ui.selectedCivilianId = c.id; ui.setSideTab('economy'); ui.refresh();
     return c.id;
   });
   expect(picked, 'HARNESS_PRECONDITION_FAILED: a civilian is out in the open').not.toBeNull();
-  await expect.poll(() => readState(page, () => window.__game.api.zombie.pauseState().paused)).toBe(true);
+  await expect.poll(() => readState(page, () => window.__game.api.zombie.pauseState().reasons)).toEqual(['manual']);
   await page.screenshot({ path: testInfo.outputPath('prep-civilian-selected-1366x768.png') });
 
   // Reveal the map and frame each building variant.

@@ -245,6 +245,9 @@ test('tabs retain selection and exit build tools before map selection', async ({
   await startZombie(page);
   const [id] = await archerIds(page);
   expect(id, 'HARNESS_PRECONDITION_FAILED: a living soldier exists').toBeDefined();
+  // Tools and tabs no longer pause preparation (SPEC §16.33); hold the
+  // soldier still for repeated clicks on its figure.
+  await page.evaluate(() => window.__game.api.zombie.pause());
   await page.locator('#zombie-palette [data-tool="wall"]').click();
   await sideTab(page, 'garrison').click();
   await clickSoldier(page, id);
@@ -1058,13 +1061,41 @@ test('civilians: a real click selects a civilian, pauses preparation and a Move 
   await page.mouse.click(point.x, point.y);
   await expect.poll(() => readState(page, () => window.__zombieUi.selectedCivilianId)).toBe(person.id);
   await expect(page.locator('#zombie-info')).toContainText(`Civilian #${person.id}`);
+  // A selection never holds the clock any more (SPEC §16.33): the manual
+  // pause is the only thing stopping time, and it survives the selection.
+  await expect.poll(() => readState(page, () => window.__game.api.zombie.pauseState().reasons)).toEqual(['manual']);
   await page.evaluate(() => window.__game.api.zombie.pause()); // release the manual pause
-  await expect.poll(() => readState(page, () => window.__game.api.zombie.pauseState().reasons)).toContain('civilian');
+  await expect.poll(() => readState(page, () => window.__game.api.zombie.pauseState().paused)).toBe(false);
   await page.locator('[data-action="civilianOrder"][data-value="move"]').click();
   await clickTile(page, person.target.x, person.target.y);
   await expect.poll(() => readState(page, id => window.__game.state.zombie.civilians.find(c => c.id === id).order?.kind, person.id)).toBe('move');
   await page.keyboard.press('Escape');
   await expect.poll(() => readState(page, () => window.__zombieUi.selectedCivilianId)).toBeNull();
-  // The Economy tab the selection opened still pauses on its own.
-  await expect.poll(() => readState(page, () => window.__game.api.zombie.pauseState().reasons)).toEqual(['economy']);
+  // The Economy tab the selection opened does not pause either.
+  await expect.poll(() => readState(page, () => window.__game.api.zombie.pauseState().reasons)).toEqual([]);
+});
+
+// SPEC §16.33: preparation runs in real time; only the player's Pause stops
+// it, and opening or closing the menu never resumes a manual pause.
+test('preparation countdown: tools, tabs and selections never pause; the manual pause survives the menu', async ({ page }) => {
+  await startZombie(page);
+  const remaining = () => readState(page, () => window.__game.state.zombie.prepRemaining);
+  const reasons = () => readState(page, () => window.__game.api.zombie.pauseState().reasons);
+  await page.evaluate(() => { const ui = window.__zombieUi; ui.tool = 'wall'; ui.setSideTab('economy'); ui.refresh(); });
+  const start = await remaining();
+  await expect.poll(remaining).toBeLessThan(start - 0.3);
+  expect(await reasons(), 'a build tool and the Economy tab do not pause').toEqual([]);
+  await page.evaluate(() => { const ui = window.__zombieUi; ui.setSideTab('garrison'); ui.tool = 'select'; ui.refresh(); });
+  await action(page, 'pause').click();
+  await expect(action(page, 'pause')).toHaveText(/Resume/);
+  const held = await remaining();
+  await page.keyboard.press('Escape');
+  await expect.poll(() => readState(page, () => window.__zombieUi.menuOpen)).toBe(true);
+  await page.keyboard.press('Escape');
+  await expect.poll(() => readState(page, () => window.__zombieUi.menuOpen)).toBe(false);
+  await page.waitForTimeout(500);
+  expect(await reasons(), 'closing the menu leaves the manual pause').toEqual(['manual']);
+  expect(await remaining()).toBe(held);
+  await action(page, 'pause').click();
+  await expect.poll(remaining).toBeLessThan(held);
 });
