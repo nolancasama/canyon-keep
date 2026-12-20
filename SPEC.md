@@ -3343,3 +3343,41 @@ pays each successful tile's `rubbleSalvage`; `revealSites()` discovers all
 sites. `addCivilians(n)` respects only the debug housing limit. `workInfo()`
 returns per-worker `{id,job,target,state,load}`, with state `walking`,
 `working`, `carrying`, `retreating` or `sheltered`, plus designation progress.
+
+### 16.30 Fog of war (2026-12-20)
+
+Fog is a presentation and discovery model; it does not change movement,
+targeting, flow fields, alarms or conditional orders. Each map tile is
+unexplored (0), explored but not visible (1), or visible (2). Explored memory
+persists in saves; current visibility is derived from sources. Queries include
+`visibility(state,x,y)`, `isVisiblePoint(state,x,y)`, `zombieVisible`,
+`visibleZombies` and `seenHeapMass` for the renderer and interface. Zombie
+zone counts use visible zombies, while simulation sensors use the true state.
+
+Sources stamp Euclidean circles against tile centres without line-of-sight
+occlusion: the keep centre has radius 14, each living unsheltered civilian 3,
+each deployed ground soldier 8, and each deployed sniper 12. Units standing
+on a deck gain radius 3. Reserve soldiers, sheltered civilians, walls and
+walkways are not sources. During siege, sources are evaluated every 0.25
+seconds of simulation time; preparation changes that move sources and loading
+refresh them immediately. The implementation skips restamping when source
+tiles and radii are unchanged. A revision changes when visible or explored
+tiles change so a later renderer can cache its fog layer.
+Remembered heap masses still refresh at each evaluation when source stamps do
+not change.
+
+Visible tiles become explored, and a salvage site is discovered permanently
+when any footprint tile is visible. Discovery retains the site's existing
+target. Visible tiles update their remembered corpse mass; outside vision the
+last observed mass remains available to the renderer. New campaigns begin with
+the keep's circle visible and explored. Saves without fog data also explore
+tiles within two tiles of existing structures.
+Save v8 stores explored memory as an optional compact string; heap memory is
+derived again on load, when preparation has no corpses.
+
+Debug `setFog(on)` controls a display-only fog override; disabling fog makes
+visibility queries return visible everywhere without changing explored memory
+or permanently discovering sites.
+`revealMap()` explores all tiles and discovers all sites, and `fogInfo(x,y)`
+reports the tile state and contributing sources. This slice adds no fog
+rendering; presentation follows in a later slice.

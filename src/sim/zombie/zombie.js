@@ -23,6 +23,7 @@ import { isBuilding, buildings, previewBuilding, placeBuilding, rotateHouseLadde
 import { initializeEconomy, validateEconomy, recruitmentCheck, spendFood, harvest, projectedHarvest } from './economy.js';
 import { clearHistory, constructionHistory, forgetSoldierMoves, investment, logisticsPreview, migrateConstruction, refundOf, replayConstruction, selectDemolition, spanPieces, structurePieces, transact, validateInvestments } from './construction.js';
 import { assignWorkers, assignHomes, workerCounts, commuteRoutes, evacuationForecast, startEvacuation, stepCivilians, resetCivilians, validateCivilians, civilianRecords } from './civilians.js';
+import { initFog, recomputeFog, tickFog, encodeFog, visibility, isVisiblePoint, zombieVisible, visibleZombies, seenHeapMass, siteDiscovered } from './fog.js';
 
 const rules = () => CONFIG.zombie;
 const fail = reason => ({ok:false, reason});
@@ -82,6 +83,7 @@ export function createZombieState(seed=CONFIG.seed,{settlementSeed}={}) {
     generateRubble(state,settlementSeed>>>0);
     placeStartingSettlement(state,settlementSeed>>>0);assignHomes(state);
   }
+  initFog(state);
   return state;
 }
 // Soldier kinds share one model (SPEC §16.12); only HP, price and weapon differ.
@@ -224,6 +226,7 @@ function changed(state) {
   state.zombie.structureRevision++;state.zombie.postingRevision++;
   supportPreparationPosts(state);
   if(state.phase==='prep') {tickGates(state,0);assignHomes(state);}
+  if(state.zombie.fog && state.phase==='prep') recomputeFog(state);
 }
 function supportPreparationPosts(state) {
   // Preparation construction is instantaneous; leave displaced defenders on
@@ -262,6 +265,7 @@ export function serializeZombie(state) {
   if(state.stageId!=='zombie'||state.phase!=='prep'||state.zombie.debug) return null;
   return JSON.stringify({version:8,state},function(key,value) {
     if(this===state.zombie&&key==='rubble') return encodeRubble(state);
+    if(this===state.zombie&&key==='fog') return {explored:encodeFog(state)};
     if(this===state.zombie&&key==='civilians') return civilianRecords(state);
     return isGate(this)&&(key==='motion'||key.startsWith('_gate'))?undefined:value;
   });
@@ -424,6 +428,9 @@ export function deserializeZombie(text) {
   assignHomes(state);
   z.clearCrew=crewTarget;
   for(const {site,target} of siteTargets) site.target=target;
+  const savedFog=z.fog;
+  if(savedFog!==undefined && (!savedFog || typeof savedFog!=='object' || typeof savedFog.explored!=='string')) throw new Error('Invalid fog field');
+  initFog(state,savedFog?.explored,savedFog===undefined);
   return state;
 }
 
@@ -435,6 +442,7 @@ export function stepZombie(state,dt=rules().dt) {
   stepCombat(state,dt);
   stepCivilians(state,dt);
   stepWork(state,dt);
+  tickFog(state,dt);
   warnGates(state);
   stepOrders(state,ORDER_ACTIONS);
   const roof=new Set(keepRoofNodes(state));
@@ -753,30 +761,31 @@ export function zombieApi(getState,setState,returnToTitle) {
       state.salvage-=cost;keep.hp=restored===missing?keep.maxHp:keep.hp+restored;
       return {ok:true,cost,restored,hp:keep.hp};
     }),
+    visibility:read(visibility), isVisiblePoint:read(isVisiblePoint), zombieVisible:read(zombieVisible), visibleZombies:read(visibleZombies), seenHeapMass:read(seenHeapMass), siteDiscovered:read(siteDiscovered),
     post:run((state,id,x,y,layer=0)=>{
       const check=postCheck(state,id,x,y,layer);if(!check.ok) return check;
       const a=state.zombie.archers.find(a=>a.id===id),target=check.node;
       Object.assign(a,centerOf(target));a.node=target;a.post={x:a.x,y:a.y,layer};a.route=null;delete a._moveTo;delete a.climb;
-      state.zombie.postingRevision++;tickGates(state,0);return {ok:true};
+      state.zombie.postingRevision++;tickGates(state,0);recomputeFog(state);return {ok:true};
     }),
     // Group deployment in preparation: a click spreads the selection over the
     // nearest free positions on that level; a drag lays it evenly along the
     // walkway section between the two tiles, round corners included. All
     // assignments are validated before any archer moves.
     previewGroup:run((state,ids,x0,y0,x1=x0,y1=y0,layer=0)=>group(state,ids,x0,y0,x1,y1,layer,true)),
-    postGroup:run((state,ids,x0,y0,x1=x0,y1=y0,layer=0)=>group(state,ids,x0,y0,x1,y1,layer,false)),
+    postGroup:run((state,ids,x0,y0,x1=x0,y1=y0,layer=0)=>{const result=group(state,ids,x0,y0,x1,y1,layer,false);recomputeFog(state);return result;}),
     previewDeploy:run((state,ids,x0,y0,x1=x0,y1=y0,layer=0)=>deploy(state,ids,x0,y0,x1,y1,layer,true)),
-    deploy:run((state,ids,x0,y0,x1=x0,y1=y0,layer=0)=>deploy(state,ids,x0,y0,x1,y1,layer,false)),
+    deploy:run((state,ids,x0,y0,x1=x0,y1=y0,layer=0)=>{const result=deploy(state,ids,x0,y0,x1,y1,layer,false);recomputeFog(state);return result;}),
     returnToReserve:run((state,ids)=>{
       if(!prep(state)) return fail('Preparation only');
       const soldiers=living(state,ids);if(!soldiers) return fail('Choose living soldiers');
       for(const a of soldiers) moveToReserve(state,a);
-      state.zombie.postingRevision++;tickGates(state,0);return {ok:true,ids:[...ids]};
+      state.zombie.postingRevision++;tickGates(state,0);recomputeFog(state);return {ok:true,ids:[...ids]};
     }),
     // Personnel decisions (SPEC §16.20): preparation only, permanent, outside
     // construction history, no refund. Deployed and reserve soldiers alike.
-    dismiss:run((state,ids)=>retire(state,ids,false)),
-    convertToCivilian:run((state,ids)=>retire(state,ids,true)),
+    dismiss:run((state,ids)=>{const result=retire(state,ids,false);recomputeFog(state);return result;}),
+    convertToCivilian:run((state,ids)=>{const result=retire(state,ids,true);recomputeFog(state);return result;}),
     // Battle move: the group spreads over free positions around the clicked
     // tile, keeping its formation where it can. Archers that cannot get
     // there stay put and are listed in `refused` with the reason.

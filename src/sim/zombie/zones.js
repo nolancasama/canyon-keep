@@ -1,6 +1,7 @@
 import { CONFIG } from '../../config.js';
 import { N, W, graph, nodeOf } from './graph.js';
 import { lockedTool, unlocked } from './progression.js';
+import { visibleZombies } from './fog.js';
 
 const rules = CONFIG.zombie.command;
 const sectors = [
@@ -137,6 +138,17 @@ function editZone(state, id, edit) {
 
 export function zoneApi(run) {
   return {
+    visibleZones: run(state => {
+      const cache = cacheFor(state), counts = new Uint16Array(cache.counts.length);
+      for (const unit of visibleZombies(state)) {
+        const tile = nodeOf(unit) % N;
+        for (let bits = cache.mask[tile]; bits; bits &= bits - 1) {
+          const offset = (31 - Math.clz32(bits & -bits)) * stride;
+          counts[offset]++; counts[offset + (kindIndex[unit.kind] ?? 1)]++;
+        }
+      }
+      return cache.definitions.map(zone => zoneView({ ...cache, counts }, zone));
+    }),
     zones: run(state => {
       const cache = cacheFor(state);
       return cache.definitions.map(zone => zoneView(cache, zone));

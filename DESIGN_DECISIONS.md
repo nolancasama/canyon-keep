@@ -3421,3 +3421,21 @@ salvage site is also a road for zombies. That trade-off is the point of
   This keeps a 60-second, 12-worker, 100-designation shift below 100 ms.
 - This slice implements simulation and debug APIs only. Fog discovery and the
   player-facing interface remain later slices of the frozen plan.
+
+### Slice C implementation notes
+
+- Fog is a read model, separate from the true simulation used by movement,
+  combat, alarms and conditional orders. Visibility stamps source circles at
+  tile centres without occlusion; source tile and radius changes determine when
+  a scheduled evaluation must restamp. Preparation source changes and loading
+  refresh immediately.
+- Explored tiles and discovered sites persist; current visibility is derived.
+  Save v8 adds an optional compact explored string. Heap memory is refreshed
+  on each evaluation even when source stamps are unchanged, and is derived
+  again on load when preparation has no corpses.
+  Legacy saves without fog explore the keep circle and a two-tile margin
+  around existing structures. Visible corpse mass is remembered when vision
+  leaves a tile. The fog-off debug override does not alter explored memory or
+  persist discovery; explicit map reveal does both.
+- This slice supplies simulation, query and debug support and visible-only
+  zombie counts; fog rendering remains for the interface slice.

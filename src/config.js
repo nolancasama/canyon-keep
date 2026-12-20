@@ -505,6 +505,7 @@ CONFIG.zombie = {
   steerSlack: 1.5, steerDetour: 1,
   trenchCrowdCalm: 3, trenchCrowdCost: 0.6, trenchCrowdSeconds: 1,
   dt: SIM_DT,
+  fog: { keep: 14, civilian: 3, soldier: 8, sniper: 12, elevationBonus: 3, evalSeconds: 0.25 },
   // The keep's own doorway and internal stair (SPEC §16.1). The door tile is
   // the ground tile outside the doorway; the stair lands on the roof tile
   // inside it. Zombies must batter the door down before using the stair.

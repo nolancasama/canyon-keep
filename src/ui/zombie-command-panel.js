@@ -424,7 +424,7 @@ export class CommandPanel {
       ${lock ? `<p class="zombie-hint">🔒 More fallbacks: ${esc(lock.reason.replace('Locked: ', ''))}.</p>` : ''}<p class="zombie-hint">Fall Back [B] on this group goes to the next fallback that is still standing, reachable and not overrun.</p>`;
   }
   zoneTab() {
-    const zones = this.api.zones();
+    const zones = this.api.visibleZones();
     const rows = zones.map(z => typeof z.id === 'number'
       ? `<li><div class="zombie-command-row"><input data-field="zoneName:${z.id}" value="${esc(z.name)}" maxlength="48" aria-label="Zone name"><span>${z.count}</span><button data-cmd="zoneRemove" data-value="${z.id}" aria-label="Delete zone">✕</button></div></li>`
       : `<li class="inactive"><div class="zombie-command-row"><span>${esc(z.name)}</span><span>${z.count}</span></div></li>`).join('');
