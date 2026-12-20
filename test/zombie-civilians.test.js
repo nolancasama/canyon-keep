@@ -5,6 +5,7 @@ import { assignWorkers, assignHomes, workerCounts, commuteRoutes, evacuationFore
   startEvacuation, stepCivilians, resetCivilians, civilianRecords, validateCivilians } from '../src/sim/zombie/civilians.js';
 import { destroyPiece } from '../src/sim/zombie/combat.js';
 import { doorNodes } from '../src/sim/zombie/graph.js';
+import { startSiegeEvacuation, stepWork } from '../src/sim/zombie/work.js';
 import { zombieGame, place, quietSiege } from './zombie-helpers.js';
 
 const ok = result => { assert.equal(result.ok, true, result.reason); return result; };
@@ -96,21 +97,26 @@ test('civilians: blocked evacuation warns once and separated zombie contact accu
   assert.ok(g.z.civilians.every(c => !Object.hasOwn(c,'evacuation')));
 });
 
-test('civilians: locking a gate stops an existing route once without finding a new path', () => {
+test('civilians: locking a gate blocks a siege evacuation without moving through it', () => {
   const g = zombieGame(), farm = place(g, 'farm', 44, 35);
   for(let y=34;y<=39;y++) for(let x=43;x<=48;x++) if((x===43||x===48||y===34||y===39)&&!(x===43&&y===35)) place(g,'wall',x,y);
   const gate = place(g, 'gate', 43, 35);
   ok(assignWorkers(g.state, 'farm', 2, farm.building));
-  ok(g.api.startSiege());
   const c = g.z.civilians.find(p => p.job === 'farm');
-  assert.equal(c.evacuation.path[1], 35 * 64 + 43);
+  Object.assign(c, { x: 44.5, y: 35.5, layer: 0, node: 35 * 64 + 44, sheltered: false });
+  g.state.phase = 'siege';
+  startSiegeEvacuation(g.state);
+  assert.equal(c.work.path[1], 35 * 64 + 43);
   ok(g.api.setGateMode(gate.id, 'locked'));
-  stepCivilians(g.state, .1);
-  assert.equal(c.evacuation.path, null);
+  stepWork(g.state, .1, { zombies: [] });
+  assert.equal(c.work.state, 'blocked');
+  assert.equal(c.work.path, null);
   assert.equal(c.x, 44.5); assert.equal(c.y, 35.5);
-  assert.equal(g.z.command.feed.filter(e => /cannot reach shelter/.test(e.text)).length, 1);
-  stepCivilians(g.state, .1);
-  assert.equal(g.z.command.feed.filter(e => /cannot reach shelter/.test(e.text)).length, 1);
+  const revision = c.work.revision;
+  stepWork(g.state, .1, { zombies: [] });
+  assert.equal(c.work.state, 'blocked');
+  assert.equal(c.work.revision, revision);
+  assert.equal(c.x, 44.5); assert.equal(c.y, 35.5);
 });
 
 test('civilians: collapse releases sheltered residents onto ground and re-evacuates to keep', () => {

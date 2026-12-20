@@ -39,7 +39,8 @@ function clearJob(g, x = 38, y = 35, count = 1) {
 }
 
 function begin(g) {
-  g.state.phase = 'siege';
+  // Exercise productive work in preparation; the siege now suspends it.
+  g.state.phase = 'prep';
   g.z.command ??= { log: [], feed: [] };
   startWork(g.state);
 }
@@ -88,6 +89,7 @@ test('work: designation and crew controls are preparation-only and outside const
   assert.equal(g.api.setClearCrew(4).ok, false);
   assert.equal(g.api.setSiteTarget(s.id, R.sites.slots + 1).ok, false);
   begin(g);
+  g.state.phase = 'siege';
   const before = structuredClone(g.z.clearance);
   assert.equal(g.api.designateClearance(designation(41, 30)).ok, false);
   assert.equal(g.api.cancelClearance(designation(40, 30)).ok, false);
@@ -315,7 +317,7 @@ test('work: Continue runs aftermath once before harvest and saving/reloading can
   assert.equal(copy.z.sites[0].reserve, reserve);
 });
 
-test('work: defeat retry restores rubble, progress, site reserves and carried work losses', () => {
+test('work: defeat retry restores rubble, progress and site reserves after evacuation', () => {
   const g = fixture(2), s = site(g, 35, 35, 100);
   clearJob(g, 35, 31);
   g.z.clearance[tile(35, 31)] = .4;
@@ -323,7 +325,9 @@ test('work: defeat retry restores rubble, progress, site reserves and carried wo
   const before = { salvage: g.state.salvage, clearance: structuredClone(g.z.clearance), sites: structuredClone(g.z.sites) };
   ok(g.api.startSiege());
   advance(g, 45);
-  assert.ok(g.state.salvage > before.salvage);
+  assert.equal(g.state.salvage, before.salvage, 'siege evacuation does not produce salvage');
+  assert.deepEqual(g.z.clearance, before.clearance);
+  assert.deepEqual(g.z.sites, before.sites);
   g.z.keep.hp = 0; g.api.step(SIM_DT);
   assert.equal(g.state.phase, 'defeat');
   ok(g.api.retry());

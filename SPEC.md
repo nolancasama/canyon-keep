@@ -2579,7 +2579,7 @@ warns "Food storage full — N food will be wasted" from the projected harvest.
 Harvest happens inside Continue with the victory payout, guarded by a
 `harvested` siege index, so reloading or retrying never pays twice. A defeat
 retry restores the snapshot and harvests nothing. Before harvest, Continue
-delivers living carriers' siege loads and runs the civilian aftermath shift
+runs the civilian aftermath shift, during which carriers walk to deliver loads,
 (§16.29), separately guarded by an `aftermathWorked` siege index.
 
 #### Housing supply
@@ -2600,20 +2600,15 @@ to the keep. Home ties use the building ID. Farm workplaces use the northwest
 tile. Idle civilians start on their home perimeter. `takeInSurvivor()` adds
 one idle civilian for 8 food if housing is available. `workerCounts()`,
 `commuteRoutes()` and `evacuationForecast()` are read helpers.
-- *Preparation:* workers are drawn walking between home and workplace. That is
-  a render-only animation over cached routes, capped at 40 figures; nothing
-  waits on it.
-- *Siege evacuation:* farm and idle civilians appear at their workplace or, if idle, at
-  the home perimeter. They walk home on the friendly ground graph at speed 1.2.
-  On arrival they shelter off the map. A civilian with no route stays put
-  and the feed warns once ("3 civilians cannot reach shelter"); preparation
-  readiness warns about it beforehand. An unsheltered civilian with a living,
+- *Preparation:* civilians physically travel and work as described in §16.31.
+- *Siege evacuation:* all civilians walk from their current positions over the
+  friendly graph to their shelter (§16.34). A blocked civilian stays in place
+  and retries when the navigation graph changes. An unsheltered civilian with a living,
   non-neutralised zombie within 0.6 tiles for 1 s total dies. Zombie AI does not
   change: zombies never target civilians. Sheltered civilians whose house
   collapses come out on the nearest ground tile and walk to the keep. Deaths
   reduce the workforce; they never cause defeat. Results list civilians lost.
-  Clearance and salvage workers instead start at home and physically work,
-  retreat and resume over the full friendly graph as specified in §16.29.
+  Clearance and salvage workers also evacuate as specified in §16.34.
 
 #### Instant construction
 `place`, `placeLine` and `placeBridge` spend salvage and build immediately in
@@ -3252,9 +3247,12 @@ saved. All terrain balance values live under `CONFIG.zombie`.
 
 ### 16.29 Civilian work, rubble clearance and salvage sites (2026-12-20)
 
-`work.js` implements civilian work as pure simulation. Preparation is paused:
-it accepts designations and crew targets, but never advances work or travel.
-Siege ticks and the headless aftermath shift share the same work step. All
+**Superseded for siege-time work by §16.34.** Preparation runs as described in
+§16.31; the evacuation and aftermath rules in §16.34 replace the siege-time
+work, retreat, resumption and carrier handling described below.
+
+`work.js` implements civilian work as pure simulation. Preparation and the
+headless aftermath shift advance work; siege evacuation supersedes work. All
 work and site tuning lives in `CONFIG.zombie.work` and `CONFIG.zombie.sites`.
 
 The Economy tab offers **Clear Rubble [Q]** and **Cancel Clearance [Shift+Q]**.
@@ -3262,16 +3260,14 @@ A click selects one tile, a drag follows construction's line gesture, and
 Shift+drag includes the whole rectangle. Alt/right-drag with the clearance
 tool also cancels. Live previews skip clear ground and site footprints and
 show a `Clear 23 tiles` count chip. Designated tiles show hatched outlines;
-progress bars distinguish active work from queued tiles in preparation and
-siege. The clearance crew stepper shows current/target workers and designation
+progress bars distinguish active work from queued tiles. The clearance crew
+stepper shows current/target workers and designation
 count. Each discovered salvage site has a name, reserve, status and target
 stepper in Economy and its map-click inspector. Increases respect civilian
 availability and site slots, with a refusal reason when unavailable.
-Site badges show workers/slots, remaining reserve and Working, Unsafe,
-Unreachable, Exhausted or Idle in both phases. Worker figures and commute
-overlays show clearance and salvage travel, tools at work, carried loads and
-retreats; deck workers draw above decks. Retreat and resumption feed messages
-are short and rate-limited. Preparation readiness warns about unstaffed
+Site badges show workers/slots, remaining reserve and work or evacuation status.
+Worker figures and commute overlays show travel, tools and carried loads;
+deck workers draw above decks. Preparation readiness warns about unstaffed
 designations and staffed unreachable sites.
 
 #### Clearance designations
@@ -3324,8 +3320,7 @@ civilian count; `setSiteTarget(id,n)` accepts 0 through that discovered site's
 slots. `workerCounts()` includes clearance and per-site counts.
 
 #### Travel, delivery and danger
-At Start Siege work crews start at home and walk to work instead of
-evacuating. They reuse soldiers' `route()` and friendly graph: ground, decks,
+Work crews reuse soldiers' `route()` and friendly graph: ground, decks,
 walkways, walkway stairs, wall stairs and the keep roof. Routes are cached;
 navigation revision or job changes trigger rerouting. Ground movement uses
 the rubble speed factor; deck movement stays normal. Drop-offs are an explicit
@@ -3333,23 +3328,14 @@ list of graph nodes, currently the keep door's ground tile and roof nodes,
 rather than an assumed radius around the original keep. Delivery immediately
 credits `state.salvage` and the siege's delivery tally.
 
-A living, non-neutralised zombie within `threatRadius` (6, straight-line)
-threatens a ground worker. A deck worker is threatened only by deck zombies.
-A ground zombie within `dangerRadius` (7) of a clearance tile or site makes
-that job unsafe. Threatened workers, and workers whose jobs become unsafe,
-retreat home using the existing shelter destinations and friendly routes,
-retaining their load. Sheltered workers resume after the job has stayed safe
-for `resumeSeconds` (4) and a friendly route exists. Unreachable work keeps
-the worker home and warns once in the feed. Contact uses the existing
+During siege all civilians evacuate (§16.34). Contact uses the existing
 `contactRadius`/`contactSeconds` death rule; a dead carrier's load is lost.
-Threat checks share a per-step zombie list; work adds no per-tick full-map scan.
 
 #### Aftermath, results, saves and debug
-On a victory, Continue first delivers surviving carriers' siege loads. If any
-living clear or salvage worker remains, it places crews at home and runs the
-same work step without zombies for `aftermathSeconds` (120) at `aftermathDt` (1/15 s; no zombies, so the coarser step is exact enough).
-Real travel costs output. It then delivers every living carrier's remaining
-load before harvest. `z.aftermathWorked` records the siege index so this shift
+On a victory, Continue runs the work step from survivors' current positions
+without zombies for `aftermathSeconds` (120) at `aftermathDt` (1/15 s).
+Carriers travel to deliver their loads. Real travel costs output.
+`z.aftermathWorked` records the siege index so this shift
 cannot repeat after reload or retry. Defeat retry restores the preparation
 snapshot, losing the failed siege's work. Corpse recovery still pays zero;
 killing zombies still pays zero; the 300 victory reward remains.
@@ -3380,6 +3366,8 @@ rubble, movement speed factor, designation progress, visibility and fog
 sources; its worker list displays `workInfo()`.
 
 ### 16.30 Fog of war (2026-12-20)
+
+During siege, civilian fog sources follow mandatory evacuation (§16.34).
 
 Fog is a presentation and discovery model; it does not change movement,
 targeting, flow fields, alarms or conditional orders. Each map tile is
@@ -3430,6 +3418,8 @@ picking and live enemy edge indicators use `visibleZombies`; announced entry
 markers remain briefing information. Fog never changes simulation sensors.
 
 ### 16.31 Active preparation, tactical pause, deployment and civilian control (2026-12-20)
+
+Siege-time civilian orders and work are superseded by §16.34.
 
 **Supersedes** the static preparation of §16.29 and the "preparation changes
 refresh fog immediately" rule of §16.30.
@@ -3496,8 +3486,8 @@ to the clearance crew and that tile first), **Gather at site** (a discovered
 site with reserve and a free slot; pins it to that site), **Return to shelter**
 and **Resume auto**. Manual orders persist in saves; automatic staffing works
 around pinned civilians. Redirecting never drops or duplicates carried
-salvage; a carrier delivers before a new job. Danger retreat in battle still
-overrides any order. Unreachable targets mark the civilian blocked and are
+salvage; a carrier delivers before a new job. During siege orders are refused
+and stored orders resume after victory. Unreachable targets mark the civilian blocked and are
 reported in the panel.
 
 **Clearance gesture.** Clear Rubble and Cancel Clearance: click one tile, plain
@@ -3587,3 +3577,14 @@ At zero the siege starts through `startSiege` (route validation and
 preparation simulation before starting, even while paused.
 `setAutoPause`/`setPauseReason` refuse the removed reasons. Saves are
 unchanged (pause reasons were never saved).
+
+### 16.34 Mandatory siege evacuation (2026-12-21)
+
+At siege start every living civilian walks from their current position to their
+house perimeter or the keep door over the friendly graph, retaining assignments,
+orders, clearance progress and carried loads. Automatic gates open for them;
+locked gates and damaged routes can block them until navigation changes. They
+remain vulnerable until sheltered and stay sheltered throughout the siege.
+Civilian orders are refused and no civilian work or delivery occurs in siege.
+After victory survivors resume valid assignments and deliver carried loads from
+their current positions. `civilianInfo` exposes evacuating, sheltered or blocked.

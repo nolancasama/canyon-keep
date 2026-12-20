@@ -10,7 +10,7 @@ import { shotCheck, spawnZombie, stepCombat, pileProgress, startDrawbridge, sett
 import { resetMorale } from './morale.js';
 import { pillarAt, derivePillars, foundationTiles, supported as walkwayHeld } from './walkways.js';
 import { isRubble, generateRubble, generateSites, encodeRubble, decodeRubble, raiseSiteBuildings } from './terrain.js';
-import { previewClearance, designateClearance, cancelClearance, setClearCrew, setSiteTarget, discoverSite, startWork, startPrepWork, stepWork, aftermathWork, workInfo, validateWork, orderCivilian, civilianInfo } from './work.js';
+import { previewClearance, designateClearance, cancelClearance, setClearCrew, setSiteTarget, discoverSite, startSiegeEvacuation, startPrepWork, stepWork, aftermathWork, workInfo, validateWork, orderCivilian, civilianInfo } from './work.js';
 import { tickPrepArchers } from './combat.js';
 import { rampHeight, isSalvageBuilding } from './graph.js';
 import { STANCES, fallbackStatus } from './stance.js';
@@ -24,7 +24,7 @@ import { stepOrders, warnGates, resetOrders, noteManual, soundAlarm, groupFallBa
 import { isBuilding, buildings, previewBuilding, placeBuilding, rotateHouseLadder, placeStartingSettlement } from './buildings.js';
 import { initializeEconomy, validateEconomy, recruitmentCheck, spendFood, harvest, projectedHarvest } from './economy.js';
 import { clearHistory, constructionHistory, forgetSoldierMoves, investment, logisticsPreview, migrateConstruction, refundOf, replayConstruction, selectDemolition, spanPieces, structurePieces, transact, validateInvestments } from './construction.js';
-import { assignWorkers, assignHomes, workerCounts, commuteRoutes, evacuationForecast, startEvacuation, stepCivilians, resetCivilians, validateCivilians, civilianRecords } from './civilians.js';
+import { assignWorkers, assignHomes, workerCounts, commuteRoutes, evacuationForecast, resetCivilians, validateCivilians, civilianRecords } from './civilians.js';
 import { initFog, recomputeFog, tickFog, encodeFog, visibility, isVisiblePoint, zombieVisible, visibleZombies, seenHeapMass, siteDiscovered } from './fog.js';
 
 const rules = () => CONFIG.zombie;
@@ -457,7 +457,6 @@ export function stepZombie(state,dt=rules().dt) {
   const z=state.zombie;
   while(z.spawnIndex<z.schedule.length&&z.schedule[z.spawnIndex].t<=state.time) spawnZombie(state,z.schedule[z.spawnIndex++]);
   stepCombat(state,dt);
-  stepCivilians(state,dt);
   stepWork(state,dt);
   tickFog(state,dt);
   warnGates(state);
@@ -986,8 +985,7 @@ export function zombieApi(getState,setState,returnToTitle) {
       for(const a of z.archers) resetMorale(a);
       resetOrders(state);resetZones(state);resetFire(state);
       // Everyone sets off from where the preparation left them (SPEC §16.31).
-      startEvacuation(state);
-      startWork(state,undefined,{fromPrep:true});
+      startSiegeEvacuation(state);
       pauseSet(state).clear();delete z.prepBlocked;
       for(const a of z.archers) supply(a);
       const encounter=encounterAt(state.siegeIndex,z.encounterSeed);
@@ -1100,7 +1098,7 @@ export function zombieApi(getState,setState,returnToTitle) {
       delete z.command;resetZones(state);resetFire(state);delete z.fire;
       for(const a of z.archers) supply(a);
       z.schedule=[];z.spawnIndex=0;z.spawned=0;prepareEncounter(state);
-      resetCivilians(state);
+      resetCivilians(state,{preserveRuntime:true});
       delete state.snapshot;delete state.results;changed(state);return {ok:true,harvest:gathered.harvest,waste:gathered.waste,...work};
     }),
     retry:run(state=>{

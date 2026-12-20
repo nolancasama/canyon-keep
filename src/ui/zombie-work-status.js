@@ -31,6 +31,10 @@ export function salvageSiteStatus(state, site) {
   if (site.reserve <= 0) return 'Exhausted';
   const workers = state.zombie.civilians.filter(c => c.alive !== false && c.job === 'salvage' && c.site === site.id);
   if (!workers.length) return 'Idle';
+  if (state.phase === 'siege') {
+    if (workers.some(c => !c.sheltered && c.work?.state === 'blocked')) return 'Evacuation route blocked';
+    return workers.every(c => c.sheltered) ? 'Sheltered' : 'Evacuating';
+  }
   const goals = siteSpots(site);
   if (!workers.some(c => workRoute(state, c, goals))) return 'Unreachable';
   if (state.phase !== 'prep' && workers.every(c => ['retreating', 'sheltered'].includes(c.work?.state))) return 'Unsafe';

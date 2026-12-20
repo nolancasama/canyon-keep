@@ -81,7 +81,7 @@ Object.assign(tools,{
   house:['House','⌂','A 2×2 home with a roof deck for two soldiers. R rotates the integrated ladder.'],
   granary:['Granary','▤','A 2×2 food store. Nearby farms and houses use its ground supply routes.'],
   replant:['Replant','♧','Click a farm to restore missing crop for salvage.'],
-  clearance:['Clear Rubble','▧','Q selects. Click one rubble tile or drag a rectangle; Shift+drag marks a line. Only explored rubble is marked. Workers clear designated tiles during preparation, the siege and the aftermath shift; salvage sites cannot be cleared.'],
+  clearance:['Clear Rubble','▧','Q selects. Click one rubble tile or drag a rectangle; Shift+drag marks a line. Only explored rubble is marked. Workers clear designated tiles during preparation and the aftermath shift; salvage sites cannot be cleared.'],
   cancelClearance:['Cancel Clearance','⊘','Shift+Q selects. Click or drag a rectangle (Shift+drag for a line) to cancel designations and discard their progress.'],
 });
 for(const key of ['wall','highwall','gate','highgate','house','granary'])tools[key][2]+=' Needs cleared ground.';
@@ -951,9 +951,10 @@ export class ZombieInterface {
   }
   civilianPanel(){
     const info=this.api.civilianInfo(this.selectedCivilianId);if(!info||info.ok===false)return '';
-    const pick=this.civilianPick,b=(value,label,title)=>`<button data-action="civilianOrder" data-value="${value}" aria-pressed="${pick===value}" title="${esc(title)}">${label}</button>`;
+    const siege=this.state.phase==='siege',pick=siege?null:this.civilianPick,b=(value,label,title)=>`<button data-action="civilianOrder" data-value="${value}" aria-pressed="${pick===value}" title="${esc(title)}" ${siege?'disabled':''}>${label}</button>`;
+    const status=siege?({evacuating:'Evacuating',sheltered:'Sheltered',blocked:'Evacuation route blocked'}[info.status]??info.status):info.status;
     const where=info.destination?`${info.destination.x}, ${info.destination.y}${info.destination.layer?' (raised)':''}`:'—';
-    return `<h2>${esc(info.name)}</h2><p>${esc(info.occupation)} · <b>${esc(info.status)}</b> · ${info.manual?'Manual order':'Automatic'}</p>
+    return `<h2>${esc(info.name)}</h2><p>${esc(info.occupation)} · <b>${esc(status)}</b> · ${info.manual?'Manual order':'Automatic'}</p>${siege?'<p class="zombie-hint">Civilians shelter until the siege ends</p>':''}
       <div class="zombie-civilian-orders" role="group" aria-label="Civilian orders">${b('move','Move here…','Click a reachable spot')}${b('clear','Clear rubble…','Click explored rubble; it is designated if needed')}${b('salvage','Gather at site…','Click a discovered salvage site')}${b('shelter','To shelter','Go home and stay there')}${b('auto','Resume auto','Back to the automatic work plan')}</div>${pick?`<p class="zombie-hint">${pick==='move'?'Click a destination':pick==='clear'?'Click a rubble tile':'Click a salvage site'} · Esc cancels</p>`:''}
       <p>Task · ${esc(info.task)}</p><p>To ${esc(where)} · Carrying ${info.carried}/${info.capacity}</p>${health(Math.round(info.health*100),100)}`;
   }
@@ -1035,7 +1036,7 @@ export class ZombieInterface {
   }
   toolInfo(tool){
     const [name,icon,description]=tools[tool];
-    const price=clearanceTools.has(tool)?'Free designation · workers clear it during preparation, battle and the aftermath shift':pieces.has(tool)?`${salvage(this.toolPrice(tool))}${singles.has(tool)?'':' per tile'}`:tool==='repair'?'Price varies with damage':'Refund varies with condition';
+    const price=clearanceTools.has(tool)?'Free designation · workers clear it during preparation and the aftermath shift':pieces.has(tool)?`${salvage(this.toolPrice(tool))}${singles.has(tool)?'':' per tile'}`:tool==='repair'?'Price varies with damage':'Refund varies with condition';
     const treasury=this.state.zombie.debug?.unlimitedSalvage?'Unlimited salvage':`${salvage(this.state.salvage)} available`;
     const logistics=this.gateLogisticsText(tool);
     return `<div class="zombie-tool-card"><h2><span aria-hidden="true">${icon}</span> ${name}</h2><p><b>${price}</b> · ${treasury}</p><p>${esc(description)}</p>${logistics?`<p>${esc(logistics)}</p>`:''}<p class="zombie-hint">${toolShortcuts[tool]?`${toolShortcuts[tool]} · `:''}Esc cancels</p></div>`;
@@ -1308,7 +1309,7 @@ export class ZombieInterface {
     const continueLabel=r.campaignComplete?'Continue in Endless Mode':`Continue · prepare for siege ${r.siegeIndex+1}`;
     const delivered=r.salvageDelivered??0,earned=delivered+(r.victorySalvage??0);
     const income=`<div class="result-row"><span>Salvage delivered</span><b>${salvage(delivered)}</b></div><div class="result-row"><span>Rubble cleared</span><b>${r.rubbleCleared??0} tiles</b></div><div class="result-row"><span>Victory reward</span><b>${salvage(r.victorySalvage??0)}</b></div><div class="result-row total"><span>Total earned</span><b>${salvage(earned)}</b></div>`;
-    const outcome=won?`<p>Your crews delivered salvage during the siege. The aftermath shift runs on Continue, before harvest; its extra salvage and cleared tiles are reported in the next preparation.</p>${income}<div class="result-row sub"><span>Remains cleared · no income</span><b>${(r.recoveryMass??0).toFixed(1)}</b></div><div class="result-row"><span>Zombies eliminated</span><b>${r.killed+r.neutralised}</b></div><div class="result-row"><span>Surviving archers</span><b>${r.archersAlive}${lost?` (${lost} lost)`:''}</b></div><div class="result-row"><span>Defence damage · keep damage</span><b>${Math.round(r.defenceDamage)} · ${Math.round(r.keepDamage)} HP</b></div>${leadership}<div class="result-row total"><span>Salvage after reward</span><b>${this.state.zombie.debug?.unlimitedSalvage?'∞':salvage(r.salvageAfter)}</b></div><button class="primary" data-action="continue">${continueLabel}</button>`:`${economyResults}<p>${r.reason==='refuge_overrun'?'Zombies overran the keep roof.':'The keep was destroyed.'}</p><p>Retry restores your exact preparation before this siege.</p><button class="primary" data-action="retry">Retry Siege ${r.siegeIndex}</button>`;
+    const outcome=won?`<p>The aftermath shift runs on Continue, before harvest; its salvage and cleared tiles are reported in the next preparation.</p>${income}<div class="result-row sub"><span>Remains cleared · no income</span><b>${(r.recoveryMass??0).toFixed(1)}</b></div><div class="result-row"><span>Zombies eliminated</span><b>${r.killed+r.neutralised}</b></div><div class="result-row"><span>Surviving archers</span><b>${r.archersAlive}${lost?` (${lost} lost)`:''}</b></div><div class="result-row"><span>Defence damage · keep damage</span><b>${Math.round(r.defenceDamage)} · ${Math.round(r.keepDamage)} HP</b></div>${leadership}<div class="result-row total"><span>Salvage after reward</span><b>${this.state.zombie.debug?.unlimitedSalvage?'∞':salvage(r.salvageAfter)}</b></div><button class="primary" data-action="continue">${continueLabel}</button>`:`${economyResults}<p>${r.reason==='refuge_overrun'?'Zombies overran the keep roof.':'The keep was destroyed.'}</p><p>Retry restores your exact preparation before this siege.</p><button class="primary" data-action="retry">Retry Siege ${r.siegeIndex}</button>`;
     return `<div class="result-card"><div class="eyebrow">${siegeTitle(this.state)}</div><h1>${r.campaignComplete?'Campaign complete':won?'The keep endures':'The refuge has fallen'}</h1>${outcome}<button class="quiet" data-action="title">Return to title</button></div>`;
   }
 }

@@ -231,11 +231,10 @@ export function startEvacuation(state) {
   const forecast = evacuationForecast(state);
   for (const c of state.zombie.civilians) if (living(c) && c.job !== 'clear' && c.job !== 'salvage' && !c.order) {
     c.contactSeconds = 0;
-    // After an active preparation they set off from where they stand; any
-    // salvage still in hand is counted delivered rather than lost.
+    // After an active preparation they set off from where they stand.
     let start = workplace(state, c);
     if (c.work && Number.isFinite(c.x)) {
-      if (c.work.load > 0) { state.salvage += c.work.load; c.work.load = 0; }
+      c.carry = (c.carry ?? 0) + (c.work.load ?? 0);
       const tile = Math.floor(c.y) * W + Math.floor(c.x);
       start = c.layer !== 1 && logistics(state).walk[tile] ? tile : nearestGround(state, c.x, c.y);
     }
@@ -326,9 +325,14 @@ export function civilianRecords(state) {
   });
 }
 
-export function resetCivilians(state) {
+export function resetCivilians(state, { preserveRuntime = false } = {}) {
   state.zombie.civilians = state.zombie.civilians.filter(living);
-  for (const c of state.zombie.civilians) for (const key of runtimeFields) delete c[key];
+  for (const c of state.zombie.civilians) {
+    if (preserveRuntime && c.work) continue;
+    const load = (c.work?.load ?? 0) + (c.carry ?? 0);
+    if (load > 0) c.carry = load; else delete c.carry;
+    for (const key of runtimeFields) delete c[key];
+  }
   assignHomes(state);
 }
 

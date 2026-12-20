@@ -230,10 +230,32 @@ const takeCarry = c => { const carry = c.carry ?? 0; delete c.carry; return carr
 export function startPrepWork(state, { width, height } = terrainSize(state)) {
   const size = width * height;
   for (const c of state.zombie.civilians) if (living(c) && !c.work) {
-    const home = shelterTiles(state, c.home)[0] ?? doorNodes().ground;
-    Object.assign(c, point(home, width, size)); c.node = home; c.sheltered = false; c.contactSeconds = 0;
+    if (!Number.isFinite(c.x) || !Number.isFinite(c.y)) {
+      const home = shelterTiles(state, c.home)[0] ?? doorNodes().ground;
+      Object.assign(c, point(home, width, size)); c.node = home; c.sheltered = false;
+    }
+    c.contactSeconds ??= 0;
     delete c.evacuation;
-    c.work = { state: 'walking', target: null, load: takeCarry(c), path: null, index: 1, safeFor: 0, gather: 0, warned: false };
+    c.work = { state: c.sheltered ? 'sheltered' : state.phase === 'victory' ? 'evacuating' : 'walking', target: null, load: takeCarry(c), path: null, index: 1, safeFor: 0, gather: 0, warned: false };
+  }
+}
+
+/** Send every civilian home from their current position, retaining assignments and loads. */
+export function startSiegeEvacuation(state) {
+  const { width, height } = terrainSize(state), size = width * height;
+  state.zombie.workTotals = { salvageDelivered: 0, rubbleCleared: 0, aftermathSalvage: 0, aftermathCleared: 0 };
+  for (const c of state.zombie.civilians) if (living(c)) {
+    if (!Number.isFinite(c.x) || !Number.isFinite(c.y)) {
+      const home = shelterTiles(state, c.home)[0] ?? doorNodes().ground;
+      Object.assign(c, point(home, width, size)); c.node = home;
+    }
+    c.work ??= { load: 0, warned: false };
+    c.work.load = (c.work.load ?? 0) + takeCarry(c);
+    c.work.target = null; c.work.safeFor = 0; c.work.gather ??= 0;
+    c.contactSeconds = 0;
+    delete c.evacuation;
+    if (c.sheltered) { c.work.state = 'sheltered'; c.work.path = null; }
+    else if (!setPath(state, c, shelterTiles(state, c.home), 'evacuating', width, size)) c.work.state = 'blocked';
   }
 }
 
@@ -260,7 +282,13 @@ export function stepWork(state, dt, { zombies = state.zombie.zombies, width, hei
   let clearanceCount = Object.keys(z.clearance).length;
   z.workTotals ??= { salvageDelivered: 0, rubbleCleared: 0, aftermathSalvage: 0, aftermathCleared: 0 };
   for (const c of z.civilians) {
-    if (!living(c) || !c.work) continue;
+    if (!living(c)) continue;
+    // Older mid-siege saves may still contain the former evacuation runtime.
+    if (state.phase === 'siege' && !c.work) {
+      c.work = { load: takeCarry(c), target: null, safeFor: 0, gather: 0, warned: false, state: c.sheltered ? 'sheltered' : 'blocked' };
+      delete c.evacuation;
+    }
+    if (!c.work) continue;
     const w = c.work;
     if (w.target?.kind === 'clear' && !Object.hasOwn(z.clearance, w.target.tile)) { w.target = null; w.path = null; }
     if (w.revision !== revision(state) && c.layer === 1) {
@@ -277,8 +305,37 @@ export function stepWork(state, dt, { zombies = state.zombie.zombies, width, hei
         Object.assign(c, point(start, width, size)); c.node = start;
         retreat(state, c, width, size);
       }
+      else if (state.phase === 'siege') w.state = 'walking';
     }
     if (!c.sheltered && civilianContact(c, threats, dt, true)) { w.load = 0; w.target = null; continue; }
+    if (state.phase === 'siege') {
+      if (c.sheltered) { w.state = 'sheltered'; continue; }
+      if (!['evacuating', 'blocked'].includes(w.state) || w.state === 'blocked' && w.revision !== revision(state)) {
+        if (!setPath(state, c, shelterTiles(state, c.home), 'evacuating', width, size)) w.state = 'blocked';
+      }
+      if (w.state === 'evacuating') {
+        if (walk(state, c, dt, width, size)) { c.sheltered = true; w.state = 'sheltered'; }
+        else if (!w.path) w.state = 'blocked';
+      }
+      continue;
+    }
+    if (state.phase === 'victory') {
+      const invalidFarm = c.job === 'farm' && !z.structures.some(s => s.type === 'farm' && s.building === c.site && !s.destroyed && s.hp > 0);
+      const invalidSite = c.job === 'salvage' && !z.sites.some(s => s.id === c.site && s.discovered && s.reserve > 0);
+      const invalidClear = c.job === 'clear' && (c.order?.kind === 'clear' ? !Object.hasOwn(z.clearance, c.order.tile) : clearanceCount === 0);
+      if (invalidFarm || invalidSite || invalidClear) {
+        if (c.order?.kind === 'clear' || c.order?.kind === 'salvage') delete c.order;
+        c.job = 'idle'; c.site = null; w.target = null; jobsChanged = true;
+      }
+    }
+    if (w.state === 'evacuating' || w.state === 'blocked' && w.goals && state.phase === 'victory') {
+      w.state = 'walking'; w.path = null; w.target = null; c.sheltered = false;
+      if (w.load > 0) setPath(state, c, dropOffPoints(state), 'carrying', width, size);
+    }
+    if (state.phase === 'victory' && w.state === 'sheltered' && c.order?.kind !== 'shelter') {
+      w.state = 'walking'; w.path = null; w.target = null; c.sheltered = false;
+      if (w.load > 0) setPath(state, c, dropOffPoints(state), 'carrying', width, size);
+    }
     const threatened = !c.sheltered && threats.some(a => (c.layer !== 1 || a.layer === 1) && near(a, c.x, c.y, r.threatRadius));
     if (w.state !== 'retreating' && (threatened || jobUnsafe(state, c, threats, width))) retreat(state, c, width, size);
     if (w.state === 'retreating') {
@@ -322,8 +379,6 @@ export function stepWork(state, dt, { zombies = state.zombie.zombies, width, hei
       // Preparation only: farmers stand in their field, the idle outside
       // home. Anything carried is delivered first.
       if (w.load > 0) { w.target = null; if (!setPath(state, c, dropOffPoints(state), 'carrying', width, size)) { warnUnreachable(state, c); retreat(state, c, width, size); } continue; }
-      // In battle and the aftermath, off-duty people go indoors.
-      if (state.phase !== 'prep') { retreat(state, c, width, size); continue; }
       const rest = c.job === 'farm' ? 'farming' : 'idle', rev = revision(state), goals = restGoals(state, c, width);
       if ((w.state === rest || w.state === 'blocked') && w.blockedRevision === rev) continue;
       if (goals.includes(nodeOf(c, width, size)) && !w.transition) { w.state = rest; w.blockedRevision = rev; w.path = null; continue; }
@@ -389,6 +444,7 @@ export function stepWork(state, dt, { zombies = state.zombie.zombies, width, hei
  * set the job and pin it. Carried salvage stays carried and is delivered.
  */
 export function orderCivilian(state, id, order = {}) {
+  if (state.phase === 'siege') return fail('Civilians shelter during the siege');
   if (!['prep', 'siege'].includes(state.phase)) return fail('Preparation or battle only');
   const z = state.zombie, c = z.civilians.find(p => p.id === id && living(p));
   if (!c) return fail('Choose a living civilian');
@@ -459,7 +515,7 @@ export function civilianInfo(state, id) {
   const task = c.order ? { move: 'Ordered: move', clear: 'Ordered: clear rubble', salvage: 'Ordered: gather salvage', shelter: 'Ordered: shelter' }[c.order.kind]
     : w?.target?.kind === 'clear' ? 'Clearing rubble' : w?.target?.kind === 'salvage' ? `Gathering at ${site?.variant ?? 'site'}` : c.job === 'farm' ? 'Tending the farm' : c.job === 'idle' ? 'Waiting at home' : 'Looking for work';
   const raw = c.sheltered ? 'sheltered' : w?.state ?? (c.evacuation ? (c.evacuation.blocked ? 'blocked' : 'retreating') : 'idle');
-  const status = { walking: 'moving', commuting: 'moving', moving: 'moving', carrying: 'delivering', working: 'working', farming: 'working', holding: 'holding', idle: 'idle', retreating: 'retreating', sheltered: 'sheltered', blocked: 'blocked' }[raw] ?? raw;
+  const status = state.phase === 'siege' ? (c.sheltered ? 'sheltered' : raw === 'blocked' ? 'blocked' : 'evacuating') : ({ walking: 'moving', commuting: 'moving', moving: 'moving', carrying: 'delivering', working: 'working', farming: 'working', holding: 'holding', idle: 'idle', retreating: 'retreating', sheltered: 'sheltered', blocked: 'blocked' }[raw] ?? raw);
   const destination = w?.path?.length ? tileXY(w.path.at(-1)) : c.order?.kind === 'move' ? tileXY(c.order.node) : w?.target ? tileXY(w.target.spot) : null;
   const exposure = Math.min(1, (c.contactSeconds ?? 0) / CONFIG.zombie.civilians.contactSeconds);
   return { id: c.id, name: `Civilian #${c.id}`, health: 1 - exposure, job: c.job, site: c.site, occupation, task, status, destination,
@@ -472,11 +528,9 @@ export function aftermathWork(state) {
   if (state.phase !== 'victory' || z.aftermathWorked >= state.siegeIndex) return z.workTotals;
   z.aftermathWorked = state.siegeIndex;
   z.workTotals ??= { salvageDelivered: 0, rubbleCleared: 0, aftermathSalvage: 0, aftermathCleared: 0 };
-  // Continue recovers every surviving carrier, including a worker whose site ran out.
-  for (const c of z.civilians) if (living(c) && c.work) deliver(state, c);
+  startPrepWork(state);
   const before = { ...z.workTotals };
-  if (z.civilians.some(c => living(c) && workJob(c))) {
-    startWork(state, terrainSize(state), { resetTotals: false });
+  if (z.civilians.some(c => living(c) && c.work)) {
     // No zombies, so a coarser fixed step is exact enough and keeps Continue quick.
     const step = rules().aftermathDt ?? CONFIG.zombie.dt;
     for (let elapsed = 0; elapsed < rules().aftermathSeconds - 1e-9; elapsed += step) {
@@ -484,7 +538,6 @@ export function aftermathWork(state) {
       tickGates(state, dt); stepWork(state, dt, { zombies: [] });
     }
   }
-  for (const c of z.civilians) if (living(c) && c.work) deliver(state, c);
   z.workTotals.aftermathSalvage = z.workTotals.salvageDelivered - before.salvageDelivered;
   z.workTotals.aftermathCleared = z.workTotals.rubbleCleared - before.rubbleCleared;
   if (state.results) Object.assign(state.results, z.workTotals, { salvageAfter: state.salvage + state.results.salvagePayout });

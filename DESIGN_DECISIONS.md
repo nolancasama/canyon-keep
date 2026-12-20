@@ -3614,3 +3614,10 @@ preserves movement, work, gates and carried loads exactly as elapsed preparation
 would, while keeping the interface responsive and reporting existing work totals.
 Rejected: an estimated reward formula, which would bypass routes, obstacles,
 capacity and other simulation state.
+
+## 2026-12-21 — Mandatory civilian siege evacuation
+
+Every civilian seeks shelter for the whole siege and resumes work after victory.
+Siege is a defensive phase. Keeping crews working with danger retreats and
+compensating economy changes were rejected. The expected income drop is
+intentional and should be judged by playtest.
