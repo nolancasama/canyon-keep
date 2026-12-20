@@ -1,6 +1,46 @@
 # Current State
 
 ## Status
+**Zombie Siege wasteland reclamation and economy overhaul (2026-12-20).**
+The user's 12-section plan, accepted with amendments (DESIGN_DECISIONS
+2026-12-20 "Wasteland reclamation and economy overhaul"; SPEC §16.28–16.30).
+- **Rubble** covers the map beyond a ragged cleared disc about 12 tiles from
+  the keep (new campaigns only; bare test layouts stay clear). It slows every
+  ground unit (×0.65) and weights the horde's routes, so cleared ground draws
+  zombies.
+- **On rubble:** walls, gates, stairs, connectors, trenches, barricades and
+  buildings are refused. Walkways, walkway stairs, charges and spans are
+  allowed. The Steel Wall tool converts a walkway once its tile is cleared.
+- **Farms** are 4×4 with unchanged yield and workers. Walkways unlock at
+  Siege 1.
+- **Economy:** killing zombies pays nothing (corpse clearance only).
+  Salvage comes from the 300 victory reward, rubble clearance (2 per tile) and
+  six salvage sites. The near site starts discovered and staffed.
+- **Civilian work.** Crews work only in sim time: during the siege, walking
+  the friendly graph including walkways and retreating when threatened, and
+  in a 120 s aftermath shift run headlessly at Continue. The player designates
+  tiles (Clear Rubble: click, drag, Shift+drag rectangle) and sets crew/site
+  targets in Economy.
+- **Fog of war** has three states. The keep sees 14 tiles, civilians 3,
+  soldiers 8, snipers 12, +3 on decks. It never changes the simulation;
+  hidden zombies, heaps and alerts are not shown, and zone counts use visible
+  zombies.
+- **Save** v8 (rubble, sites, designations, explored fog), with migration
+  that keeps old layouts legal.
+
+Implemented in routed slices: Codex did terrain, work and fog. Codex ran out
+of usage during the interface slice, and Claude finished it (fog/alert leak
+rules, line-drag chip, aftermath toast, rubble and fog art) and did the
+balance pass (shift 60→120 s, load 15, 1 s/salvage). The hardware target is
+desktop (user, 2026-12-20), not Chromebook.
+
+Verification: `npm run test:zombie` 581/581. `npm test` 679/692; the 13
+failures are the known pre-existing Frontier ones. `npm run e2e` 43/43;
+the wasteland visual captures pass, and the 1366×768 renders were reviewed
+by Claude (rubble vs cleared ground, sites, designations with progress, fog
+states, 4×4 farm). 900-zombie probe: 119 FPS, worst frame 36 ms, 758 live,
+fog and rubble on (hardware Chromium, GTX 1080, D3D11). Not human-playtested.
+
 **Zombie Siege walkway stairs, walkway corpse ramps, walkway connectors
 (2026-12-20).** Three user plans, reviewed and amended (DESIGN_DECISIONS
 2026-12-20 "Walkway stairs, corpse ramps onto walkways, walkway connectors";
@@ -989,15 +1029,24 @@ No browser suites, controller acceptance checks or screenshots were run/produced
 UI layout at 1366×768 and final aesthetics remain for controller/Claude review.
 
 ## Known Issues / Next Steps
+- **Wasteland overhaul (2026-12-20) needs a playtest.** Is income enough
+  without corpse recovery? Headless: about 300 victory + 90–120 from the
+  aftermath + siege-time work per siege with default crews, against 500–1200
+  before. Do players find Clear Rubble and the crew/site steppers in Economy?
+  Does rubble's horde-route weighting make cleared roads feel like a trap
+  rather than a puzzle? Is the 14-tile keep vision too tight, now that waves
+  appear late? Do the explored/unexplored veils read distinctly? Are workers
+  dying at siege start on maps where an entry is near the starting site?
+  Known limits: only scripted defences were balance-probed (an undefended
+  keep loses Siege 1 on most seeds, as before); sites never regenerate;
+  unexplored sites can only be found by sending people out; no roads.
 - **Walkways (2026-12-20) need a playtest.** Is 6 salvage too cheap, so that
   walkway grids replace walls on the flanks? Does wear (0.5 HP/s per shambler
   under a manned tile, 90 HP) bring down a manned walkway over the main
   approach fast enough to matter, but not instantly? Are zombies beneath the
   deck readable (only their legs show below the planks, as under bridges)?
-  Should walkways get their own stair tile instead of needing a wall stair?
-  Deferred until those systems exist: resource-site links, roads under
-  walkways, rubble clearance (`foundationTiles`), and civilians preferring
-  elevated routes.
+  Rubble, salvage sites and civilian walkway routing now exist
+  (wasteland overhaul, above). Roads remain deferred.
 - **Overhaul (2026-12-19) needs a playtest.** Does automatic staffing ever put
   workers where the player did not want them (the fix is a farm target)? Is
   "drag from a walkway posts, drag from ground box-selects" discoverable now
@@ -1041,7 +1090,7 @@ UI layout at 1366×768 and final aesthetics remain for controller/Claude review.
   8/16-step access tiers felt? Are civilians (small figures) legible?
 - Economy limits: zombies damage houses and granaries only when those lie on
   their breach route (no targeting change); repairs and replanting are instant;
-  there are no salvage sites or fuel resource; the farm commute is shown but does
+  there is no fuel resource; the farm commute is shown but does
   not scale yield.
 - **Zombie Siege campaign (2026-12-03) needs a human playtest.** Open
   questions: are the 10 authored encounters fair for a castle built only with

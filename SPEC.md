@@ -3289,7 +3289,7 @@ friendly route cost. It works from the tile itself or a cardinal neighbour;
 progress only advances after arrival, at `dt / clearSeconds` (6 seconds per
 tile). Completion clears the rubble, removes the designation and adds
 `rubbleSalvage` (2) to the worker's carried load exactly once. Clear ground
-cannot be designated again. With a full load (10), insufficient room for the
+cannot be designated again. With a full load (15), insufficient room for the
 next whole-tile payment, or no designations left, the worker delivers before
 returning to work.
 
@@ -3310,7 +3310,7 @@ start undiscovered, with reserve 800 and target 0. Each has 4 worker slots.
 `discoverSite(id)` marks a site discovered; discovery itself leaves its target
 unchanged. Fog will call this in a later slice. Salvage workers occupy distinct
 reachable ground work spots inside the footprint or on its cardinal perimeter.
-They gather one salvage every `gatherSeconds` (1.5), decrementing reserve into
+They gather one salvage every `gatherSeconds` (1), decrementing reserve into
 their load, then carry a full load or an exhausted site's remaining load to
 the nearest reachable drop-off. An exhausted site releases its workers to idle.
 
@@ -3347,7 +3347,7 @@ Threat checks share a per-step zombie list; work adds no per-tick full-map scan.
 #### Aftermath, results, saves and debug
 On a victory, Continue first delivers surviving carriers' siege loads. If any
 living clear or salvage worker remains, it places crews at home and runs the
-same work step without zombies for `aftermathSeconds` (60) at `SIM_DT`.
+same work step without zombies for `aftermathSeconds` (120) at `aftermathDt` (1/15 s; no zombies, so the coarser step is exact enough).
 Real travel costs output. It then delivers every living carrier's remaining
 load before harvest. `z.aftermathWorked` records the siege index so this shift
 cannot repeat after reload or retry. Defeat retry restores the preparation

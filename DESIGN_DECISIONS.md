@@ -3469,3 +3469,41 @@ salvage site is also a road for zombies. That trade-off is the point of
   captures settlement/site art, active designations, fog boundaries and a 4×4
   farm at 1366×768. Browser captures and performance measurements are separate
   acceptance work; this order validates with `npm run test:zombie` only.
+
+### Interface completion and balance (controller, 2026-12-20)
+Codex ran out of usage partway through the interface slice. Claude finished it:
+- **Entry arrows stay briefing information.** An entry keeps its arrow while
+  spawns remain or its zombies live, visible or not. It names an announced
+  entry, not a position, so fog does not hide it (the partial work had hidden
+  arrows for unseen zombies, which also hid future spawns).
+- **Alerts.** Ramp and horde alerts use visible zombies and visible tiles only
+  (a heap growing out of sight is enemy activity). Alert unit tests run with
+  full vision. A new test proves a hidden heap stays silent.
+- **Line drags keep their price chip.** A partly blocked drag shows its cost and
+  appends the rubble reason. Only a drag with no buildable tile shows the
+  reason alone.
+- **The aftermath report** joins the siege unlock toast, and is omitted when
+  the shift produced nothing.
+- **Art.** Rubble is a dusty broken-ground base with tone variation, a shadowed
+  lip against cleared ground, and debris on two thirds of tiles. Bare tiles
+  break up the tiling, and debris colours sit above the base. Fog: explored
+  areas are a dark cool veil (alpha 120) and unexplored a deeper one (172), so
+  remembered ground reads dimmer than live vision. Terrain stays legible
+  beneath both.
+- The Siege 1 unlock "Corpse Recovery" is now "Corpse Clearance" (no income).
+
+**Balance (headless probe, seeds 1/7/42/99/1234).** At 60 s, load 10 and
+1.5 s per salvage, an aftermath shift paid only 40–57 salvage, 20 of it from
+rubble. Two near-site workers managed about one trip each, because the
+14-tile walk through rubble takes ~17 s each way. Changed to a 120 s shift,
+load 15, 1 s per salvage: 88–122 per shift with the default crews (farm 2,
+site 2, clearance 2), a 4×4 clearance block done in one shift. Siege-time
+work adds more (seed 1 Siege 1: +452 net with the 300 victory reward, no
+civilians lost). The near site (400) lasts about 4–6 sieges at 2–4 workers,
+which pushes expansion. No softlock: the victory reward always pays and a
+defeat is retried. The headless shift steps at 1/15 s (identical yields to
+1/60 s); the 12-worker, 100-tile worst case runs in ~76 ms.
+
+**Hardware target (user, 2026-12-20).** Canyon Keep targets higher-end desktop
+machines, not Chromebooks. 1366×768 remains a layout and readability check
+only; no Chromebook performance budget applies to this game.

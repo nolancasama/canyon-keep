@@ -293,7 +293,7 @@ CONFIG.zombie = {
   startingSalvage: 1500, startingArchers: 12,
   terrain: { rubbleSpeed: 0.65, startRadius: 12, startNoise: 1.5, startCoherence: 0.5, entryMargin: 2, clearPatchShare: 0.1, clearPatchSize: 3 },
   rubbleSalvage: 2,
-  work: { clearSeconds: 6, gatherSeconds: 1.5, load: 10, threatRadius: 6, dangerRadius: 7, resumeSeconds: 4, aftermathSeconds: 60, clearCrew: 2 },
+  work: { clearSeconds: 6, gatherSeconds: 1, load: 15, threatRadius: 6, dangerRadius: 7, resumeSeconds: 4, aftermathSeconds: 120, aftermathDt: 1 / 15, clearCrew: 2 },
   sites: { count: 6, slots: 4, nearReserve: 400, farReserve: 800, nearMin: 13, nearMax: 16, farMin: 20, farMax: 28, margin: 1, angleJitter: 0.2, nearTarget: 2 },
   economy: {
     startingFood: 40, startingCivilians: 6, keepHousing: 20, keepCapacity: 60, granaryCapacity: 100,

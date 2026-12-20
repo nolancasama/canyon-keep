@@ -309,8 +309,10 @@ export function aftermathWork(state) {
   const before = { ...z.workTotals };
   if (z.civilians.some(c => living(c) && workJob(c))) {
     startWork(state, terrainSize(state), { resetTotals: false });
-    for (let elapsed = 0; elapsed < rules().aftermathSeconds - 1e-9; elapsed += CONFIG.zombie.dt) {
-      const dt = Math.min(CONFIG.zombie.dt, rules().aftermathSeconds - elapsed);
+    // No zombies, so a coarser fixed step is exact enough and keeps Continue quick.
+    const step = rules().aftermathDt ?? CONFIG.zombie.dt;
+    for (let elapsed = 0; elapsed < rules().aftermathSeconds - 1e-9; elapsed += step) {
+      const dt = Math.min(step, rules().aftermathSeconds - elapsed);
       tickGates(state, dt); stepWork(state, dt, { zombies: [] });
     }
   }
