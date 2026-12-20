@@ -3267,3 +3267,112 @@ structure, and walkways already reach the roof by keep-join).
 **Known pre-existing issue, not changed:** with the Stairs tool, the access
 chip and the build-cost chip draw on top of each other beside the cursor. It
 happens for wall stairs too.
+
+## 2026-12-20 — Wasteland reclamation and economy overhaul (Zombie Siege, frozen design)
+
+The user's 12-section plan ("Canyon Keep — Wasteland Reclamation and Economy
+Overhaul"), accepted with the amendments below. Rules go to SPEC §16.28–16.31.
+Implemented in routed slices: terrain, then civilian work and salvage sites,
+then fog, then interface, then balance.
+
+**Accepted as written:** rubble as persistent, traversable terrain that slows
+both factions; a generous cleared starting area; the construction table (walls,
+high walls, gates, farms, houses and granaries need cleared ground; walkways
+and their pillars stand on rubble; spans cross it); designated clearance by
+tile, line and rectangle; no automatic clearance; finite salvage per rubble
+tile; dedicated salvage sites; no zombie salvage; farms 4×4 with unchanged
+yield and worker capacity; walkways from Siege 1; three-state fog of war
+that never changes the simulation; debug tools; no new resource types.
+
+### Amendment 1: civilian work happens in sim time, during the siege and in an aftermath shift
+Preparation is paused and construction is instant. The 2026-12-16 decision
+removed labour from preparation on purpose: it made building a queue to manage.
+So clearance and salvage work never tick during preparation. In preparation the
+player only *designates* work and sets crew sizes.
+- **During the siege**, clearance and salvage workers go to their jobs instead
+  of sheltering. They walk the friendly graph (ground and decks, so walkways
+  and walkway stairs carry them over rubble and the horde). They work, and
+  retreat home along the existing evacuation path when threatened. Sheltered
+  workers come back out when their job has been safe for `resumeSeconds`.
+  This is where "workers retreat when threatened", "dangerous sites stop" and
+  "walkways carry civilians" take effect.
+- **The aftermath shift.** After a victory, before harvest, Continue runs the
+  same work step headlessly for `aftermathSeconds` with no zombies. Workers
+  walk their real routes, so distance costs output. It is deterministic,
+  reuses one code path, and makes the reward reliable rather than luck of the
+  spawn timing. Results report what the siege and the shift produced. A
+  defeat retry restores the snapshot, so the siege's work is lost with it.
+- *Rejected:* a ticking preparation clock (reverses the instant-construction
+  decision and changes the game's pace); instant clearance in preparation
+  (the plan asks for labour, travel and danger).
+
+### Amendment 2: rubble changes zombie routing cost
+Rubble is a speed factor (`rubbleSpeed`, ~0.65) for every ground unit. The
+same factor weights the hostile route field (step cost 1/`rubbleSpeed`). The
+horde therefore *prefers* cleared ground: a road the player clears to a
+salvage site is also a road for zombies. That trade-off is the point of
+"preserve rubble to slow zombies". Fog never touches any of this.
+
+### Amendment 3: scope details the plan left open
+- **Other pieces on rubble.** Blocked: pallet barricade (`halfwall`), trench
+  (`ditch`), wall stairs, high stairs, connectors, and every gate. Allowed:
+  walkway, walkway stairs (part of the walkway system, timber on posts),
+  charges, and span tiles (bridges and drawbridges, which already only need
+  anchors).
+- **Walkway → steel wall.** The Steel Wall tool on a walkway tile converts it
+  in place, priced like other conversions (difference in price). It is
+  refused with "Clear the rubble beneath first" while any tile from
+  `foundationTiles` (the walkway's own tile) is rubble. A walkway converted
+  this way keeps its id and investment ledger as other conversions do.
+- **Salvage sites** occupy 3×3 tiles, look like scrapyards, depots, ruined
+  factories or warehouses (variant is cosmetic), count as rubble for movement
+  and construction, and can never be cleared. Walkways may cross them. Each
+  has `slots` workers (4) and a finite but large `reserve`. The near site
+  holds less than the far ones, so expansion pays. Workers gather on the
+  site, carry a `load`, and deliver it to a drop-off point. A site is
+  *unsafe* while a ground zombie is within `dangerRadius` of it, and
+  *unreachable* with no friendly route from home. Both statuses stop work.
+- **Drop-off points** are a list (today only the keep: its door ground tile or
+  its roof). That keeps future separate settlements possible. Carried salvage
+  is lost if its carrier dies. Whatever living carriers still hold at
+  Continue is delivered.
+- **Rubble salvage** (`rubbleSalvage`, 2 per tile) is earned once, when the
+  tile's clearance completes. It is carried like site salvage.
+- **Crews.** Farms keep priority and their existing per-farm targets. Then a
+  single clearance crew target (`z.clearCrew`, default 2) works designated
+  tiles nearest first. Then per-site worker targets (`site.target`). The
+  starting site defaults to 2, newly discovered sites to 0. Idle beyond that.
+  Six starting civilians fill farm 2, crew 2 and site 2.
+- **Corpse recovery** still clears corpses at Continue but pays nothing. The
+  victory reward (300) stays: surviving a siege is not killing zombies, and
+  without it the economy collapses before sites are established. Balance
+  stage tunes it.
+- **Starting area** is a ragged disc about 12 tiles from the keep centre
+  (deterministic edge noise), plus a 2-tile clear margin at every entry.
+  Rubble covers the rest, apart from rocks, forest and scattered deterministic
+  clear patches (~10%). Rubble is generated only when a terrain seed is given
+  (new campaigns, same rule as the starting settlement). The bare
+  `createZombieState()` used by mechanics tests stays rubble-free.
+- **Old saves** (v7 and earlier) gain rubble generated from their seed. The
+  starting disc and every tile within one of an existing structure are cleared,
+  so nothing already built becomes illegal. Existing 2×2 farms stay valid with
+  their footprint. New farms are 4×4.
+- **Farms.** 4×4, 16 crop tiles, price 40, yield formula unchanged (mean crop),
+  2 workers. The starting farm range moves outward to fit.
+- **Fog.** Grid states 0 unexplored, 1 explored, 2 visible. Explored is saved.
+  Visible is derived and recomputed every 0.25 s by stamping source circles
+  (keep 14, civilian 3, ground soldier 8, sniper 12, +3 on any deck), with no
+  per-frame full-map pass. Unexplored tiles show terrain and rubble darkened,
+  with no sites. Explored-not-visible tiles are muted. Zombies, their health
+  bars, selection, burning and impact effects, and corpse heaps outside
+  visible tiles are not drawn. Heaps keep their last-seen size. Zone zombie counts
+  show visible zombies only. Alarms and conditional orders still fire on
+  the true simulation: they are sensors the player built, and fog must not
+  change the simulation. The feed names the alarm, not a position. Watchtowers
+  do not exist, so they are not added. No camera restriction.
+- **Rendering performance.** Rubble and terrain go into a cached layer that
+  is rebuilt only when rubble changes. Fog is a map-sized (64×64) offscreen
+  canvas drawn scaled with smoothing (soft edges, one draw call).
+- *Rejected / deferred:* roads, site variants with different rules, a salvage
+  depot building, farm hazards, map expansion and second settlements (the
+  data model allows them), and watchtowers.
