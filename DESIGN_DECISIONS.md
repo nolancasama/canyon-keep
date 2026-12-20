@@ -3391,3 +3391,33 @@ salvage site is also a road for zombies. That trade-off is the point of
   Terrain mutations themselves never credit salvage. The previously absent
   sandbox add-salvage helper also preserves the finite purse while unlimited
   salvage is enabled.
+
+### Slice B implementation notes
+
+- `work.js` owns designations, crew targets, cached work routes, physical work,
+  delivery and the shared siege/aftermath step. Preparation never advances it.
+- Designation previews return numeric tile indices. Lines follow the existing
+  horizontal-then-vertical construction rule; workers clear from the target or
+  a cardinal neighbour. Site workers reserve distinct ground spots inside the
+  footprint or on its cardinal perimeter.
+- Sites use numeric ids in a separate local namespace from building and unit
+  ids. Seeded annulus placement includes a one-tile feature, structure and
+  site margin; site footprints stay rubble even after reserves run out.
+- Drop-offs are an explicit graph-node list, defaulting to the keep's ground
+  door and roof nodes. Work travel reuses the friendly graph and `route()`;
+  it does not assume workers are near the original keep.
+- Continue delivers surviving siege loads, runs the shift from home, delivers
+  final living loads, then harvests. `aftermathWorked` is a siege-index guard
+  separate from `harvested`. Result totals include both phases and identify the
+  aftermath contribution separately.
+- Save format remains v8 with validated optional work fields. Missing fields
+  default to empty designations, clearance crew 2 and deterministic sites for
+  seeded campaigns; adding sites to a v8 save preserves its existing terrain.
+  Civilian job/site ids persist; transient work positions and loads do not.
+- Loading retains saved work allocations, including legacy idle jobs; crew
+  targets fill vacancies at the next normal assignment event. Rubble mutations
+  refresh only incoming ground-edge weights on the existing friendly/hostile
+  graph topology, with a new graph revision and invalidated search caches.
+  This keeps a 60-second, 12-worker, 100-designation shift below 100 ms.
+- This slice implements simulation and debug APIs only. Fog discovery and the
+  player-facing interface remain later slices of the frozen plan.

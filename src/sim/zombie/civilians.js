@@ -10,7 +10,7 @@ const byId = (a, b) => a.id - b.id;
 const tileOf = p => p.y * W + p.x;
 const routeCaches = new WeakMap();
 const houseCaches = new WeakMap();
-const runtimeFields = ['x', 'y', 'layer', 'sheltered', 'contactSeconds', 'evacuation'];
+const runtimeFields = ['x', 'y', 'layer', 'node', 'sheltered', 'contactSeconds', 'evacuation', 'work'];
 
 function neighbours(tile) {
   const x = tile % W, y = Math.floor(tile / W), result = [];
@@ -46,7 +46,7 @@ function house(state, id) {
   return state.zombie.structures.find(s => s.type === 'house' && s.building === id && standing(s));
 }
 
-function shelterTiles(state, home) {
+export function shelterTiles(state, home) {
   if (home === 'keep') return [doorNodes().ground];
   const s = house(state, home);
   return s ? perimeter(buildingPieces(state, s), logistics(state).walk) : [];
@@ -57,26 +57,46 @@ function workplace(state, c) {
     const farm = state.zombie.structures.filter(s => s.type === 'farm' && s.building === c.site && standing(s));
     if (farm.length) return farm.map(tileOf).sort((a, b) => a - b)[0];
   }
+  if (c.job === 'salvage') {
+    const site = state.zombie.sites?.find(s => s.id === c.site);
+    if (site) return tileOf(site);
+  }
+  if (c.job === 'clear') return Number(Object.keys(state.zombie.clearance ?? {})[0] ?? doorNodes().ground);
   if (c.job === 'idle') return shelterTiles(state, c.home)[0] ?? doorNodes().ground;
   return doorNodes().ground;
 }
 
 /** Counts refer to living people, never the preparation animation cap. */
 export function workerCounts(state) {
-  const counts = { idle: 0, farms: [], total: 0 }, farms = new Map();
+  const counts = { idle: 0, clear: 0, farms: [], sites: [], total: 0 }, farms = new Map(), sites = new Map();
   for (const c of state.zombie.civilians) if (living(c)) {
     counts.total++;
     if (c.job === 'farm') farms.set(c.site, (farms.get(c.site) ?? 0) + 1);
+    else if (c.job === 'clear') counts.clear++;
+    else if (c.job === 'salvage') sites.set(c.site, (sites.get(c.site) ?? 0) + 1);
     else counts.idle++;
   }
   counts.farms = [...farms].sort(([a], [b]) => a - b).map(([site, count]) => ({ site, count }));
+  counts.sites = [...sites].sort(([a], [b]) => a - b).map(([site, count]) => ({ site, count }));
   return counts;
 }
 
 /** Set an exact job/site count, retaining current workers before selecting IDs. */
 export function assignWorkers(state, job, count, site = null) {
   if (state.phase !== 'prep') return { ok: false, reason: 'Preparation only' };
-  if (!['farm', 'idle'].includes(job) || !Number.isSafeInteger(count) || count < 0) return { ok: false, reason: 'Choose a valid worker count' };
+  if (!['farm', 'idle', 'clear', 'salvage'].includes(job) || !Number.isSafeInteger(count) || count < 0) return { ok: false, reason: 'Choose a valid worker count' };
+  if (job === 'clear' || job === 'salvage') {
+    if (job === 'clear' && count > state.zombie.civilians.filter(living).length) return { ok: false, reason: 'Not enough civilians' };
+    if (job === 'clear') { state.zombie.clearCrew = count; site = null; }
+    else {
+      const salvageSite = state.zombie.sites?.find(s => s.id === site && s.discovered);
+      if (!salvageSite || count > (salvageSite.slots ?? CONFIG.zombie.sites.slots)) return { ok: false, reason: 'Choose a discovered site with an available worker slot' };
+      salvageSite.target = count;
+    }
+    assignHomes(state);
+    const selected = state.zombie.civilians.filter(c => living(c) && c.job === job && c.site === site).sort(byId);
+    return { ok: true, job, site, count: selected.length, ids: selected.map(c => c.id) };
+  }
   if (job === 'farm' && (count > CONFIG.zombie.economy.workersPerFarm || !buildings(state, 'farm').some(s => s.building === site && standing(s)))) return { ok: false, reason: 'Choose an intact farm with at most two workers' };
   if (job === 'farm') {
     state.zombie.farmTargets ??= {};
@@ -109,19 +129,44 @@ export function autoAssignWorkers(state) {
   const targets = state.zombie.farmTargets ??= {};
   const farms = buildings(state, 'farm'), existing = new Set(farms.map(s => String(s.building)));
   for (const key of Object.keys(targets)) if (!existing.has(key)) delete targets[key];
-  const active = farms.filter(standing), ids = new Set(active.map(s => s.building));
+  const active = farms.filter(standing);
   const people = state.zombie.civilians.filter(living).sort(byId);
-  for (const c of people) if (c.job === 'farm' && !ids.has(c.site)) { c.job = 'idle'; c.site = null; }
-  for (const farm of active) {
-    const workers = people.filter(c => c.job === 'farm' && c.site === farm.building);
-    for (const c of workers.slice(targets[farm.building] ?? CONFIG.zombie.economy.workersPerFarm)) { c.job = 'idle'; c.site = null; }
-  }
   const ordered = active.map(farm => ({ farm, route: buildingAccess(state, buildingPieces(state, farm))[0] }))
     .sort((a,b) => (b.route?.access.factor ?? 0) - (a.route?.access.factor ?? 0) || (a.route?.distance ?? Infinity) - (b.route?.distance ?? Infinity) || a.farm.building - b.farm.building);
-  for (const {farm} of ordered) {
-    let missing = (targets[farm.building] ?? CONFIG.zombie.economy.workersPerFarm) - people.filter(c => c.job === 'farm' && c.site === farm.building).length;
-    for (const c of people) if (missing > 0 && c.job === 'idle') { c.job = 'farm'; c.site = farm.building; missing--; }
+  const assigned = new Set();
+  const allocate = (job, site, count) => {
+    const current = people.filter(c => !assigned.has(c) && c.job === job && c.site === site);
+    const selected = current.slice(0, count);
+    const available = people.filter(c => !assigned.has(c) && !current.includes(c))
+      .sort((a, b) => (a.job !== 'idle') - (b.job !== 'idle') || byId(a, b));
+    selected.push(...available.slice(0, Math.max(0, count - selected.length)));
+    for (const c of selected) { c.job = job; c.site = site; assigned.add(c); }
+  };
+  // Reserve every valid farmer before filling vacancies so a farm cannot steal
+  // another farm's retained workers merely because it is visited first.
+  for (const { farm } of ordered) {
+    const count = targets[farm.building] ?? CONFIG.zombie.economy.workersPerFarm;
+    for (const c of people.filter(c => c.job === 'farm' && c.site === farm.building).slice(0, count)) assigned.add(c);
   }
+  for (const { farm } of ordered) {
+    const count = targets[farm.building] ?? CONFIG.zombie.economy.workersPerFarm;
+    const retained = people.filter(c => assigned.has(c) && c.job === 'farm' && c.site === farm.building).length;
+    allocate('farm', farm.building, Math.max(0, count - retained));
+  }
+  if (Object.keys(state.zombie.clearance ?? {}).length) allocate('clear', null, state.zombie.clearCrew ?? CONFIG.zombie.work.clearCrew);
+  const sites = (state.zombie.sites ?? []).filter(s => s.discovered && s.reserve > 0).sort((a, b) => a.id - b.id);
+  // Existing workers at all valid sites have precedence over filling a different
+  // site's empty slots, after the higher-priority farm and clearance allocations.
+  for (const site of sites) {
+    const count = Math.min(site.target, site.slots ?? CONFIG.zombie.sites.slots);
+    for (const c of people.filter(c => !assigned.has(c) && c.job === 'salvage' && c.site === site.id).slice(0, count)) assigned.add(c);
+  }
+  for (const site of sites) {
+    const count = Math.min(site.target, site.slots ?? CONFIG.zombie.sites.slots);
+    const retained = people.filter(c => assigned.has(c) && c.job === 'salvage' && c.site === site.id).length;
+    allocate('salvage', site.id, Math.max(0, count - retained));
+  }
+  for (const c of people) if (!assigned.has(c)) { c.job = 'idle'; c.site = null; }
 }
 
 /** Nearest reachable supported house from each workplace; ties use building ID. */
@@ -156,11 +201,11 @@ export function commuteRoutes(state) {
 }
 
 export function evacuationForecast(state) {
-  const people = state.zombie.civilians.filter(living), ids = people.filter(c => !groundRoute(state, workplace(state, c), shelterTiles(state, c.home))).map(c => c.id);
+  const people = state.zombie.civilians.filter(c => living(c) && c.job !== 'clear' && c.job !== 'salvage'), ids = people.filter(c => !groundRoute(state, workplace(state, c), shelterTiles(state, c.home))).map(c => c.id);
   return { total: people.length, blocked: ids.length, ids };
 }
 
-function warnBlocked(state, count) {
+export function warnBlocked(state, count) {
   const command = state.zombie.command;
   if (!count || !command) return;
   const entry = { time: state.time, group: null, kind: 'alarm', text: `${count} civilians cannot reach shelter` };
@@ -170,7 +215,7 @@ function warnBlocked(state, count) {
   if (command.feed.length > 20) command.feed.splice(0, command.feed.length - 20);
 }
 
-function evacuate(state, c, start, home) {
+export function evacuate(state, c, start, home) {
   const path = groundRoute(state, start, shelterTiles(state, home));
   Object.assign(c, centerOf(start), { sheltered: false });
   c.evacuation = { path, index: 1, home, blocked: !path, rubbleRevision: state.zombie.rubbleRevision ?? 0 };
@@ -181,7 +226,7 @@ function evacuate(state, c, start, home) {
 /** Snapshot preparation and initialise the command feed before calling this. */
 export function startEvacuation(state) {
   const forecast = evacuationForecast(state);
-  for (const c of state.zombie.civilians) if (living(c)) {
+  for (const c of state.zombie.civilians) if (living(c) && c.job !== 'clear' && c.job !== 'salvage') {
     c.contactSeconds = 0;
     evacuate(state, c, workplace(state, c), c.home);
   }
@@ -189,7 +234,7 @@ export function startEvacuation(state) {
   return forecast;
 }
 
-function standingHouseIds(state) {
+export function standingHouseIds(state) {
   const z = state.zombie;
   let cached = houseCaches.get(z);
   if (!cached || cached.revision !== z.structureRevision) {
@@ -199,7 +244,7 @@ function standingHouseIds(state) {
   return cached.ids;
 }
 
-function nearestGround(state, x, y) {
+export function nearestGround(state, x, y) {
   const walk = logistics(state).walk;
   let best = doorNodes().ground, distance = Infinity;
   for (let tile = 0; tile < N; tile++) if (walk[tile]) {
@@ -209,12 +254,23 @@ function nearestGround(state, x, y) {
   return best;
 }
 
+/** Contact exposure accumulates across interruptions for the entire siege. */
+export function civilianContact(c, threats, dt, layered = false) {
+  const r = rules();
+  if (threats.some(z => (!layered || (z.layer ?? 0) === (c.layer ?? 0)) &&
+    (z.x - c.x) ** 2 + (z.y - c.y) ** 2 <= r.contactRadius ** 2)) {
+    c.contactSeconds = (c.contactSeconds ?? 0) + dt;
+    if (c.contactSeconds + 1e-9 >= r.contactSeconds) { c.alive = false; return true; }
+  }
+  return false;
+}
+
 /** No path search in normal ticks. A collapsed shelter alone requests a new route. */
 export function stepCivilians(state, dt) {
   const result = { lost: 0, blocked: 0 }, houses = standingHouseIds(state), r = rules();
   let threats = null;
   for (const c of state.zombie.civilians) {
-    if (!living(c) || !c.evacuation) continue;
+    if (!living(c) || c.work || !c.evacuation) continue;
     if (c.sheltered && c.evacuation.home !== 'keep' && !houses.has(c.evacuation.home)) {
       const oldHouse = state.zombie.structures.find(s => s.building === c.evacuation.home);
       const start = nearestGround(state, oldHouse ? oldHouse.x + 1 : c.x, oldHouse ? oldHouse.y + 1 : c.y);
@@ -222,11 +278,7 @@ export function stepCivilians(state, dt) {
     }
     if (c.sheltered) continue;
     threats ??= state.zombie.zombies.filter(z => z.hp > 0 && !z.neutralised);
-    // Exposure accumulates over the entire siege; breaking contact never resets it.
-    if (threats.some(z => (z.x - c.x) ** 2 + (z.y - c.y) ** 2 <= r.contactRadius ** 2)) {
-      c.contactSeconds += dt;
-      if (c.contactSeconds + 1e-9 >= r.contactSeconds) { c.alive = false; result.lost++; continue; }
-    }
+    if (civilianContact(c, threats, dt)) { result.lost++; continue; }
     const e = c.evacuation;
     const rubbleRevision = state.zombie.rubbleRevision ?? 0;
     if (e.rubbleRevision !== rubbleRevision) {
@@ -263,12 +315,16 @@ export function resetCivilians(state) {
 
 /** Economy validation owns identities and building references. This adds job invariants. */
 export function validateCivilians(state) {
-  const counts = new Map();
+  const counts = new Map(), siteCounts = new Map();
   for (const c of state.zombie.civilians) {
     if (c.job === 'farm') {
       const count = (counts.get(c.site) ?? 0) + 1; counts.set(c.site, count);
       if (!buildings(state, 'farm').some(s => s.building === c.site) || count > CONFIG.zombie.economy.workersPerFarm) throw new Error('Invalid farm worker allocation');
-    } else if (c.site !== null) throw new Error('Invalid civilian workplace');
+    } else if (c.job === 'salvage') {
+      const site = state.zombie.sites?.find(s => s.id === c.site);
+      const count = (siteCounts.get(c.site) ?? 0) + 1; siteCounts.set(c.site, count);
+      if (!site?.discovered || count > (site.slots ?? CONFIG.zombie.sites.slots)) throw new Error('Invalid salvage worker allocation');
+    } else if (!['idle', 'clear'].includes(c.job) || c.site !== null) throw new Error('Invalid civilian workplace');
     if (c.alive === false || runtimeFields.some(key => Object.hasOwn(c, key))) throw new Error('Invalid saved civilian runtime');
   }
 }

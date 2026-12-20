@@ -2515,7 +2515,8 @@ All are pure and deterministic like the rest of `src/sim/`.
 #### Starting values (new campaign)
 1500 salvage, 40 food (in the keep), 12 reserve archers and 6 civilians living
 in the keep. A seeded New campaign also has one free House and one free 4×4
-Farm (§16.23); two civilians work that farm and the other four start idle.
+Farm (§16.23); two civilians work that farm, two work the discovered near
+salvage site (§16.29), and the other two are idle until clearance is designated.
 The starting disc is cleared of rubble (§16.28).
 
 #### Costs
@@ -2577,7 +2578,9 @@ nearest first, the rest is wasted. Results show harvest and waste; preparation
 warns "Food storage full — N food will be wasted" from the projected harvest.
 Harvest happens inside Continue with the victory payout, guarded by a
 `harvested` siege index, so reloading or retrying never pays twice. A defeat
-retry restores the snapshot and harvests nothing.
+retry restores the snapshot and harvests nothing. Before harvest, Continue
+delivers living carriers' siege loads and runs the civilian aftermath shift
+(§16.29), separately guarded by an `aftermathWorked` siege index.
 
 #### Housing supply
 A house's capacity follows its food-access tier to the keep or a granary:
@@ -2586,10 +2589,12 @@ unreachable 0. Disconnected houses house nobody new. Spending food takes it from
 first (nearest to the keep first) and from the keep last.
 
 #### Civilians (`civilians.js`)
-`z.civilians = [{id, job:'farm'|'idle', site, home}]`. In preparation idle
-civilians automatically fill standing farms in supply order. The player can set
-per-farm targets; existing workers are retained and never taken from another
-standing farm. Each person has one job.
+`z.civilians = [{id, job:'farm'|'clear'|'salvage'|'idle', site, home}]`.
+Farm jobs use a building id in `site`; salvage jobs use a salvage-site id.
+In preparation civilians fill standing farms in supply order, then the
+clearance crew while designations exist, then discovered salvage sites.
+The player can set per-farm, clearance and per-site targets. Existing workers
+are retained when valid within that priority order. Each person has one job.
 Homes are assigned automatically to the nearest house with room, falling back
 to the keep. Home ties use the building ID. Farm workplaces use the northwest
 tile. Idle civilians start on their home perimeter. `takeInSurvivor()` adds
@@ -2598,7 +2603,7 @@ one idle civilian for 8 food if housing is available. `workerCounts()`,
 - *Preparation:* workers are drawn walking between home and workplace. That is
   a render-only animation over cached routes, capped at 40 figures; nothing
   waits on it.
-- *Siege:* at Start Siege civilians appear at their workplace or, if idle, at
+- *Siege evacuation:* farm and idle civilians appear at their workplace or, if idle, at
   the home perimeter. They walk home on the friendly ground graph at speed 1.2.
   On arrival they shelter off the map. A civilian with no route stays put
   and the feed warns once ("3 civilians cannot reach shelter"); preparation
@@ -2607,6 +2612,8 @@ one idle civilian for 8 food if housing is available. `workerCounts()`,
   change: zombies never target civilians. Sheltered civilians whose house
   collapses come out on the nearest ground tile and walk to the keep. Deaths
   reduce the workforce; they never cause defeat. Results list civilians lost.
+  Clearance and salvage workers instead start at home and physically work,
+  retreat and resume over the full friendly graph as specified in §16.29.
 
 #### Instant construction
 `place`, `placeLine` and `placeBridge` spend salvage and build immediately in
@@ -3089,7 +3096,9 @@ undo treat each tile as an ordinary single piece.
 - **Rendering.** A narrow plank deck oriented along its walkway neighbours,
   with posts on pillar tiles and a shadow beneath. Ground units are drawn
   beneath it, deck units on top. It is not drawn like a wall.
-- Civilians keep ground routes. Saves use v8 (§16.28).
+- Farm and idle civilians keep ground evacuation routes. Clearance and salvage
+  workers use the full friendly graph, including walkways (§16.29).
+  Saves use v8 (§16.28, §16.29).
 
 ### 16.25 Walkway stairs (2026-12-20)
 
@@ -3229,3 +3238,108 @@ saved. All terrain balance values live under `CONFIG.zombie`.
   `rubbleSalvage` (2 per tile) is reserved for the civilian-work slice.
   This slice adds no rendering or interface changes, work designation,
   civilian clearance, salvage sites or fog.
+
+### 16.29 Civilian work, rubble clearance and salvage sites (2026-12-20)
+
+`work.js` implements civilian work as pure simulation. Preparation is paused:
+it accepts designations and crew targets, but never advances work or travel.
+Siege ticks and the headless aftermath shift share the same work step. All
+work and site tuning lives in `CONFIG.zombie.work` and `CONFIG.zombie.sites`.
+This slice adds simulation, saves and debug support without UI or rendering.
+
+#### Clearance designations
+`z.clearance` maps tile indices to progress from 0 to 1. Preparation-only
+`previewClearance({mode:'tile'|'line'|'rect',from:{x,y},to:{x,y}})` returns
+`{tiles:[tileIndex,...],skipped:n}`. It accepts only rubble outside salvage
+sites; line gestures use construction's horizontal-then-vertical tile rule,
+and rectangles include both corners. `designateClearance` adds those tiles
+for free, retaining existing progress. `cancelClearance` removes them and
+discards their progress. These changes are outside construction undo.
+Undesignated rubble never clears automatically.
+
+A clearance worker chooses the nearest reachable, unclaimed designation by
+friendly route cost. It works from the tile itself or a cardinal neighbour;
+progress only advances after arrival, at `dt / clearSeconds` (6 seconds per
+tile). Completion clears the rubble, removes the designation and adds
+`rubbleSalvage` (2) to the worker's carried load exactly once. Clear ground
+cannot be designated again. With a full load (10), insufficient room for the
+next whole-tile payment, or no designations left, the worker delivers before
+returning to work.
+
+#### Salvage sites and crews
+`z.sites` contains `{id,variant,x,y,w:3,h:3,slots,reserve,discovered,target}`.
+The cosmetic variants are `scrapyard`, `depot`, `factory` and `warehouse`.
+Sites generate deterministically from the terrain seed without advancing
+battle RNG. One near site's nearest tile centre lies 13–16 tiles from the
+keep centre; five far sites are spread around the 20–28-tile annulus.
+Placement avoids rocks, forest, entries and their clear margins, the keep,
+existing structures and other sites. Feature, structure and site separation
+includes a one-tile margin. Sites force their footprint to rubble, cannot be
+designated or cleared, and allow walkways to cross them. Bare
+`createZombieState()` layouts have no sites.
+
+The near site starts discovered, with reserve 400 and target 2. Far sites
+start undiscovered, with reserve 800 and target 0. Each has 4 worker slots.
+`discoverSite(id)` marks a site discovered; discovery itself leaves its target
+unchanged. Fog will call this in a later slice. Salvage workers occupy distinct
+reachable ground work spots inside the footprint or on its cardinal perimeter.
+They gather one salvage every `gatherSeconds` (1.5), decrementing reserve into
+their load, then carry a full load or an exhausted site's remaining load to
+the nearest reachable drop-off. An exhausted site releases its workers to idle.
+
+Farms retain first priority and their existing targets. Then up to
+`z.clearCrew` (default 2) work clearance while designations exist; discovered,
+nonempty sites fill their targets next, capped at slots, and remaining people
+are idle. Valid existing assignments are retained within those priorities.
+Reassignment uses the existing assignment events plus designation and target
+changes. Preparation-only `setClearCrew(n)` accepts 0 through the living
+civilian count; `setSiteTarget(id,n)` accepts 0 through that discovered site's
+slots. `workerCounts()` includes clearance and per-site counts.
+
+#### Travel, delivery and danger
+At Start Siege work crews start at home and walk to work instead of
+evacuating. They reuse soldiers' `route()` and friendly graph: ground, decks,
+walkways, walkway stairs, wall stairs and the keep roof. Routes are cached;
+navigation revision or job changes trigger rerouting. Ground movement uses
+the rubble speed factor; deck movement stays normal. Drop-offs are an explicit
+list of graph nodes, currently the keep door's ground tile and roof nodes,
+rather than an assumed radius around the original keep. Delivery immediately
+credits `state.salvage` and the siege's delivery tally.
+
+A living, non-neutralised zombie within `threatRadius` (6, straight-line)
+threatens a ground worker. A deck worker is threatened only by deck zombies.
+A ground zombie within `dangerRadius` (7) of a clearance tile or site makes
+that job unsafe. Threatened workers, and workers whose jobs become unsafe,
+retreat home using the existing shelter destinations and friendly routes,
+retaining their load. Sheltered workers resume after the job has stayed safe
+for `resumeSeconds` (4) and a friendly route exists. Unreachable work keeps
+the worker home and warns once in the feed. Contact uses the existing
+`contactRadius`/`contactSeconds` death rule; a dead carrier's load is lost.
+Threat checks share a per-step zombie list; work adds no per-tick full-map scan.
+
+#### Aftermath, results, saves and debug
+On a victory, Continue first delivers surviving carriers' siege loads. If any
+living clear or salvage worker remains, it places crews at home and runs the
+same work step without zombies for `aftermathSeconds` (60) at `SIM_DT`.
+Real travel costs output. It then delivers every living carrier's remaining
+load before harvest. `z.aftermathWorked` records the siege index so this shift
+cannot repeat after reload or retry. Defeat retry restores the preparation
+snapshot, losing the failed siege's work. Corpse recovery still pays zero;
+killing zombies still pays zero; the 300 victory reward remains.
+
+Results add `salvageDelivered` and `rubbleCleared` for the siege plus aftermath,
+and `aftermathSalvage` and `aftermathCleared` for the shift alone. Existing
+results rendering remains in place.
+
+Save format stays v8 with optional additions for `clearance` progress,
+`clearCrew`, all site fields, civilian jobs/site ids and `aftermathWorked`.
+Saves remain preparation-only and omit carried loads and in-siege positions.
+Older saves default to no designations and clearance crew 2. Seeded older
+campaigns gain deterministic sites alongside terrain migration; existing v8
+terrain is retained when adding missing sites.
+
+Debug `instantClearDesignated()` clears designated rubble immediately and
+pays each successful tile's `rubbleSalvage`; `revealSites()` discovers all
+sites. `addCivilians(n)` respects only the debug housing limit. `workInfo()`
+returns per-worker `{id,job,target,state,load}`, with state `walking`,
+`working`, `carrying`, `retreating` or `sheltered`, plus designation progress.

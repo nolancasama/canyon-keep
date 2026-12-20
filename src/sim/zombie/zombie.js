@@ -9,7 +9,8 @@ import { resetFire } from './fire.js';
 import { shotCheck, spawnZombie, stepCombat, pileProgress, startDrawbridge, settleDrawbridges, drawbridgeJammed, detonateCharge, kindOf, sniperModes } from './combat.js';
 import { resetMorale } from './morale.js';
 import { pillarAt, derivePillars, foundationTiles, supported as walkwayHeld } from './walkways.js';
-import { isRubble, generateRubble, encodeRubble, decodeRubble } from './terrain.js';
+import { isRubble, generateRubble, generateSites, encodeRubble, decodeRubble } from './terrain.js';
+import { previewClearance, designateClearance, cancelClearance, setClearCrew, setSiteTarget, discoverSite, startWork, stepWork, aftermathWork, workInfo, validateWork } from './work.js';
 import { STANCES, fallbackStatus } from './stance.js';
 import { encounterAt, spawnSchedule } from './encounters.js';
 import { campaignComplete, garrisonCap, lockedTool, rankForXp, unlocksAt, victoryXp } from './progression.js';
@@ -71,6 +72,7 @@ export function createZombieState(seed=CONFIG.seed,{settlementSeed}={}) {
   const state={stageId:'zombie',phase:'prep',siegeIndex:1,salvage:rules().startingSalvage,time:0,tick:0,speed:1,rng:createRng(seed),nextId:1,
     zombie:{keep,structures:[],archers:[],reserve:[],zombies:[],corpses:new Float32Array(N),rubble:new Uint8Array(N),rubbleRevision:0,structureRevision:0,rampRevision:0,postingRevision:0,
       survived:0,spawned:0,spawnIndex:0,killed:0,corpseLost:0,archerMass:0,blasts:[],schedule:[],keepReached:false,
+      clearance:{},clearCrew:rules().work.clearCrew,sites:[],aftermathWorked:0,
       encounterSeed:seed>>>0,seenUnlocks:0,leadership:{xp:0,rank:rankForXp(0),rewarded:0},groups:[],zones:[],alarms:[]}};
   prepareEncounter(state);
   for(let i=0;i<rules().startingArchers;i++) state.zombie.reserve.push(newArcher(state));
@@ -270,6 +272,9 @@ export function deserializeZombie(text) {
   const saved=JSON.parse(text), state=saved?.state;
   if(![1,2,3,4,5,6,7,8].includes(saved?.version)||state?.stageId!=='zombie'||state.phase!=='prep'||!state.zombie) throw new Error('Invalid Zombie Siege save');
   const z=state.zombie,k=ZOMBIE_MAP.keep;
+  if(z.clearance===undefined) z.clearance={};
+  if(z.clearCrew===undefined) z.clearCrew=rules().work.clearCrew;
+  if(z.aftermathWorked===undefined) z.aftermathWorked=z.survived;
   if(z.terrainWidth!==undefined&&z.terrainWidth!==W||z.terrainHeight!==undefined&&z.terrainHeight!==W) throw new Error('Invalid rubble dimensions');
   for(const key of ['terrainSeed','settlementSeed']) if(z[key]!==undefined&&(!Number.isInteger(z[key])||z[key]!==(z[key]>>>0))) throw new Error('Invalid terrain seed');
   if(saved.version===8) {
@@ -347,6 +352,11 @@ export function deserializeZombie(text) {
     for(const s of z.structures) for(let dy=-1;dy<=1;dy++) for(let dx=-1;dx<=1;dx++)
       if(validTile(s.x+dx,s.y+dy)) z.rubble[(s.y+dy)*W+s.x+dx]=0;
   }
+  if(z.sites===undefined) {
+    z.sites=[];
+    if(z.terrainSeed!==undefined) generateSites(state,z.terrainSeed);
+  }
+  validateWork(state);
   for(const a of z.archers) {
     if(!Number.isSafeInteger(a.id)||ids.has(a.id)||!validTile(Math.floor(a.x),Math.floor(a.y))||![0,1].includes(a.layer)||
       a.kind!==undefined&&!SOLDIER_KINDS.includes(a.kind)||a.targetMode!==undefined&&!sniperModes().includes(a.targetMode)||
@@ -406,7 +416,14 @@ export function deserializeZombie(text) {
   const g=graph(state);
   if(z.archers.some(a=>!supported(g,nodeOf(a)))||z.archers.filter(a=>isRoof(state,nodeOf(a))).length>rules().roofCapacity) throw new Error('Invalid archer location');
   for(const house of buildings(state,'house')) if(z.archers.filter(a=>a.layer===1&&at(state,nodeOf(a)%W,Math.floor(nodeOf(a)%N/W))?.building===house.building).length>rules().economy.roofCapacity) throw new Error('Invalid house roof occupancy');
+  // Loading preserves saved work allocations (including migrated idle jobs).
+  // Targets fill vacancies on the next ordinary assignment event, not reload.
+  const crewTarget=z.clearCrew,siteTargets=z.sites.map(site=>({site,target:site.target}));
+  z.clearCrew=z.civilians.filter(c=>c.job==='clear').length;
+  for(const {site} of siteTargets) site.target=z.civilians.filter(c=>c.job==='salvage'&&c.site===site.id).length;
   assignHomes(state);
+  z.clearCrew=crewTarget;
+  for(const {site,target} of siteTargets) site.target=target;
   return state;
 }
 
@@ -417,6 +434,7 @@ export function stepZombie(state,dt=rules().dt) {
   while(z.spawnIndex<z.schedule.length&&z.schedule[z.spawnIndex].t<=state.time) spawnZombie(state,z.schedule[z.spawnIndex++]);
   stepCombat(state,dt);
   stepCivilians(state,dt);
+  stepWork(state,dt);
   warnGates(state);
   stepOrders(state,ORDER_ACTIONS);
   const roof=new Set(keepRoofNodes(state));
@@ -453,6 +471,7 @@ function finish(state,result,reason) {
   const gathered=won?projectedHarvest(state):{harvest:0,waste:0};
   state.results={result,reason,siegeIndex:state.siegeIndex,killed:z.killed,neutralised:z.zombies.filter(a=>a.hp>0&&a.neutralised).length,
     harvest:gathered.harvest,waste:gathered.waste,
+    salvageDelivered:z.workTotals?.salvageDelivered??0,rubbleCleared:z.workTotals?.rubbleCleared??0,aftermathSalvage:0,aftermathCleared:0,
     civiliansLost:state.snapshot.zombie.civilians.length-z.civilians.filter(c=>c.alive!==false).length,
     recoveryMass,corpseLost:z.corpseLost??0,corpseBurned:z.fire?.burned??0,recoverySalvage,victorySalvage,salvagePayout,
     archersAlive,archersLost:garrison-archersAlive,reserveCount:z.reserve.filter(alive).length,ordersCompleted,xpEarned,rank,promoted:rank!==z.leadership.rank,
@@ -906,6 +925,7 @@ export function zombieApi(getState,setState,returnToTitle) {
       for(const a of z.archers) resetMorale(a);
       resetOrders(state);resetZones(state);resetFire(state);
       startEvacuation(state);
+      startWork(state);
       for(const a of z.archers) supply(a);
       const encounter=encounterAt(state.siegeIndex,z.encounterSeed);
       z.totalZombies=encounter.count;
@@ -928,7 +948,7 @@ export function zombieApi(getState,setState,returnToTitle) {
         leadership.rank=rankForXp(leadership.xp);
         leadership.rewarded=state.siegeIndex;
       }
-      const gathered=harvest(state);
+      const work=aftermathWork(state),gathered=harvest(state);
       if(state.siegeIndex>z.survived) state.salvage+=state.results.salvagePayout;
       z.survived++;state.siegeIndex++;
       state.phase='prep';state.time=0;state.tick=0;state.speed=1;
@@ -948,7 +968,7 @@ export function zombieApi(getState,setState,returnToTitle) {
       for(const a of z.archers) supply(a);
       z.schedule=[];z.spawnIndex=0;z.spawned=0;prepareEncounter(state);
       resetCivilians(state);
-      delete state.snapshot;delete state.results;changed(state);return {ok:true,harvest:gathered.harvest,waste:gathered.waste};
+      delete state.snapshot;delete state.results;changed(state);return {ok:true,harvest:gathered.harvest,waste:gathered.waste,...work};
     }),
     retry:run(state=>{
       if(state.phase!=='defeat'||!state.snapshot) return fail('Defeat retry only');
@@ -971,7 +991,10 @@ export function zombieApi(getState,setState,returnToTitle) {
     }),
   };
   api.build=api.place;api.buildLine=api.placeLine;api.buildBridge=api.placeBridge;
+  api.addCivilians=api.debugAddCivilians;
   Object.assign(api,{
+    previewClearance:read(previewClearance),designateClearance:run(designateClearance),cancelClearance:run(cancelClearance),
+    setClearCrew:run(setClearCrew),setSiteTarget:run(setSiteTarget),discoverSite:run(discoverSite),workInfo:read(workInfo),
     logisticsPreview:read((state,candidate)=>logisticsPreview(state,candidate,(view,option)=>option.mode!==undefined?
       setGateMode(view,option.id,option.mode):placePiece(view,()=>{},option.type,option.x,option.y,option))),
     assignWorkers:run((state,job,count,site=null)=>{const result=assignWorkers(state,job,count,site);if(result.ok) changed(state);return result;}),

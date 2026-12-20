@@ -111,6 +111,20 @@ export function surfaceHeight(stateOrGraph, unitOrNode) {
 
 export function invalidate(state) { cache.delete(branch(state)); }
 
+/** Terrain changes weights, never topology. Refresh only incoming ground edges
+ * and discard all derived searches, retaining a new graph identity/revision. */
+export function invalidateTerrainTile(state, tile) {
+  const z = branch(state), old = cache.get(z);
+  if (!old || old.structureRevision !== z.structureRevision || old.rampRevision !== z.rampRevision || old.rubbleRevision !== z.rubbleRevision - 1) {
+    invalidate(state); return;
+  }
+  const adj = old.adj.slice(), ground = { ...old, terrainRubble: z.rubble };
+  for (const from of neighbours(tile)) if (old.walk[from] && old.walk[tile])
+    adj[from] = old.adj[from].map(edge => edge.node === tile ? { node: tile, ...groundEdge(ground, from, tile) } : edge);
+  cache.set(z, { ...old, adj, terrainRubble: z.rubble, rubbleRevision: z.rubbleRevision,
+    flow: undefined, keepReach: undefined, friendlyAdj: undefined, friendlyView: undefined });
+}
+
 // The keep's own doorway: a ground tile outside it and the roof tile its
 // internal stair lands on. The stair is a timed edge between them. Friendly
 // units always use it; hostile movement needs the door battered down first.

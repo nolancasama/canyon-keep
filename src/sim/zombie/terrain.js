@@ -1,6 +1,6 @@
 import { CONFIG } from '../../config.js';
 import { ZOMBIE_MAP, ZOMBIE_SIZE } from '../../data/zombie/map.js';
-import { invalidate } from './graph.js';
+import { invalidate, invalidateTerrainTile } from './graph.js';
 
 const branch = state => state.zombie ?? state;
 const terrainMap = state => branch(state).map?.map ?? ZOMBIE_MAP.map;
@@ -29,6 +29,10 @@ export function isRubble(state, x, y) {
   return Number.isInteger(x) && Number.isInteger(y) && x >= 0 && y >= 0 && x < width && y < height && rubbleAt(state, y * width + x);
 }
 
+export function siteAt(state, x, y) {
+  return branch(state).sites?.find(site => x >= site.x && x < site.x + site.w && y >= site.y && y < site.y + site.h) ?? null;
+}
+
 export function rubbleSpeedAt(state, x, y) {
   return isRubble(state, Math.floor(x), Math.floor(y)) ? rules().rubbleSpeed : 1;
 }
@@ -42,17 +46,67 @@ export function setRubbleTile(state, x, y, rubble) {
   const { width, height } = terrainSize(state), z = branch(state);
   if (!Number.isInteger(x) || !Number.isInteger(y) || x < 0 || y < 0 || x >= width || y >= height) return false;
   const value = rubble ? 1 : 0, tile = y * width + x;
+  if (!rubble && siteAt(state, x, y)) return false;
   if ((z.rubble?.[tile] ?? 0) === value) return false;
   z.rubble ??= new Uint8Array(width * height);
   z.rubble[tile] = value;
   z.rubbleRevision = (z.rubbleRevision ?? 0) + 1;
-  invalidate(state);
+  invalidateTerrainTile(state, tile);
   return true;
 }
 
 /** The caller owns any clearance reward. A cleared tile is an idempotent no-op. */
 export function clearRubbleTile(state, x, y) {
   return setRubbleTile(state, x, y, false);
+}
+
+/** Site selection has its own deterministic noise and never consumes battle RNG. */
+export function generateSites(state, seed, options = {}) {
+  const z = branch(state), map = options.map ?? terrainMap(state);
+  const width = options.width ?? map[0].length, height = options.height ?? map.length;
+  const keep = options.keep ?? z.keep ?? ZOMBIE_MAP.keep;
+  const entries = options.entries ?? ZOMBIE_MAP.entries, door = options.door ?? CONFIG.zombie.keepDoor;
+  const r = CONFIG.zombie.sites, size = 3, cx = keep.x + keep.w / 2, cy = keep.y + keep.h / 2;
+  const variants = ['scrapyard', 'depot', 'factory', 'warehouse'], sites = [];
+  const phase = noise(seed, 0, 0x2af31ec7) * Math.PI * 2;
+  const candidates = [];
+  for (let y = 0; y <= height - size; y++) for (let x = 0; x <= width - size; x++) {
+    let valid = true;
+    // The same one-tile structure margin preserved by old-save migration
+    // also keeps a generated site from making an existing foundation illegal.
+    for (let yy = y - r.margin; yy < y + size + r.margin && valid; yy++) for (let xx = x - r.margin; xx < x + size + r.margin; xx++) {
+      const cell = map[yy]?.[xx];
+      if (cell === undefined || cell === '#' || cell === 'T' ||
+          xx >= keep.x && xx < keep.x + keep.w && yy >= keep.y && yy < keep.y + keep.h ||
+          xx === door.x && yy === door.y || z.structures?.some(s => s.x === xx && s.y === yy)) { valid = false; break; }
+    }
+    if (!valid || entries.some(entry => {
+      const dx = Math.max(x - entry.x, 0, entry.x - (x + size - 1));
+      const dy = Math.max(y - entry.y, 0, entry.y - (y + size - 1));
+      return Math.max(dx, dy) <= rules().entryMargin;
+    })) continue;
+    // Tile centres define the distance of the nearest footprint tile.
+    const dx = Math.max(x + 0.5 - cx, 0, cx - (x + size - 0.5));
+    const dy = Math.max(y + 0.5 - cy, 0, cy - (y + size - 0.5));
+    candidates.push({ x, y, distance: Math.hypot(dx, dy), angle: Math.atan2(y + size / 2 - cy, x + size / 2 - cx), jitter: noise(seed, y * width + x, 0x51bc02a9) });
+  }
+  for (let i = 0; i < r.count; i++) {
+    const near = i === 0, min = near ? r.nearMin : r.farMin, max = near ? r.nearMax : r.farMax;
+    const angle = phase + (near ? 0 : (i - 1) * Math.PI * 2 / Math.max(1, r.count - 1));
+    const angleGap = a => Math.abs(Math.atan2(Math.sin(a - angle), Math.cos(a - angle)));
+    const choices = candidates.filter(p => p.distance >= min && p.distance <= max && !sites.some(s => p.x < s.x + s.w + r.margin && p.x + size + r.margin > s.x && p.y < s.y + s.h + r.margin && p.y + size + r.margin > s.y));
+    choices.sort((a, b) => (angleGap(a.angle) + a.jitter * r.angleJitter) - (angleGap(b.angle) + b.jitter * r.angleJitter) || a.y - b.y || a.x - b.x);
+    const choice = choices[0];
+    if (!choice) continue; // Smaller custom maps can have no eligible annulus.
+    sites.push({ id: i + 1, variant: variants[Math.floor(noise(seed, i, 0x187ef639) * variants.length)], x: choice.x, y: choice.y, w: size, h: size,
+      slots: r.slots, reserve: near ? r.nearReserve : r.farReserve, discovered: near, target: near ? r.nearTarget : 0 });
+  }
+  z.sites = sites;
+  z.rubble ??= new Uint8Array(width * height);
+  for (const site of sites) for (let y = site.y; y < site.y + site.h; y++) for (let x = site.x; x < site.x + site.w; x++) z.rubble[y * width + x] = 1;
+  z.rubbleRevision = (z.rubbleRevision ?? 0) + 1;
+  invalidate(state);
+  return sites;
 }
 
 /** Map dimensions and map data are parameters so larger maps need no terrain rewrite. */
@@ -83,6 +137,7 @@ export function generateRubble(state, seed, options = {}) {
   z.terrainSeed = seed >>> 0;
   z.terrainWidth = width; z.terrainHeight = height;
   z.rubble = rubble;
+  generateSites(state, seed, { ...options, map, width, height, keep, entries, door });
   z.rubbleRevision = (z.rubbleRevision ?? 0) + 1;
   invalidate(state);
   return rubble;

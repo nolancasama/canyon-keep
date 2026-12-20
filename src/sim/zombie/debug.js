@@ -6,6 +6,7 @@ import { destroyPiece } from './combat.js';
 import { assignHomes, startEvacuation } from './civilians.js';
 import { clearHistory } from './construction.js';
 import { clearRubbleTile, isRubble, rubbleSpeedAt, setRubbleTile, terrainSize } from './terrain.js';
+import { discoverSite, instantClearDesignated } from './work.js';
 
 // Debug sandbox (SPEC §16.16). A sandbox is an ordinary Zombie Siege state that
 // carries `zombie.debug`; the campaign state it was opened from is parked,
@@ -63,6 +64,11 @@ export function debugApi({ getState, setState, returnToTitle, run, prepareEncoun
     return { ok: true, building: piece.building, hp: piece.hp, destroyed: piece.destroyed };
   };
   return {
+    instantClearDesignated: sandbox(instantClearDesignated),
+    revealSites: sandbox(state => {
+      for (const site of state.zombie.sites) discoverSite(state, site.id);
+      return { ok: true, count: state.zombie.sites.length };
+    }),
     debugStatus() {
       const debug = getState().zombie?.debug;
       return debug ? { active: true, unlockAll: debug.unlockAll, unlimitedSalvage: debug.unlimitedSalvage,

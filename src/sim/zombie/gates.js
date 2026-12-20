@@ -10,8 +10,8 @@ const changed = state => { state.zombie.structureRevision++; invalidate(state); 
 
 // Logical endpoints matter as well as the figure's tile: a step is occupied
 // until it finishes, even after the figure has crossed its tile boundary.
-function occupies(unit, tile) {
-  return unit.hp > 0 && (nodeOf(unit) === tile || unit._moveTo === tile ||
+function occupies(unit, tile, active = unit.hp > 0) {
+  return active && (nodeOf(unit) === tile || unit._moveTo === tile ||
     unit.climb?.from === tile || unit.climb?.to === tile ||
     unit.layer !== 1 && Math.floor(unit.y) * W + Math.floor(unit.x) === tile);
 }
@@ -24,6 +24,13 @@ function useOf(state, gate) {
     const occupied = occupies(unit, tile);
     if (occupied) soldier = true;
     const path = unit.route ?? [], current = nodeOf(unit), offset = path[0] === current ? 1 : 0;
+    if (path[offset] === tile) request = true;
+    if (occupied || path.slice(offset, offset + CONFIG.zombie.gateApproachSteps).includes(tile)) users++;
+  }
+  for (const unit of state.zombie.civilians ?? []) {
+    if (unit.alive === false || unit.sheltered || !unit.work) continue;
+    const occupied = occupies(unit, tile, true), path = unit.work.path ?? [], offset = unit.work.index;
+    if (occupied) soldier = true;
     if (path[offset] === tile) request = true;
     if (occupied || path.slice(offset, offset + CONFIG.zombie.gateApproachSteps).includes(tile)) users++;
   }
