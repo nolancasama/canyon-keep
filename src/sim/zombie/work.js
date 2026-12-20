@@ -32,7 +32,7 @@ export function previewClearance(state, { mode, from, to = from } = {}, dimensio
   }
   // Undiscovered ground cannot be designated (SPEC §16.31): only explored tiles.
   const explored = tile => !state.zombie.fog || state.zombie.debug?.fogOff || state.zombie.fog.explored[tile];
-  const tiles = candidates.filter(p => rubbleAt(state, p.y * width + p.x) && !siteAt(state, p.x, p.y) && explored(p.y * width + p.x)).map(p => p.y * width + p.x);
+  const tiles = candidates.filter(p => rubbleAt(state, p.y * width + p.x) && !siteAt(state, p.x, p.y) && !state.zombie.structures.some(s => s.x === p.x && s.y === p.y && (s.type === 'stairs' || s.type === 'highstairs')) && explored(p.y * width + p.x)).map(p => p.y * width + p.x);
   const fresh = tiles.filter(tile => !Object.hasOwn(state.zombie.clearance, tile)).length;
   return { ok: true, tiles, skipped: candidates.length - tiles.length, fresh, yield: tiles.length * CONFIG.zombie.rubbleSalvage };
 }

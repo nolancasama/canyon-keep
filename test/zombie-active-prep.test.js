@@ -333,3 +333,47 @@ test('salvage buildings: saves round-trip exactly and v8 saves gain buildings fr
   const bad = JSON.parse(text); bad.state.zombie.structures.find(s => s.type === 'salvagebuilding').high = 'yes';
   assert.throws(() => deserializeZombie(JSON.stringify(bad)));
 });
+
+test('standalone roof stairs preserve rubble, connect both ways and survive save and collapse', () => {
+  for (const high of [false, true]) {
+    let fixture;
+    for (let seed = 1; seed <= 20 && !fixture; seed++) {
+      const g = campaign(123, seed);
+      g.state.siegeIndex = 5; g.z.survived = 4;
+      g.z.fog.explored.fill(1);
+      for (const site of g.z.sites.filter(s => s.building != null && (R.sites.buildings[s.variant].height === 'high') === high)) {
+        for (const [dx, dy, dir] of [[-1,0,'w'],[1,0,'e'],[0,-1,'n'],[0,1,'s']]) {
+          const x=site.x+1+dx*2, y=site.y+1+dy*2, type=high?'highstairs':'stairs';
+          if (g.api.preview(type,x,y,{dir}).ok) { fixture={g,site,x,y,dir,type}; break; }
+        }
+        if (fixture) break;
+      }
+    }
+    assert.ok(fixture, 'a suitable roof and entrance exist');
+    const {g,site,x,y,dir,type}=fixture, [dx,dy]={n:[0,-1],e:[1,0],s:[0,1],w:[-1,0]}[dir];
+    setRubbleTile(g.state,x,y,true);
+    const designation={mode:'tile',from:{x,y}};
+    assert.deepEqual(g.api.designateClearance(designation).tiles,[tile(x,y)]);
+    const preview=g.api.preview(type,x,y,{dir});
+    ok(preview); assert.equal(preview.cost,g.api.price(type));
+    assert.equal(g.api.preview(high?'stairs':'highstairs',x,y,{dir}).ok,false);
+    assert.equal(g.api.preview(type,x,y,{dir:dir==='n'?'s':'n'}).ok,false);
+    const placed=g.api.place(type,x,y,{dir}); ok(placed);
+    assert.equal(placed.cost,preview.cost);
+    assert.ok(isRubble(g.state,x,y));
+    assert.equal(g.z.clearance[tile(x,y)],undefined);
+    assert.deepEqual(g.api.previewClearance(designation).tiles,[]);
+    const ground=tile(x+dx,y+dy), stair=N+tile(x,y), roof=N+tile(x-dx,y-dy);
+    assert.ok(route(g.state,ground,[roof])); assert.ok(route(g.state,roof,[ground]));
+    const copy=deserializeZombie(serializeZombie(g.state));
+    assert.equal(copy.zombie.structures.find(s=>s.id===placed.id).dir,dir);
+    assert.ok(route(copy,ground,[roof]));
+    const roofPiece=g.z.structures.find(s=>s.building===site.building);
+    damageBuilding(g.state,roofPiece,roofPiece.hp); destroyPiece(g.state,roofPiece);
+    assert.ok(graph(g.state).decks[tile(x,y)]);
+    assert.equal(graph(g.state).decks[roof-N],null);
+    assert.ok(route(g.state,ground,[stair]));
+    ok(g.api.demolish(x,y));
+    assert.ok(isRubble(g.state,x,y));
+  }
+});

@@ -72,7 +72,7 @@ Object.assign(tools,{
   halfwall:['Half Wall','▱','Drag low stone obstacles. Both factions must vault them; zombies wear them down.'],
   ditch:['Ditch','▰','Drag trenches on open ground. Corpses gradually fill them.'],
   walkway:['Walkway','┅','Drag a raised timber deck over open ground. Soldiers cross and fight on it while the horde walks beneath; reach it from a wall stair. A crowd under a manned walkway wears its posts down.'],
-  stairs:['Stairs','≡','Click an intact wall to add recessed stairs, or a walkway to turn that tile into a timber stair from the ground. They face the side nearest the keep; R turns them. Only the arrow side gives access.'],
+  stairs:['Stairs','≡','Convert an intact wall or walkway, or build beside a matching salvage roof. The arrow marks the ground entrance; R turns it.'],
   charge:['Explosive Charge','✸','Click open ground to bury a charge. It fires when enough zombies gather (Proximity) or on your order (Manual). Hurts walls and archers too.']
 });
 tools.wall[0]='Steel Wall';tools.highwall[0]='Concrete Wall';tools.halfwall[0]='Pallet Barricade';tools.ditch[0]='Trench';
@@ -404,7 +404,7 @@ export class ZombieInterface {
     }
     if(pieces.has(this.tool)){
       if(spans.has(this.tool))result=this.api.placeBridge(start.x,start.y,this.hover.x,this.hover.y,this.tool);
-      else if(singles.has(this.tool))result=this.api.place(this.tool,this.hover.x,this.hover.y,{dir:this.stairDir});
+      else if(singles.has(this.tool))result=this.api.place(this.tool==='stairs'?(this.previewCells[0]?.toolType??'stairs'):this.tool,this.hover.x,this.hover.y,{dir:this.stairDir});
       else result=this.api.placeLine(this.tool,start.x,start.y,this.hover.x,this.hover.y);
     }
     else if(this.tool==='replant')result=this.api.replant(this.hover.x,this.hover.y);
@@ -623,7 +623,7 @@ export class ZombieInterface {
       const r=this.api.previewGroup([...this.selectedIds],start.x,start.y,this.hover.x,this.hover.y,layer);this.groupPlan=r;this.accessPlan=r.access??null;
       this.previewCells=r.ok?r.assignments.map(p=>({x:Math.floor(p.x),y:Math.floor(p.y),ok:true,post:true})):[...(r.cells??[]).map(p=>({x:Math.floor(p.x),y:Math.floor(p.y),ok:false,reason:r.reason})),{...this.hover,ok:false,reason:r.reason}];return;}
     this.economy.previewData=null;
-    if(this.tool==='stairs'){if(this.stairAuto)this.stairDir=this.api.bestStairDir(this.hover.x,this.hover.y)??this.stairDir;const r=this.api.preview('stairs',this.hover.x,this.hover.y,{dir:this.stairDir});this.previewCells=[{...this.hover,...r,dir:this.stairDir}];this.lineCost=r.cost??0;}
+    if(this.tool==='stairs'){if(this.stairAuto)this.stairDir=this.api.bestStairDir(this.hover.x,this.hover.y)??this.stairDir;const [dx,dy]={n:[0,-1],e:[1,0],s:[0,1],w:[-1,0]}[this.stairDir];const roof=this.structureAt({x:this.hover.x-dx,y:this.hover.y-dy});const toolType=!this.structureAt(this.hover)&&roof?.type==='salvagebuilding'&&roof.high?'highstairs':'stairs';const r=this.api.preview(toolType,this.hover.x,this.hover.y,{dir:this.stairDir});this.previewCells=[{...this.hover,...r,toolType,dir:this.stairDir}];this.lineCost=r.cost??0;}
     else if(['farm','house','granary'].includes(this.tool)){const r=this.api.preview(this.tool,this.hover.x,this.hover.y,{dir:this.stairDir}),size=this.tool==='farm'?CONFIG.zombie.economy.farmSize:2;this.previewCells=Array.from({length:size*size},(_,i)=>({...r,x:this.hover.x+i%size,y:this.hover.y+Math.floor(i/size),cost:(r.cost??0)/(size*size),dir:this.stairDir}));this.lineCost=r.cost??0;}
     else if(this.tool==='charge'){const r=this.api.preview('charge',this.hover.x,this.hover.y);this.previewCells=[{...this.hover,...r,charge:true}];this.lineCost=r.cost??0;}
     else if(pieces.has(this.tool)){const start=this.drag?.start??this.hover,r=this.api.previewLine(this.tool,start.x,start.y,this.hover.x,this.hover.y);this.previewCells=r.tiles;this.lineCost=r.cost;

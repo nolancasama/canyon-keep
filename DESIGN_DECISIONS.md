@@ -3621,3 +3621,13 @@ Every civilian seeks shelter for the whole siege and resumes work after victory.
 Siege is a defensive phase. Keeping crews working with danger retreats and
 compensating economy changes were rejected. The expected income drop is
 intentional and should be judged by playtest.
+
+## 2026-12-21 — Standalone stairs to salvage roofs
+
+Allow full-price standard and high stairs on rubble or cleared ground directly
+against matching salvage roofs, with a walkable ground entrance opposite the
+roof. Roofs deep in rubble previously required clearance or walkway chains;
+high roofs had no standalone approach. Rubble remains beneath the stair and
+clearance cannot remove it. Rejected simply deleting stair names from the
+rubble restriction list: stairs were conversions, so that alone adds no new
+placement. A general rubble exemption would also loosen unrelated foundations.

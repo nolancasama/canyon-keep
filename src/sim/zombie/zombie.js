@@ -9,7 +9,7 @@ import { resetFire } from './fire.js';
 import { shotCheck, spawnZombie, stepCombat, pileProgress, startDrawbridge, settleDrawbridges, drawbridgeJammed, detonateCharge, kindOf, sniperModes } from './combat.js';
 import { resetMorale } from './morale.js';
 import { pillarAt, derivePillars, foundationTiles, supported as walkwayHeld } from './walkways.js';
-import { isRubble, generateRubble, generateSites, encodeRubble, decodeRubble, raiseSiteBuildings } from './terrain.js';
+import { isRubble, siteAt, generateRubble, generateSites, encodeRubble, decodeRubble, raiseSiteBuildings } from './terrain.js';
 import { previewClearance, designateClearance, cancelClearance, setClearCrew, setSiteTarget, discoverSite, startSiegeEvacuation, startPrepWork, stepWork, aftermathWork, workInfo, validateWork, orderCivilian, civilianInfo } from './work.js';
 import { tickPrepArchers } from './combat.js';
 import { rampHeight, isSalvageBuilding } from './graph.js';
@@ -560,15 +560,29 @@ export function zombieApi(getState,setState,returnToTitle) {
       const existing=at(state,x,y);
       const walkwayWall=type==='wall'&&isWalkway(existing)&&carriesDeck(existing);
       if(walkwayWall&&foundationTiles({...existing,type:'wall'}).some(p=>isRubble(state,p.x,p.y))) return {...fail('Clear the rubble beneath first'),cost};
-      const timberStairs=type==='stairs'&&isWalkway(existing);
-      if(!timberStairs&&['wall','highwall','gate','highgate','stairs','highstairs','halfwall','ditch','connector','highconnector'].includes(type)&&isRubble(state,x,y)) return {...fail('Rubble: clear it first'),cost};
+      if(['wall','highwall','gate','highgate','halfwall','ditch','connector','highconnector'].includes(type)&&isRubble(state,x,y)) return {...fail('Rubble: clear it first'),cost};
       if(type==='walkwaystairs') return {...fail('Use the Stairs tool on a walkway'),cost};
       if(walkwayWall) {
         cost-=api.price('walkway');
         if(state.salvage<cost) return {...fail('Not enough salvage'),cost};
         return {ok:true,cost,replaces:existing.id,conversion:true,type:'wall'};
       } else if(type==='stairs'||type==='highstairs') {
+        if(!existing) {
+          const dir=options?.dir??'n', step=DIRS[dir];
+          if(!step) return {...fail('Choose an entrance direction: n, e, s or w'),cost};
+          const roof=at(state,x-step[0],y-step[1]);
+          if(siteAt(state,x,y)||ZOMBIE_MAP.spawns.some(e=>e.x===x&&e.y===y)) return {...fail('Unbuildable ground'),cost};
+          if(!isSalvageBuilding(roof)||!carriesDeck(roof)||pieceHeight(roof)!==pieceHeight({type})) return {...fail('Stairs need a wall, high wall or walkway, or a matching salvage roof opposite the entrance'),cost};
+          const stair={type,x,y};
+          const entrance=stairEntrance(state,stair,dir);
+          if(!entrance.ok) return {...entrance,cost};
+          const [dx,dy]=step;
+          if(!graph(state).walk[(y+dy)*W+x+dx]) return {...fail('Stair entrance needs walkable ground'),cost};
+          if(state.salvage<cost) return {...fail('Not enough salvage'),cost};
+          return {ok:true,cost,type,dir,access:stairStatus(state,stair,dir)};
+        }
         if(!existing||!['wall','highwall','walkway'].includes(existing.type)||existing.destroyed||existing.rubble||existing.hp<=0) return {...fail('Stairs convert an intact wall, high wall or walkway'),cost};
+        if(!isWalkway(existing)&&isRubble(state,x,y)) return {...fail('Rubble: clear it first'),cost};
         // A walkway tile becomes a timber walkway stair in place (SPEC §16.25).
         const stairType={highwall:'highstairs',walkway:'walkwaystairs'}[existing.type]??'stairs',dir=options?.dir??'n';
         if(type==='highstairs'&&stairType!=='highstairs') return {...fail('High stairs need a high wall'),cost};
@@ -635,6 +649,8 @@ export function zombieApi(getState,setState,returnToTitle) {
       const inherited=old?old.invest.map(({prep,salvage})=>({prep,salvage:salvage*old.hp/old.maxHp})):[];
       const s={id:state.nextId++,type,x,y,hp:hpOf(type),maxHp:hpOf(type),cost:old?api.price(type):check.cost,
         invest:[...inherited,investment(state,check.cost)],destroyed:false,rubble:false};
+      if(check.dir) s.dir=check.dir;
+      if(isStairPiece(s)) delete z.clearance[y*W+x];
       if(old?.repair?.prep===state.siegeIndex) s.repair={...old.repair,hp:old.repair.hp*s.maxHp/old.maxHp};
       record(old?[old]:[],[s]);
       if(old) z.structures.splice(z.structures.indexOf(old),1);
@@ -664,7 +680,9 @@ export function zombieApi(getState,setState,returnToTitle) {
     // The most useful entrance for a stair in this wall: the side with the
     // shortest walk from the keep, else any physically valid side, else null.
     bestStairDir:run((state,x,y)=>{
-      const s=at(state,x,y);if(!s||!(['wall','highwall','walkway'].includes(s.type)||isStairPiece(s))||!carriesDeck(s)) return null;
+      const s=at(state,x,y);
+      if(!s) return Object.keys(DIRS).find(dir=>previewPiece(state,'stairs',x,y,{dir}).ok||previewPiece(state,'highstairs',x,y,{dir}).ok)??null;
+      if(!(['wall','highwall','walkway'].includes(s.type)||isStairPiece(s))||!carriesDeck(s)) return null;
       const open=Object.keys(DIRS).map(dir=>stairStatus(state,s,dir)).filter(a=>a.valid);
       return open.reduce((best,a)=>!best||a.distance<best.distance?a:best,null)?.dir??null;
     }),

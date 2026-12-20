@@ -1672,7 +1672,7 @@ export class ZombieRenderer {
         continue;
       }
       if (p.ok && (ui.tool === 'stairs' || ui.tool === 'highstairs')) {
-        c.save(); c.globalAlpha = .65; this.stairs(c, { ...p, type: ui.tool }); c.restore();
+        c.save(); c.globalAlpha = .65; this.stairs(c, { ...p, type: p.type ?? ui.tool }); c.restore();
       }
       if (p.fallback && p.ok) {
         // A planned fallback: a green flag, not a filled destination.

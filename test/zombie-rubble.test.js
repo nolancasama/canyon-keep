@@ -42,8 +42,9 @@ test('rubble: shared construction validation refuses every solid footprint and l
   const g=zombieGameAt(8);
   setRubbleTile(g.state,20,20,1);
   for(const type of ['wall','highwall','gate','highgate','stairs','highstairs','halfwall','ditch','connector','highconnector','farm','house','granary']) {
-    assert.equal(g.api.preview(type,20,20).reason,'Rubble: clear it first',type);
-    assert.equal(g.api.place(type,20,20).reason,'Rubble: clear it first',type);
+    const reason=['stairs','highstairs'].includes(type)?'Stairs need a wall, high wall or walkway, or a matching salvage roof opposite the entrance':'Rubble: clear it first';
+    assert.equal(g.api.preview(type,20,20).reason,reason,type);
+    assert.equal(g.api.place(type,20,20).reason,reason,type);
   }
   const preview=ok(g.api.previewLine('wall',19,20,21,20));
   assert.deepEqual(preview.tiles.map(t=>[t.ok,t.reason]),[[true,undefined],[false,'Rubble: clear it first'],[true,undefined]]);

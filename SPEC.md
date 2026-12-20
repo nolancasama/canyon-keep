@@ -3206,10 +3206,10 @@ saved. All terrain balance values live under `CONFIG.zombie`.
   increments its revision and invalidates navigation and route caches;
   movement reads terrain in O(1), without a new full-map tick scan.
 - **Construction.** Shared placement validation refuses wall, high wall,
-  gate, high gate, stairs, high stairs, half wall, ditch, connector, high
+  gate, high gate, half wall, ditch, connector, high
   connector, house, farm and granary when any footprint tile is rubble:
   `Rubble: clear it first`. Gate upgrades and wall-to-high-wall conversion
-  follow the same rule. Walkways, walkway stairs, charges, bridges and
+  follow the same rule. Standalone roof stairs (§16.32), walkways, walkway stairs, charges, bridges and
   drawbridges may stand over rubble and never clear it. Line previews report
   each blocked tile through the existing per-tile preview result.
 - **Walkway to steel wall.** `place('wall',x,y)` converts an intact walkway
@@ -3274,7 +3274,8 @@ designations and staffed unreachable sites.
 `z.clearance` maps tile indices to progress from 0 to 1. Preparation-only
 `previewClearance({mode:'tile'|'line'|'rect',from:{x,y},to:{x,y}})` returns
 `{tiles:[tileIndex,...],skipped:n}`. It accepts only rubble outside salvage
-sites; line gestures use construction's horizontal-then-vertical tile rule,
+sites and stair structures; placing a standalone stair cancels an existing
+designation on its tile. Line gestures use construction's horizontal-then-vertical tile rule,
 and rectangles include both corners. `designateClearance` adds those tiles
 for free, retaining existing progress. `cancelClearance` removes them and
 discards their progress. These changes are outside construction undo.
@@ -3537,6 +3538,13 @@ around the footprint) and delivery are unchanged; depletion never removes the
 building, so roofs stay useful positions. Undiscovered buildings are not
 drawn. Clicking a building selects its site; the site panel shows roof height,
 HP and whether the roof is reachable from the keep.
+
+On an empty buildable tile outside a site footprint, Stairs or High Stairs may
+be built at full catalog price against a standing salvage roof of matching
+height, on rubble or cleared ground. The entrance faces away from the roof and
+must be walkable ground. The stair retains any rubble beneath it, joins the roof
+through ordinary deck edges, and is otherwise a normal stair. Existing stair
+conversions retain their rules and prices; other empty tiles are refused.
 
 Save v9 stores the pieces. Loading a v1–v8 save raises a building on every
 non-scrapyard site whose footprint is free of structures and soldiers; a
