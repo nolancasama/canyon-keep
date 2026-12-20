@@ -8,6 +8,7 @@ import { zombieSave } from '../src/ui/zombie-save.js';
 // Controller/DOM contract checks only; these stubs do not verify browser layout,
 // native canvas output, GPU rendering or aesthetic acceptance.
 const fixtureOwners=new WeakSet();
+function startSiege(ui){ui.action('start');while(ui.finishingPreparation)ui.advancePreparationFinish();}
 function fixture(t,siege=7,cssWidth=1280){
   if(!fixtureOwners.has(t)){
     fixtureOwners.add(t);
@@ -131,7 +132,7 @@ test('zombie pointer: construction, repair, demolish and destinations ignore sol
   ui.select('demolish');assert.equal(ui.pointerIntent(p).kind,'build');
   ui.select('select');ui.selectedIds=new Set([a.id]);ui.action('setFallback');assert.equal(ui.pointerIntent(p).kind,'destination');
   ui.cancel();ui.command.pick={kind:'zone'};ui.command.render();assert.equal(ui.pointerIntent(p).kind,'command');assert.equal(ui.previewCells.length,0);assert.equal(ui.groupPlan,null);ui.command.pick=null;
-  ui.selectedIds.clear();ui.action('start');assert.equal(ui.state.phase,'siege');ui.selectedIds=new Set([a.id]);ui.action('move');
+  ui.selectedIds.clear();startSiege(ui);assert.equal(ui.state.phase,'siege');ui.selectedIds=new Set([a.id]);ui.action('move');
   assert.equal(ui.pointerIntent(body(a)).kind,'destination');assert.equal(a.route,null);
 });
 
@@ -156,7 +157,7 @@ test('zombie pointer: Space pans while a clicked tool button still has the focus
 });
 
 test('zombie pointer: right-click and Escape cancel destinations before selection and never issue orders',t=>{
-  const {ui,z,key,event,tile}=fixture(t),a=z.archers[0];ui.action('start');assert.equal(ui.state.phase,'siege');
+  const {ui,z,key,event,tile}=fixture(t),a=z.archers[0];startSiege(ui);assert.equal(ui.state.phase,'siege');
   ui.selectedIds=new Set([a.id]);ui.action('move');assert.equal(ui.movePending,true);
   const before=JSON.stringify({salvage:ui.state.salvage,archers:z.archers,structures:z.structures});
   ui.pointerDown(event(tile(30,40),{button:2}));assert.equal(ui.movePending,false);assert.equal(ui.selectedIds.size,1);
@@ -238,7 +239,7 @@ test('zombie camera: logical soldier and group double-clicks survive sidebar rer
 });
 
 test('zombie camera: located alarms are accessible buttons and focus only when clicked',t=>{
-  const {ui,api,elements}=fixture(t);ui.action('start');assert.equal(ui.state.phase,'siege');
+  const {ui,api,elements}=fixture(t);startSiege(ui);assert.equal(ui.state.phase,'siege');
   const before={...ui.camera};api.commandFeed=()=>[{kind:'alarm',time:ui.state.time,text:'North is threatened',count:1,at:{x:10,y:15}},{kind:'blocked',time:ui.state.time,text:'No route',count:1}];
   ui.command.renderFeed();const feed=elements.get('zombie-command-feed');
   assert.match(feed.innerHTML,/<button data-alarm-focus="10,15"[^>]*aria-label="Focus alarm:/);assert.equal((feed.innerHTML.match(/<button /g)??[]).length,1);assert.deepEqual(ui.camera,before);
@@ -258,7 +259,7 @@ test('zombie gate controls: modes, keys, live status and preparation autosave us
     const saved=JSON.parse(zombieSave.load());assert.equal(saved.state.zombie.structures.find(s=>s.id===gate.id).mode,mode);
   }
   key('g');assert.equal(gate.mode,'open');key('g');assert.equal(gate.mode,'auto');key('G',{shiftKey:true});assert.equal(gate.mode,'locked');assert.match(info(),/Shift\+G/);
-  ui.action('start');assert.equal(ui.state.phase,'siege');ui.selectedStructureId=gate.id;ui.action('gateMode','open');ui.action('gateMode','locked');
+  startSiege(ui);assert.equal(ui.state.phase,'siege');ui.selectedStructureId=gate.id;ui.action('gateMode','open');ui.action('gateMode','locked');
   assert.equal(api.gateStatus(gate.id).motion,'closing');ui.update(.16);assert.match(ui.el.info.innerHTML,/Closing/);
   assert.ok(z.structures.includes(gate));
 });

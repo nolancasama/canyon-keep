@@ -488,8 +488,8 @@ export function pauseState(state) {
   return {paused:reasons.length>0,manual:reasons.includes('manual'),reasons,label:first?PAUSE_LABEL[first]:null,remaining:state.zombie.prepRemaining??0,blocked:state.zombie.prepBlocked??null};
 }
 /** One tick of preparation: the same work, movement, gates and fog as battle, without zombies. */
-export function stepPreparation(state,dt=rules().dt) {
-  if(state.stageId!=='zombie'||state.phase!=='prep'||pauseSet(state).size) return false;
+export function stepPreparation(state,dt=rules().dt,ignorePause=false) {
+  if(state.stageId!=='zombie'||state.phase!=='prep'||!ignorePause&&pauseSet(state).size) return false;
   const z=state.zombie;
   startPrepWork(state);
   tickGates(state,dt);
@@ -537,6 +537,7 @@ function finish(state,result,reason) {
 }
 
 export function zombieApi(getState,setState,returnToTitle) {
+  let finishingStart=false;
   const current=()=>getState().stageId==='zombie'?getState():null;
   const read=fn=>(...args)=>{const state=current();return state?fn(state,...args):fail('No Zombie Siege');};
   const run=fn=>(...args)=>{const state=current();if(!state) return fail('No Zombie Siege');
@@ -971,6 +972,7 @@ export function zombieApi(getState,setState,returnToTitle) {
         door:{...doorNodes(),hp:z.keep.door.hp,maxHp:z.keep.door.maxHp,secure:doorSecure(state)}};
     }),
     startSiege:run(state=>{
+      if(state.zombie.prepFinish&&!finishingStart) return fail('Finishing preparation');
       const check=api.readiness();if(!check.ok) return check;
       clearHistory(state);
       settleGates(state);
@@ -1018,12 +1020,37 @@ export function zombieApi(getState,setState,returnToTitle) {
       if(on) pauseSet(state).add(reason);else pauseSet(state).delete(reason);return pauseState(state);
     }),
     pauseState:read(pauseState),
+    finishPreparation:run((state,{maxTicks=Infinity,continuation=null}={})=>{
+      const z=state.zombie;
+      if(state.phase!=='prep'||!(maxTicks===Infinity||Number.isSafeInteger(maxTicks)&&maxTicks>=0)) return {ok:false,done:true,ran:0,remainingTicks:0,started:false,phase:state.phase};
+      let job=z.prepFinish;
+      if(job&&continuation!==job.token) return {ok:false,done:false,ran:0,remainingTicks:job.remaining,started:false,phase:state.phase,reason:'Finishing preparation'};
+      if(!job){
+        const check=api.readiness();
+        if(!check.ok) return {...check,done:true,ran:0,remainingTicks:Math.round(z.prepRemaining/rules().dt),started:false,phase:state.phase};
+        const posted=()=>z.archers.filter(a=>alive(a)&&a.post&&nodeOf(a)===nodeOf(a.post)&&!a.route?.length).length;
+        job={token:{},remaining:Math.round(z.prepRemaining/rules().dt),before:{salvage:z.workTotals?.salvageDelivered??0,cleared:z.workTotals?.rubbleCleared??0,posted:posted()}};
+        hidden(z,'prepFinish',job);
+      }
+      let ran=0;
+      while(ran<maxTicks&&job.remaining>0){stepPreparation(state,rules().dt,true);job.remaining--;ran++;}
+      if(job.remaining>0) return {ok:true,done:false,ran,remainingTicks:job.remaining,started:false,phase:state.phase,continuation:job.token};
+      const posted=z.archers.filter(a=>alive(a)&&a.post&&nodeOf(a)===nodeOf(a.post)&&!a.route?.length).length;
+      const summary={soldiersReachedPosts:posted-job.before.posted};
+      if(job.before.salvage!=null&&z.workTotals?.salvageDelivered!=null) summary.salvageDelivered=z.workTotals.salvageDelivered-job.before.salvage;
+      if(job.before.cleared!=null&&z.workTotals?.rubbleCleared!=null) summary.rubbleCleared=z.workTotals.rubbleCleared-job.before.cleared;
+      let result;
+      try {finishingStart=true;result=api.startSiege();} finally {finishingStart=false;delete z.prepFinish;}
+      if(!result.ok) hidden(z,'prepBlocked',result.reason);
+      return {...result,done:true,ran,remainingTicks:0,started:result.ok,phase:state.phase,summary};
+    }),
     // Advance an active preparation by `seconds` of running time (whole
     // ticks, times the speed). Nothing moves while any pause reason holds, and
     // paused time is never caught up. At zero the siege starts by itself, or
     // waits, simulation held, while no ground route reaches the keep.
     prepTick:run((state,seconds=rules().dt)=>{
       if(state.phase!=='prep'||!Number.isFinite(seconds)||seconds<0) return {ok:false,phase:state.phase};
+      if(state.zombie.prepFinish) return {ok:true,started:false,ran:0,phase:state.phase,...pauseState(state)};
       const z=state.zombie,ticks=Math.round(seconds/rules().dt)*Math.max(1,state.speed||1);
       let ran=0;
       for(let i=0;i<ticks&&state.phase==='prep';i++) {

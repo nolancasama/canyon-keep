@@ -45,6 +45,59 @@ test('active prep: speed multiplies running time and early Start Siege still wor
   assert.equal(g.state.phase, 'siege');
 });
 
+test('finish preparation: chunked fast-forward matches the natural countdown on a campaign map', () => {
+  const natural = campaign(), fast = campaign();
+  for (const g of [natural, fast]) {
+    const a = g.z.archers[0];
+    ok(g.api.post(a.id, 31, 44, 0));
+    const k = g.z.keep;
+    setRubbleTile(g.state, k.x - 2, k.y + 1, true);
+    g.z.fog.explored[(k.y + 1) * W + k.x - 2] = 1;
+    ok(g.api.designateClearance({ mode: 'tile', from: { x: k.x - 2, y: k.y + 1 }, to: { x: k.x - 2, y: k.y + 1 } }));
+  }
+  const total = Math.round(natural.z.prepRemaining / SIM_DT);
+  const first = fast.api.finishPreparation({ maxTicks: 7 });
+  assert.equal(first.ok, true); assert.equal(first.done, false);
+  assert.equal(first.ran, 7); assert.equal(first.remainingTicks, total - 7);
+  assert.equal(fast.api.finishPreparation({ maxTicks: 7 }).ran, 0, 'a repeated request cannot advance the active operation');
+  const held = fast.z.prepRemaining;
+  assert.equal(fast.api.prepTick(1).ran, 0, 'natural countdown cannot run during a chunked finish');
+  assert.equal(fast.z.prepRemaining, held);
+  let result = first, ran = first.ran;
+  while (!result.done) { result = fast.api.finishPreparation({ maxTicks: 137, continuation: result.continuation }); ran += result.ran; }
+  assert.equal(ran, total); assert.equal(result.started, true);
+  assert.equal(result.remainingTicks, 0); assert.equal(result.phase, 'siege');
+  assert.ok(result.summary);
+  const countdown = natural.api.prepTick(R.prep.seconds);
+  assert.equal(countdown.started, true);
+  assert.deepEqual(fast.state, natural.state, 'all simulation and siege-start state agrees');
+  assert.equal(fast.api.finishPreparation({ maxTicks: 1 }).started, false, 'the siege cannot start twice');
+});
+
+test('finish preparation: readiness refusal simulates nothing', () => {
+  const g = zombieGame();
+  for (const [x0, y0, x1, y1] of [[27, 27, 35, 27], [35, 28, 35, 35], [34, 35, 27, 35], [27, 34, 27, 28]]) line(g, 'wall', x0, y0, x1, y1);
+  assert.equal(g.api.readiness().ok, false);
+  const before = structuredClone(g.state);
+  const result = g.api.finishPreparation({ maxTicks: 100 });
+  assert.equal(result.ok, false); assert.equal(result.ran, 0);
+  assert.deepEqual(g.state, before);
+});
+
+test('finish preparation: ignores manual and automatic pauses and does not multiply speed', () => {
+  const g = zombieGame();
+  g.api.pause(); g.api.setAutoPause(['menu', 'dialog']); g.api.setSpeed(4);
+  const before = g.z.prepRemaining;
+  const first = g.api.finishPreparation({ maxTicks: 5 });
+  assert.equal(first.ran, 5);
+  assert.ok(Math.abs(g.z.prepRemaining - (before - 5 * SIM_DT)) < 1e-6);
+  assert.equal(g.api.pauseState().manual, true, 'the saved preference stays intact during preparation');
+  let result = first;
+  while (!result.done) result = g.api.finishPreparation({ maxTicks: 500, continuation: result.continuation });
+  assert.equal(result.started, true); assert.equal(g.state.phase, 'siege');
+  assert.equal(g.api.pauseState().paused, false, 'normal siege start clears pause reasons');
+});
+
 test('tactical pause: any reason holds everything, reasons are independent, and paused time is never caught up', () => {
   const g = zombieGame();
   ok(g.api.prepTick(1));

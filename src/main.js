@@ -46,6 +46,11 @@ function frame(now){
   requestAnimationFrame(frame);
   const elapsed=Math.min(.1,Math.max(0,(now-previous)/1000));previous=now;accumulator=Math.min(accumulator+elapsed,SIM_DT*6);
   try{
+    if(zombieUi.finishingPreparation){
+      accumulator=0;zombieUi.advancePreparationFinish();
+      if(zombieUi.finishingPreparation)return;
+      // The siege begins at its boundary, without advancing combat in this frame.
+    }else{
     if(game.state.stageId!=='zombie'&&!game.state.scoutReport)game.api.advancePrep(elapsed);
     // Castle settlement clock: runs in preparation unless a report or card is open.
     const econ=game.state.castle?.economy;
@@ -57,6 +62,7 @@ function frame(now){
       // any pause reason stands, so paused time is dropped, never caught up.
       else if(state.stageId==='zombie'&&state.phase==='prep')game.api.zombie.prepTick(SIM_DT);
       accumulator-=SIM_DT;
+    }
     }
   }catch(error){
     accumulator=0;

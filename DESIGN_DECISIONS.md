@@ -3605,3 +3605,12 @@ SPEC §16.33.
   manual pause.
 - Rejected: a separate gate-traffic reservation system; the existing
   approach-window counting already handles both directions and queues.
+
+## 2026-12-21 — Finish preparation before Start Siege
+
+Start Siege runs the remaining real preparation ticks in frame-sized chunks,
+ignoring pause and speed, then uses the normal countdown's siege start. This
+preserves movement, work, gates and carried loads exactly as elapsed preparation
+would, while keeping the interface responsive and reporting existing work totals.
+Rejected: an estimated reward formula, which would bypass routes, obstacles,
+capacity and other simulation state.

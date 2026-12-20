@@ -9,6 +9,7 @@ import { salvageSiteStatus, workCommute } from '../src/ui/zombie-work-status.js'
 import { ZombieRenderer, VIEW, TILE } from '../src/render/zombie-renderer.js';
 import { graph } from '../src/sim/zombie/graph.js';
 import { place, zombieGameAt } from './zombie-helpers.js';
+function startSiege(ui){ui.action('start');while(ui.finishingPreparation)ui.advancePreparationFinish();}
 
 test('zombie economy preparation key ignores civilian movement but tracks assignments',()=>{
   const state=createGame({stage:'zombie',seed:42}).state,civilian=state.zombie.civilians[0];
@@ -223,7 +224,7 @@ test('zombie UI: locked tools collapse by category, and each siege announces its
   ui.toast=null;ui.update(0);
   assert.doesNotMatch(ui.toast?.text??'',/First Contact/,'the preparation save records that the briefing was shown');
 
-  ui.action('start');
+  startSiege(ui);
   const z=game.state.zombie;
   z.schedule=[];z.spawned=z.totalZombies;
   api.step(.1);ui.update(0);
@@ -238,7 +239,7 @@ test('zombie UI: locked tools collapse by category, and each siege announces its
 
 test('zombie UI: campaign completion opens Endless Mode and labels the saved run',t=>{
   const {game,ui}=interfaceFixture(t,10),api=game.api.zombie;
-  ui.action('start');
+  startSiege(ui);
   const z=game.state.zombie;
   z.schedule=[];z.spawned=z.totalZombies;
   api.step(.1);ui.update(0);
@@ -265,7 +266,7 @@ test('zombie UI: HUD action slot and rail switch phases without moving the camer
   assert.match(slot.innerHTML,/North entry is blocked/);
   ui.readiness=ready;
 
-  ui.action('start');ui.update(0);
+  startSiege(ui);ui.update(0);
   assert.equal(ui.el.palette.hidden,true);
   assert.deepEqual(ui.camera,camera);
   assert.doesNotMatch(slot.innerHTML,/Start Siege/);
@@ -289,7 +290,7 @@ test('zombie UI: Move, Fall Back and stance keep selection, and Escape clears pe
   assert.equal(banner.hidden,true);
   assert.equal(banner.textContent,'');
 
-  ui.action('start');
+  startSiege(ui);
   const [soldier]=game.state.zombie.archers;
   ui.action('archer',soldier.id);
   key('e');
@@ -327,7 +328,7 @@ test('zombie UI: group roster describes the group, selects its soldiers and focu
   const group=api.createGroup([a.id,b.id],'North watch');
   assert.equal(group.ok,true);
   assert.equal(api.addGroupFallback(group.id,31,31,1).ok,true);
-  ui.action('start');
+  startSiege(ui);
   a.stance='hold';b.stance='distance';a.moraleState='routing';
   game.state.zombie.command.groups[group.id]={activeFallback:0};
   ui.refresh();
@@ -381,7 +382,7 @@ test('zombie UI: conditional cards show enabled priority and the editor changes 
   assert.doesNotMatch(cards()[0],/<b>Top<\/b>/);
   assert.match(cards()[1],/Priority 2 · <b>Top<\/b>/);
 
-  ui.action('start');ui.action('pause');
+  startSiege(ui);ui.action('pause');
   commandClick(panel.el.command,'editOrder',String(hold.id));
   assert.equal(game.state.speed,0);
   assert.equal(panel.el.editor.hidden,false);
@@ -418,7 +419,7 @@ test('zombie UI: a paused wall pick highlights, fills the draft and cancels with
   const click=(x,y)=>{const e=event(x,y);ui.pointerDown(e);ui.pointerUp(e);};
   const select=()=>commandClick(panel.el.groups,'selectGroup',String(group.id),0);
   const pick=()=>{cmd('editOrder',String(original.id));cmd('pickAnchor');};
-  ui.action('start');ui.action('pause');select();key('o');pick();
+  startSiege(ui);ui.action('pause');select();key('o');pick();
   assert.match(ui.el.pending.textContent,/^Pick a wall for this condition · Esc cancels/);
   const {renderer,context,calls}=zombieRenderProbe();
   renderer.commandOverlay(context,ui);
@@ -461,7 +462,7 @@ test('zombie UI: a battlefield alert focuses and selects its target',t=>{
   place({api:ui.api,z},'wall',30,40);
   place({api:ui.api,z},'wall',32,40);
   const gate=place({api:ui.api,z},'gate',31,40);
-  ui.action('start');
+  startSiege(ui);
   gate._gateStress=gate._gatePressure=30;gate.hp=1;
   ui.action('overview');ui.refresh();
   assert.equal(ui.el.alerts.hidden,false);
@@ -496,7 +497,7 @@ test('zombie UI: gate mode buttons call the gate API and Detonate sits in a dang
     assert.equal(gate.mode,mode);
   }
   assert.deepEqual(modes,[[gate.id,'open'],[gate.id,'locked'],[gate.id,'auto']]);
-  ui.action('start');ui.selectedStructureId=charge.id;ui.refresh();
+  startSiege(ui);ui.selectedStructureId=charge.id;ui.refresh();
   assert.match(ui.el.info.innerHTML,/<div class="zombie-danger-zone"><button class="danger" data-action="detonate">Detonate now \[X\]/);
 });
 
@@ -569,7 +570,7 @@ test('zombie UI: elevated posts, shift selection, refused battle orders, detonat
   assert.equal(archer.layer,1);assert.equal(archer.x,28.5);
   assert.equal(ui.selectedIds.size,1,'a successful post keeps the selection');ui.action('archer',archer.id);
   ui.inspect(point(27.5,31.5));assert.equal(archer.x,27.5,'a selected archer can post onto a connector');
-  ui.action('start');assert.equal(game.state.phase,'siege');
+  startSiege(ui);assert.equal(game.state.phase,'siege');
   ui.action('archer',archer.id);
   const other=game.state.zombie.archers[1];
   const p=point(other.x,other.y);p.y-=2*ui.camera.zoom;ui.inspect(p,true);
@@ -648,7 +649,7 @@ test('zombie UI: box selection spans heights; a drag deploys a group; a battle c
   ui.pointerUp(event(26,20));
   assert.ok([a,b,c,d].every(u=>u.layer===1&&u.y===20.5));assert.equal(new Set([a,b,c,d].map(u=>u.x)).size,4);
   // Battle: box-select the four, then Move to the ground below; they spread out and walk.
-  ui.action('start');assert.equal(game.state.phase,'siege');
+  startSiege(ui);assert.equal(game.state.phase,'siege');
   // A distant, motionless zombie keeps the siege running.
   game.state.zombie.zombies.push({id:9999,x:1.5,y:1.5,layer:0,hp:1e9,maxHp:1e9,speed:0,neutralised:false,noRouteSeconds:0,idleSeconds:0,climb:null});
   game.state.zombie.totalZombies=game.state.zombie.spawned=game.state.zombie.zombies.length;game.state.zombie.schedule=[];
@@ -690,7 +691,7 @@ test('zombie UI: right-click and Escape cancel only the unfinished action; panni
   ui.pointerDown(event(30,40));ui.pointerMove(event(34,40));const deploy=snapshot();
   ui.pointerDown(event(34,40,{button:2}));ui.pointerUp(event(34,40));assert.equal(snapshot(),deploy);assert.equal(ui.deploy,null);
   // Battle: a pending move is cancelled first, then the selection.
-  ui.action('start');ui.selectedIds=new Set([a.id,b.id]);ui.action('move');
+  startSiege(ui);ui.selectedIds=new Set([a.id,b.id]);ui.action('move');
   const battle=snapshot();
   ui.pointerDown(event(30,40,{button:2}));assert.equal(ui.movePending,false);assert.equal(ui.selectedIds.size,2);
   ui.pointerDown(event(30,40,{button:2}));assert.equal(ui.selectedIds.size,0);

@@ -3436,7 +3436,10 @@ refresh fog immediately" rule of §16.30.
 
 **Countdown.** Preparation is a running simulation with a visible countdown of
 `prep.seconds` (120 s, `src/config.js`). When it reaches zero the siege starts
-by itself; Start Siege still starts it early. If no ground route reaches the
+by itself; Start Siege runs every remaining preparation tick, ignoring pause and
+speed, then starts the siege without advancing combat. The work is processed in
+frames with input blocked and a finishing indicator; its toast reports tracked
+work and soldiers reaching their posts. If no ground route reaches the
 keep at zero, the preparation simulation holds (nothing moves, the HUD says
 "Waiting · <reason>") until the route is opened, then starts. Undeployed
 reserves at an automatic start stay in the keep, as when the player confirms
@@ -3580,6 +3583,7 @@ clears a manual pause. While any reason stands, every command remains
 available and nothing time-based advances: countdown, movement, farming and
 salvage, clearance progress, gate animation and fog. Paused time is dropped.
 At zero the siege starts through `startSiege` (route validation and
-"Waiting · <reason>" as in §16.31); Start Siege still starts it early.
+"Waiting · <reason>" as in §16.31); Start Siege finishes the remaining real
+preparation simulation before starting, even while paused.
 `setAutoPause`/`setPauseReason` refuse the removed reasons. Saves are
 unchanged (pause reasons were never saved).
