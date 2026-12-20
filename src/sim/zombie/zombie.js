@@ -2,12 +2,13 @@ import { CONFIG } from '../../config.js';
 import { ZOMBIE_MAP } from '../../data/zombie/map.js';
 import { CAMPAIGN_UNLOCK_KEYS, UNLOCKS } from '../../data/zombie/progression.js';
 import { createRng } from '../rng.js';
-import { W, N, nodeOf, centerOf, graph, friendlyGraph, canStand, route, flow, groundReadiness, keepBaseNodes, keepRoofNodes, carriesDeck, blocksGround, pileHeight, doorNodes, doorSecure, levelNeighbours, sectionNeighbours, sectionNodes, isSpan, isGate, isConnector, pieceHeight, ditchDepth, stairEntry } from './graph.js';
+import { W, N, nodeOf, centerOf, graph, friendlyGraph, canStand, route, flow, groundReadiness, keepBaseNodes, keepRoofNodes, carriesDeck, blocksGround, pileHeight, doorNodes, doorSecure, levelNeighbours, sectionNeighbours, sectionNodes, isSpan, isThinDeck, isWalkway, isGate, isConnector, pieceHeight, ditchDepth, stairEntry } from './graph.js';
 import { GATE_MODES, setGateMode, gateStatus, settleGates, tickGates } from './gates.js';
 import { accessReport, stairStatus, missingSurface } from './access.js';
 import { resetFire } from './fire.js';
 import { shotCheck, spawnZombie, stepCombat, pileProgress, startDrawbridge, settleDrawbridges, drawbridgeJammed, detonateCharge, kindOf, sniperModes } from './combat.js';
 import { resetMorale } from './morale.js';
+import { pillarAt, derivePillars, supported as walkwayHeld } from './walkways.js';
 import { STANCES, fallbackStatus } from './stance.js';
 import { encounterAt, spawnSchedule } from './encounters.js';
 import { campaignComplete, garrisonCap, lockedTool, rankForXp, unlocksAt, victoryXp } from './progression.js';
@@ -31,7 +32,7 @@ const validTile = (x,y) => Number.isInteger(x)&&Number.isInteger(y)&&x>=0&&y>=0&
 const hpOf = type => rules().economy.hp[type] ?? rules().pieceHp[type] ?? rules().wallHp;
 // The high connector shares the Scuttle Connector unlock.
 const unlockKey = type => type==='highconnector'?'connector':type;
-const sideOf = (state,x,y) => {const s=validTile(x,y)&&at(state,x,y);return !!s&&!isSpan(s)&&carriesDeck(s);};
+const sideOf = (state,x,y) => {const s=validTile(x,y)&&at(state,x,y);return !!s&&!isThinDeck(s)&&carriesDeck(s);};
 const DIRS={n:[0,-1],e:[1,0],s:[0,1],w:[-1,0]};
 function stairEntrance(state,s,dir) {
   if(!Object.hasOwn(DIRS,dir)) return fail('Choose an entrance direction: n, e, s or w');
@@ -43,7 +44,7 @@ const CHARGE_MODES=['proximity','manual'];
 const validThreshold=t=>Number.isInteger(t)&&t>=rules().charge.minThreshold&&t<=rules().charge.maxThreshold;
 const validCharge=s=>CHARGE_MODES.includes(s.mode)&&validThreshold(s.threshold)&&s.state==='armed';
 // Anchors are the non-span decks a span rests on, at both ends.
-const anchorAt = (state,x,y) => {const s=validTile(x,y)&&at(state,x,y);return !!s&&!isSpan(s)&&carriesDeck(s);};
+const anchorAt = (state,x,y) => {const s=validTile(x,y)&&at(state,x,y);return !!s&&!isThinDeck(s)&&carriesDeck(s);};
 const spanOf = spanPieces;
 const SPAN_NAME={bridge:'flying bridge',drawbridge:'drawbridge'};
 
@@ -115,6 +116,8 @@ function repairCheck(state,s) {
       if(pieceHeight(at(state,anchor.x,anchor.y))===height+1&&(!end||end.cost<rules().prices.bridge+rules().bridgeLandingCost)) return fail('Stored span has no paid landing at this anchor');
     }
   }
+  // A walkway span between pillars needs something to rest on (SPEC §16.24).
+  if(isWalkway(s)&&!s.pillar&&ruined(s)&&!walkwayHeld(state,s.x,s.y)) return fail('Rebuild a neighbouring pillar or wall first');
   return {ok:true,pieces,prices,cost};
 }
 // Repair records feed the demolition refund (SPEC §16.18), so a repair then
@@ -132,7 +135,7 @@ function restorePieces(state,pieces,prices) {
 }
 // Repair All priority (SPEC §16.20): keep, defences, access, settlement, other.
 const REPAIR_TIERS={wall:2,highwall:2,halfwall:2,ditch:2,gate:2,highgate:2,connector:2,highconnector:2,
-  stairs:3,highstairs:3,bridge:3,drawbridge:3,house:4,granary:4,farm:4};
+  stairs:3,highstairs:3,bridge:3,drawbridge:3,walkway:3,house:4,granary:4,farm:4};
 // Three categories (SPEC §16.20): damaged (standing, below full health, and
 // the keep), destroyed (ruins: any piece at zero) and scuttled (connectors
 // the player detonated, left as rubble). Demolished pieces are gone from the
@@ -170,7 +173,7 @@ function repairCandidates(state) {
     if(!category) continue;
     const first=pieces.reduce((a,b)=>a.id<b.id?a:b);
     // Spans rest on anchors, so they come after everything else in their tier.
-    plan.push({category,tier:REPAIR_TIERS[s.type]??5,rank:isSpan(s)?1:0,id:first.id,type:s.type,x:first.x,y:first.y,piece:s});
+    plan.push({category,tier:REPAIR_TIERS[s.type]??5,rank:isSpan(s)||isWalkway(s)&&!s.pillar?1:0,id:first.id,type:s.type,x:first.x,y:first.y,piece:s});
   }
   return plan.sort((a,b)=>a.tier-b.tier||a.rank-b.rank||a.id-b.id);
 }
@@ -309,7 +312,8 @@ export function deserializeZombie(text) {
       (s.type==='stairs'||s.type==='highstairs')&&!(saved.version===1&&s.dir===undefined)&&!Object.hasOwn(DIRS,s.dir)||
       isSpan(s)&&(!Number.isSafeInteger(s.span)||!Array.isArray(s.anchors)||s.anchors.length!==2||!s.anchors.every(p=>validTile(p?.x,p?.y)))||
       s.type==='drawbridge'&&(typeof s.raised!=='boolean'||s.motion!=null)||
-      s.type==='charge'&&!validCharge(s)) throw new Error('Invalid saved structure');
+      s.type==='charge'&&!validCharge(s)||
+      s.pillar!==undefined&&(!isWalkway(s)||typeof s.pillar!=='boolean')) throw new Error('Invalid saved structure');
     if(isGate(s)) {
       s.mode??=s.open?'open':'auto';
       delete s.motion;
@@ -317,6 +321,7 @@ export function deserializeZombie(text) {
     }
     occupied.add(s.y*W+s.x);ids.add(s.id);
   }
+  derivePillars(state);
   for(const a of z.archers) {
     if(!Number.isSafeInteger(a.id)||ids.has(a.id)||!validTile(Math.floor(a.x),Math.floor(a.y))||![0,1].includes(a.layer)||
       a.kind!==undefined&&!SOLDIER_KINDS.includes(a.kind)||a.targetMode!==undefined&&!sniperModes().includes(a.targetMode)||
@@ -492,7 +497,7 @@ export function zombieApi(getState,setState,returnToTitle) {
           } else cost=Math.max(0,cost-existing.cost*existing.hp/existing.maxHp);
         }
       } else if(existing) return {...fail('Tile occupied; repair or demolish first'),cost};
-      if((type==='ditch'||type==='charge')&&ZOMBIE_MAP.spawns.some(e=>e.x===x&&e.y===y)) return {...fail('Keep entry tiles clear'),cost};
+      if((type==='ditch'||type==='charge'||type==='walkway')&&ZOMBIE_MAP.spawns.some(e=>e.x===x&&e.y===y)) return {...fail('Keep entry tiles clear'),cost};
       const made=type==='connector'?{type,height:pieceHeight({type})}:{};
       if(state.salvage<cost) return {...fail('Not enough salvage'),cost,...made};
       return {ok:true,cost,...made,...(existing?{replaces:existing.id,...(type==='highwall'||type==='highgate'&&existing.type==='gate'?{conversion:true}:{})}:{})};
@@ -523,6 +528,7 @@ export function zombieApi(getState,setState,returnToTitle) {
       record(old?[old]:[],[s]);
       if(old) z.structures.splice(z.structures.indexOf(old),1);
       if(isGate(s)) {s.mode='auto';s.open=false;}
+      if(type==='walkway') s.pillar=pillarAt(state,x,y);
       if(type==='charge') Object.assign(s,{mode:'proximity',threshold:rules().charge.maxThreshold,state:'armed',detected:0,triggerTime:0});
       state.salvage-=check.cost;z.structures.push(s);return {ok:true,id:s.id,cost:check.cost};
   }

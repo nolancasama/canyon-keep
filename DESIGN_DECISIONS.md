@@ -3165,3 +3165,49 @@ about what to build, protect and where soldiers fight.
   Claude reviewed, added recruit-refusal tests, and fixed the toolbar's
   stale-under-focus rendering, the Repair All options closing on re-render,
   the palette height regression and the toolbar/recruit layout.
+
+## 2026-12-20 — Elevated walkways (Zombie Siege)
+
+The user's 11-section "Elevated Walkways and Resource Access" plan, accepted
+with amendments. Rules: SPEC §16.24. Principle kept: walls stop the flood,
+walkways let the settlement function above it.
+
+- *A new piece, not a longer bridge.* `walkway`: one tile, one piece, line
+  dragged like a wall on open buildable ground, 6 salvage (60% of a wall),
+  90 HP, deck height 2, unlocked at Siege 3. It reuses the graph's existing
+  thin-deck behaviour (bridges): no ground block, not tall, arrows and sight
+  pass beneath, deaths on it fall beneath, no corpse ramps against it.
+  Rejected: stretching the Flying Bridge tool. Bridges need two anchors, a
+  6-tile limit and whole-span collapse. Unanchored trestles would have
+  changed every one of those rules and broken bridge saves.
+- *Access comes from what it touches.* Same-level rule: a walkway joins any
+  adjacent height-2 deck (wall, stairs, gate, connector, house roof). It
+  joins the keep roof through the timed keep-join edge, like a wall, but has
+  no scramble-down: it has no solid face. There are no walkway stairs. Players
+  reach a walkway from a wall stair. Walkways never anchor bridges.
+- *Pillars every other tile.* A tile is a pillar when (x+y) is even, or when
+  at placement it has no orthogonal support (a pillar walkway or a solid
+  deck-carrying piece). The flag is stored (`pillar`) and derived for pieces
+  without it. Pillars do not block the ground: no tile under a walkway is a
+  barrier, so the flow field and crowd sim are untouched. When a pillar or a
+  supporting wall is lost, each adjacent non-pillar tile left with no support
+  collapses too (one step, no cascade).
+- *How the flood fights it.* Ground zombies do not stop, re-route or target
+  walkways. Each living zombie on the ground beneath a walkway tile wears it
+  (`walkwayWear`: shambler 0.5, runner 0.25, brute 4 HP/s), but only while a
+  living soldier stands on that tile or an orthogonally adjacent tile of the
+  same deck. An empty walkway over the horde is safe; a manned one over the
+  main approach comes down. That is the "less protection than a wall"
+  trade-off: masonry loses 0.12 HP/s per shambler. Collapse drops units 10 HP
+  onto the ground, the same as a bridge. Walkways burn (timber) and take
+  bridge charge resistance (1.3). Stairs and wall ramps remain the zombies'
+  way up, so access points are where a walkway network must be held.
+- *Rubble.* No rubble system exists. `foundationTiles(piece)` returns a
+  walkway's tile only when it is a pillar, and a solid piece's whole
+  footprint. Construction does not use it yet. No placeholder economy.
+- *Deferred (not in the game).* Resource sites (gas stations, depots,
+  warehouses), roads, and danger-aware civilian logistics. Civilians stay on
+  ground routes. Their access tiers are by distance, not danger, so an
+  elevated route would change nothing until those systems exist.
+- *Saves.* No format change (v7). `pillar` is optional, old saves load
+  unchanged.

@@ -1,6 +1,24 @@
 # Current State
 
 ## Status
+**Zombie Siege elevated walkways (2026-12-20).** The user's 11-section
+walkway plan, accepted with amendments (DESIGN_DECISIONS 2026-12-20; rules
+SPEC §16.24). New `walkway` piece: Siege 3, 6 salvage/tile (60% of a wall),
+90 HP, line-dragged on open ground. It is a thin deck at height 2 (ground stays
+walkable, sight and arrows pass beneath, no corpse ramps). It joins any
+height-2 deck, and the keep roof through keep-join. Access is from wall stairs
+or the keep roof. Pillars stand on every other tile (`pillar`, derived for
+old pieces). A span tile falls when the pillars or wall it rests on are lost.
+Ground zombies wear only manned tiles (`walkwayWear`) and never stop for it.
+Falls drop soldiers with 10 damage. Walkways burn and never anchor bridges.
+`foundationTiles()` prepares for rubble. Resource sites, roads and elevated
+civilian logistics are deferred (they do not exist yet). Implemented by Claude
+directly: the router found no other worker ready. New
+`test/zombie-walkway.test.js` (10, wear and collapse mutation-checked).
+`npm run test:zombie` 496/496. `npm run e2e` 40/40 and `npm run e2e:visual`
+7/7 on hardware Chromium (GTX 1080, D3D11). The 1366×768 walkway battle
+screenshot was reviewed. Not human-playtested.
+
 **Zombie Siege economy, construction and deployment overhaul (2026-12-19).**
 DESIGN_DECISIONS 2026-12-19 "Economy, construction and deployment overhaul";
 SPEC §16.18–16.20, §16.23. Idle civilians staff farms automatically
@@ -949,6 +967,15 @@ No browser suites, controller acceptance checks or screenshots were run/produced
 UI layout at 1366×768 and final aesthetics remain for controller/Claude review.
 
 ## Known Issues / Next Steps
+- **Walkways (2026-12-20) need a playtest.** Is 6 salvage too cheap, so that
+  walkway grids replace walls on the flanks? Does wear (0.5 HP/s per shambler
+  under a manned tile, 90 HP) bring down a manned walkway over the main
+  approach fast enough to matter, but not instantly? Are zombies beneath the
+  deck readable (only their legs show below the planks, as under bridges)?
+  Should walkways get their own stair tile instead of needing a wall stair?
+  Deferred until those systems exist: resource-site links, roads under
+  walkways, rubble clearance (`foundationTiles`), and civilians preferring
+  elevated routes.
 - **Overhaul (2026-12-19) needs a playtest.** Does automatic staffing ever put
   workers where the player did not want them (the fix is a farm target)? Is
   "drag from a walkway posts, drag from ground box-selects" discoverable now

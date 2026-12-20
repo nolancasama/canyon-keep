@@ -30,7 +30,7 @@ function structureAlerts(state, add) {
     const selection = { structureId: piece.id };
     if (!standing(piece)) {
       if (intactAtStart.has(piece.id) && !isSpan(piece) && !['charge', 'ditch'].includes(piece.type)) {
-        const name = isGate(piece) ? 'gate' : 'wall section';
+        const name = isGate(piece) ? 'gate' : piece.type === 'walkway' ? 'walkway section' : 'wall section';
         add(`loss:${piece.id}`, 'warning', '✕', `${location} ${name} destroyed`, target, selection);
       }
       continue;

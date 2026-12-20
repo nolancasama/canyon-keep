@@ -69,3 +69,30 @@ test('capture trench fill stages and Repair All categories', async ({ page }, te
   const a = await tilePoint(page, 24, 26), b = await tilePoint(page, 29, 26), half = (b.x - a.x) / 10;
   await page.screenshot({ path: testInfo.outputPath('trench-stages-close.png'), clip: { x: a.x - half * 2, y: a.y - half * 4, width: b.x - a.x + half * 4, height: half * 6 } });
 });
+
+test('capture a keep walkway with soldiers above and zombies beneath', async ({ page }, testInfo) => {
+  await page.setViewportSize({ width: 1366, height: 768 });
+  const row = [24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38].map(x => ['walkway', x, 28]);
+  // Joined to the keep roof by a short spur (31,29), so the roof stair is its access.
+  await startZombie(page, { siegeIndex: 3, pieces: [['walkway', 31, 29], ...row, ['wall', 23, 28], ['ditch', 27, 26], ['ditch', 28, 26]],
+    posts: [[0, 26, 28, 1], [1, 29, 28, 1], [2, 34, 28, 1], [3, 37, 28, 1]] });
+  await startSiege(page);
+  await pauseSiege(page);
+  const fixture = await page.evaluate(async () => {
+    const { spawnZombie } = await import('/src/sim/zombie/combat.js');
+    const state = window.__game.state, z = state.zombie;
+    for (const [x, y] of [[25, 28], [26, 28], [26, 27], [29, 28], [30, 28], [33, 27], [34, 28], [34, 29], [36, 28], [28, 25], [35, 25]]) {
+      const unit = spawnZombie(state, { x, y });
+      Object.assign(unit, { x: x + .5, y: y + .5, speed: 0 });
+      delete unit.node;
+    }
+    z.structures.find(s => s.type === 'walkway' && s.x === 33 && s.y === 28).hp = 0;
+    const { destroyPiece } = await import('/src/sim/zombie/combat.js');
+    destroyPiece(state, z.structures.find(s => s.type === 'walkway' && s.x === 33 && s.y === 28));
+    const ui = window.__zombieUi; ui.camera.zoom = 2.2; ui.centerOn({ x: 31, y: 28 });
+    return null;
+  });
+  expect(fixture).toBeNull();
+  await page.waitForTimeout(300);
+  await page.screenshot({ path: testInfo.outputPath('walkway-battle-1366x768.png') });
+});

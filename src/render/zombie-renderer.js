@@ -155,7 +155,7 @@ export class ZombieRenderer {
     }
     // Layer order: masonry, heaps against it, the ground crowd, bridge decks
     // over that crowd, then everyone standing at battlement height.
-    for (const s of z.structures) if (!SPANS.has(s.type)) this.wall(c, s, ui);
+    for (const s of z.structures) if (s.type === 'walkway') this.walkwayBase(c, s); else if (!SPANS.has(s.type)) this.wall(c, s, ui);
     this.scorches(c, z, state);
     this.keep(c, z.keep);
     this.door(c, z.keep, state.phase);
@@ -168,6 +168,7 @@ export class ZombieRenderer {
     this.zombies(c, z.zombies, 0);
     for (const a of z.archers) if (a.hp > 0 && a.layer !== 1&&!a.climb) this.archer(c, a, ui.selectedIds?.has(a.id), ui.hoverUnitId === a.id);
     this.civilians(c, state, ui);
+    for (const s of z.structures) if (s.type === 'walkway') this.walkway(c, s, ui);
     for (const s of z.structures) if(SPANS.has(s.type)){c.save();c.translate(0,-Math.max(0,(this.nav.deckHeight[s.y*ZOMBIE_SIZE+s.x]||s.height||2)-2)*HEIGHT_PX);if(s.type==='bridge')this.bridge(c,s,ui);else this.drawbridge(c,s,ui);c.restore();}
     for (const landing of this.nav.landings ?? []) this.landing(c, {x:landing.anchor%ZOMBIE_SIZE,y:Math.floor(landing.anchor/ZOMBIE_SIZE),dir:landing.dir}, this.nav.deckHeight[landing.anchor]);
     if(state.phase==='prep'&&ui.coverageVisible&&ui.coverageData?.deckCounts)this.deckCoverage(c,ui.coverageData);
@@ -395,6 +396,70 @@ export class ZombieRenderer {
     if (component >= 0 && ui.observation?.compromisedComponents.includes(component)) { c.fillStyle = '#c0584a55'; h ? c.fillRect(x, y + 1, TILE, 10) : c.fillRect(x + 4, y - 3, 12, TILE); }
     if (s.hp < s.maxHp) { c.fillStyle = '#242e26'; c.fillRect(x + 2, y + 12, 16, 2); c.fillStyle = '#e5a479'; c.fillRect(x + 2, y + 12, 16 * s.hp / s.maxHp, 2); }
     if (this.selectedSpan != null && s.span === this.selectedSpan) { c.strokeStyle = '#ffce70'; c.lineWidth = 2; h ? c.strokeRect(x, y - 1, TILE, 14) : c.strokeRect(x + 2, y - 5, 16, 24); }
+  }
+
+  // Walkway (SPEC §16.24): a narrow timber deck on posts. The arms reach only
+  // toward decks it joins, so a run reads as a plank line with open ground on
+  // both sides, never a filled wall tile. Base pass: ground shadow and posts,
+  // drawn under the crowd; deck pass: planks over it.
+  walkwayArms(s, ghosts = null) {
+    const arms = [], tile = s.y * ZOMBIE_SIZE + s.x;
+    for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
+      const x = s.x + dx, y = s.y + dy;
+      if (x < 0 || y < 0 || x >= ZOMBIE_SIZE || y >= ZOMBIE_SIZE) continue;
+      const other = y * ZOMBIE_SIZE + x;
+      if (this.nav.decks[other] || this.nav.roof[other] || ghosts?.has(other)) arms.push([dx, dy]);
+    }
+    return this.nav.decks[tile] || s.id < 0 ? arms : [];
+  }
+  walkwayBase(c, s) {
+    const x = s.x * TILE, y = s.y * TILE;
+    if (s.destroyed || s.hp <= 0) {
+      if (s.pillar) { c.fillStyle = '#3a2a1a'; c.fillRect(x + 8, y + 13, 4, 4); }
+      for (let i = 0; i < 3; i++) {
+        const a = hash(s.x, s.y, i) * TAU, px = x + 4 + hash(s.x, s.y, i + 4) * 12, py = y + 6 + hash(s.x, s.y, i + 7) * 10;
+        line(c, px, py, px + Math.cos(a) * 6, py + Math.sin(a) * 6, '#6d5538aa', 2.2);
+      }
+      return;
+    }
+    c.fillStyle = '#0b13104a';
+    c.beginPath(); c.ellipse(x + 10, y + 17, 7, 2.6, 0, 0, TAU); c.fill();
+    if (s.pillar) {
+      c.fillStyle = '#3a2a1a'; c.fillRect(x + 8.2, y + 9, 3.6, 8.5);
+      c.fillStyle = '#5b4a39'; c.fillRect(x + 7, y + 16.5, 6, 1.8);
+    }
+  }
+  walkway(c, s, ui, ghosts = null) {
+    if (s.destroyed || s.hp <= 0) return;
+    const x = s.x * TILE, y = s.y * TILE, cx = x + 10, cy = y + 6, half = 5.5;
+    const arms = this.walkwayArms(s, ghosts);
+    c.save(); c.globalAlpha = s.id < 0 ? c.globalAlpha : .8;
+    c.fillStyle = '#a3845c'; c.strokeStyle = '#4b3722'; c.lineWidth = 1;
+    // Hub, then one plank run per joined side (to the tile edge).
+    c.fillRect(cx - half, cy - half, half * 2, half * 2);
+    for (const [dx, dy] of arms) {
+      if (dx) c.fillRect(dx > 0 ? cx : x - .5, cy - half, 10.5, half * 2);
+      else c.fillRect(cx - half, dy > 0 ? cy : cy - 10.5, half * 2, 10.5);
+    }
+    const horizontal = !arms.length || arms.some(([dx]) => dx);
+    c.beginPath();
+    for (let i = -2; i <= 2; i++) {
+      if (horizontal) { c.moveTo(cx + i * 4, cy - half); c.lineTo(cx + i * 4, cy + half); }
+      else { c.moveTo(cx - half, cy + i * 4); c.lineTo(cx + half, cy + i * 4); }
+    }
+    c.stroke();
+    c.globalAlpha = 1;
+    // Edge beams along each plank run.
+    for (const [dx, dy] of arms.length ? arms : [[1, 0], [-1, 0]]) {
+      if (dx) { const x1 = dx > 0 ? x + TILE : x; line(c, cx, cy - half, x1, cy - half, '#3d2c1b', 1.2); line(c, cx, cy + half, x1, cy + half, '#3d2c1b', 1.2); }
+      else { const y1 = dy > 0 ? cy + 10 : cy - 10; line(c, cx - half, cy, cx - half, y1, '#3d2c1b', 1.2); line(c, cx + half, cy, cx + half, y1, '#3d2c1b', 1.2); }
+    }
+    c.restore();
+    if (s.id < 0) return;
+    const component = ui.observation?.battlementComponents[s.y * ZOMBIE_SIZE + s.x];
+    if (component >= 0 && ui.observation?.compromisedComponents.includes(component)) { c.fillStyle = '#c0584a55'; c.fillRect(cx - half, cy - half, half * 2, half * 2); }
+    if (s.hp < s.maxHp) { c.fillStyle = '#242e26'; c.fillRect(x + 3, y + 13, 14, 2); c.fillStyle = '#e5a479'; c.fillRect(x + 3, y + 13, 14 * s.hp / s.maxHp, 2); }
+    if (ui.selectedStructureId === s.id) { c.strokeStyle = '#ffce70'; c.lineWidth = 2; c.strokeRect(cx - half - 2, cy - half - 2, half * 2 + 4, half * 2 + 4); }
   }
 
   /**
@@ -1373,6 +1438,7 @@ export class ZombieRenderer {
       // invalid one. Placement validity stays legible without hue cues.
       if (!red && !amber) for (let i = 0; i < 3; i++) line(c, x + 3 + i * 5, y + 16, x + 7 + i * 5, y + 4, '#d9fff078', 1);
       // A connector ghost shows the charge band it will carry, raised for a high one.
+      if (p.ok && ui.tool === 'walkway') { c.save(); c.globalAlpha = .7; this.walkway(c, { id: -1, type: 'walkway', x: p.x, y: p.y, hp: 1, maxHp: 1 }, ui, new Set(cells.filter(q => q.ok).map(q => q.y * ZOMBIE_SIZE + q.x))); c.restore(); }
       if (p.ok && ui.tool === 'connector') { c.save(); c.globalAlpha = .9; this.connectorMark(c, x, y, p.type === 'highconnector' ? 4 : 0); c.restore(); }
       if (p.dir && (ui.tool === 'stairs' || ui.tool === 'highstairs')) this.entranceArrow(c,x,y,p.dir,p.ok?'#d5ffe9':'#ffd1ad');
       if (p.dir && ui.tool === 'house') {

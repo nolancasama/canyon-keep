@@ -1,4 +1,4 @@
-import { W, N, centerOf, graph, friendlyGraph, isGate, isSpan, keepReach, keepPath, fromKeep, stairEntry, pieceHeight, surfaceHeight } from './graph.js';
+import { W, N, centerOf, graph, friendlyGraph, isGate, isSpan, isWalkway, keepReach, keepPath, fromKeep, stairEntry, pieceHeight, surfaceHeight } from './graph.js';
 
 // Who can get where from the keep, and why not (SPEC §16.9). Read-only: every
 // answer comes from the same graph that units walk in battle.
@@ -91,5 +91,5 @@ function whyCut(state, target) {
     const s = stairs[0], status = stairStatus(state, s, s.dir);
     return fail(status.valid ? `Stair entrance (${DIR_NAME[s.dir]}) is cut off from the keep` : `Stair entrance (${DIR_NAME[s.dir]}) is blocked`, { fix: { x: s.x, y: s.y } });
   }
-  return fail(`No staircase connects this ${isSpan(g.decks[target - N]) ? 'bridge' : 'wall'} to accessible ground`);
+  return fail(`No staircase connects this ${isSpan(g.decks[target - N]) ? 'bridge' : isWalkway(g.decks[target - N]) ? 'walkway' : 'wall'} to accessible ground`);
 }

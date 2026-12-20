@@ -3037,3 +3037,46 @@ Placement (`placeStartingSettlement`, config `economy.startingSettlement`):
   are charged normally. Otherwise they are ordinary buildings.
 
 Saves: no format change (v7). Loading never adds a settlement.
+
+### 16.24 Elevated walkways (2026-12-20)
+
+A **walkway** is a one-tile elevated timber deck (`type: 'walkway'`). It is
+built like a wall: `place('walkway',x,y)`, or `previewLine`/`placeLine` as a
+drag, on open buildable ground (not the keep, door, entry tiles, rock, or
+another piece). Price `prices.walkway` 6, HP `pieceHp.walkway` 90, unlocked at
+Siege 3 (`unlockSieges.walkway`). Repair, Repair All, refunds, demolition and
+undo treat each tile as an ordinary single piece.
+
+- **Layers.** It carries a deck at `wallHeight` (2), does not block the
+  ground and is not tall. Ground units walk beneath it at normal speed, and
+  ditches and corpse mass under it keep their effects. Arrows and sight lines
+  pass beneath, as with bridges (§16.7 firing geometry). A death on it lands
+  on the ground beneath. No corpse ramp forms against it.
+- **Joins.** Same-level rule: it joins every adjacent deck of height 2
+  (walls, stairs, gates, connectors, house roofs, other walkways). A walkway
+  touching the keep joins the roof through timed `keep-join` edges. It gets
+  no scramble-down edge. It cannot anchor a bridge or drawbridge. With no
+  connection to a stair, it reports "No staircase connects this walkway to
+  accessible ground".
+- **Pillars.** `pillar` is true when (x+y) is even, or when at placement no
+  orthogonal neighbour is a pillar walkway or a solid deck-carrying piece.
+  Pieces loaded without the field derive it the same way. Pillars do not
+  block ground. When a walkway tile or a solid deck piece is destroyed,
+  every orthogonally adjacent intact non-pillar walkway with no remaining
+  support (an intact pillar walkway or solid deck piece beside it) is
+  destroyed as well, once.
+- **Wear.** Each tick, every living ground zombie on a walkway tile's ground
+  wears that tile by `walkwayWear[kind]` HP/s (shambler 0.5, runner 0.25,
+  brute 4). This applies only while a living friendly unit stands on that
+  tile's deck or on an orthogonally adjacent deck tile of the same component.
+  Zombies do not stop, aggro or re-route for this. At 0 HP the tile is
+  destroyed: units on it fall to the ground beneath and take `fallDamage`
+  (10). Support collapse follows, and navigation is invalidated once.
+- **Fire and charges.** Combustible; charge resistance 1.3.
+- **Foundations.** `foundationTiles(piece)` gives the ground tiles a future
+  rubble system must clear: a walkway's own tile only when it is a pillar,
+  otherwise the piece's full footprint.
+- **Rendering.** A narrow plank deck oriented along its walkway neighbours,
+  with posts on pillar tiles and a shadow beneath. Ground units are drawn
+  beneath it, deck units on top. It is not drawn like a wall.
+- Civilians keep ground routes. Saves: no format change (v7).

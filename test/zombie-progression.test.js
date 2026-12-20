@@ -20,7 +20,7 @@ test('progression: registry and command slots follow all ten campaign sieges and
   const expected = [
     ['wall', 'gate', 'stairs', 'archer', 'stances', 'basicFallback', 'corpseRecovery'],
     ['halfwall', 'orders'],
-    ['ditch', 'alarms', 'zoneCounts'],
+    ['ditch', 'walkway', 'alarms', 'zoneCounts'],
     ['highwall', 'highstairs', 'highgate', 'multiFallback', 'fallbackConditions'],
     ['sniper', 'targetPriority'],
     ['charge', 'connector', 'detonate', 'emergencyConditions'],

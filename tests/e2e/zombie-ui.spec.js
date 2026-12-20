@@ -918,3 +918,29 @@ test('new game: the title New button starts with one House and one Farm, placed 
   await page.screenshot({ path: test.info().outputPath('new-game-settlement.png') });
   expect(errors).toEqual([]);
 });
+
+test('walkway: the palette tool drags a raised deck that leaves the ground open, and battle renders it', async ({ page }) => {
+  const errors = [];
+  page.on('pageerror', error => errors.push(error.message));
+  await startZombie(page, { siegeIndex: 3 });
+  await page.locator('#zombie-palette [data-tool="walkway"]').click();
+  await expect(page.locator('#zombie-info')).toContainText(/Walkway[\s\S]*6 salvage per tile/);
+  const before = await ui(page, () => window.__game.state.salvage);
+  await dragTiles(page, [24, 27], [28, 27], async () => {
+    await expect(page.locator('#zombie-status')).toContainText(/5 valid tiles.*30 salvage/);
+  });
+  await expect.poll(() => ui(page, () => window.__game.state.salvage)).toBe(before - 30);
+  const built = await ui(page, async () => {
+    const { graph } = await import('/src/sim/zombie/graph.js');
+    const nav = graph(window.__game.state);
+    return window.__game.state.zombie.structures.filter(s => s.type === 'walkway').map(s => ({ x: s.x, walk: nav.walk[s.y * 64 + s.x], deck: nav.deckHeight[s.y * 64 + s.x] }));
+  });
+  expect(built).toEqual([24, 25, 26, 27, 28].map(x => ({ x, walk: 1, deck: 2 })));
+  await page.keyboard.press('Escape');
+  await clickTile(page, 26, 27);
+  await expect(page.locator('#zombie-info')).toContainText(/Walkway[\s\S]*Raised deck/);
+  await page.keyboard.press('Escape');
+  await startSiege(page);
+  await page.waitForTimeout(500);
+  expect(errors).toEqual([]);
+});

@@ -12,6 +12,7 @@ const descriptions = {
   halfwall: ['Half Wall', 'Delay the horde with low stone obstacles it must vault.'],
   orders: ['Conditional Orders', 'Let groups respond automatically when a condition is met.'],
   ditch: ['Ditch', 'Slow an approach until corpses fill the trench.'],
+  walkway: ['Walkway', 'Raise a timber deck so soldiers cross and fight above the horde without walling the ground.'],
   alarms: ['Sector Alarms', 'Call attention to a threatened sector.'],
   zoneCounts: ['Zone Counts', 'Detect when enough zombies enter a zone.'],
   highwall: ['High Wall', 'Raise a tougher battlement that takes more corpses to reach.'],
@@ -40,7 +41,7 @@ export const UNLOCKS = Object.fromEntries(Object.entries(descriptions).map(([key
 export const COMMAND_SLOTS = progression.commandSlots;
 export const CAMPAIGN_UNLOCK_KEYS = new Set([
   'wall', 'gate', 'stairs', 'archer', 'stances', 'basicFallback', 'corpseRecovery',
-  'halfwall', 'ditch', 'highwall', 'highstairs', 'highgate', 'charge', 'connector', 'bridge', 'drawbridge',
+  'halfwall', 'ditch', 'walkway', 'highwall', 'highstairs', 'highgate', 'charge', 'connector', 'bridge', 'drawbridge',
   'orders', 'alarms', 'zoneCounts', 'multiFallback', 'fallbackConditions', 'targetPriority', 'detonate', 'emergencyConditions',
   'raiseDrawbridge', 'lowerDrawbridge', 'sectorsCompromised', 'customAlarms',
 ]);
@@ -48,7 +49,7 @@ export const CAMPAIGN_UNLOCK_KEYS = new Set([
 export const SIEGE_UNLOCKS = {
   1: { title: 'Siege 1 — First Contact', why: 'Walls and gates shape the approach. Stairs give archers a way onto the battlements and fallbacks give them somewhere to go if a post is overrun.' },
   2: { title: 'Siege 2 — The Growing Pile', why: 'Half walls slow concentrated attacks. Use the delay to shoot into the approach before corpses pile against your main line.' },
-  3: { title: 'Siege 3 — Divided Forces', why: 'Ditches buy time against fast attackers. Cover each announced route and leave room to shift defenders between them.' },
+  3: { title: 'Siege 3 — Divided Forces', why: 'Ditches buy time against fast attackers. Walkways carry defenders between sections above the horde, but a crowd beneath a manned walkway brings it down. Cover each announced route and leave room to shift defenders between them.' },
   4: { title: 'Siege 4 — The Second Line', why: 'High walls take more bodies to climb, high stairs give archers access, and High Gates join the high battlements above a ground passage.' },
   5: { title: 'Siege 5 — Priority Targets', why: 'Brutes hit harder and batter gates. Snipers on high walls or the keep roof pick them off from 12 tiles, but carry few rounds and are helpless at close quarters. Groups can now be ordered to target a zombie type first.' },
   6: { title: 'Siege 6 — Desperate Measures', why: 'Charges can thin a crowded rush and clear heaps. Scuttle connectors let you cut off a captured walkway after your archers withdraw.' },

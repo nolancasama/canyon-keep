@@ -12,19 +12,23 @@ const terrainMask = Uint8Array.from({length:N},(_,tile)=>ZOMBIE_MAP.map[Math.flo
 // Node identity keeps two layers; numeric deck heights describe elevation.
 // Low obstacles remain walkable ground and never acquire a deck or anchor.
 export const isSpan = s => s?.type === 'bridge' || s?.type === 'drawbridge';
+// A walkway is a freestanding timber deck (SPEC §16.24). Like a span it is a
+// thin deck: open ground beneath, no sight block, no corpse ramp.
+export const isWalkway = s => s?.type === 'walkway';
+export const isThinDeck = s => isSpan(s) || isWalkway(s);
 export const isGate = s => s?.type === 'gate' || s?.type === 'highgate';
 // A drawbridge carries its deck while lowered and while it is being raised
 // (units may still get off); raised or being lowered, there is nothing there.
 const drawbridgeDown = s => s.type !== 'drawbridge' || !s.raised && s.motion?.to !== 'lowered';
 // Explosive charges sit on open ground too: no blocking, no deck, no sight line.
 const lowObstacle = s => s?.type === 'halfwall' || s?.type === 'ditch' || s?.type === 'charge' || s?.type === 'farm';
-export const blocksGround = s => !!s && alive(s) && !isSpan(s) && !lowObstacle(s) && !(isGate(s) && s.open);
+export const blocksGround = s => !!s && alive(s) && !isThinDeck(s) && !lowObstacle(s) && !(isGate(s) && s.open);
 export const carriesDeck = s => !!s && alive(s) && !lowObstacle(s) && s.type !== 'granary' && drawbridgeDown(s);
 // A drawbridge being raised: its deck can be left but not entered.
 export const unstableDeck = s => !!s && s.type === 'drawbridge' && alive(s) && s.motion?.to === 'raised';
 // Tall pieces stop sight lines and gather corpse piles; a span is a thin
 // deck with open air beneath it.
-export const isTall = s => !!s && alive(s) && !isSpan(s) && !lowObstacle(s);
+export const isTall = s => !!s && alive(s) && !isThinDeck(s) && !lowObstacle(s);
 // High-wall family: high walls, high stairs and high scuttle connectors.
 export const isHighMasonry = s => s?.type === 'highwall' || s?.type === 'highstairs' || s?.type === 'highconnector';
 export const isConnector = s => s?.type === 'connector' || s?.type === 'highconnector';
@@ -276,7 +280,7 @@ export function graph(state) {
         if (deckHeight[tile] === deckHeight[other]) {
           if (unstable[tile] === unstable[other]) link(N + tile, N + other);
           else if (unstable[tile]) edge(N + tile, N + other);
-        } else if (walls[tile] && roof[other]) timed(N + tile, N + other, CONFIG.zombie.keepJoinSeconds, 'keep-join');
+        } else if ((walls[tile] || isWalkway(decks[tile])) && roof[other]) timed(N + tile, N + other, CONFIG.zombie.keepJoinSeconds, 'keep-join');
       }
     }
     // Climbing from the ground needs stairs or a corpse ramp heaped against a

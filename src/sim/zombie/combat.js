@@ -1,6 +1,6 @@
 import { CONFIG } from '../../config.js';
 import { random } from '../rng.js';
-import { W, N, nodeOf, centerOf, graph, friendlyAdj, flow, route, invalidate, breachCostOf, carriesDeck, pileHeight, corpseMass, pileMass, ditchDepth, ditchFillBucket, rampThreshold, surfaceHeight, doorNodes, doorSecure, isDoorEdge, isSpan, isGate, trenchIsTransition, congestedFlow } from './graph.js';
+import { W, N, nodeOf, centerOf, graph, friendlyAdj, flow, route, invalidate, breachCostOf, carriesDeck, pileHeight, corpseMass, pileMass, ditchDepth, ditchFillBucket, rampThreshold, surfaceHeight, doorNodes, doorSecure, isDoorEdge, isSpan, isThinDeck, isWalkway, isGate, trenchIsTransition, congestedFlow } from './graph.js';
 import { requestGateOpening, tickGates } from './gates.js';
 import { updateMorale, deathShock, fireFactor, danger } from './morale.js';
 import { updateStance, withdrawing } from './stance.js';
@@ -8,6 +8,7 @@ import { clearPressure, masonryDps, tickGatePressure, tickStalemate } from './pr
 import { zombieHpMultiplier } from './encounters.js';
 import { burnFactor, ignite, ignitePiece, stagger, tickFire } from './fire.js';
 import { collapseBuilding, damageBuilding, trampleFarms } from './buildings.js';
+import { unsupportedWalkways } from './walkways.js';
 
 const directions = [[1, 0], [0, 1], [-1, 0], [0, -1]];
 const rules = () => CONFIG.zombie;
@@ -528,13 +529,19 @@ const spanPieces = (state, s) => state.zombie.structures.filter(p => p.type === 
 // corridor below stays open.
 export function collapseUnsupported(state) {
   const z = state.zombie, fallen = [];
-  const anchored = p => z.structures.some(s => s.x === p.x && s.y === p.y && !isSpan(s) && carriesDeck(s));
+  const anchored = p => z.structures.some(s => s.x === p.x && s.y === p.y && !isThinDeck(s) && carriesDeck(s));
   for (const s of z.structures) {
     if (!isSpan(s) || s.destroyed || s.hp <= 0 || s.anchors?.every(anchored)) continue;
     for (const piece of spanPieces(state, s)) if (!piece.destroyed) {
       if (carriesDeck(piece)) fallen.push(piece.y * W + piece.x);
       piece.hp = 0; piece.destroyed = true; delete piece.motion;
     }
+  }
+  // A walkway span between pillars falls once nothing beside it holds it up.
+  // Non-pillar tiles never hold each other, so this never cascades further.
+  for (const piece of unsupportedWalkways(state)) {
+    fallen.push(piece.y * W + piece.x);
+    piece.hp = 0; piece.destroyed = true; piece.burning = 0;
   }
   if (!fallen.length) return 0;
   deckGone(state, fallen);
@@ -601,6 +608,34 @@ function tickDrawbridges(state, dt) {
   }
 }
 
+// Walkways (SPEC §16.24): the crowd beneath a manned walkway tears at its
+// posts as it passes. Only tiles carrying a soldier, or beside one on the same
+// deck, wear; nobody stops or re-routes for it. One pass over each list.
+function tickWalkways(state, dt) {
+  const z = state.zombie, nav = graph(state);
+  let manned = null;
+  for (const unit of z.archers) {
+    if (!alive(unit) || unit.layer !== 1) continue;
+    const tile = nodeOf(unit) % N, component = nav.components[N + tile];
+    for (const t of [tile, ...neighbourIndices(tile)]) {
+      if (isWalkway(nav.decks[t]) && nav.components[N + t] === component) (manned ??= new Set()).add(t);
+    }
+  }
+  if (!manned) return;
+  const wear = new Map(), rates = rules().walkwayWear;
+  for (const zombie of z.zombies) {
+    if (!alive(zombie) || zombie.neutralised || zombie.layer !== 0 || zombie.climb) continue;
+    const tile = tileOf(zombie);
+    if (manned.has(tile)) wear.set(tile, (wear.get(tile) ?? 0) + (rates[zombie.kind] ?? rates.shambler));
+  }
+  for (const [tile, rate] of wear) {
+    const piece = nav.decks[tile];
+    if (!piece || piece.destroyed) continue;
+    piece.hp = Math.max(0, piece.hp - rate * dt);
+    if (piece.hp <= 1e-9) destroyWall(state, piece);
+  }
+}
+
 // Half walls are traversable obstacles, worn by zombies standing on them or
 // already committed to scrambling over them. They never become bash targets.
 function tickHalfWalls(state, dt) {
@@ -621,9 +656,11 @@ function destroyWall(state, wall) {
   wall.hp = 0; wall.destroyed = true;
   if (isGate(wall)) { delete wall.motion; delete wall._gateIdle; clearPressure(wall); }
   state.zombie.structureRevision++; invalidate(state);
-  const nav = graph(state), tile = wall.y * W + wall.x;
+  const nav = graph(state), tile = wall.y * W + wall.x, thin = isWalkway(wall);
   for (const unit of [...state.zombie.archers, ...state.zombie.zombies]) {
-    if (alive(unit) && unit.layer === 1 && (nodeOf(unit) % N === tile || unit._moveTo === N + tile)) landing(state, unit, nav);
+    // A walkway has open ground beneath: whoever stood on it falls straight down.
+    if (thin && alive(unit) && unit.layer === 1 && nodeOf(unit) % N === tile) dropFromDeck(state, unit, nav, tile);
+    else if (alive(unit) && unit.layer === 1 && (nodeOf(unit) % N === tile || unit._moveTo === N + tile)) landing(state, unit, nav);
     // A climb onto (or down from) a deck that no longer exists is cancelled.
     else if (alive(unit) && unit.climb && (unit.climb.to === N + tile || unit.climb.from === N + tile)) { unit.climb = null; unit._moveTo = null; }
   }
@@ -1171,6 +1208,7 @@ export function stepCombat(state, dt) {
   tickCharges(state, dt);
   tickDrawbridges(state, dt);
   tickHalfWalls(state, dt);
+  tickWalkways(state, dt);
   tickGates(state, dt);
   tickArchers(state, dt);
   for (const zombie of state.zombie.zombies) tickZombie(state, zombie, dt);

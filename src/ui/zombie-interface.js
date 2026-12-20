@@ -52,7 +52,7 @@ function readHints(){
     return new Set(Array.isArray(saved)?saved:[]);
   }catch{return new Set();}
 }
-const pieces=new Set(['wall','highwall','halfwall','ditch','gate','highgate','stairs','bridge','drawbridge','connector','charge','farm','house','granary']);
+const pieces=new Set(['wall','highwall','halfwall','ditch','walkway','gate','highgate','stairs','bridge','drawbridge','connector','charge','farm','house','granary']);
 const singles=new Set(['stairs','charge','farm','house','granary']);
 const stairTypes=new Set(['stairs','highstairs']);
 const connectorTypes=new Set(['connector','highconnector']);
@@ -61,13 +61,14 @@ const spans=new Set(['bridge','drawbridge']);
 const releasedUnlocks=siege=>unlocksAt(siege).filter(key=>CAMPAIGN_UNLOCK_KEYS.has(key));
 const tools={select:['Inspect / select','↖','Click a soldier, wall, gate or bridge to inspect it.'],wall:['Wall','▥','Drag a wall line. Leave a ground route or gate to the keep.'],gate:['Gate','⛩','Automatic friendly passage; Hold Open lets everyone through; Locked refuses passage.'],highgate:['High Gate','⛩','Drag between high battlements, or upgrade a standard gate. Deck height 3.'],bridge:['Flying Bridge','⌒','Drag from wall to wall across open ground. Units cross above while the ground stays open below.'],drawbridge:['Drawbridge','⊓','A shorter, dearer span you can raise in battle (3 s) to cut the walkway. Anyone still on it falls.'],connector:['Scuttle Connector','╫','A marked wall joint. Build on open ground, or drag over walls to convert them: a high wall becomes a high connector. Detonate in battle to leave a blocking rubble plug.'],post:['Soldier post','➶','Select soldiers (click, Shift-click or drag a box), then click a spot or drag along a wall to spread them out. The keep roof is always reachable through its own door.'],demolish:['Demolish','×','Click or drag across structures. Full refund for work built this preparation, 75% for older work, scaled by remaining health.'],repair:['Repair','+','Repair damaged pieces or rebuild ruins and rubble.']};
 const toolCategories=[
-  ['Fortifications',['halfwall','ditch','wall','highwall','gate','highgate','stairs','bridge','drawbridge','connector','charge']],
+  ['Fortifications',['halfwall','ditch','wall','walkway','highwall','gate','highgate','stairs','bridge','drawbridge','connector','charge']],
 ];
 
 Object.assign(tools,{
   highwall:['High Wall','▥','Drag a high wall line, or upgrade an intact standard wall. Deck height 3.'],
   halfwall:['Half Wall','▱','Drag low stone obstacles. Both factions must vault them; zombies wear them down.'],
   ditch:['Ditch','▰','Drag trenches on open ground. Corpses gradually fill them.'],
+  walkway:['Walkway','┅','Drag a raised timber deck over open ground. Soldiers cross and fight on it while the horde walks beneath; reach it from a wall stair. A crowd under a manned walkway wears its posts down.'],
   stairs:['Stairs','≡','Click an intact wall to add recessed stairs. They face the side nearest the keep; R turns them. Only the arrow side gives access.'],
   charge:['Explosive Charge','✸','Click open ground to bury a charge. It fires when enough zombies gather (Proximity) or on your order (Manual). Hurts walls and archers too.']
 });
@@ -1105,6 +1106,7 @@ export class ZombieInterface {
         (live&&battle?'<div class="zombie-danger-zone"><button class="danger" data-action="detonate">Detonate now [X]</button></div>':'');
     }
     if(s.type==='ditch'){const t=trenchStatus(this.observation?.corpses?.[s.y*ZOMBIE_SIZE+s.x]??this.state.zombie.corpses[s.y*ZOMBIE_SIZE+s.x]??0),bodies=v=>Number.isInteger(v)?v:v.toFixed(1);return heading('Trench')+`<p>Corpse mass ${bodies(t.mass)} / ${CONFIG.zombie.ditchFillMass} · fill ${Math.round(t.fill*100)}%${t.excess>0?` · ${bodies(t.excess)} heaped above`:''}</p><p>${t.depth>0?`Depth ${Math.round(t.depth*100)}% · entry +${t.entry.toFixed(2)} s · exit +${t.exit.toFixed(2)} s · inside ${Math.round(t.speed*100)}% speed`:'Filled level: crossed like open ground'}</p><p class="zombie-hint">Bodies fill this trench before building a pile; each quarter filled eases the crossing. Demolish in preparation for a full refund.</p>`;}
+    if(s.type==='walkway')return head('Walkway')+`<p>${broken?'Collapsed · elevated route severed':`Raised deck · height ${pieceHeight(s)} · ${s.pillar?'on its own pillar':'span between pillars'}`}</p><p class="zombie-hint">The ground below stays open. Zombies beneath a manned walkway wear it down; an empty one is left alone.${s.pillar?'':' Falls if the pillars or wall beside it are lost.'}</p>`;
     if(s.type==='halfwall')return head('Half wall')+`<p>${broken?'Destroyed · open ground':''}</p><p class="zombie-hint">Both factions vault this low wall. Zombies scrambling across wear it down. No battlement or bridge anchor.</p>`;
     if(stairTypes.has(s.type))return head(s.type==='highstairs'?'High stairs':'Stairs')+`<p>${broken?'Destroyed · ':''}Entrance ${esc(s.dir?.toUpperCase()??'?')}</p>${this.selectedStair?`<p class="${this.selectedStair.connected?'stair-connected':'pile-warning'}">${this.selectedStair.message}</p>`:''}${pileLine}${landingLine}<p class="zombie-hint">Only the arrow side gives access. ${s.type==='highstairs'?'Can join a standard deck one level below.':'Ground connects to the battlement.'} Rotate [R] or convert back in preparation.</p>`;
     if(connectorTypes.has(s.type))return head(s.type==='highconnector'?'High scuttle connector':'Scuttle connector')+`<p>${s.rubble?'Rubble plug · ground sealed':s.destroyed?'Ruined connector':s.fuse!=null?`Fuse lit · ${s.fuse.toFixed(1)} s`:`Deck height · ${pieceHeight(s)}`}</p>${pileLine}<p class="zombie-hint">Detonation removes the battlement and seals the ground. Adjacent walls stay intact; a bridge anchored here falls.</p>`;

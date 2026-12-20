@@ -308,10 +308,10 @@ CONFIG.zombie = {
   civilians: { speed:1.2, contactRadius:.6, contactSeconds:1, commuteCap:40 },
   keepHp: 2200, keepDamageFactor: 0.5, keepHeight: 3.5,
   wallHeight: 2, highWallHeight: 3, halfWallHeight: 0.55, wallHp: 150,
-  prices: { wall: 10, stairs: 15, highwall: 28, highstairs: 33, halfwall: 4, ditch: 6, connector: 30, highconnector: 48, gate: 40, highgate: 70, bridge: 20, drawbridge: 45, charge: 70 },
+  prices: { wall: 10, stairs: 15, highwall: 28, highstairs: 33, halfwall: 4, ditch: 6, connector: 30, highconnector: 48, gate: 40, highgate: 70, bridge: 20, drawbridge: 45, walkway: 6, charge: 70 },
   // Per-piece durability. Gates are the weak point a horde prefers to breach;
   // spans are never bashed and instead collapse when an anchor is lost.
-  pieceHp: { wall: 150, stairs: 150, highwall: 270, highstairs: 270, halfwall: 60, ditch: 1, connector: 150, highconnector: 270, gate: 120, highgate: 200, bridge: 100, drawbridge: 120, charge: 1 },
+  pieceHp: { wall: 150, stairs: 150, highwall: 270, highstairs: 270, halfwall: 60, ditch: 1, connector: 150, highconnector: 270, gate: 120, highgate: 200, bridge: 100, drawbridge: 120, walkway: 90, charge: 1 },
   // Explosive charge (SPEC §16.8). Falloff f = 1 − d/blastRadius (planar).
   // Units take unitDamage×f (friendly fire), pieces structureDamage×f×
   // resistance (keep, door and ditches immune), corpse mass within the blast
@@ -322,7 +322,7 @@ CONFIG.zombie = {
   charge: {
     blastRadius: 2.5, detectRadius: 2.5, minThreshold: 5, maxThreshold: 30, confirmSeconds: 0.3,
     unitDamage: 150, structureDamage: 220, pileStrip: 0.6, massCentre: 0.15, massEdge: 0.5, knockback: 0.35,
-    resistance: { wall: 1, stairs: 1, gate: 1, highgate: 0.8, connector: 1, highconnector: 0.65, halfwall: 1, highwall: 0.65, highstairs: 0.65, bridge: 1.3, drawbridge: 1.3, house:1, granary:1, farm:1 },
+    resistance: { wall: 1, stairs: 1, gate: 1, highgate: 0.8, connector: 1, highconnector: 0.65, halfwall: 1, highwall: 0.65, highstairs: 0.65, bridge: 1.3, drawbridge: 1.3, walkway: 1.3, house:1, granary:1, farm:1 },
   },
   // Integrated stairs have one entrance and a fixed traversal time for both
   // factions. Ditches fill before bodies contribute to a ramp (SPEC §16.7).
@@ -332,6 +332,9 @@ CONFIG.zombie = {
   // the horde takes any open way round, then a gate, and masonry last (SPEC §16.17).
   gateBreachCost: 24, highGateBreachCost: 40,
   gateOpenSeconds: 0.6, gateCloseSeconds: 0.8, gateHoldSeconds: 0.6, gateApproachSteps: 4,
+  // Walkways (SPEC §16.24): each ground zombie beneath a manned walkway tile
+  // wears it by walkwayWear[kind] HP/s. Zombies never stop for it.
+  walkwayWear: { shambler: 0.5, runner: 0.25, brute: 4 },
   bridgeMaxSpan: 6, bridgeLandingCost: 10, bridgeLandingSeconds: 1.2, fallDamage: 10,
   // Retractable drawbridge (SPEC §16.6): a shorter, dearer span the player
   // raises and lowers in drawbridgeSeconds. Each zombie standing on its deck
@@ -382,7 +385,7 @@ CONFIG.zombie = {
     unlockSieges: {
       wall: 1, gate: 1, stairs: 1, archer: 1, stances: 1, basicFallback: 1, corpseRecovery: 1,
       halfwall: 2, orders: 2,
-      ditch: 3, alarms: 3, zoneCounts: 3,
+      ditch: 3, walkway: 3, alarms: 3, zoneCounts: 3,
       highwall: 4, highstairs: 4, highgate: 4, multiFallback: 4, fallbackConditions: 4,
       sniper: 5, targetPriority: 5,
       charge: 6, connector: 6, detonate: 6, emergencyConditions: 6,
@@ -410,7 +413,7 @@ CONFIG.zombie = {
   fire: {
     seconds: 6, dps: 8, immuneSeconds: 4, staggerChance: .35, staggerSeconds: 1.5, staggerSpeed: .6,
     spreadEvery: .5, spreadChance: .25, spreadRadius: .5, maxBurning: 150,
-    combustible: ['gate', 'highgate', 'bridge', 'drawbridge', 'house', 'granary', 'farm'], pieceIgnite: 1, pieceSeconds: 8, pieceDps: 6,
+    combustible: ['gate', 'highgate', 'bridge', 'drawbridge', 'walkway', 'house', 'granary', 'farm'], pieceIgnite: 1, pieceSeconds: 8, pieceDps: 6,
     pieceSpreadAfter: 4, pieceSpreadChance: .3, maxBurningPieces: 12,
     massLoss: .5, pileBurn: .015,
     screamChance: .03, screamCooldown: 6, screamSeconds: 2.5,
