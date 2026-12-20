@@ -1,6 +1,35 @@
 # Current State
 
 ## Status
+**Preparation fast-forward, roof stairs on rubble, siege evacuation
+(2026-12-21).** The user's three-part plan, accepted with amendments
+(DESIGN_DECISIONS same date; SPEC updated).
+- **Start Siege fast-forwards** the remaining preparation through the real
+  `stepPreparation` tick (`api.zombie.finishPreparation({maxTicks,
+  continuation})`), ignoring pause, then starts the siege through the normal
+  path. The UI runs it in ~10 ms chunks per frame with a "Finishing
+  preparation…" indicator and input blocked, then a summary toast. Readiness
+  is checked first; a non-saved `prepFinish` guard stops re-entry and the
+  natural tick. Full 120 s ≈ 209 ms headless. Equivalence with the natural
+  countdown is a whole-state `deepEqual` test.
+- **Mandatory evacuation:** `startSiegeEvacuation` (work.js) replaces
+  `startEvacuation` + siege-time crews. Every living civilian walks to its
+  shelter (own house or keep) through the friendly graph; status
+  evacuating/sheltered/blocked; blocked replans only on graph revision;
+  civilian orders refused in the siege; loads stay carried (no credit at
+  siege start or Continue); job/site/order kept and resumed in the aftermath
+  shift (invalid ones fall back to idle/auto). Farm harvest is still the
+  per-siege lump at Continue.
+- **Roof stairs:** Stairs/High Stairs on an empty tile (rubble or cleared)
+  whose opposite side is a matching-height salvage roof (standard ↔
+  depot/warehouse, high ↔ factory/office), full catalog price, rubble kept,
+  clearance skips the tile. Wall/walkway conversions unchanged; walls, gates
+  etc. still need cleared ground.
+- Tests: `test/zombie-siege-evacuation.test.js` (new), fast-forward tests in
+  `test/zombie-active-prep.test.js`, roof stairs in the same file and
+  `test/zombie-rubble.test.js`. `npm run test:zombie` 621/621;
+  `npm run e2e` 45/45 on hardware Chromium. Not human-playtested.
+
 **Preparation gates and manual-only preparation pause (2026-12-20).** The
 user's two-part plan, accepted with amendments (DESIGN_DECISIONS same date;
 SPEC §16.33). Automatic gates now run in preparation, so civilians and
@@ -1071,6 +1100,12 @@ No browser suites, controller acceptance checks or screenshots were run/produced
 UI layout at 1366×768 and final aesthetics remain for controller/Claude review.
 
 ## Known Issues / Next Steps
+- **2026-12-21 changes need a playtest.** Evacuation removes all siege-time
+  income (intentional; no compensation added): is the economy still viable
+  from Siege 2 on? Do players notice the Start Siege fast-forward summary?
+  Are roof stairs too strong as cheap forward positions over rubble? Test
+  gaps: no explicit fast-forward cases for a locked gate or a soldier still
+  walking at expiry (covered only through the whole-state equivalence test).
 - **Active preparation (2026-12-20) needs a playtest.** Does auto-pausing feel
   right, or does preparation rarely run because the Economy/Garrison tabs
   pause it (collapse the panel or return to Build to resume)? Is 120 s enough
