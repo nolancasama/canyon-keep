@@ -10,7 +10,7 @@ import { danger, isSafe, roofOccupancy } from './morale.js';
 export const STANCES = ['hold', 'distance'];
 const S = () => CONFIG.zombie.stance;
 const alive = unit => unit.hp > 0;
-const revision = state => `${state.zombie.structureRevision}:${state.zombie.rampRevision}`;
+const revision = state => `${state.zombie.structureRevision}:${state.zombie.rampRevision}:${state.zombie.rubbleRevision ?? 0}`;
 const standing = canStand;
 
 /**

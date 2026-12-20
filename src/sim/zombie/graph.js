@@ -125,7 +125,7 @@ export const isDoorEdge = (from, to) => {
 };
 // A timed edge with `walk` also walks its step: its time is the delay plus
 // `walk` tiles at the unit's own speed (trench transitions, SPEC §16.7).
-export const edgeCost = (edge, speed = CONFIG.zombie.zombieSpeed) => (edge.seconds != null ? edge.seconds * speed + (edge.walk ?? 0) : edge.cost) + (edge.gateWaitSeconds ?? 0) * speed;
+export const edgeCost = (edge, speed = CONFIG.zombie.zombieSpeed) => (edge.seconds != null ? edge.seconds * speed + (edge.walk ?? 0) + (edge.terrainCost ?? 0) : edge.cost) + (edge.gateWaitSeconds ?? 0) * speed;
 
 /** Remaining trench depth as navigation sees it: 1 empty .. 0 full, in fill quarters. */
 export const trenchDepth = (g, tile) => g.ditches[tile] ? 1 - ditchFillBucket(g.corpses, tile) / CONFIG.zombie.ditchFillBuckets : 0;
@@ -146,7 +146,7 @@ export const trenchIsTransition = edge => edge?.transition === 'ditch-in' || edg
 // and a step between trench tiles climbs or drops their depth difference.
 // Half a step is walked in each tile at that tile's trench speed. A full
 // trench is ordinary ground: no transition, no slowdown.
-function groundEdge(g, tile, other) {
+function groundObstacleEdge(g, tile, other) {
   const from = trenchDepth(g, tile), to = trenchDepth(g, other), walk = 0.5 / trenchSpeed(from) + 0.5 / trenchSpeed(to);
   const timed = (seconds, transition) => ({ cost: seconds * CONFIG.zombie.zombieSpeed, seconds, climb: true, transition });
   const trench = (seconds, transition) => seconds > 1e-9 ? { cost: seconds * CONFIG.zombie.zombieSpeed + walk, seconds, walk, climb: true, transition } : { cost: walk };
@@ -159,6 +159,15 @@ function groundEdge(g, tile, other) {
   if (g.ditches[other]) return trench(CONFIG.zombie.ditchInSeconds * to, 'ditch-in');
   if (g.ditches[tile]) return trench(CONFIG.zombie.ditchOutSeconds * from, 'ditch-out');
   return { cost: 1 };
+}
+
+// Terrain affects route choice on entry; physical movement reads the unit's
+// actual tile instead. Preserve the obstacle cost to avoid applying it twice.
+function groundEdge(g, tile, other) {
+  const edge = groundObstacleEdge(g, tile, other);
+  if (!g.terrainRubble?.[other]) return edge;
+  const terrainCost = 1 / CONFIG.zombie.terrain.rubbleSpeed - 1;
+  return { ...edge, cost: edge.cost + terrainCost, terrainCost, movementCost: edge.cost };
 }
 
 /** A passage can be traversed, but an automatic gateway is never a post. */
@@ -249,7 +258,7 @@ export function groundLayout(state) {
 
 export function graph(state) {
   const zombie = branch(state), old = cache.get(zombie);
-  if (old && old.structureRevision === zombie.structureRevision && old.rampRevision === zombie.rampRevision) return old;
+  if (old && old.structureRevision === zombie.structureRevision && old.rampRevision === zombie.rampRevision && old.rubbleRevision === zombie.rubbleRevision) return old;
   const adj = Array.from({ length: N * 2 }, () => []);
   const {walk,walls,decks,rubble,roof,terrain,tall,deckHeight,halfwalls,ditches}=groundLayout(state);
   const edge = (a, b, cost = 1, details = {}) => {
@@ -261,7 +270,8 @@ export function graph(state) {
     if (both) link(a, b, seconds * CONFIG.zombie.zombieSpeed, details);
     else edge(a, b, seconds * CONFIG.zombie.zombieSpeed, details);
   };
-  const ramps = [], landings = [], unstable = new Uint8Array(N), ground = { halfwalls, ditches, corpses: zombie.corpses };
+  const terrainRubble = zombie.rubble;
+  const ramps = [], landings = [], unstable = new Uint8Array(N), ground = { halfwalls, ditches, corpses: zombie.corpses, terrainRubble };
   // A landing belongs only to a live bridge touching its own higher anchor.
   // Add it before integrated stair edges, so a high stair facing this bridge
   // uses the landing's duration without adding a second edge or ground access.
@@ -340,8 +350,8 @@ export function graph(state) {
     adj[door.ground].push({ node: door.roof, cost, seconds, stair: true });
     adj[door.roof].push({ node: door.ground, cost, seconds, stair: true });
   }
-  const result = { adj, components, componentCount, doorSecure: doorSecure(state), walk, walls, decks, deckHeight, halfwalls, ditches, corpses: zombie.corpses, tall, ramps, landings, rubble, roof, terrain, unstable,
-    structureRevision: zombie.structureRevision, rampRevision: zombie.rampRevision };
+  const result = { adj, components, componentCount, doorSecure: doorSecure(state), walk, walls, decks, deckHeight, halfwalls, ditches, corpses: zombie.corpses, tall, ramps, landings, rubble, terrainRubble, roof, terrain, unstable,
+    structureRevision: zombie.structureRevision, rampRevision: zombie.rampRevision, rubbleRevision: zombie.rubbleRevision };
   cache.set(zombie, result);
   return result;
 }
@@ -405,7 +415,7 @@ export function keepPath(state, node) {
 
 // `hostile` routes may not use the keep stair while its door holds. Anything
 // but a soldier plans on the `physical` graph: closed gates are walls to it.
-export function route(state, startNode, goalNodes, { hostile = false, physical = hostile } = {}) {
+export function route(state, startNode, goalNodes, { hostile = false, physical = hostile, groundOnly = false } = {}) {
   const base = graph(state), g = physical ? base : friendlyGraph(base), goals = new Set(typeof goalNodes === 'number' ? [goalNodes] : goalNodes);
   if (startNode < 0 || startNode >= N * 2 || (startNode < N ? !g.walk[startNode] : !g.decks[startNode - N] && !g.roof[startNode - N])) return null;
   const previous = new Int32Array(N * 2).fill(-1), best = new Float64Array(N * 2).fill(Infinity), heap = [[0, startNode]];
@@ -419,6 +429,7 @@ export function route(state, startNode, goalNodes, { hostile = false, physical =
       return path.reverse();
     }
     for (const edge of g.adj[node]) {
+      if (groundOnly && edge.node >= N) continue;
       if (hostile && edge.stair && g.doorSecure) continue;
       const candidate = cost + edgeCost(edge, hostile ? CONFIG.zombie.zombieSpeed : CONFIG.zombie.archerSpeed);
       if (candidate >= best[edge.node]) continue;
@@ -456,11 +467,12 @@ export function flow(state) {
   // The horde's field: the keep stair only once the door has fallen.
   const adj = g.adj.map(edges => g.doorSecure ? edges.filter(edge => !edge.stair) : edges.slice());
   // Enemy-only ground edges through intact walls carry a breach penalty.
-  // Rubble has neither these edges nor a battlement, so cannot be breached.
+  // Scuttled structural debris has neither these edges nor a battlement.
+  // Traversable terrain rubble keeps its ground-step cost on breach routes.
   for (let tile = 0; tile < N; tile++) if (g.walls[tile]) {
     for (const other of neighbours(tile)) if (g.walk[other] || g.walls[other]) {
-      if (!adj[tile].some(edge => edge.node === other)) adj[tile].push({ node: other, cost: 1 + (g.walls[other] ? breachCostOf(g.walls[other]) : 0) });
-      if (!adj[other].some(edge => edge.node === tile)) adj[other].push({ node: tile, cost: 1 + breachCostOf(g.walls[tile]) });
+      if (!adj[tile].some(edge => edge.node === other)) adj[tile].push({ node: other, cost: (g.terrainRubble?.[other] ? 1 / CONFIG.zombie.terrain.rubbleSpeed : 1) + (g.walls[other] ? breachCostOf(g.walls[other]) : 0) });
+      if (!adj[other].some(edge => edge.node === tile)) adj[other].push({ node: tile, cost: (g.terrainRubble?.[tile] ? 1 / CONFIG.zombie.terrain.rubbleSpeed : 1) + breachCostOf(g.walls[tile]) });
     }
   }
   const incoming = Array.from({ length: N * 2 }, () => []);

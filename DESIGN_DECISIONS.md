@@ -3376,3 +3376,18 @@ salvage site is also a road for zombies. That trade-off is the point of
 - *Rejected / deferred:* roads, site variants with different rules, a salvage
   depot building, farm hazards, map expansion and second settlements (the
   data model allows them), and watchtowers.
+
+### Slice A implementation notes
+
+- Starting-disc noise combines a seeded angular lobe with tile jitter, retaining
+  the 12-tile radius and ±1.5 bound while leaving contiguous farm sites.
+- Original v7 campaigns did not persist the settlement seed. Their free starting
+  buildings identify them for migration using the saved encounter seed; bare
+  layouts without a settlement seed remain rubble-free.
+- The 4×4 starting farm uses a 6–7-tile keep gap; its per-tile investment and
+  repair accounting divide the unchanged whole-farm price by its footprint.
+  Legacy 2×2 farm footprints remain intact.
+- Debug rectangle clearance accepts either corner order and clips to the map.
+  Terrain mutations themselves never credit salvage. The previously absent
+  sandbox add-salvage helper also preserves the finite purse while unlimited
+  salvage is enabled.

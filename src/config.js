@@ -291,18 +291,20 @@ for (const type of ['shop', 'warehouse', 'workshop', 'barn']) CONFIG.structures[
 // Zombie Siege has independent balance and no Castle/Frontier resources.
 CONFIG.zombie = {
   startingSalvage: 1500, startingArchers: 12,
+  terrain: { rubbleSpeed: 0.65, startRadius: 12, startNoise: 1.5, startCoherence: 0.5, entryMargin: 2, clearPatchShare: 0.1, clearPatchSize: 3 },
+  rubbleSalvage: 2,
   economy: {
     startingFood: 40, startingCivilians: 6, keepHousing: 20, keepCapacity: 60, granaryCapacity: 100,
     prices: {house:35, farm:40, granary:50}, hp: {house:160, farm:1, granary:200},
     foodCosts: {archer:10, sniper:15, flamer:15, survivor:8},
-    baseYield:30, workersPerFarm:2, roofCapacity:2, replantCost:10,
+    baseYield:30, workersPerFarm:2, farmSize:4, roofCapacity:2, replantCost:10,
     tramplePerSecond:.04, bruteTrample:3, lossOnDestroyed:1,
     access:[{max:8,factor:1,housing:4},{max:16,factor:.75,housing:4},{max:Infinity,factor:.5,housing:2}],
     legacyCap:12, legacyGrowth:2, debugHousing:1000,
     // New games start with one free House and Farm (DESIGN_DECISIONS
     // 2026-12-19). Ranges are tiles between the keep's outer edge and the
     // footprint; a range widens by `expandStep` up to `maxRange` if empty.
-    startingSettlement: { house:{min:3,max:6}, farm:{min:5,max:9}, clearance:2, expandStep:2, maxRange:24 },
+    startingSettlement: { house:{min:3,max:6}, farm:{min:6,max:7}, clearance:2, expandStep:2, maxRange:24 },
   },
   refunds: { current: 1, earlier: 0.75 },
   civilians: { speed:1.2, contactRadius:.6, contactSeconds:1, commuteCap:40 },
@@ -385,7 +387,7 @@ CONFIG.zombie = {
     unlockSieges: {
       wall: 1, gate: 1, stairs: 1, archer: 1, stances: 1, basicFallback: 1, corpseRecovery: 1,
       halfwall: 2, orders: 2,
-      ditch: 3, walkway: 3, alarms: 3, zoneCounts: 3,
+      ditch: 3, walkway: 1, alarms: 3, zoneCounts: 3,
       highwall: 4, highstairs: 4, highgate: 4, multiFallback: 4, fallbackConditions: 4,
       sniper: 5, targetPriority: 5,
       charge: 6, connector: 6, detonate: 6, emergencyConditions: 6,
@@ -475,9 +477,8 @@ CONFIG.zombie = {
       { start: 39, seconds: 18, entries: [0, 5], size: 100 },
     ] },
   ],
-  // No kill bounty: after a victory the garrison recovers the remains, one
-  // Salvage per whole corpse-equivalent, on top of the victory reward.
-  victorySalvage: 300, recoverySalvage: 1, recruitCost: 60,
+  // Corpse recovery clears the field but pays no salvage.
+  victorySalvage: 300, recoverySalvage: 0, recruitCost: 60,
   roofOverrun: 8, repairRate: 0.5,
   // Keep repair (SPEC §16.15): preparation only, 1 salvage per hpPerSalvage HP,
   // rounded up to whole salvage. `step` is the fixed partial repair on offer.

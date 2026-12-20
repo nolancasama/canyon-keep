@@ -70,7 +70,7 @@ test('reserve: siege forbids transfers, leaves reserves inert and counts deploye
 test('reserve: retry restores both rosters; v6 and v7 retain reserves and v5 keeps soldiers deployed', () => {
   const g=fresh(); ok(g.api.deploy(ids(g).slice(0,2),31,33));
   const before=structuredClone({archers:g.z.archers,reserve:g.z.reserve});
-  const text=g.api.saveZombie(), copy=fresh(); assert.equal(JSON.parse(text).version,7); ok(copy.api.loadZombie(text));
+  const text=g.api.saveZombie(), copy=fresh(); assert.equal(JSON.parse(text).version,8); ok(copy.api.loadZombie(text));
   assert.deepEqual(copy.z.archers,before.archers); assert.deepEqual(copy.z.reserve,before.reserve);
   ok(g.api.startSiege()); g.z.keep.hp=0; g.api.step(.1); assert.equal(g.state.phase,'defeat'); ok(g.api.retry());
   assert.deepEqual(g.z.archers,before.archers); assert.deepEqual(g.z.reserve,before.reserve);

@@ -147,9 +147,9 @@ test('walkway stairs: losing the stair drops its soldier, never teleports, colla
   assert.equal(graph(g.state).walk[20 * 64 + 20], 1);
 });
 
-test('walkway stairs: a debug sandbox at Siege 1 builds them; a normal Siege 1 cannot', () => {
+test('walkway stairs: a debug sandbox and a normal campaign at Siege 1 build them', () => {
   const g = zombieGame();
-  assert.equal(g.api.preview('walkway', 20, 20).ok, false);
+  assert.equal(g.api.preview('walkway', 20, 20).ok, true);
   ok(g.api.debugEnter());
   line(g, 'walkway', 20, 20, 22, 20);
   ok(g.api.place('stairs', 20, 20, { dir: 'w' }));

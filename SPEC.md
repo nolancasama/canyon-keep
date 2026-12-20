@@ -2513,8 +2513,10 @@ All are pure and deterministic like the rest of `src/sim/`.
   No water, power, morale upkeep, ammunition industry, food upkeep or starvation.
 
 #### Starting values (new campaign)
-1500 salvage, 40 food (in the keep), 12 reserve archers and 6 idle civilians living
-in the keep.
+1500 salvage, 40 food (in the keep), 12 reserve archers and 6 civilians living
+in the keep. A seeded New campaign also has one free House and one free 4×4
+Farm (§16.23); two civilians work that farm and the other four start idle.
+The starting disc is cleared of rubble (§16.28).
 
 #### Costs
 | Thing | Salvage | Food |
@@ -2528,12 +2530,13 @@ in the keep.
 | Flying bridge / Drawbridge (per tile) | 20 / 45 | — |
 | Scuttle connector / High connector / Charge | 30 / 48 / 70 | — |
 | House (2×2) | 35 | — |
-| Farm (2×2) | 40 | — |
+| Farm (4×4) | 40 | — |
 | Granary (2×2) | 50 | — |
 
-#### Buildings (2×2, on clear '.' tiles, not the keep or its door)
-Each is four structures sharing a `building` id, with one shared HP pool: damage
-to any tile lowers all four; at 0 all four collapse together.
+#### Buildings (on clear '.' tiles, not the keep or its door)
+Houses and granaries are 2×2; new farms are 4×4. Each footprint shares a
+`building` id and one HP pool: damage to any tile lowers every tile; at 0 the
+whole building collapses. Existing 2×2 farms retain their saved footprint.
 - **House**: deck height 2 (standard wall). Its roof is a deck and joins equal-
   height battlements exactly as walls do. One tile carries an integrated ladder
   (`dir`, rotatable with R) that works as the existing stair entrance. At most
@@ -2544,15 +2547,16 @@ to any tile lowers all four; at 0 all four collapse together.
 - **Granary**: blocks ground, height 2, *no deck* (nobody stands on it). 200 HP,
   wooden. Holds its own food. Damaged: no loss. Destroyed: its stored food is
   lost (lossOnDestroyed 1.0). Other stores are untouched.
-- **Farm**: four walkable ground tiles; no blocking, no deck, no sight line (a
+- **Farm**: sixteen walkable ground tiles; no blocking, no deck, no sight line (a
   low obstacle like a ditch, but zombies cross it at full speed). Each tile has
   `crop` 0–1. A living ground zombie on a farm tile removes 0.04 crop/s from
   that tile (brute ×3). Fire: a burning zombie on a farm tile, or a flame cone
   or burning neighbour reaching it, sets the tile burning; a burning tile goes to
   crop 0 and can spread to its farm neighbours through the existing fire caps.
-  A farm whose four tiles are all at 0 is *destroyed*. Crop damage persists
-  until repaired: Repair restores the whole farm for 10 salvage × missing crop
-  (rounded up), instant and undoable in preparation.
+  A farm whose tiles are all at 0 is *destroyed*. Crop damage persists until
+  repaired: Repair restores the whole farm for 10 salvage × mean missing crop
+  (rounded up), instant and undoable in preparation. This preserves the old
+  repair price at the same mean crop for both 2×2 and 4×4 farms.
 
 #### Logistics (`logistics.js`)
 Walking distance = steps on the friendly ground graph (the same gate semantics
@@ -2566,7 +2570,8 @@ A gate candidate can specify `id` and `mode`.
 
 #### Harvest (once per survived siege, at Continue)
 `yield = floor(baseYield 30 × meanCrop × min(1, workers/2) × access)` for every
-farm that was complete when the siege started. Access uses the farm's route to
+farm that was complete when the siege started. Mean crop uses all tiles in the
+farm's saved footprint. Access uses the farm's route to
 its nearest store. Food goes to that store, overflow to other reachable stores
 nearest first, the rest is wasted. Results show harvest and waste; preparation
 warns "Food storage full — N food will be wasted" from the projected harvest.
@@ -2672,7 +2677,8 @@ resetting or restarting the debug sandbox clear history.
 #### Recruitment and rewards
 Recruiting needs housing room, salvage and food. The siege-based garrison cap
 (`capGrowth`) is replaced by housing; unlocks are unchanged. Victory still pays
-300 salvage + recovery (1 per corpse) with fire and blast losses as before.
+300 salvage. Corpse recovery pays no salvage; recovered mass, fire losses and
+blast losses remain in results, and Continue still clears the corpses.
 Recruits enter the keep reserve and do not need an open route from the keep.
 Recruit buttons show their salvage, food and one housing costs and visible
 availability reasons; locked military kinds remain visible as disabled rows.
@@ -2687,12 +2693,13 @@ exterior corner (N/NW, E/NE, S/SE, W/SW). `replant(x,y)` aliases farm Repair.
 Farm workers have `job:'farm', site:buildingId`. `projectedHarvest(state)` returns
 `{harvest,waste,stored,farms,stores}` without mutation. Results expose `harvest`
 and `waste`, and Continue returns those totals after storing the food.
-Salvage result fields are `victorySalvage`, `recoverySalvage`, `salvagePayout`
+Salvage result fields are `victorySalvage`, `recoverySalvage` (always 0), `salvagePayout`
 and `salvageAfter`. Food stores and civilians use the existing `nextId` sequence
 for building/person identifiers.
 
-#### Save v7
-V7 saves include the investment ledger and repair records. Ledger amounts
+#### Save v8
+V8 saves include compact rubble terrain and its seed (§16.28), together with
+the investment ledger and repair records introduced in v7. Ledger amounts
 must be finite and non-negative. Preparation indices must be integers from
 zero through the saved siege index. History and evacuation-only position,
 contact and route fields are session state.
@@ -3018,7 +3025,7 @@ automatically work the Farm when it is placed.
 Placement (`placeStartingSettlement`, config `economy.startingSettlement`):
 
 - Distance is the number of empty tiles between the keep's outer edge and the
-  2×2 footprint (Chebyshev gap). House 3–6, Farm 5–9. The House is placed
+  building footprint (Chebyshev gap). House 3–6, Farm 6–7. The House is placed
   first, then the Farm.
 - A candidate site passes `previewBuilding` (open ground, clear of the keep,
   the door and structures; the House ladder needs clear ground). It keeps at
@@ -3033,10 +3040,10 @@ Placement (`placeStartingSettlement`, config `economy.startingSettlement`):
   `state.rng` is never advanced. The title screen's New passes a fresh
   32-bit seed. Without one (tests, debug sandbox) the field is bare.
 - Starting pieces have `invest: [{prep:0, salvage:0}]`, so demolition refunds
-  nothing. Their `cost` is the normal quarter price, so repairs and rebuilds
+  nothing. Their `cost` is the normal price divided by footprint size, so repairs and rebuilds
   are charged normally. Otherwise they are ordinary buildings.
 
-Saves: no format change (v7). Loading never adds a settlement.
+Saves use v8 (§16.28). Loading never adds a settlement.
 
 ### 16.24 Elevated walkways (2026-12-20)
 
@@ -3044,11 +3051,12 @@ A **walkway** is a one-tile elevated timber deck (`type: 'walkway'`). It is
 built like a wall: `place('walkway',x,y)`, or `previewLine`/`placeLine` as a
 drag, on open buildable ground (not the keep, door, entry tiles, rock, or
 another piece). Price `prices.walkway` 6, HP `pieceHp.walkway` 90, unlocked at
-Siege 3 (`unlockSieges.walkway`). Repair, Repair All, refunds, demolition and
+Siege 1 (`unlockSieges.walkway`). Repair, Repair All, refunds, demolition and
 undo treat each tile as an ordinary single piece.
 
 - **Layers.** It carries a deck at `wallHeight` (2), does not block the
-  ground and is not tall. Ground units walk beneath it at normal speed, and
+  ground and is not tall. Ground units walk beneath it with the ground's rubble
+  speed modifier (§16.28), and
   ditches and corpse mass under it keep their effects. Arrows and sight lines
   pass beneath, as with bridges (§16.7 firing geometry). A death on it lands
   on the ground beneath. No corpse ramp forms against its side; a heap
@@ -3075,13 +3083,13 @@ undo treat each tile as an ordinary single piece.
   destroyed: units on it fall to the ground beneath and take `fallDamage`
   (10). Support collapse follows, and navigation is invalidated once.
 - **Fire and charges.** Combustible; charge resistance 1.3.
-- **Foundations.** `foundationTiles(piece)` gives the ground tiles a future
-  rubble system must clear: a walkway's own tile only when it is a pillar,
-  otherwise the piece's full footprint.
+- **Foundations.** `foundationTiles(piece)` gives the ground tiles checked for
+  conversion to a steel wall (§16.28). A walkway's own tile must be cleared
+  before that conversion; building the walkway itself never clears rubble.
 - **Rendering.** A narrow plank deck oriented along its walkway neighbours,
   with posts on pillar tiles and a shadow beneath. Ground units are drawn
   beneath it, deck units on top. It is not drawn like a wall.
-- Civilians keep ground routes. Saves: no format change (v7).
+- Civilians keep ground routes. Saves use v8 (§16.28).
 
 ### 16.25 Walkway stairs (2026-12-20)
 
@@ -3093,7 +3101,7 @@ id and HP fraction. The conversion costs `prices.walkwaystairs −
 prices.walkway` (11 − 6 = 5). `place('walkwaystairs',…)` is refused.
 `unstair` restores the walkway, re-derives its `pillar`, and refunds that
 difference times the HP fraction. No new unlock key: Stairs are available from
-Siege 1 and walkways from Siege 3, so walkway stairs come with walkways. The
+Siege 1 and walkways from Siege 1, so walkway stairs come with walkways. The
 debug sandbox's All Unlocks has them from Siege 1.
 
 - **Solid timber.** It blocks its own ground tile (in `walls` and `decks`),
@@ -3167,3 +3175,57 @@ Walkways take part in every elevated connector, through the existing tools.
   "deck one level lower". Walkway stairs are §16.25.
 - Zombies reaching a walkway by a ramp or stair use the same span, gate and
   connector edges as on walls.
+
+### 16.28 Rubble terrain (2026-12-20)
+
+Rubble is persistent, traversable ground terrain, stored separately from
+destroyed structures as `z.rubble`: one 0 (cleared) or 1 (rubble) per map tile.
+`terrain.js` accepts map dimensions rather than fixing them at 64×64. Cosmetic
+variants derive deterministically from terrain seed and tile index and are not
+saved. All terrain balance values live under `CONFIG.zombie`.
+
+- **Generation.** A seeded New campaign generates rubble from
+  `settlementSeed` with its own salt, without advancing `state.rng`. Rubble
+  covers open ground outside a ragged starting disc of radius 12 from the keep
+  centre, with deterministic edge noise ±1.5. Every entry has a two-tile clear
+  margin; rock, forest, the keep footprint and door remain unchanged and free
+  of rubble. Scattered deterministic clear patches cover about 10% of the outer
+  area. The starting House and 4×4 Farm are placed in the cleared area. Bare
+  `createZombieState()` mechanics layouts remain rubble-free.
+- **Movement and routes.** Every ground zombie, soldier and civilian moves at
+  `rubbleSpeed` (0.65) times normal speed while on rubble. Deck movement is
+  unchanged. A walkway leaves the rubble beneath it intact, so ground units
+  beneath it still slow down. Hostile route/keep-reach searches, the horde
+  flow field and friendly ground routes charge a ground step onto rubble at
+  `1/rubbleSpeed`, preferring cleared ground. Logistics access remains a count
+  of steps with its existing 8/16-step tiers. Clearing or toggling rubble
+  increments its revision and invalidates navigation and route caches;
+  movement reads terrain in O(1), without a new full-map tick scan.
+- **Construction.** Shared placement validation refuses wall, high wall,
+  gate, high gate, stairs, high stairs, half wall, ditch, connector, high
+  connector, house, farm and granary when any footprint tile is rubble:
+  `Rubble: clear it first`. Gate upgrades and wall-to-high-wall conversion
+  follow the same rule. Walkways, walkway stairs, charges, bridges and
+  drawbridges may stand over rubble and never clear it. Line previews report
+  each blocked tile through the existing per-tile preview result.
+- **Walkway to steel wall.** `place('wall',x,y)` converts an intact walkway
+  in place for `prices.wall − prices.walkway` (4). It preserves id, HP
+  fraction and investment ledger and uses ordinary transaction undo/redo.
+  Any rubble in its foundation refuses the conversion with
+  `Clear the rubble beneath first`. The resulting solid deck supports
+  neighbouring walkways by the existing support rule. Steel Wall line drags
+  convert each eligible walkway tile.
+- **Save v8.** Saves contain a compact rubble field and terrain seed;
+  malformed fields are rejected. V1–v7 saves generate rubble from their saved
+  terrain/settlement seed (or the saved encounter seed for older campaigns),
+  then clear the starting disc and every tile within
+  one tile (Chebyshev) of every existing structure. Existing 2×2 farms keep
+  their footprint. V7 bare layouts without a settlement seed remain rubble-free.
+  Original v7 campaigns never stored that seed; their zero-investment starter
+  buildings identify them for migration using the saved encounter seed.
+- **Debug and scope.** Sandbox `toggleRubble`, `clearRubbleRect` and
+  `rubbleInfo` change or inspect terrain instantly without paying salvage.
+  Clearing helpers credit no salvage; their caller owns any future payout.
+  `rubbleSalvage` (2 per tile) is reserved for the civilian-work slice.
+  This slice adds no rendering or interface changes, work designation,
+  civilian clearance, salvage sites or fog.

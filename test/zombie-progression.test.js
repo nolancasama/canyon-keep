@@ -18,9 +18,9 @@ const near = (actual, expected) => assert.ok(Math.abs(actual - expected) < 1e-6,
 
 test('progression: registry and command slots follow all ten campaign sieges and endless', () => {
   const expected = [
-    ['wall', 'gate', 'stairs', 'archer', 'stances', 'basicFallback', 'corpseRecovery'],
+    ['wall', 'gate', 'stairs', 'archer', 'stances', 'basicFallback', 'corpseRecovery', 'walkway'],
     ['halfwall', 'orders'],
-    ['ditch', 'walkway', 'alarms', 'zoneCounts'],
+    ['ditch', 'alarms', 'zoneCounts'],
     ['highwall', 'highstairs', 'highgate', 'multiFallback', 'fallbackConditions'],
     ['sniper', 'targetPriority'],
     ['charge', 'connector', 'detonate', 'emergencyConditions'],
@@ -166,7 +166,7 @@ test('progression: a v3 castle migrated into siege 2 retains early access to exi
   assert.deepEqual(g.z.leadership, { xp: 150, rank: 'Sergeant', rewarded: 1 });
   assert.equal(g.z.seenUnlocks, 1);
   assert.ok(g.z.archers.every(a => a.kind === 'archer'));
-  assert.equal(JSON.parse(g.api.saveZombie()).version, 7);
+  assert.equal(JSON.parse(g.api.saveZombie()).version, 8);
   assert.deepEqual(g.z.structures, original.z.structures.map(piece => ({ ...piece, invest: [{ prep: 0, salvage: piece.cost }] })));
 
   assert.equal(g.api.repair(high.x, high.y).ok, true);

@@ -38,7 +38,7 @@ test('farm restoration prices, history, refund and Repair All',()=>{
   const g=zombieGame(),f=place(g,'farm',35,35),ps=pieces(g,f);
   assert.equal(g.api.repair(f.x,f.y).reason,'Nothing to repair');
   ps[0].crop=0.5;
-  const partial=Math.ceil(E.replantCost*0.125-1e-9);
+  const partial=Math.ceil(E.replantCost*(0.5/E.farmSize**2)-1e-9);
   assert.equal(g.api.repairPrice(f.x,f.y),partial);
   assert.equal(ok(g.api.repair(f.x,f.y)).action,'replant');
   ok(g.api.undo());assert.equal(pieces(g,f)[0].crop,0.5);

@@ -126,7 +126,7 @@ test('demolition: preview warns of standing soldiers and posts losing the route 
 
 test('demolition: preview warns when removal of a granary cuts off a farm and house', () => {
   const g = zombieGame();
-  for (const side of [[39, 37, 49, 37], [49, 38, 49, 44], [48, 44, 39, 44], [39, 43, 39, 38]]) {
+  for (const side of [[39, 37, 49, 37], [49, 38, 49, 46], [48, 46, 39, 46], [39, 45, 39, 38]]) {
     line(g, 'wall', ...side);
   }
   place(g, 'house', 41, 39);
@@ -251,7 +251,7 @@ test('construction saves: v5 and v6 refund only approved unfinished tiles before
     assert.equal(Object.hasOwn(copy.z, 'projects'), false);
     assert.equal(Object.hasOwn(copy.z, 'labour'), false);
     const canonical = copy.api.saveZombie();
-    assert.equal(JSON.parse(canonical).version, 7);
+    assert.equal(JSON.parse(canonical).version, 8);
     ok(copy.api.loadZombie(canonical));
     assert.equal(copy.api.saveZombie(), canonical);
   }
@@ -284,7 +284,7 @@ test('construction: sandbox economy tools add idle people, preserve food toggles
   assert.equal(g.api.debugAddCivilians(3, 'construction').ok, false);
   ok(g.api.debugAddCivilians(3, 'idle'));
   assert.equal(g.z.civilians.length, 10);
-  const farm = place(g, 'farm', 35, 35), house = place(g, 'house', 38, 35), granary = place(g, 'granary', 41, 35);
+  const farm = place(g, 'farm', 35, 35), house = place(g, 'house', 40, 35), granary = place(g, 'granary', 43, 35);
   ok(g.api.debugDamageBuilding(house.building, 20));
   assert.ok(g.z.structures.filter(s => s.building === house.building).every(s => s.hp === 140));
   for (const s of [farm, house, granary]) {

@@ -9,6 +9,7 @@ import { zombieHpMultiplier } from './encounters.js';
 import { burnFactor, ignite, ignitePiece, stagger, tickFire } from './fire.js';
 import { collapseBuilding, damageBuilding, trampleFarms } from './buildings.js';
 import { unsupportedWalkways } from './walkways.js';
+import { rubbleSpeedAt } from './terrain.js';
 
 const directions = [[1, 0], [0, 1], [-1, 0], [0, -1]];
 const rules = () => CONFIG.zombie;
@@ -21,7 +22,7 @@ const onKeep = (state, index) => {
   return x >= keep.x && x < keep.x + keep.w && y >= keep.y && y < keep.y + keep.h;
 };
 const activeWall = wall => wall && !wall.destroyed && !wall.rubble && wall.hp > 0;
-const revision = state => `${state.zombie.structureRevision}:${state.zombie.rampRevision}`;
+const revision = state => `${state.zombie.structureRevision}:${state.zombie.rampRevision}:${state.zombie.rubbleRevision ?? 0}`;
 
 function hidden(state, name, value) {
   Object.defineProperty(state, name, { value, configurable: true, writable: true, enumerable: false });
@@ -827,6 +828,7 @@ function arrive(unit, node) {
 
 function travel(state, unit, next, amount, dt, canClimb, friendly = false) {
   const current = nodeOf(unit), nav = graph(state);
+  if (unit.layer !== 1 && next < N) amount *= rubbleSpeedAt(state, unit.x, unit.y);
   // Friendly planning can include a closed automatic passage, but movement
   // still uses physical edges. Wait on the source node without losing the
   // route or entering the closed tile. Specialists share this same travel.
@@ -860,7 +862,7 @@ function travel(state, unit, next, amount, dt, canClimb, friendly = false) {
     if (unit.climb.remaining <= 1e-9) { arrive(unit, next); return true; }
     return false;
   }
-  amount /= edge.cost;
+  amount /= edge.movementCost ?? edge.cost;
   const target = spotOf(unit, next), dx = target.x - unit.x, dy = target.y - unit.y, d = Math.hypot(dx, dy);
   unit._moveTo = next;
   // A lane walker's step ends once it is level with its spot along the edge's

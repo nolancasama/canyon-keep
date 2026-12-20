@@ -1,7 +1,8 @@
 import { CONFIG } from '../../config.js';
-import { W, N, doorNodes, centerOf, graph, friendlyGraph } from './graph.js';
+import { W, N, doorNodes, centerOf, graph, friendlyGraph, route } from './graph.js';
 import { buildings, buildingPieces, standing } from './buildings.js';
 import { logistics, buildingAccess } from './logistics.js';
+import { rubbleSpeedAt } from './terrain.js';
 
 const rules = () => CONFIG.zombie.civilians;
 const living = c => c.alive !== false;
@@ -28,30 +29,15 @@ function perimeter(pieces, walk) {
   return [...result].sort((a, b) => a - b);
 }
 
-// Routes use the logistics view of the friendly ground graph. The cache lives
-// outside the save state and is replaced only when that view changes.
+// Ground routes reuse the soldiers' weighted friendly graph. Supply tiers
+// continue using unweighted logistics steps; this cache follows navigation.
 function groundRoute(state, start, goals) {
-  const supply = logistics(state);
-  let cache = routeCaches.get(supply);
-  if (!cache) { cache = new Map(); routeCaches.set(supply, cache); }
+  const nav = graph(state);
+  let cache = routeCaches.get(nav);
+  if (!cache) { cache = new Map(); routeCaches.set(nav, cache); }
   const key = `${start}:${goals.join(',')}`;
   if (cache.has(key)) return cache.get(key);
-  let path = null;
-  if (supply.walk[start] && goals.length) {
-    const targets = new Set(goals), parent = new Int32Array(N).fill(-1), queue = [start];
-    parent[start] = start;
-    for (let head = 0; head < queue.length; head++) {
-      const tile = queue[head];
-      if (targets.has(tile)) {
-        path = [tile];
-        while (path.at(-1) !== start) path.push(parent[path.at(-1)]);
-        path.reverse(); break;
-      }
-      for (const other of neighbours(tile)) if (supply.walk[other] && parent[other] === -1) {
-        parent[other] = tile; queue.push(other);
-      }
-    }
-  }
+  const path = goals.length ? route(state, start, goals, { groundOnly: true }) : null;
   cache.set(key, path);
   return path;
 }
@@ -187,7 +173,7 @@ function warnBlocked(state, count) {
 function evacuate(state, c, start, home) {
   const path = groundRoute(state, start, shelterTiles(state, home));
   Object.assign(c, centerOf(start), { sheltered: false });
-  c.evacuation = { path, index: 1, home, blocked: !path };
+  c.evacuation = { path, index: 1, home, blocked: !path, rubbleRevision: state.zombie.rubbleRevision ?? 0 };
   if (path?.length === 1) c.sheltered = true;
   return !path;
 }
@@ -241,15 +227,22 @@ export function stepCivilians(state, dt) {
       c.contactSeconds += dt;
       if (c.contactSeconds + 1e-9 >= r.contactSeconds) { c.alive = false; result.lost++; continue; }
     }
-    let distance = r.speed * dt;
     const e = c.evacuation;
-    while (e.path && e.index < e.path.length && distance > 0) {
+    const rubbleRevision = state.zombie.rubbleRevision ?? 0;
+    if (e.rubbleRevision !== rubbleRevision) {
+      e.path = groundRoute(state, Math.floor(c.y) * W + Math.floor(c.x), shelterTiles(state, e.home));
+      e.index = 1; e.blocked = !e.path; e.rubbleRevision = rubbleRevision;
+      if (!e.path) result.blocked++;
+    }
+    let seconds = dt;
+    while (e.path && e.index < e.path.length && seconds > 0) {
       if (!friendlyGraph(graph(state)).walk[e.path[e.index]]) {
         e.path = null; e.blocked = true; result.blocked++; break;
       }
       const target = centerOf(e.path[e.index]), dx = target.x - c.x, dy = target.y - c.y, length = Math.hypot(dx, dy);
-      if (length <= distance) { c.x = target.x; c.y = target.y; distance -= length; e.index++; }
-      else { c.x += dx / length * distance; c.y += dy / length * distance; distance = 0; }
+      const speed = r.speed * rubbleSpeedAt(state, c.x, c.y), distance = speed * seconds;
+      if (length <= distance) { c.x = target.x; c.y = target.y; seconds -= length / speed; e.index++; }
+      else { c.x += dx / length * distance; c.y += dy / length * distance; seconds = 0; }
     }
     if (e.path && e.index >= e.path.length) c.sheltered = true;
   }

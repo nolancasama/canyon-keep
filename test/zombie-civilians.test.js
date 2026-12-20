@@ -10,7 +10,7 @@ import { zombieGame, place, quietSiege } from './zombie-helpers.js';
 const ok = result => { assert.equal(result.ok, true, result.reason); return result; };
 function enclosedFarm(g) {
   const farm = place(g, 'farm', 44, 35);
-  for (const [x,y] of [[44,34],[45,34],[46,35],[46,36],[44,37],[45,37],[43,35],[43,36]]) place(g, 'wall', x, y);
+  for(let y=34;y<=39;y++) for(let x=43;x<=48;x++) if(x===43||x===48||y===34||y===39) place(g,'wall',x,y);
   ok(assignWorkers(g.state, 'farm', 2, farm.building));
   return farm;
 }
@@ -98,7 +98,7 @@ test('civilians: blocked evacuation warns once and separated zombie contact accu
 
 test('civilians: locking a gate stops an existing route once without finding a new path', () => {
   const g = zombieGame(), farm = place(g, 'farm', 44, 35);
-  for (const [x,y] of [[43,34],[44,34],[45,34],[46,35],[46,36],[44,37],[45,37],[43,36]]) place(g, 'wall', x, y);
+  for(let y=34;y<=39;y++) for(let x=43;x<=48;x++) if((x===43||x===48||y===34||y===39)&&!(x===43&&y===35)) place(g,'wall',x,y);
   const gate = place(g, 'gate', 43, 35);
   ok(assignWorkers(g.state, 'farm', 2, farm.building));
   ok(g.api.startSiege());

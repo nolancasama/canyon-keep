@@ -15,7 +15,7 @@ const M = () => CONFIG.zombie.morale;
 const alive = unit => unit.hp > 0;
 const live = zombie => zombie.hp > 0 && !zombie.neutralised;
 const dist = (a, b) => Math.hypot(a.x - b.x, a.y - b.y);
-const revision = state => `${state.zombie.structureRevision}:${state.zombie.rampRevision}`;
+const revision = state => `${state.zombie.structureRevision}:${state.zombie.rampRevision}:${state.zombie.rubbleRevision ?? 0}`;
 
 /** Deterministic courage in [1 − spread, 1 + spread], from the archer's id. */
 export const courageOf = id => 1 + M().courageSpread * (((Math.imul(id, 2654435761) >>> 0) / 4294967296) * 2 - 1);

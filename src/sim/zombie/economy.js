@@ -77,8 +77,9 @@ export function validateEconomy(state,ids) {
     const group=groups.get(s.building)??[];group.push(s);groups.set(s.building,group);
   }
   for(const [id,pieces] of groups) {
-    if(pieces.length!==4||pieces.some(s=>s.type!==pieces[0].type||s.hp!==pieces[0].hp||s.destroyed!==pieces[0].destroyed)||
-      Math.max(...pieces.map(s=>s.x))-Math.min(...pieces.map(s=>s.x))!==1||Math.max(...pieces.map(s=>s.y))-Math.min(...pieces.map(s=>s.y))!==1) throw new Error('Invalid building footprint');
+    const size=pieces[0].type==='farm'&&pieces.length===E().farmSize**2?E().farmSize:2;
+    if(pieces.length!==size**2||pieces.some(s=>s.type!==pieces[0].type||s.hp!==pieces[0].hp||s.destroyed!==pieces[0].destroyed)||
+      Math.max(...pieces.map(s=>s.x))-Math.min(...pieces.map(s=>s.x))!==size-1||Math.max(...pieces.map(s=>s.y))-Math.min(...pieces.map(s=>s.y))!==size-1) throw new Error('Invalid building footprint');
     if(pieces[0].type==='farm'&&pieces.some(s=>!Number.isFinite(s.crop)||s.crop<0||s.crop>1)||
       pieces[0].type==='granary'&&(pieces.filter(s=>s.food!==undefined).length!==1||pieces.some(s=>s.food!==undefined&&(!Number.isFinite(s.food)||s.food<0||s.food>E().granaryCapacity||s.destroyed&&s.food!==0)))||
       pieces[0].type==='house'&&(pieces.filter(s=>s.ladder===true).length!==1||pieces.some(s=>typeof s.ladder!=='boolean'||s.ladder&&!['n','e','s','w'].includes(s.dir)))) throw new Error('Invalid building contents');

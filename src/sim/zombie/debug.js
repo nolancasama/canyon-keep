@@ -5,6 +5,7 @@ import { isBuilding, standing, damageBuilding } from './buildings.js';
 import { destroyPiece } from './combat.js';
 import { assignHomes, startEvacuation } from './civilians.js';
 import { clearHistory } from './construction.js';
+import { clearRubbleTile, isRubble, rubbleSpeedAt, setRubbleTile, terrainSize } from './terrain.js';
 
 // Debug sandbox (SPEC §16.16). A sandbox is an ordinary Zombie Siege state that
 // carries `zombie.debug`; the campaign state it was opened from is parked,
@@ -120,11 +121,34 @@ export function debugApi({ getState, setState, returnToTitle, run, prepareEncoun
       assignHomes(state); changed(state);
       return { ok: true, ids };
     }),
+    debugAddSalvage: sandbox((state, amount) => {
+      if (!Number.isFinite(amount) || amount <= 0) return fail('Choose positive salvage');
+      if (state.zombie.debug.unlimitedSalvage) state.zombie.debug.salvage += amount;
+      else state.salvage += amount;
+      return { ok: true, amount };
+    }),
     debugDamageBuilding: sandbox(damage),
     debugDestroyBuilding: sandbox((state, id) => {
       const piece = chosenBuilding(state, id);
       return piece ? damage(state, id, piece.hp) : fail('Choose a standing farm, house or granary');
     }),
+    toggleRubble: sandbox((state, x, y) => {
+      const { width, height } = terrainSize(state);
+      if (!Number.isInteger(x) || !Number.isInteger(y) || x < 0 || y < 0 || x >= width || y >= height) return fail('Choose a map tile');
+      const rubble = !isRubble(state, x, y);
+      setRubbleTile(state, x, y, rubble);
+      return { ok: true, rubble, speed: rubbleSpeedAt(state, x, y) };
+    }),
+    clearRubbleRect: sandbox((state, x0, y0, x1, y1) => {
+      if (![x0, y0, x1, y1].every(Number.isInteger)) return fail('Choose map tiles');
+      const { width, height } = terrainSize(state);
+      const left = Math.max(0, Math.min(x0, x1)), right = Math.min(width - 1, Math.max(x0, x1));
+      const top = Math.max(0, Math.min(y0, y1)), bottom = Math.min(height - 1, Math.max(y0, y1));
+      let cleared = 0;
+      for (let y = top; y <= bottom; y++) for (let x = left; x <= right; x++) if (clearRubbleTile(state, x, y)) cleared++;
+      return { ok: true, cleared };
+    }),
+    rubbleInfo: sandbox((state, x, y) => ({ rubble: isRubble(state, x, y), speed: rubbleSpeedAt(state, x, y) })),
     debugEvacuate: sandbox(state => {
       if (!['prep', 'siege'].includes(state.phase)) return fail('Preparation or battle only');
       const forecast = startEvacuation(state);

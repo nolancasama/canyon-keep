@@ -57,7 +57,7 @@ function crossing(fill, open = false) {
   assert.equal(g.api.post(a.id, 25, 20).ok, true);
   g.z.archers = [a]; quietSiege(g); keepAlive(g); a.cooldown = 1e9;
   a.route = [node(25, 20), node(26, 20), node(27, 20), node(28, 20)];
-  a.routeRevision = `${g.z.structureRevision}:${g.z.rampRevision}`; a.ordered = true;
+  a.routeRevision = `${g.z.structureRevision}:${g.z.rampRevision}:${g.z.rubbleRevision??0}`; a.ordered = true;
   let climbed = false;
   assert.ok(until(g, () => { climbed ||= !!a.climb; return nodeOf(a) === node(28, 20); }, 20, R.dt));
   return { time: g.state.time, climbed };

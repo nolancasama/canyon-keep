@@ -160,7 +160,7 @@ test('zombie: text saves preserve prep exactly and defeat retry restores the exa
   assert.equal(loaded.api.saveZombie(),saved,'retry restores salvage, RNG, roster, posts, structures and damage');
 });
 
-test('zombie: kills pay no salvage, victory pays its reward plus corpse recovery once, authored encounters change entries and replacements grow with survival',()=>{
+test('zombie: kills pay no salvage, victory pays its reward once, authored encounters change entries and replacements grow with survival',()=>{
   const g=zombieGame();
   const wall=place(g,'wall',25,27);wall.hp=70;
   quietSiege(g);
@@ -171,10 +171,10 @@ test('zombie: kills pay no salvage, victory pays its reward plus corpse recovery
   g.z.archers[0].hp=0;
   g.api.step(1/60);
   assert.equal(g.state.phase,'victory');assert.equal(g.state.salvage,salvage);
-  const results=g.api.results();assert.ok(results);assert.equal(results.recoverySalvage,10,'9 laid + 1 killed corpse-equivalents');assert.equal(results.victorySalvage,300);assert.equal(results.salvagePayout,310);
+  const results=g.api.results();assert.ok(results);assert.equal(results.recoverySalvage,0,'corpse recovery pays no salvage');assert.equal(results.victorySalvage,300);assert.equal(results.salvagePayout,300);
   const paid=g.state.salvage;g.api.step(1);assert.equal(g.state.salvage,paid,'payout occurs once');
   assert.equal(g.api.continue().ok,true);
-  assert.equal(g.state.salvage,salvage+310,'Continue collects the victory payout once');
+  assert.equal(g.state.salvage,salvage+300,'Continue collects the victory payout once');
   assert.equal(g.api.continue().ok,false);
   assert.equal(g.state.phase,'prep');assert.equal(g.state.siegeIndex,2);
   assert.equal(g.z.totalZombies,250);assert.equal(g.z.entries.length,2);

@@ -2,6 +2,7 @@ import { CONFIG } from '../../config.js';
 import { random } from '../rng.js';
 import { W, N, graph, invalidate, nodeOf, pileHeight, rampThreshold } from './graph.js';
 import { burnFarmTile, damageBuilding } from './buildings.js';
+import { rubbleSpeedAt } from './terrain.js';
 
 // Fire (SPEC §16.12): burning zombies, contact spread, wooden pieces, corpse
 // piles and the rare scream of a burning zombie that seems, for a moment, to
@@ -84,7 +85,7 @@ export function stagger(state, zombie, dt) {
   if (zombie.climb || zombie._moveTo != null) return false;
   const tile = nodeOf(zombie) % N, x0 = tile % W + .08, y0 = Math.floor(tile / W) + .08;
   zombie.staggerAngle += (Math.sin(state.time * 7 + zombie.id) * 2.5) * dt;
-  const step = F().staggerSpeed * (zombie.speed ?? 1) * dt;
+  const step = F().staggerSpeed * (zombie.speed ?? 1) * dt * (zombie.layer === 1 ? 1 : rubbleSpeedAt(state, zombie.x, zombie.y));
   let x = zombie.x + Math.cos(zombie.staggerAngle) * step, y = zombie.y + Math.sin(zombie.staggerAngle) * step;
   if (x < x0 || x > x0 + .84) { zombie.staggerAngle = Math.PI - zombie.staggerAngle; x = Math.min(x0 + .84, Math.max(x0, x)); }
   if (y < y0 || y > y0 + .84) { zombie.staggerAngle = -zombie.staggerAngle; y = Math.min(y0 + .84, Math.max(y0, y)); }

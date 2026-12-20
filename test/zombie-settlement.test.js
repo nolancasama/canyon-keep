@@ -179,7 +179,7 @@ test('settlement: trampling changes only the crossed farm tile, with brute scali
   zombie(g, 35, 35); zombie(g, 36, 35, { kind: 'brute' });
   zombie(g, 35, 36, { hp: 0 }); zombie(g, 36, 36, { layer: 1 });
   trampleFarms(g.state, 1);
-  assert.deepEqual(cells.map(s => s.crop), [1 - E.tramplePerSecond, 1 - E.tramplePerSecond * E.bruteTrample, 1, 1]);
+  assert.deepEqual(cells.map(s => s.crop), [1 - E.tramplePerSecond, 1 - E.tramplePerSecond * E.bruteTrample, ...Array(E.farmSize**2-2).fill(1)]);
   const nav = graph(g.state);
   for (const s of cells) {
     assert.equal(nav.walk[tile(s.x, s.y)], 1);
@@ -192,7 +192,9 @@ test('settlement: trampling changes only the crossed farm tile, with brute scali
 
 test('settlement: fire destroys all crop tiles together and preparation replant pays for missing crop', () => {
   const g = zombieGame(), farm = place(g, 'farm', 35, 35);
-  for (const s of pieces(g, farm)) assert.equal(ignitePiece(g.state, s), true);
+  // Burn each crop tile and extinguish it before the next, keeping the
+  // simultaneous-fire cap independent from the size of the farm footprint.
+  for (const s of pieces(g, farm)) { assert.equal(ignitePiece(g.state, s), true);s.burning=0; }
   assert.ok(pieces(g, farm).every(s => s.crop === 0 && s.destroyed && s.hp === 0));
   const salvage = g.state.salvage;
   assert.equal(ok(g.api.replant(35, 35)).cost, 10);
@@ -206,8 +208,8 @@ test('settlement: half crop means half harvest, and disconnected farms yield not
   assert.equal(projectedHarvest(g.state).harvest, 30);
   for (const s of pieces(g, farm)) s.crop = .5;
   assert.equal(projectedHarvest(g.state).harvest, 15);
-  line(g, 'wall', 29, 34, 32, 34); line(g, 'wall', 32, 35, 32, 37);
-  line(g, 'wall', 31, 37, 29, 37); line(g, 'wall', 29, 36, 29, 35);
+  line(g, 'wall', 29, 34, 34, 34); line(g, 'wall', 34, 35, 34, 39);
+  line(g, 'wall', 33, 39, 29, 39); line(g, 'wall', 29, 38, 29, 35);
   assert.equal(projectedHarvest(g.state).harvest, 0);
 });
 

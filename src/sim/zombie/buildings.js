@@ -3,8 +3,10 @@ import { ZOMBIE_MAP } from '../../data/zombie/map.js';
 import { W, N, graph, groundLayout, stairEntry } from './graph.js';
 import { buildingAccess } from './logistics.js';
 import { random } from '../rng.js';
+import { isRubble } from './terrain.js';
 
 const E = () => CONFIG.zombie.economy;
+const buildingSize = type => type==='farm'?E().farmSize:2;
 export const isBuilding = s => ['house','farm','granary'].includes(s?.type);
 export const standing = s => !s.destroyed && s.hp > 0;
 export const buildingPieces = (state,s) => s.building == null ? [s] : state.zombie.structures.filter(p=>p.building===s.building);
@@ -33,12 +35,13 @@ export function previewBuilding(state,type,x,y,options={}) {
   if(state.phase!=='prep') return fail('Preparation only');
   if(!isBuilding({type})) return fail('Choose a settlement building');
   if(!Number.isInteger(x)||!Number.isInteger(y)) return fail('Unbuildable ground');
-  const k=state.zombie.keep,d=CONFIG.zombie.keepDoor;
-  for(let dy=0;dy<2;dy++) for(let dx=0;dx<2;dx++) {
+  const k=state.zombie.keep,d=CONFIG.zombie.keepDoor,size=buildingSize(type);
+  for(let dy=0;dy<size;dy++) for(let dx=0;dx<size;dx++) if(isRubble(state,x+dx,y+dy)) return fail('Rubble: clear it first');
+  for(let dy=0;dy<size;dy++) for(let dx=0;dx<size;dx++) {
     const a=x+dx,b=y+dy;
     if(a<0||b<0||a>=W||b>=W||ZOMBIE_MAP.map[b][a]!=='.'||
       a>=k.x&&a<k.x+k.w&&b>=k.y&&b<k.y+k.h||a===d.x&&b===d.y||
-      state.zombie.structures.some(s=>s.x===a&&s.y===b)) return fail('Building needs four clear ground tiles outside the keep and door');
+      state.zombie.structures.some(s=>s.x===a&&s.y===b)) return fail(`Building needs ${size===2?'four':size*size} clear ground tiles outside the keep and door`);
   }
   const dir=options?.dir??'n';
   if(type==='house') {
@@ -53,15 +56,15 @@ export function previewBuilding(state,type,x,y,options={}) {
 // prices repairs and rebuilding like any other building.
 export function placeBuilding(state,type,x,y,options) {
   const check=previewBuilding(state,type,x,y,options); if(!check.ok) return check;
-  const building=state.nextId++,hp=E().hp[type];
+  const building=state.nextId++,hp=E().hp[type],size=buildingSize(type),tileCount=size*size;
   const ladder=type==='house'?ladderCorner(x,y,check.dir):null;
-  for(let dy=0;dy<2;dy++) for(let dx=0;dx<2;dx++) state.zombie.structures.push({
-    id:state.nextId++,building,type,x:x+dx,y:y+dy,hp,maxHp:hp,cost:check.cost/4,destroyed:false,rubble:false,
-    invest:[check.free?{prep:0,salvage:0}:{prep:state.siegeIndex,salvage:check.cost/4}],
+  for(let dy=0;dy<size;dy++) for(let dx=0;dx<size;dx++) state.zombie.structures.push({
+    id:state.nextId++,building,type,x:x+dx,y:y+dy,hp,maxHp:hp,cost:check.cost/tileCount,destroyed:false,rubble:false,
+    invest:[check.free?{prep:0,salvage:0}:{prep:state.siegeIndex,salvage:check.cost/tileCount}],
     ...(type==='farm'?{crop:1}:{}),...(type==='house'?{ladder:x+dx===ladder.x&&y+dy===ladder.y,...(x+dx===ladder.x&&y+dy===ladder.y?{dir:check.dir}:{})}:{}),
     ...(type==='granary'&&dx===0&&dy===0?{food:0}:{})});
   if(!check.free) state.salvage-=check.cost;
-  const placed=state.zombie.structures.slice(-4);
+  const placed=state.zombie.structures.slice(-tileCount);
   return {ok:true,id:(type==='house'?placed.find(s=>s.ladder):placed[0]).id,building,cost:check.free?0:check.cost};
 }
 
@@ -75,13 +78,13 @@ function shuffled(list,rng) {
   for(let i=list.length-1;i>0;i--) {const j=Math.floor(random(rng)*(i+1));[list[i],list[j]]=[list[j],list[i]];}
   return list;
 }
-// Every tile in a one-tile ring around the footprint must be open ground, so
-// a wall can always be raised against the building and nothing is wedged
-// against a rock, a forest, an entry or the map edge.
-function ringClear(state,x,y) {
+// The one-tile ring keeps room for future walls after any rubble is cleared;
+// nothing is wedged against a rock, a forest, an entry or the map edge.
+function ringClear(state,x,y,size) {
   const k=state.zombie.keep,d=CONFIG.zombie.keepDoor;
-  for(let b=y-1;b<=y+2;b++) for(let a=x-1;a<=x+2;a++) {
+  for(let b=y-1;b<=y+size;b++) for(let a=x-1;a<=x+size;a++) {
     if(a<0||b<0||a>=W||b>=W||ZOMBIE_MAP.map[b][a]!=='.'||a>=k.x&&a<k.x+k.w&&b>=k.y&&b<k.y+k.h||a===d.x&&b===d.y) return false;
+    if(a>=x&&a<x+size&&b>=y&&b<y+size&&isRubble(state,a,b)) return false;
     if(state.zombie.structures.some(s=>s.x===a&&s.y===b)) return false;
   }
   return true;
@@ -104,12 +107,12 @@ function tryStarting(state,type,x,y,dir) {
 export function placeStartingSettlement(state,seed) {
   const cfg=E().startingSettlement,k=state.zombie.keep,rng={seed:(seed^SETTLEMENT_SALT)>>>0},placed={},sites=[];
   for(const type of ['house','farm']) {
-    const {min}=cfg[type];let found=null,tried=min-1;
+    const {min}=cfg[type],size=buildingSize(type);let found=null,tried=min-1;
     for(let max=cfg[type].max;!found&&max<=Math.max(cfg[type].max,cfg.maxRange);max+=cfg.expandStep) {
       const rings=new Map();
-      for(let y=0;y<W-1;y++) for(let x=0;x<W-1;x++) {
-        const box={x,y,w:2,h:2},d=gap(box,k);
-        if(d>tried&&d<=max&&sites.every(s=>gap(box,s)>=cfg.clearance)&&ringClear(state,x,y)) rings.set(d,[...(rings.get(d)??[]),box]);
+      for(let y=0;y<=W-size;y++) for(let x=0;x<=W-size;x++) {
+        const box={x,y,w:size,h:size},d=gap(box,k);
+        if(d>tried&&d<=max&&sites.every(s=>gap(box,s)>=cfg.clearance)&&ringClear(state,x,y,size)) rings.set(d,[...(rings.get(d)??[]),box]);
       }
       tried=Math.max(tried,max);
       search: for(const d of shuffled([...rings.keys()].sort((a,b)=>a-b),rng)) for(const box of shuffled(rings.get(d),rng)) {

@@ -21,8 +21,8 @@ test('economy: kills pay nothing during the siege; the kill count stays separate
   keep.hp = 0;
   const r = win(g);
   assert.equal(r.killed, 6); assert.ok(Math.abs(r.recoveryMass - 5.25) < 1e-6);
-  assert.equal(r.recoverySalvage, 5, 'whole corpse-equivalents only (floor)');
-  assert.equal(r.salvagePayout, R.victorySalvage + 5);
+  assert.equal(r.recoverySalvage, 0, 'corpse recovery pays no salvage');
+  assert.equal(r.salvagePayout, R.victorySalvage);
 });
 
 test('economy: recovery is fractional mass plus neutralised zombies, minus buried archers, paid exactly once on Continue', () => {
@@ -35,11 +35,11 @@ test('economy: recovery is fractional mass plus neutralised zombies, minus burie
   assert.ok(Math.abs(recoverableMass(g.state) - 14.75) < 1e-5, '3.4 + 0.85 + 10.5 − 1 archer + 1 neutralised');
   trapped.hp = 0;
   const r = win(g);
-  assert.ok(Math.abs(r.recoveryMass - 13.75) < 1e-5); assert.equal(r.recoverySalvage, 13);
-  assert.equal(r.victorySalvage, 300); assert.equal(r.salvagePayout, 313); assert.equal(r.salvageAfter, salvage + 313);
+  assert.ok(Math.abs(r.recoveryMass - 13.75) < 1e-5); assert.equal(r.recoverySalvage, 0);
+  assert.equal(r.victorySalvage, 300); assert.equal(r.salvagePayout, 300); assert.equal(r.salvageAfter, salvage + 300);
   assert.equal(g.state.salvage, salvage, 'nothing paid before Continue');
-  assert.equal(g.api.continue().ok, true); assert.equal(g.state.salvage, salvage + 313);
-  assert.equal(g.api.continue().ok, false); assert.equal(g.state.salvage, salvage + 313, 'once');
+  assert.equal(g.api.continue().ok, true); assert.equal(g.state.salvage, salvage + 300);
+  assert.equal(g.api.continue().ok, false); assert.equal(g.state.salvage, salvage + 300, 'once');
   assert.equal(g.z.corpses.reduce((s, m) => s + m, 0), 0, 'remains burned'); assert.equal(g.z.corpseLost, 0);
 });
 
@@ -74,7 +74,7 @@ test('saves: charges keep their settings; corpses are Float32; old versions stil
   const charge = place(g, 'charge', 50, 50);
   assert.equal(g.api.configureCharge(charge.id, { mode: 'manual', threshold: 20 }).ok, true);
   const text = g.api.saveZombie();
-  assert.equal(JSON.parse(text).version, 7);
+  assert.equal(JSON.parse(text).version, 8);
   const copy = zombieGame(9);
   assert.equal(copy.api.loadZombie(text).ok, true);
   assert.equal(copy.api.saveZombie(), text, 'round trip is exact');

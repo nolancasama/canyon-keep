@@ -69,7 +69,7 @@ function crossingTime(obstacle, mass = 0) {
   g.z.archers = [a]; quietSiege(g); keepAlive(g); a.cooldown = 1e9;
   // This exact crossing isolates trench timing from the planner's detour choice.
   a.route = [node(25, 20), node(26, 20), node(27, 20), node(28, 20)];
-  a.routeRevision = `${g.z.structureRevision}:${g.z.rampRevision}`; a.ordered = true;
+  a.routeRevision = `${g.z.structureRevision}:${g.z.rampRevision}:${g.z.rubbleRevision??0}`; a.ordered = true;
   assert.ok(until(g, () => nodeOf(a) === node(28, 20), 10, R.dt));
   return g.state.time;
 }

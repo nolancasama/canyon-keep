@@ -25,9 +25,9 @@ function postOn(g, x, y) {
   return archer;
 }
 
-test('walkway: unlocks at siege 3, line-drags at the configured price and alternates pillars', () => {
-  const early = zombieGameAt(2);
-  assert.equal(early.api.preview('walkway', 20, 20).ok, false);
+test('walkway: unlocks at siege 1, line-drags at the configured price and alternates pillars', () => {
+  const early = zombieGameAt(1);
+  assert.equal(early.api.preview('walkway', 20, 20).ok, true);
   const g = zombieGameAt(3), salvage = g.state.salvage;
   const plan = line(g, 'walkway', 20, 20, 24, 20);
   assert.equal(plan.cost, 5 * R.prices.walkway);

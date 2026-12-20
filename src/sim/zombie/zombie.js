@@ -8,7 +8,8 @@ import { accessReport, stairStatus, missingSurface } from './access.js';
 import { resetFire } from './fire.js';
 import { shotCheck, spawnZombie, stepCombat, pileProgress, startDrawbridge, settleDrawbridges, drawbridgeJammed, detonateCharge, kindOf, sniperModes } from './combat.js';
 import { resetMorale } from './morale.js';
-import { pillarAt, derivePillars, supported as walkwayHeld } from './walkways.js';
+import { pillarAt, derivePillars, foundationTiles, supported as walkwayHeld } from './walkways.js';
+import { isRubble, generateRubble, encodeRubble, decodeRubble } from './terrain.js';
 import { STANCES, fallbackStatus } from './stance.js';
 import { encounterAt, spawnSchedule } from './encounters.js';
 import { campaignComplete, garrisonCap, lockedTool, rankForXp, unlocksAt, victoryXp } from './progression.js';
@@ -68,13 +69,17 @@ function prepareEncounter(state) {
 export function createZombieState(seed=CONFIG.seed,{settlementSeed}={}) {
   const keep={...ZOMBIE_MAP.keep,hp:rules().keepHp,maxHp:rules().keepHp,door:{hp:rules().doorHp,maxHp:rules().doorHp}};
   const state={stageId:'zombie',phase:'prep',siegeIndex:1,salvage:rules().startingSalvage,time:0,tick:0,speed:1,rng:createRng(seed),nextId:1,
-    zombie:{keep,structures:[],archers:[],reserve:[],zombies:[],corpses:new Float32Array(N),structureRevision:0,rampRevision:0,postingRevision:0,
+    zombie:{keep,structures:[],archers:[],reserve:[],zombies:[],corpses:new Float32Array(N),rubble:new Uint8Array(N),rubbleRevision:0,structureRevision:0,rampRevision:0,postingRevision:0,
       survived:0,spawned:0,spawnIndex:0,killed:0,corpseLost:0,archerMass:0,blasts:[],schedule:[],keepReached:false,
       encounterSeed:seed>>>0,seenUnlocks:0,leadership:{xp:0,rank:rankForXp(0),rewarded:0},groups:[],zones:[],alarms:[]}};
   prepareEncounter(state);
   for(let i=0;i<rules().startingArchers;i++) state.zombie.reserve.push(newArcher(state));
   initializeEconomy(state);
-  if(Number.isInteger(settlementSeed)) {placeStartingSettlement(state,settlementSeed>>>0);assignHomes(state);}
+  if(Number.isInteger(settlementSeed)) {
+    state.zombie.settlementSeed=settlementSeed>>>0;
+    generateRubble(state,settlementSeed>>>0);
+    placeStartingSettlement(state,settlementSeed>>>0);assignHomes(state);
+  }
   return state;
 }
 // Soldier kinds share one model (SPEC §16.12); only HP, price and weapon differ.
@@ -253,7 +258,8 @@ function reserveInvalidPosts(state) {
 
 export function serializeZombie(state) {
   if(state.stageId!=='zombie'||state.phase!=='prep'||state.zombie.debug) return null;
-  return JSON.stringify({version:7,state},function(key,value) {
+  return JSON.stringify({version:8,state},function(key,value) {
+    if(this===state.zombie&&key==='rubble') return encodeRubble(state);
     if(this===state.zombie&&key==='civilians') return civilianRecords(state);
     return isGate(this)&&(key==='motion'||key.startsWith('_gate'))?undefined:value;
   });
@@ -262,8 +268,21 @@ export function serializeZombie(state) {
 // JSON's typed-array object representation is accepted only with exactly N cells.
 export function deserializeZombie(text) {
   const saved=JSON.parse(text), state=saved?.state;
-  if(![1,2,3,4,5,6,7].includes(saved?.version)||state?.stageId!=='zombie'||state.phase!=='prep'||!state.zombie) throw new Error('Invalid Zombie Siege save');
+  if(![1,2,3,4,5,6,7,8].includes(saved?.version)||state?.stageId!=='zombie'||state.phase!=='prep'||!state.zombie) throw new Error('Invalid Zombie Siege save');
   const z=state.zombie,k=ZOMBIE_MAP.keep;
+  if(z.terrainWidth!==undefined&&z.terrainWidth!==W||z.terrainHeight!==undefined&&z.terrainHeight!==W) throw new Error('Invalid rubble dimensions');
+  for(const key of ['terrainSeed','settlementSeed']) if(z[key]!==undefined&&(!Number.isInteger(z[key])||z[key]!==(z[key]>>>0))) throw new Error('Invalid terrain seed');
+  if(saved.version===8) {
+    z.rubble=decodeRubble(z.rubble,N);
+    if(!Number.isSafeInteger(z.rubbleRevision)||z.rubbleRevision<0) throw new Error('Invalid rubble revision');
+  } else {
+    z.rubble=new Uint8Array(N);z.rubbleRevision=0;
+    // Original v7 campaigns placed free starters without storing their seed.
+    // Their zero-investment buildings distinguish them from bare layouts.
+    const hadSettlement=z.structures?.some(s=>isBuilding(s)&&s.invest?.length&&s.invest.every(i=>i.prep===0&&i.salvage===0));
+    const terrainSeed=z.terrainSeed??z.settlementSeed??(saved.version<7||hadSettlement?(z.encounterSeed??state.rng?.seed):undefined);
+    if(terrainSeed!==undefined) generateRubble(state,terrainSeed);
+  }
   if(saved.version<6) z.reserve=[];
   if(!Array.isArray(z.reserve)) throw new Error('Invalid reserve');
   if(saved.version<5) {state.salvage=state.gold;delete state.gold;}
@@ -323,6 +342,11 @@ export function deserializeZombie(text) {
     occupied.add(s.y*W+s.x);ids.add(s.id);
   }
   derivePillars(state);
+  if(saved.version<8) {
+    // Preserve every old footprint and its one-tile building margin.
+    for(const s of z.structures) for(let dy=-1;dy<=1;dy++) for(let dx=-1;dx<=1;dx++)
+      if(validTile(s.x+dx,s.y+dy)) z.rubble[(s.y+dy)*W+s.x+dx]=0;
+  }
   for(const a of z.archers) {
     if(!Number.isSafeInteger(a.id)||ids.has(a.id)||!validTile(Math.floor(a.x),Math.floor(a.y))||![0,1].includes(a.layer)||
       a.kind!==undefined&&!SOLDIER_KINDS.includes(a.kind)||a.targetMode!==undefined&&!sniperModes().includes(a.targetMode)||
@@ -405,7 +429,7 @@ export function stepZombie(state,dt=rules().dt) {
 // Corpse recovery (SPEC §16.8): after a victory the garrison recovers every
 // zombie corpse-equivalent on the field, plus the neutralised zombies it
 // finishes off (intact mass by kind). Fallen archers are buried, not recovered.
-// Paid once, with the victory reward, by Continue. A defeat pays nothing.
+// Continue clears these remains without salvage. A defeat pays nothing.
 export function recoverableMass(state) {
   const z=state.zombie;let mass=0;
   for(let t=0;t<N;t++) mass+=z.corpses[t];
@@ -416,8 +440,8 @@ export function recoverableMass(state) {
 function finish(state,result,reason) {
   const z=state.zombie,won=result==='victory';
   state.phase=result;
-  const recoveryMass=won?recoverableMass(state):0,recoverySalvage=Math.floor(recoveryMass+1e-6)*rules().recoverySalvage;
-  const victorySalvage=won?rules().victorySalvage:0,salvagePayout=victorySalvage+recoverySalvage;
+  const recoveryMass=won?recoverableMass(state):0,recoverySalvage=0;
+  const victorySalvage=won?rules().victorySalvage:0,salvagePayout=victorySalvage;
   // Damage to the player's defences this siege, by piece id (charges spent
   // are not damage). Pieces built before the siege are in the snapshot.
   const before=new Map(state.snapshot.zombie.structures.filter(s=>s.type!=='charge').map(s=>[s.id,s.hp]));
@@ -459,8 +483,16 @@ export function zombieApi(getState,setState,returnToTitle) {
       if(x>=k.x&&x<k.x+k.w&&y>=k.y&&y<k.y+k.h) return {...fail('The keep is permanent'),cost};
       if(isDoorTile(x,y)) return {...fail('Keep the keep entrance clear'),cost};
       const existing=at(state,x,y);
+      const walkwayWall=type==='wall'&&isWalkway(existing)&&carriesDeck(existing);
+      if(walkwayWall&&foundationTiles({...existing,type:'wall'}).some(p=>isRubble(state,p.x,p.y))) return {...fail('Clear the rubble beneath first'),cost};
+      const timberStairs=type==='stairs'&&isWalkway(existing);
+      if(!timberStairs&&['wall','highwall','gate','highgate','stairs','highstairs','halfwall','ditch','connector','highconnector'].includes(type)&&isRubble(state,x,y)) return {...fail('Rubble: clear it first'),cost};
       if(type==='walkwaystairs') return {...fail('Use the Stairs tool on a walkway'),cost};
-      if(type==='stairs'||type==='highstairs') {
+      if(walkwayWall) {
+        cost-=api.price('walkway');
+        if(state.salvage<cost) return {...fail('Not enough salvage'),cost};
+        return {ok:true,cost,replaces:existing.id,conversion:true,type:'wall'};
+      } else if(type==='stairs'||type==='highstairs') {
         if(!existing||!['wall','highwall','walkway'].includes(existing.type)||existing.destroyed||existing.rubble||existing.hp<=0) return {...fail('Stairs convert an intact wall, high wall or walkway'),cost};
         // A walkway tile becomes a timber walkway stair in place (SPEC §16.25).
         const stairType={highwall:'highstairs',walkway:'walkwaystairs'}[existing.type]??'stairs',dir=options?.dir??'n';
@@ -508,7 +540,7 @@ export function zombieApi(getState,setState,returnToTitle) {
   function placePiece(state,record,type,x,y,options=null) {
       if(isBuilding({type})) {
         const result=placeBuilding(state,type,x,y,options);
-        if(result.ok) record([],state.zombie.structures.slice(-4));
+        if(result.ok) record([],state.zombie.structures.filter(s=>s.building===result.building));
         return result;
       }
       const check=previewPiece(state,type,x,y,options);if(!check.ok) return check;
@@ -1172,7 +1204,7 @@ function order(state,ids,goalsFor,unreachable='Cannot reach destination') {
   return {ok:true,refused,assignments:planned.map(({a,path})=>({id:a.id,...centerOf(path.at(-1))}))};
 }
 function commit(state,planned) {
-  const rev=`${state.zombie.structureRevision}:${state.zombie.rampRevision}`;
+  const rev=`${state.zombie.structureRevision}:${state.zombie.rampRevision}:${state.zombie.rubbleRevision??0}`;
   for(const {a,path} of planned) {a.route=path;a.routeRevision=rev;a.ordered=true;a.lastStand=false;delete a.climb;}
 }
 // Why an archer has no route: name the physical cause where it is clear.
@@ -1377,7 +1409,7 @@ function groupMove(state,ids,x,y,layer,preview) {
 // but obstructed, 6 keep dead ground. One selected archer, or everyone.
 export const COVER={NONE:0,ONE:1,OVERLAP:2,BLIND:3,SUPPORTED:4,OBSTRUCTED:5,KEEP_BLIND:6};
 function coverage(state,archerId=null) {
-  const z=state.zombie,key=`${z.structureRevision}:${z.rampRevision}:${z.postingRevision}:${archerId}:${state.phase==='siege'?state.tick:''}`;
+  const z=state.zombie,key=`${z.structureRevision}:${z.rampRevision}:${z.rubbleRevision??0}:${z.postingRevision}:${archerId}:${state.phase==='siege'?state.tick:''}`;
   if(z.coverageCache?.key===key) return structuredClone(z.coverageCache.value);
   const counts=new Uint8Array(N),classes=new Uint8Array(N),deckCounts=new Uint8Array(N),deckClasses=new Uint8Array(N),g=graph(state);
   const archers=z.archers.filter(a=>alive(a)&&(archerId==null||a.id===archerId)),roof=new Set(keepRoofNodes(state));
