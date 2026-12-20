@@ -47,7 +47,7 @@ function structureAlerts(state, add) {
     const progress = pileProgress(state, piece.x, piece.y);
     if (progress >= .8) {
       const status = progress >= 1 ? 'corpse ramp climbable' : 'corpse ramp nearly climbable';
-      add(`ramp:${piece.id}`, 'warning', '☠', `${location} wall: ${status}`, target, selection);
+      add(`ramp:${piece.id}`, 'warning', '☠', `${location} ${piece.type === 'walkway' ? 'walkway' : 'wall'}: ${status}`, target, selection);
     }
   }
 }

@@ -3211,3 +3211,59 @@ walkways let the settlement function above it.
   elevated route would change nothing until those systems exist.
 - *Saves.* No format change (v7). `pillar` is optional, old saves load
   unchanged.
+
+## 2026-12-20 — Walkway stairs, corpse ramps onto walkways, walkway connectors (Zombie Siege)
+
+The user gave three plans in one session: walkway stairs and elevated network
+connections, corpse-ramp access to walkways, and walkway compatibility with
+every connector. Claude reviewed them, accepted most, and amended or rejected
+the parts below. Rules: SPEC §16.25–16.27. Implemented by Claude directly; the
+router found no other worker ready (Codex in a usage-limit window).
+
+**Walkway stairs (accepted, modified).**
+- *Conversion, not a new piece on open ground.* The Stairs tool converts an
+  intact walkway tile into a solid timber walkway stair, the same way it
+  converts walls. One placement rule set, one tool, and the existing
+  rotate/unstair/preview/access code applies unchanged. *Rejected:* a
+  free-standing stair placed on open ground beside a walkway. It needs a second
+  set of placement rules, and extending the walkway one tile and converting
+  that tile does the same job.
+- *Solid in its own tile.* A stair is a footprint you cannot walk under, so it
+  blocks its tile, stops sight lines and supports neighbouring spans like a
+  wall stair. Ground obstruction stays limited to that one tile.
+- *Opens onto uncovered ground only.* A timber stair facing along its walkway
+  would start under the next deck. `stairEntry` refuses ground covered by a
+  deck for walkway stairs only, so wall stairs keep their old behaviour.
+- *No new unlock.* Stairs are Siege 1 and walkways Siege 3, so walkway stairs
+  arrive with walkways; the sandbox's All Unlocks covers Siege 1.
+- *Already worked, now tested, no new code:* walkway↔wall and walkway↔house
+  roof at one level, walkway↔keep roof by keep-join, wall→high wall and
+  walkway→high wall by a high stair facing the lower deck.
+- *Rejected:* walkway to a higher walkway (walkways exist only at height 2),
+  and elevated civilian routing (civilians keep ground routes; elevated
+  logistics stay deferred, per the 2026-12-20 walkway entry).
+
+**Corpse ramps onto walkways (accepted).** The heap on a walkway's own ground
+tile ramps onto its deck at the wall threshold for that height (14). That is
+the walkway's second, independent threat next to support wear: an empty
+walkway over the main approach is no longer permanently safe once bodies pile
+under it. No new timer, damage modifier or corpse rule. Deaths already land
+beneath walkways and open-ground heaps already cap near the threshold before
+spilling, so ramps form only where fighting is heavy. Spans (bridges,
+drawbridges) still never ramp. *Rejected:* letting heaps beside a walkway
+ramp onto it. Only the heap beneath it does, the analogue of a heap against a
+wall face, which keeps one heap tile per deck tile.
+
+**Walkway connectors (accepted, scoped).** *Superseded:* the 2026-12-20
+"walkways never anchor bridges" rule. Any intact non-span deck is now an
+anchor. Spans keep every existing limit, and collapse now settles repeatedly
+so a span on a walkway falls with it. The scuttle-connector tool converts a
+walkway tile into an ordinary standard connector: its detonation seals the
+ground with rubble, as every connector does. *Rejected:* a timber
+"walkway connector" variant that leaves the ground open (a new piece type for
+little gain), and the keep roof as a span anchor (the keep is not a
+structure, and walkways already reach the roof by keep-join).
+
+**Known pre-existing issue, not changed:** with the Stairs tool, the access
+chip and the build-cost chip draw on top of each other beside the cursor. It
+happens for wall stairs too.

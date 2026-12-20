@@ -1,4 +1,4 @@
-import { W, N, centerOf, graph, friendlyGraph, isGate, isSpan, isWalkway, keepReach, keepPath, fromKeep, stairEntry, pieceHeight, surfaceHeight } from './graph.js';
+import { W, N, centerOf, graph, friendlyGraph, isGate, isSpan, isWalkway, isStairPiece, isWalkwayStair, keepReach, keepPath, fromKeep, stairEntry, pieceHeight, surfaceHeight } from './graph.js';
 
 // Who can get where from the keep, and why not (SPEC §16.9). Read-only: every
 // answer comes from the same graph that units walk in battle.
@@ -8,7 +8,7 @@ export const DIR_NAME = { n: 'north', e: 'east', s: 'south', w: 'west' };
 const fail = (reason, extra = {}) => ({ ok: false, reason, ...extra });
 const valid = (x, y) => Number.isInteger(x) && Number.isInteger(y) && x >= 0 && y >= 0 && x < W && y < W;
 const intact = s => !s.destroyed && !s.rubble && s.hp > 0;
-const isStair = s => s.type === 'stairs' || s.type === 'highstairs';
+const isStair = isStairPiece;
 const tileOf = s => s.y * W + s.x;
 const sides = tile => STEPS.map(([dir, dx, dy]) => ({ dir, x: tile % W + dx, y: Math.floor(tile / W) + dy }))
   .filter(p => valid(p.x, p.y)).map(p => ({ ...p, tile: p.y * W + p.x }));
@@ -19,7 +19,7 @@ const sides = tile => STEPS.map(([dir, dx, dy]) => ({ dir, x: tile % W + dx, y: 
  * `connected`: it can. A walkable entrance tile alone is not a connection.
  */
 export function stairStatus(state, s, dir) {
-  const entry = stairEntry(graph(state), tileOf(s), dir, pieceHeight(s)), name = DIR_NAME[dir] ?? '?';
+  const entry = stairEntry(graph(state), tileOf(s), dir, pieceHeight(s), isWalkway(s) || isWalkwayStair(s)), name = DIR_NAME[dir] ?? '?';
   const step = STEPS.find(d => d[0] === dir), entrance = step ? { x: s.x + step[1], y: s.y + step[2] } : null;
   const distance = entry === null ? Infinity : keepReach(state).dist[entry];
   const status = entry === null ? 'blocked' : Number.isFinite(distance) ? 'connected' : 'isolated';

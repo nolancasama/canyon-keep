@@ -13,9 +13,14 @@ const terrainMask = Uint8Array.from({length:N},(_,tile)=>ZOMBIE_MAP.map[Math.flo
 // Low obstacles remain walkable ground and never acquire a deck or anchor.
 export const isSpan = s => s?.type === 'bridge' || s?.type === 'drawbridge';
 // A walkway is a freestanding timber deck (SPEC §16.24). Like a span it is a
-// thin deck: open ground beneath, no sight block, no corpse ramp.
+// thin deck: open ground beneath, no sight block. A corpse heap beneath it
+// can still reach its deck (SPEC §16.26).
 export const isWalkway = s => s?.type === 'walkway';
 export const isThinDeck = s => isSpan(s) || isWalkway(s);
+// A walkway stair (SPEC §16.25) is a solid timber stair converted from a
+// walkway tile; like wall stairs it has one entrance and blocks its ground.
+export const isWalkwayStair = s => s?.type === 'walkwaystairs';
+export const isStairPiece = s => s?.type === 'stairs' || s?.type === 'highstairs' || isWalkwayStair(s);
 export const isGate = s => s?.type === 'gate' || s?.type === 'highgate';
 // A drawbridge carries its deck while lowered and while it is being raised
 // (units may still get off); raised or being lowered, there is nothing there.
@@ -194,12 +199,15 @@ const STEP = { n: [0, -1], e: [1, 0], s: [0, 1], w: [-1, 0] };
  * The node a stair at `tile` facing `dir` opens onto, or null: a deck exactly
  * one level below its own (preferred when a span crosses the ground there),
  * else walkable ground. The one definition of a physically valid entrance.
+ * A timber walkway stair (SPEC §16.25) must open onto uncovered ground: never
+ * beneath a neighbouring walkway or span deck.
  */
-export function stairEntry(g, tile, dir, height) {
+export function stairEntry(g, tile, dir, height, timber = false) {
   const step = STEP[dir]; if (!step) return null;
   const x = tile % W + step[0], y = Math.floor(tile / W) + step[1]; if (!inside(x, y)) return null;
   const other = y * W + x;
-  return g.deckHeight[other] > 0 && height - g.deckHeight[other] === 1 ? N + other : g.walk[other] ? other : null;
+  if (g.deckHeight[other] > 0 && height - g.deckHeight[other] === 1) return N + other;
+  return g.walk[other] && !(timber && g.decks?.[other]) ? other : null;
 }
 
 // Ground logistics needs occupancy only, without allocating navigation edges.
@@ -286,6 +294,15 @@ export function graph(state) {
     // Climbing from the ground needs stairs or a corpse ramp heaped against a
     // solid face. Touching the keep joins a wall to the roof; it is no way up
     // from outside, only a scramble down the corner of the keep.
+    // A heap on the open ground beneath a walkway reaches its deck at the
+    // same height threshold as a wall's (SPEC §16.26). Spans never ramp.
+    if (isWalkway(decks[tile]) && walk[tile]) {
+      const threshold = deckHeight[tile] >= CONFIG.zombie.highWallHeight ? CONFIG.zombie.rampAtHigh : CONFIG.zombie.rampAt;
+      if (pileHeight(zombie.corpses, walk, walls, tile, ditches) >= threshold) {
+        ramps.push({ ground: tile, wall: tile });
+        timed(tile, N + tile, CONFIG.zombie.climbSeconds, 'ramp');
+      }
+    }
     if (!walls[tile] || !decks[tile]) continue;
     const around = neighbours(tile), byKeep = around.some(other => roof[other]);
     for (const other of around) if (walk[other]) {
@@ -296,8 +313,8 @@ export function graph(state) {
       else if (byKeep) timed(N + tile, other, CONFIG.zombie.keepJoinSeconds, 'keep-join', false);
     }
     const s = walls[tile];
-    if (s.type === 'stairs' || s.type === 'highstairs' || s.type === 'house' && s.ladder) {
-      const entry = stairEntry({ walk, deckHeight }, tile, s.dir, deckHeight[tile]);
+    if (isStairPiece(s) || s.type === 'house' && s.ladder) {
+      const entry = stairEntry({ walk, deckHeight, decks }, tile, s.dir, deckHeight[tile], isWalkwayStair(s));
       if (entry !== null) timed(entry, N + tile, CONFIG.zombie.stairClimbSeconds, 'stair');
     }
   }

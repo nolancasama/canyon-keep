@@ -1,16 +1,38 @@
 # Current State
 
 ## Status
+**Zombie Siege walkway stairs, walkway corpse ramps, walkway connectors
+(2026-12-20).** Three user plans, reviewed and amended (DESIGN_DECISIONS
+2026-12-20 "Walkway stairs, corpse ramps onto walkways, walkway connectors";
+SPEC §16.25–16.27). The Stairs tool converts a walkway tile into a solid timber
+`walkwaystairs` (5 salvage premium, 90 HP, one entrance onto uncovered
+ground, unstair reverts). A heap of 14 on a walkway's own ground tile ramps
+zombies onto its deck (`ramp` edge, `rampRevision` bump, red pulse and
+"walkway: corpse ramp climbable" alert). Walkways now anchor bridges and
+drawbridges, and the connector tool converts walkway tiles.
+`collapseUnsupported` settles repeatedly, so a span falls with its walkway.
+The shared `isStairPiece`/`isWalkwayStair` predicates live in graph.js, and
+`stairEntry` takes a `timber` flag. New tests: `zombie-walkway-stairs` (9),
+`zombie-walkway-ramps` (6), `zombie-walkway-connectors` (7). Stair edge, ramp
+revision and collapse cascade were mutation-checked. The old "walkway never
+anchors a bridge" test was replaced by its opposite, a decision the user
+reversed. Implemented by Claude directly (Codex in a usage-limit window).
+`npm run test:zombie` 518/518. `npm test` 676/689: the 13 failures are all Frontier/castle tests and fail identically on the unchanged HEAD (checked in a clean worktree, 42/55 in those files). `npm run e2e` 40/40, `npm run e2e:visual` 7/7.
+Hardware-Chromium screenshots at 1366×768 (GTX 1080, D3D11) were reviewed:
+network joins, the stair ghost, zombies climbing a heap onto a walkway. Not
+human-playtested. Known, pre-existing: with the Stairs tool, two chips
+overlap beside the cursor.
+
 **Zombie Siege elevated walkways (2026-12-20).** The user's 11-section
 walkway plan, accepted with amendments (DESIGN_DECISIONS 2026-12-20; rules
 SPEC §16.24). New `walkway` piece: Siege 3, 6 salvage/tile (60% of a wall),
 90 HP, line-dragged on open ground. It is a thin deck at height 2 (ground stays
-walkable, sight and arrows pass beneath, no corpse ramps). It joins any
-height-2 deck, and the keep roof through keep-join. Access is from wall stairs
+walkable, sight and arrows pass beneath; heaps beneath ramp onto it since §16.26). It joins any
+height-2 deck, and the keep roof through keep-join. Access is from wall stairs, walkway stairs
 or the keep roof. Pillars stand on every other tile (`pillar`, derived for
 old pieces). A span tile falls when the pillars or wall it rests on are lost.
 Ground zombies wear only manned tiles (`walkwayWear`) and never stop for it.
-Falls drop soldiers with 10 damage. Walkways burn and never anchor bridges.
+Falls drop soldiers with 10 damage. Walkways burn (bridge anchors since §16.27).
 `foundationTiles()` prepares for rubble. Resource sites, roads and elevated
 civilian logistics are deferred (they do not exist yet). Implemented by Claude
 directly: the router found no other worker ready. New

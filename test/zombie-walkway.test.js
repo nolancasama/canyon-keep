@@ -69,10 +69,13 @@ test('walkway: needs stair access, joins walls at deck height and the keep roof'
   assert.ok(after.adj[node(33, 31, 1)].every(e => e.node >= N), 'no way down to the ground');
 });
 
-test('walkway: never anchors a bridge', () => {
+// Superseded 2026-12-20 (SPEC §16.27): walkways anchor spans like walls.
+test('walkway: anchors a bridge at its deck height', () => {
   const g = zombieGameAt(7);
   place(g, 'walkway', 20, 20); place(g, 'walkway', 24, 20);
-  assert.equal(g.api.previewBridge(20, 20, 24, 20).ok, false);
+  const plan = g.api.previewBridge(20, 20, 24, 20);
+  assert.equal(plan.ok, true, plan.reason);
+  assert.equal(plan.height, R.wallHeight);
 });
 
 test('walkway: the crowd beneath never melees a soldier above, and wears only manned tiles', () => {

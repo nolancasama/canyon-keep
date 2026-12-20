@@ -3051,13 +3051,15 @@ undo treat each tile as an ordinary single piece.
   ground and is not tall. Ground units walk beneath it at normal speed, and
   ditches and corpse mass under it keep their effects. Arrows and sight lines
   pass beneath, as with bridges (§16.7 firing geometry). A death on it lands
-  on the ground beneath. No corpse ramp forms against it.
+  on the ground beneath. No corpse ramp forms against its side; a heap
+  beneath it ramps onto its deck instead (§16.26).
 - **Joins.** Same-level rule: it joins every adjacent deck of height 2
   (walls, stairs, gates, connectors, house roofs, other walkways). A walkway
   touching the keep joins the roof through timed `keep-join` edges. It gets
-  no scramble-down edge. It cannot anchor a bridge or drawbridge. With no
-  connection to a stair, it reports "No staircase connects this walkway to
-  accessible ground".
+  no scramble-down edge. It anchors bridges and drawbridges (§16.27,
+  superseding the original "never anchors"). With no connection to a stair,
+  it reports "No staircase connects this walkway to accessible ground"; a
+  walkway stair (§16.25) is the free-standing way up.
 - **Pillars.** `pillar` is true when (x+y) is even, or when at placement no
   orthogonal neighbour is a pillar walkway or a solid deck-carrying piece.
   Pieces loaded without the field derive it the same way. Pillars do not
@@ -3080,3 +3082,88 @@ undo treat each tile as an ordinary single piece.
   with posts on pillar tiles and a shadow beneath. Ground units are drawn
   beneath it, deck units on top. It is not drawn like a wall.
 - Civilians keep ground routes. Saves: no format change (v7).
+
+### 16.25 Walkway stairs (2026-12-20)
+
+A **walkway stair** (`type: 'walkwaystairs'`, "Walkway Stair") lets the
+garrison climb from the ground onto a walkway with no wall nearby. It is made
+only by converting an intact walkway tile with the Stairs tool:
+`place('stairs',x,y,{dir})` on a walkway. Like wall stairs it keeps the piece
+id and HP fraction. The conversion costs `prices.walkwaystairs −
+prices.walkway` (11 − 6 = 5). `place('walkwaystairs',…)` is refused.
+`unstair` restores the walkway, re-derives its `pillar`, and refunds that
+difference times the HP fraction. No new unlock key: Stairs are available from
+Siege 1 and walkways from Siege 3, so walkway stairs come with walkways. The
+debug sandbox's All Unlocks has them from Siege 1.
+
+- **Solid timber.** It blocks its own ground tile (in `walls` and `decks`),
+  carries a deck at `wallHeight` (2) and is tall (it stops sight lines and
+  takes corpse ramps against its faces, like a wall stair). HP
+  `pieceHp.walkwaystairs` 90, combustible, charge resistance 1.3, Repair All
+  tier 3. It is a solid deck piece, so it always supports adjacent span
+  walkways and anchors spans. `foundationTiles` returns its tile.
+- **One entrance.** The stair edge uses `stairEntry` with a `timber` flag:
+  walkable ground, or a deck exactly one level lower, and never ground covered
+  by a deck (another walkway or a span). So a stair at a walkway's end or side
+  opens onto open ground, never into the space under the next deck. Both
+  factions climb it in `stairClimbSeconds` (1.2 s). `setStairDir`, R,
+  `bestStairDir`, `stairAccess` (connected / isolated / blocked), previews and
+  amber cut-off arrows behave as for wall stairs.
+- **Loss.** When it is destroyed, units on it fall to the ground beneath with
+  `fallDamage` (10), as from a walkway, and are never moved elsewhere. The
+  tile becomes open ground. Non-pillar walkway neighbours it alone held up
+  collapse (§16.24).
+- **Rendering.** A timber flight inside the tile: a landing at deck level away
+  from the entrance, treads down to the entrance edge, side stringers,
+  corner posts and the entrance arrow. Neighbouring walkway planks run to the
+  tile edge and meet the landing. The Stairs tool ghost on a walkway draws the
+  same flight.
+- Saves: no format change. `walkwaystairs` needs a valid `dir`, and may carry
+  the walkway's `pillar` flag.
+
+### 16.26 Corpse ramps onto walkways (2026-12-20)
+
+A heap on the open ground beneath an intact walkway reaches its deck. When
+`pileHeight` of the walkway's own tile is at least the threshold for its deck
+height (`rampAt` 14 at height 2, `rampAtHigh` above), the graph gets a timed
+`ramp` edge (`climbSeconds`, both ways) from that ground tile to the deck
+above it, and `ramps` lists `{ground: tile, wall: tile}`. No pillar or wall is
+needed. Bridges and drawbridges never get one (spans keep §16.6/§16.7).
+
+- Corpses gather, spread, fill trenches, burn, are stripped by blasts and are
+  recovered exactly as before. A body that lifts any walkway tile in or beside
+  its destination tile over the threshold bumps `rampRevision`, so navigation
+  updates at once. Fewer bodies, or the walkway's loss, removes the edge on
+  the next rebuild, and a climb onto a lost deck is cancelled (§16.24).
+- The ground stays walkable. A ramp does not damage the walkway, and wear
+  stays the §16.24 rule. Zombies on the deck then follow the ordinary deck,
+  stair, span and keep-join rules.
+- Feedback: `pileProgress` of a walkway tile is its own heap over its
+  threshold. The renderer pulses the heap beneath a walkway (amber near,
+  red climbable), and the alert says "<sector> walkway: corpse ramp (nearly)
+  climbable".
+
+### 16.27 Walkway connectors (2026-12-20)
+
+Walkways take part in every elevated connector, through the existing tools.
+
+- **Flying bridges and drawbridges.** An anchor is any intact deck-carrying
+  piece that is not itself a span, walkways included (`anchorAt`,
+  `collapseUnsupported`). Span limits, equal heights (drawbridge) or a
+  one-level difference with a paid landing (bridge), cost and repair rules are
+  unchanged. So spans join walkway to walkway, walkway to wall or high wall,
+  and walkway to house roof. The keep roof is still never an anchor; walkways
+  reach it through keep-join. Losing a walkway anchor drops the span. A walkway
+  that collapses because it lost its support drops any span anchored on it in
+  the same collapse: `collapseUnsupported` repeats until nothing more falls.
+  Demolition keeps protecting a span's anchors.
+- **Scuttle connector.** The adaptive tool also converts an intact walkway
+  tile into a standard connector, in place, for `prices.connector −
+  prices.walkway`. The result is ordinary solid masonry at height 2: its
+  `pillar` flag is dropped and detonation leaves the §16.21 rubble plug. High
+  connectors still need a high wall.
+- **Stairs.** Wall stairs and high stairs facing a walkway work as before. A
+  high stair facing a walkway climbs from height 2 to 3 through `stairEntry`'s
+  "deck one level lower". Walkway stairs are §16.25.
+- Zombies reaching a walkway by a ramp or stair use the same span, gate and
+  connector edges as on walls.

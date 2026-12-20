@@ -1,6 +1,6 @@
 import { CONFIG } from '../../config.js';
 import { random } from '../rng.js';
-import { W, N, nodeOf, centerOf, graph, friendlyAdj, flow, route, invalidate, breachCostOf, carriesDeck, pileHeight, corpseMass, pileMass, ditchDepth, ditchFillBucket, rampThreshold, surfaceHeight, doorNodes, doorSecure, isDoorEdge, isSpan, isThinDeck, isWalkway, isGate, trenchIsTransition, congestedFlow } from './graph.js';
+import { W, N, nodeOf, centerOf, graph, friendlyAdj, flow, route, invalidate, breachCostOf, carriesDeck, pileHeight, corpseMass, pileMass, ditchDepth, ditchFillBucket, rampThreshold, surfaceHeight, doorNodes, doorSecure, isDoorEdge, isSpan, isWalkway, isWalkwayStair, isGate, trenchIsTransition, congestedFlow } from './graph.js';
 import { requestGateOpening, tickGates } from './gates.js';
 import { updateMorale, deathShock, fireFactor, danger } from './morale.js';
 import { updateStance, withdrawing } from './stance.js';
@@ -278,6 +278,8 @@ export function addCorpse(state, unit, mass = 1) {
   const affected = [destination, ...neighbourIndices(destination)].filter(t => wallBase(nav, t));
   const height = t => pileHeight(z.corpses, nav.walk, nav.walls, t, nav.ditches);
   const faces = affected.flatMap(t => neighbourIndices(t).filter(i => nav.walls[i]).map(w => ({ tile: t, threshold: rampThreshold(nav, w) })));
+  // A heap beneath a walkway ramps onto its own deck (SPEC §16.26).
+  for (const t of [destination, ...neighbourIndices(destination)]) if (nav.walk[t] && isWalkway(nav.decks[t])) faces.push({ tile: t, threshold: rampThreshold(nav, t) });
   const before = faces.map(f => height(f.tile) >= f.threshold);
   const bucket = nav.ditches[destination] ? ditchFillBucket(z.corpses, destination) : null;
   z.corpses[destination] = corpseMass(z.corpses, destination) + mass;
@@ -287,11 +289,12 @@ export function addCorpse(state, unit, mass = 1) {
   return { tile: destination, count: z.corpses[destination] };
 }
 
-/** Climb progress of the fullest pile against a wall piece, 0..1+. */
+/** Climb progress of the fullest pile against a wall piece, or beneath a walkway, 0..1+. */
 export function pileProgress(state, x, y) {
   const z = state.zombie, tile = y * W + x;
   let most = 0;
   const nav = graph(state);
+  if (nav.walk[tile] && isWalkway(nav.decks[tile])) return pileHeight(z.corpses, nav.walk, nav.walls, tile, nav.ditches) / rampThreshold(nav, tile);
   if (!nav.walls[tile] || !nav.decks[tile]) return 0;
   for (const other of neighbourIndices(tile)) most = Math.max(most, pileHeight(z.corpses, nav.walk, nav.walls, other, nav.ditches));
   return most / rampThreshold(nav, tile);
@@ -529,19 +532,25 @@ const spanPieces = (state, s) => state.zombie.structures.filter(p => p.type === 
 // corridor below stays open.
 export function collapseUnsupported(state) {
   const z = state.zombie, fallen = [];
-  const anchored = p => z.structures.some(s => s.x === p.x && s.y === p.y && !isThinDeck(s) && carriesDeck(s));
-  for (const s of z.structures) {
-    if (!isSpan(s) || s.destroyed || s.hp <= 0 || s.anchors?.every(anchored)) continue;
-    for (const piece of spanPieces(state, s)) if (!piece.destroyed) {
-      if (carriesDeck(piece)) fallen.push(piece.y * W + piece.x);
-      piece.hp = 0; piece.destroyed = true; delete piece.motion;
+  // Any intact non-span deck anchors a span, walkways included (SPEC §16.27).
+  const anchored = p => z.structures.some(s => s.x === p.x && s.y === p.y && !isSpan(s) && carriesDeck(s));
+  // A walkway that falls can take a span anchored on it with it, so settle
+  // until nothing more falls. Each pass destroys at least one piece.
+  for (let before = -1; before !== fallen.length;) {
+    before = fallen.length;
+    for (const s of z.structures) {
+      if (!isSpan(s) || s.destroyed || s.hp <= 0 || s.anchors?.every(anchored)) continue;
+      for (const piece of spanPieces(state, s)) if (!piece.destroyed) {
+        if (carriesDeck(piece)) fallen.push(piece.y * W + piece.x);
+        piece.hp = 0; piece.destroyed = true; delete piece.motion;
+      }
     }
-  }
-  // A walkway span between pillars falls once nothing beside it holds it up.
-  // Non-pillar tiles never hold each other, so this never cascades further.
-  for (const piece of unsupportedWalkways(state)) {
-    fallen.push(piece.y * W + piece.x);
-    piece.hp = 0; piece.destroyed = true; piece.burning = 0;
+    // A walkway span between pillars falls once nothing beside it holds it
+    // up. Non-pillar tiles never hold each other.
+    for (const piece of unsupportedWalkways(state)) {
+      fallen.push(piece.y * W + piece.x);
+      piece.hp = 0; piece.destroyed = true; piece.burning = 0;
+    }
   }
   if (!fallen.length) return 0;
   deckGone(state, fallen);
@@ -656,9 +665,9 @@ function destroyWall(state, wall) {
   wall.hp = 0; wall.destroyed = true;
   if (isGate(wall)) { delete wall.motion; delete wall._gateIdle; clearPressure(wall); }
   state.zombie.structureRevision++; invalidate(state);
-  const nav = graph(state), tile = wall.y * W + wall.x, thin = isWalkway(wall);
+  const nav = graph(state), tile = wall.y * W + wall.x, thin = isWalkway(wall) || isWalkwayStair(wall);
   for (const unit of [...state.zombie.archers, ...state.zombie.zombies]) {
-    // A walkway has open ground beneath: whoever stood on it falls straight down.
+    // A walkway, or a walkway stair, leaves open ground: whoever stood on it falls straight down.
     if (thin && alive(unit) && unit.layer === 1 && nodeOf(unit) % N === tile) dropFromDeck(state, unit, nav, tile);
     else if (alive(unit) && unit.layer === 1 && (nodeOf(unit) % N === tile || unit._moveTo === N + tile)) landing(state, unit, nav);
     // A climb onto (or down from) a deck that no longer exists is cancelled.

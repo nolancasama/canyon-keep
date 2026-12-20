@@ -1,5 +1,5 @@
 import { CONFIG } from '../../config.js';
-import { N, nodeOf, centerOf, graph, flow, breachCostOf, doorNodes, doorSecure, isDoorEdge, stairEntry, surfaceHeight } from './graph.js';
+import { N, nodeOf, centerOf, graph, flow, breachCostOf, doorNodes, doorSecure, isDoorEdge, isStairPiece, isWalkwayStair, stairEntry, surfaceHeight } from './graph.js';
 import { canReachArcher, chasePath } from './combat.js';
 
 // Read-only navigation diagnostics (SPEC §16.16). There is no pathfinder here:
@@ -70,8 +70,8 @@ export function navigationOverlay(state) {
     const wall = nav.walls[tile];
     if (!wall) continue;
     breaches.push({ tile, type: wall.type, cost: breachCostOf(wall) });
-    if (wall.type === 'stairs' || wall.type === 'highstairs') {
-      const entry = stairEntry(nav, tile, wall.dir, nav.deckHeight[tile]);
+    if (isStairPiece(wall)) {
+      const entry = stairEntry(nav, tile, wall.dir, nav.deckHeight[tile], isWalkwayStair(wall));
       stairs.push({ tile, entry });
     }
   }

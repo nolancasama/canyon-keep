@@ -308,10 +308,10 @@ CONFIG.zombie = {
   civilians: { speed:1.2, contactRadius:.6, contactSeconds:1, commuteCap:40 },
   keepHp: 2200, keepDamageFactor: 0.5, keepHeight: 3.5,
   wallHeight: 2, highWallHeight: 3, halfWallHeight: 0.55, wallHp: 150,
-  prices: { wall: 10, stairs: 15, highwall: 28, highstairs: 33, halfwall: 4, ditch: 6, connector: 30, highconnector: 48, gate: 40, highgate: 70, bridge: 20, drawbridge: 45, walkway: 6, charge: 70 },
+  prices: { wall: 10, stairs: 15, highwall: 28, highstairs: 33, halfwall: 4, ditch: 6, connector: 30, highconnector: 48, gate: 40, highgate: 70, bridge: 20, drawbridge: 45, walkway: 6, walkwaystairs: 11, charge: 70 },
   // Per-piece durability. Gates are the weak point a horde prefers to breach;
   // spans are never bashed and instead collapse when an anchor is lost.
-  pieceHp: { wall: 150, stairs: 150, highwall: 270, highstairs: 270, halfwall: 60, ditch: 1, connector: 150, highconnector: 270, gate: 120, highgate: 200, bridge: 100, drawbridge: 120, walkway: 90, charge: 1 },
+  pieceHp: { wall: 150, stairs: 150, highwall: 270, highstairs: 270, halfwall: 60, ditch: 1, connector: 150, highconnector: 270, gate: 120, highgate: 200, bridge: 100, drawbridge: 120, walkway: 90, walkwaystairs: 90, charge: 1 },
   // Explosive charge (SPEC §16.8). Falloff f = 1 − d/blastRadius (planar).
   // Units take unitDamage×f (friendly fire), pieces structureDamage×f×
   // resistance (keep, door and ditches immune), corpse mass within the blast
@@ -322,7 +322,7 @@ CONFIG.zombie = {
   charge: {
     blastRadius: 2.5, detectRadius: 2.5, minThreshold: 5, maxThreshold: 30, confirmSeconds: 0.3,
     unitDamage: 150, structureDamage: 220, pileStrip: 0.6, massCentre: 0.15, massEdge: 0.5, knockback: 0.35,
-    resistance: { wall: 1, stairs: 1, gate: 1, highgate: 0.8, connector: 1, highconnector: 0.65, halfwall: 1, highwall: 0.65, highstairs: 0.65, bridge: 1.3, drawbridge: 1.3, walkway: 1.3, house:1, granary:1, farm:1 },
+    resistance: { wall: 1, stairs: 1, gate: 1, highgate: 0.8, connector: 1, highconnector: 0.65, halfwall: 1, highwall: 0.65, highstairs: 0.65, bridge: 1.3, drawbridge: 1.3, walkway: 1.3, walkwaystairs: 1.3, house:1, granary:1, farm:1 },
   },
   // Integrated stairs have one entrance and a fixed traversal time for both
   // factions. Ditches fill before bodies contribute to a ramp (SPEC §16.7).
@@ -413,7 +413,7 @@ CONFIG.zombie = {
   fire: {
     seconds: 6, dps: 8, immuneSeconds: 4, staggerChance: .35, staggerSeconds: 1.5, staggerSpeed: .6,
     spreadEvery: .5, spreadChance: .25, spreadRadius: .5, maxBurning: 150,
-    combustible: ['gate', 'highgate', 'bridge', 'drawbridge', 'walkway', 'house', 'granary', 'farm'], pieceIgnite: 1, pieceSeconds: 8, pieceDps: 6,
+    combustible: ['gate', 'highgate', 'bridge', 'drawbridge', 'walkway', 'walkwaystairs', 'house', 'granary', 'farm'], pieceIgnite: 1, pieceSeconds: 8, pieceDps: 6,
     pieceSpreadAfter: 4, pieceSpreadChance: .3, maxBurningPieces: 12,
     massLoss: .5, pileBurn: .015,
     screamChance: .03, screamCooldown: 6, screamSeconds: 2.5,

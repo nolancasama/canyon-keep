@@ -4,7 +4,7 @@ import { foodStores, population, housing } from '../sim/zombie/economy.js';
 import { buildingAccess } from '../sim/zombie/logistics.js';
 import { fromKeep, N, W } from '../sim/zombie/graph.js';
 
-const names={wall:'Steel Wall',highwall:'Concrete Wall',halfwall:'Pallet Barricade',ditch:'Trench',stairs:'Stairs',highstairs:'High Stairs',gate:'Gate',highgate:'High Gate',bridge:'Flying Bridge',drawbridge:'Drawbridge',connector:'Scuttle Connector',highconnector:'High Scuttle Connector',charge:'Explosive Charge',farm:'Farm',house:'House',granary:'Granary'};
+const names={wall:'Steel Wall',highwall:'Concrete Wall',halfwall:'Pallet Barricade',ditch:'Trench',stairs:'Stairs',highstairs:'High Stairs',walkway:'Walkway',walkwaystairs:'Walkway Stair',gate:'Gate',highgate:'High Gate',bridge:'Flying Bridge',drawbridge:'Drawbridge',connector:'Scuttle Connector',highconnector:'High Scuttle Connector',charge:'Explosive Charge',farm:'Farm',house:'House',granary:'Granary'};
 const esc=v=>String(v).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const number=v=>Number.isFinite(v)?Math.round(v*10)/10:'unreachable';
 const button=(action,label,value='',extra='')=>`<button data-action="${action}" data-value="${value}" ${extra}>${label}</button>`;

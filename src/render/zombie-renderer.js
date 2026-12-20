@@ -155,7 +155,7 @@ export class ZombieRenderer {
     }
     // Layer order: masonry, heaps against it, the ground crowd, bridge decks
     // over that crowd, then everyone standing at battlement height.
-    for (const s of z.structures) if (s.type === 'walkway') this.walkwayBase(c, s); else if (!SPANS.has(s.type)) this.wall(c, s, ui);
+    for (const s of z.structures) if (s.type === 'walkway') this.walkwayBase(c, s); else if (s.type === 'walkwaystairs') this.walkwayStair(c, s, ui); else if (!SPANS.has(s.type)) this.wall(c, s, ui);
     this.scorches(c, z, state);
     this.keep(c, z.keep);
     this.door(c, z.keep, state.phase);
@@ -460,6 +460,35 @@ export class ZombieRenderer {
     if (component >= 0 && ui.observation?.compromisedComponents.includes(component)) { c.fillStyle = '#c0584a55'; c.fillRect(cx - half, cy - half, half * 2, half * 2); }
     if (s.hp < s.maxHp) { c.fillStyle = '#242e26'; c.fillRect(x + 3, y + 13, 14, 2); c.fillStyle = '#e5a479'; c.fillRect(x + 3, y + 13, 14 * s.hp / s.maxHp, 2); }
     if (ui.selectedStructureId === s.id) { c.strokeStyle = '#ffce70'; c.lineWidth = 2; c.strokeRect(cx - half - 2, cy - half - 2, half * 2 + 4, half * 2 + 4); }
+  }
+
+  // Walkway stair (SPEC §16.25): a solid timber flight in its own tile, rising
+  // from the entrance edge to a landing at walkway deck height. Neighbouring
+  // walkway planks run to this tile's edge, so the deck meets the landing.
+  walkwayStair(c, s, ui) {
+    const x = s.x * TILE, y = s.y * TILE;
+    if (s.destroyed || s.hp <= 0) { this.walkwayBase(c, { ...s, pillar: true }); return; }
+    const angle = ({ n: Math.PI, e: -Math.PI / 2, s: 0, w: Math.PI / 2 })[s.dir] ?? Math.PI;
+    if (s.id >= 0) { c.fillStyle = '#0b13104a'; c.fillRect(x + 3, y + 5, TILE, TILE - 3); }
+    c.save(); c.beginPath(); c.rect(x, y, TILE, TILE); c.clip(); c.translate(x + 10, y + 10); c.rotate(angle);
+    // Local +y points at the entrance: the landing is at -y, the foot at +y.
+    c.fillStyle = '#4b3722'; c.fillRect(-9, -10, 18, 20);
+    c.fillStyle = '#a3845c'; c.fillRect(-8, -10, 16, 5.5);
+    line(c, -8, -4.5, 8, -4.5, '#3d2c1b', 1.2);
+    for (let i = 0; i < 5; i++) {
+      const ty = -3.5 + i * 2.8;
+      c.fillStyle = i % 2 ? '#8c6b45' : '#c4a678'; c.fillRect(-7, ty, 14, 2);
+      line(c, -7, ty, 7, ty, '#f0dcb0aa', .7);
+    }
+    // Stringers along both sides, posts at the four corners.
+    line(c, -7.5, -5, -7.5, 10, '#3d2c1b', 1.6); line(c, 7.5, -5, 7.5, 10, '#3d2c1b', 1.6);
+    c.fillStyle = '#3a2a1a';
+    for (const [px, py] of [[-9, -10], [6.5, -10], [-9, 7.5], [6.5, 7.5]]) c.fillRect(px, py, 2.5, 2.5);
+    c.restore();
+    this.entranceArrow(c, x, y, s.dir, this.cutStairs?.has(s.id) ? '#ffb35c' : undefined);
+    if (s.id < 0) return;
+    if (s.hp < s.maxHp) { c.fillStyle = '#242e26'; c.fillRect(x + 2, y + 20, 16, 2); c.fillStyle = '#e5a479'; c.fillRect(x + 2, y + 20, 16 * s.hp / s.maxHp, 2); }
+    if (s.id === ui.selectedStructureId) { c.strokeStyle = '#ffce70'; c.lineWidth = 2; c.strokeRect(x - 2, y - 2, 24, 24); }
   }
 
   /**
@@ -1058,8 +1087,11 @@ export class ZombieRenderer {
     const pulse = .5 + .5 * Math.sin(this.time * 5);
     for (let n = 0; n < N; n++) {
       const p = heights[n] / this.pileThreshold(n);
-      if (p < .8 || !this.leanOf(n)) continue;
-      const x = nodeX(n), y = nodeY(n), lean = this.leanOf(n);
+      if (p < .8) continue;
+      // A heap beneath a standing walkway climbs straight up to its deck (SPEC §16.26).
+      const over = this.byTile?.get(n), under = over?.type === 'walkway' && !over.destroyed && over.hp > 0;
+      if (!this.leanOf(n) && !under) continue;
+      const x = nodeX(n), y = nodeY(n), lean = this.leanOf(n) ?? [0, 0];
       const mx = x + lean[0] * 6, my = y + lean[1] * 6, horizontal = lean[0] !== 0;
       c.beginPath(); c.ellipse(mx, my + 1, horizontal ? 21 : 18, horizontal ? 18 : 21, 0, 0, TAU);
       if (p >= 1) { c.fillStyle = `rgba(255,110,70,${.1 + .12 * pulse})`; c.fill(); }
@@ -1415,7 +1447,8 @@ export class ZombieRenderer {
       }
       if (p.access && p.ok) {
         // A proposed staircase: its treads, its entrance tile and its status.
-        this.stairs(c, { x: p.x, y: p.y, dir: p.dir, type: p.type });
+        if (p.type === 'walkwaystairs') this.walkwayStair(c, { id: -1, x: p.x, y: p.y, dir: p.dir, type: p.type, hp: 1, maxHp: 1 }, ui);
+        else this.stairs(c, { x: p.x, y: p.y, dir: p.dir, type: p.type });
         this.stairEntrance(c, p.access);
         c.strokeStyle = ACCESS[p.access.status]; c.lineWidth = 2; c.strokeRect(x, y, TILE, TILE);
         this.chip(c, ui, p.x, p.y - (p.dir === 'n' ? 1 : 0), `${p.access.message} · ${p.cost} salvage`, ACCESS[p.access.status]);

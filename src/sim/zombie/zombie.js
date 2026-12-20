@@ -2,7 +2,7 @@ import { CONFIG } from '../../config.js';
 import { ZOMBIE_MAP } from '../../data/zombie/map.js';
 import { CAMPAIGN_UNLOCK_KEYS, UNLOCKS } from '../../data/zombie/progression.js';
 import { createRng } from '../rng.js';
-import { W, N, nodeOf, centerOf, graph, friendlyGraph, canStand, route, flow, groundReadiness, keepBaseNodes, keepRoofNodes, carriesDeck, blocksGround, pileHeight, doorNodes, doorSecure, levelNeighbours, sectionNeighbours, sectionNodes, isSpan, isThinDeck, isWalkway, isGate, isConnector, pieceHeight, ditchDepth, stairEntry } from './graph.js';
+import { W, N, nodeOf, centerOf, graph, friendlyGraph, canStand, route, flow, groundReadiness, keepBaseNodes, keepRoofNodes, carriesDeck, blocksGround, pileHeight, doorNodes, doorSecure, levelNeighbours, sectionNeighbours, sectionNodes, isSpan, isThinDeck, isWalkway, isWalkwayStair, isStairPiece, isGate, isConnector, pieceHeight, ditchDepth, stairEntry } from './graph.js';
 import { GATE_MODES, setGateMode, gateStatus, settleGates, tickGates } from './gates.js';
 import { accessReport, stairStatus, missingSurface } from './access.js';
 import { resetFire } from './fire.js';
@@ -38,13 +38,14 @@ function stairEntrance(state,s,dir) {
   if(!Object.hasOwn(DIRS,dir)) return fail('Choose an entrance direction: n, e, s or w');
   const [dx,dy]=DIRS[dir];
   if(!validTile(s.x+dx,s.y+dy)) return fail('Stair entrance is outside the map');
-  return stairEntry(graph(state),s.y*W+s.x,dir,pieceHeight(s))!==null?{ok:true}:fail('Stair entrance needs walkable ground or a deck exactly one level lower');
+  const timber=isWalkway(s)||isWalkwayStair(s);
+  return stairEntry(graph(state),s.y*W+s.x,dir,pieceHeight(s),timber)!==null?{ok:true}:fail(timber?'A walkway stair needs open ground on its entrance side, not ground under a deck':'Stair entrance needs walkable ground or a deck exactly one level lower');
 }
 const CHARGE_MODES=['proximity','manual'];
 const validThreshold=t=>Number.isInteger(t)&&t>=rules().charge.minThreshold&&t<=rules().charge.maxThreshold;
 const validCharge=s=>CHARGE_MODES.includes(s.mode)&&validThreshold(s.threshold)&&s.state==='armed';
 // Anchors are the non-span decks a span rests on, at both ends.
-const anchorAt = (state,x,y) => {const s=validTile(x,y)&&at(state,x,y);return !!s&&!isThinDeck(s)&&carriesDeck(s);};
+const anchorAt = (state,x,y) => {const s=validTile(x,y)&&at(state,x,y);return !!s&&!isSpan(s)&&carriesDeck(s);};
 const spanOf = spanPieces;
 const SPAN_NAME={bridge:'flying bridge',drawbridge:'drawbridge'};
 
@@ -135,7 +136,7 @@ function restorePieces(state,pieces,prices) {
 }
 // Repair All priority (SPEC §16.20): keep, defences, access, settlement, other.
 const REPAIR_TIERS={wall:2,highwall:2,halfwall:2,ditch:2,gate:2,highgate:2,connector:2,highconnector:2,
-  stairs:3,highstairs:3,bridge:3,drawbridge:3,walkway:3,house:4,granary:4,farm:4};
+  stairs:3,highstairs:3,bridge:3,drawbridge:3,walkway:3,walkwaystairs:3,house:4,granary:4,farm:4};
 // Three categories (SPEC §16.20): damaged (standing, below full health, and
 // the keep), destroyed (ruins: any piece at zero) and scuttled (connectors
 // the player detonated, left as rubble). Demolished pieces are gone from the
@@ -147,7 +148,7 @@ function repairOffer(state,x,y) {
   if(!check.ok) return {...check,action:null,cost:null,label:null};
   const action=s.type==='farm'?(check.pieces.some(ruined)?'restoreFarm':'replant'):
     check.pieces.some(p=>p.rubble&&isConnector(p))?'restore':check.pieces.some(ruined)?'rebuild':'repair';
-  const names={wall:'Steel Wall',highwall:'Concrete Wall',halfwall:'Pallet Barricade',ditch:'Trench',highconnector:'High Scuttle Connector',connector:'Scuttle Connector'};
+  const names={wall:'Steel Wall',highwall:'Concrete Wall',halfwall:'Pallet Barricade',ditch:'Trench',highconnector:'High Scuttle Connector',connector:'Scuttle Connector',walkwaystairs:'Walkway Stair'};
   const name=names[s.type]??UNLOCKS[s.type]?.name??(s.type[0].toUpperCase()+s.type.slice(1));
   const label=`${{repair:'Repair',rebuild:'Rebuild',restore:'Restore',replant:'Replant',restoreFarm:'Restore'}[action]} ${name}`;
   const needed=check.pieces.some(p=>p.hp!==p.maxHp||p.destroyed||p.rubble||p.fuse!==undefined||p.type==='farm'&&p.crop<1);
@@ -309,11 +310,11 @@ export function deserializeZombie(text) {
       !Number.isSafeInteger(s.id)||ids.has(s.id)||!Number.isFinite(s.hp)||s.hp<0||s.hp>hpOf(s.type)||
       s.maxHp!==hpOf(s.type)||!Number.isFinite(s.cost)||s.cost<0||
       isGate(s)&&(typeof s.open!=='boolean'||s.mode!==undefined&&!GATE_MODES.includes(s.mode))||
-      (s.type==='stairs'||s.type==='highstairs')&&!(saved.version===1&&s.dir===undefined)&&!Object.hasOwn(DIRS,s.dir)||
+      isStairPiece(s)&&!(saved.version===1&&s.dir===undefined)&&!Object.hasOwn(DIRS,s.dir)||
       isSpan(s)&&(!Number.isSafeInteger(s.span)||!Array.isArray(s.anchors)||s.anchors.length!==2||!s.anchors.every(p=>validTile(p?.x,p?.y)))||
       s.type==='drawbridge'&&(typeof s.raised!=='boolean'||s.motion!=null)||
       s.type==='charge'&&!validCharge(s)||
-      s.pillar!==undefined&&(!isWalkway(s)||typeof s.pillar!=='boolean')) throw new Error('Invalid saved structure');
+      s.pillar!==undefined&&(!(isWalkway(s)||isWalkwayStair(s))||typeof s.pillar!=='boolean')) throw new Error('Invalid saved structure');
     if(isGate(s)) {
       s.mode??=s.open?'open':'auto';
       delete s.motion;
@@ -458,9 +459,11 @@ export function zombieApi(getState,setState,returnToTitle) {
       if(x>=k.x&&x<k.x+k.w&&y>=k.y&&y<k.y+k.h) return {...fail('The keep is permanent'),cost};
       if(isDoorTile(x,y)) return {...fail('Keep the keep entrance clear'),cost};
       const existing=at(state,x,y);
+      if(type==='walkwaystairs') return {...fail('Use the Stairs tool on a walkway'),cost};
       if(type==='stairs'||type==='highstairs') {
-        if(!existing||!['wall','highwall'].includes(existing.type)||existing.destroyed||existing.rubble||existing.hp<=0) return {...fail('Stairs convert an intact standard or high wall'),cost};
-        const stairType=existing.type==='highwall'?'highstairs':'stairs',dir=options?.dir??'n';
+        if(!existing||!['wall','highwall','walkway'].includes(existing.type)||existing.destroyed||existing.rubble||existing.hp<=0) return {...fail('Stairs convert an intact wall, high wall or walkway'),cost};
+        // A walkway tile becomes a timber walkway stair in place (SPEC §16.25).
+        const stairType={highwall:'highstairs',walkway:'walkwaystairs'}[existing.type]??'stairs',dir=options?.dir??'n';
         if(type==='highstairs'&&stairType!=='highstairs') return {...fail('High stairs need a high wall'),cost};
         const lockedStairs=lockedTool(state,stairType);if(lockedStairs) return lockedStairs;
         cost=api.price(stairType)-api.price(existing.type);
@@ -472,7 +475,7 @@ export function zombieApi(getState,setState,returnToTitle) {
         // One adaptive tool (SPEC §16.21): a standard wall becomes a standard
         // connector, a high wall a high one, in place and at the catalog
         // difference; health %, investment and its age carry over.
-        if(!['wall','highwall'].includes(existing.type)||existing.destroyed||existing.rubble||existing.hp<=0) return {...fail('Scuttle connectors convert intact standard or high walls only'),cost};
+        if(!['wall','highwall','walkway'].includes(existing.type)||existing.destroyed||existing.rubble||existing.hp<=0) return {...fail('Scuttle connectors convert intact walls, high walls or walkways only'),cost};
         const connectorType=existing.type==='highwall'?'highconnector':'connector';
         if(type==='highconnector'&&connectorType!=='highconnector') return {...fail('High scuttle connectors convert an intact high wall'),cost};
         cost=api.price(connectorType)-api.price(existing.type);
@@ -519,6 +522,7 @@ export function zombieApi(getState,setState,returnToTitle) {
         if(s.repair?.prep===state.siegeIndex) s.repair.hp*=s.maxHp/oldMaxHp;
         if(isGate(s)) s.mode??=s.open?'open':'auto';
         if(check.dir) s.dir=check.dir;
+        if(!isWalkway(s)&&!isWalkwayStair(s)) delete s.pillar;
         state.salvage-=check.cost;return {ok:true,id:s.id,cost:check.cost};
       }
       const inherited=old?old.invest.map(({prep,salvage})=>({prep,salvage:salvage*old.hp/old.maxHp})):[];
@@ -539,7 +543,7 @@ export function zombieApi(getState,setState,returnToTitle) {
     setStairDir:run((state,id,dir)=>{
       if(!prep(state)) return fail('Preparation only');
       const s=state.zombie.structures.find(s=>s.id===id);
-      if(!s||!(['stairs','highstairs'].includes(s.type)||s.type==='house'&&s.ladder)||!carriesDeck(s)) return fail('Choose an intact stair');
+      if(!s||!(isStairPiece(s)||s.type==='house'&&s.ladder)||!carriesDeck(s)) return fail('Choose an intact stair');
       if(s.type==='house') {const result=rotateHouseLadder(state,s,dir);if(result.ok) changed(state);return result;}
       const check=stairEntrance(state,s,dir);if(!check.ok) return check;
       s.dir=dir;changed(state);return {ok:true,dir};
@@ -548,12 +552,12 @@ export function zombieApi(getState,setState,returnToTitle) {
     // keep: {dir,entrance,status:'connected'|'isolated'|'blocked',message}.
     stairAccess:run((state,id)=>{
       const s=state.zombie.structures.find(s=>s.id===id);
-      return s&&(['stairs','highstairs'].includes(s.type)||s.type==='house'&&s.ladder)&&carriesDeck(s)?stairStatus(state,s,s.dir):null;
+      return s&&(isStairPiece(s)||s.type==='house'&&s.ladder)&&carriesDeck(s)?stairStatus(state,s,s.dir):null;
     }),
     // The most useful entrance for a stair in this wall: the side with the
     // shortest walk from the keep, else any physically valid side, else null.
     bestStairDir:run((state,x,y)=>{
-      const s=at(state,x,y);if(!s||!['wall','highwall','stairs','highstairs'].includes(s.type)||!carriesDeck(s)) return null;
+      const s=at(state,x,y);if(!s||!(['wall','highwall','walkway'].includes(s.type)||isStairPiece(s))||!carriesDeck(s)) return null;
       const open=Object.keys(DIRS).map(dir=>stairStatus(state,s,dir)).filter(a=>a.valid);
       return open.reduce((best,a)=>!best||a.distance<best.distance?a:best,null)?.dir??null;
     }),
@@ -564,8 +568,8 @@ export function zombieApi(getState,setState,returnToTitle) {
     unstair:construct('upgrade',(state,record,x,y)=>{
       if(!prep(state)) return fail('Preparation only');
       const s=at(state,x,y);
-      if(!s||!['stairs','highstairs'].includes(s.type)||!carriesDeck(s)) return fail('Choose an intact stair');
-      const type=s.type==='highstairs'?'highwall':'wall',premium=api.price(s.type)-api.price(type);
+      if(!s||!isStairPiece(s)||!carriesDeck(s)) return fail('Choose an intact stair');
+      const type={highstairs:'highwall',walkwaystairs:'walkway'}[s.type]??'wall',premium=api.price(s.type)-api.price(type);
       const refund=premium*s.hp/s.maxHp;
       record([s],[s]);
       // The refunded stair premium must leave the ledger before a later demolition.
@@ -574,7 +578,7 @@ export function zombieApi(getState,setState,returnToTitle) {
         const entry=s.invest[i],remove=Math.min(remaining,entry.salvage);
         entry.salvage-=remove;remaining-=remove;
       }
-      s.type=type;s.cost=api.price(type);delete s.dir;state.salvage+=refund;return {ok:true,refund};
+      s.type=type;s.cost=api.price(type);delete s.dir;if(type==='walkway') s.pillar=pillarAt(state,s.x,s.y);state.salvage+=refund;return {ok:true,refund};
     }),
     previewLine:run((state,type,x0,y0,x1,y1)=>isSpan({type})?bridge(state,x0,y0,x1,y1,null,type):line(state,type,x0,y0,x1,y1,null)),
     placeLine:construct('build',(state,record,type,x0,y0,x1,y1)=>isSpan({type})?bridge(state,x0,y0,x1,y1,record,type):line(state,type,x0,y0,x1,y1,record)),
@@ -957,7 +961,7 @@ export function zombieApi(getState,setState,returnToTitle) {
         if(record) {
           check=placePiece(state,record,type,x,y,planned);
           // The next stair conversion may need the graph for this stroke's layout.
-          if(type==='stairs'||type==='highstairs') state.zombie.structureRevision++;
+          if(type==='stairs'||type==='highstairs'||type==='walkwaystairs') state.zombie.structureRevision++;
         }
       }
       return {x,y,...check};});
@@ -994,7 +998,7 @@ export function zombieApi(getState,setState,returnToTitle) {
       });
       const anchored=ends.every(p=>anchorAt(state,p.x,p.y));
       let reason=tiles.find(t=>!t.ok)?.reason??null;
-      if(!reason&&!anchored) reason='Both ends must rest on a wall battlement';
+      if(!reason&&!anchored) reason='Both ends must rest on a wall battlement, walkway or roof';
       const heights=anchored?ends.map(p=>pieceHeight(at(state,p.x,p.y))):[],difference=Math.abs(heights[0]-heights[1]);
       if(!reason&&difference!==0&&(type!=='bridge'||difference!==1)) reason=type==='drawbridge'?'Drawbridge anchors must have equal heights':'Bridge anchors must have equal heights or differ by exactly one level';
       if(!reason&&!span.length) reason='Drag across the open ground between two walls';
