@@ -6,7 +6,7 @@ import { projectedHarvest } from '../src/sim/zombie/economy.js';
 import { ignitePiece, tickFire } from '../src/sim/zombie/fire.js';
 import { createZombieState } from '../src/sim/zombie/zombie.js';
 import { isRubble } from '../src/sim/zombie/terrain.js';
-import { zombieGame, place } from './zombie-helpers.js';
+import { zombieGame, place, built } from './zombie-helpers.js';
 
 const E=CONFIG.zombie.economy;
 const ok=result=>{assert.equal(result.ok,true,result.reason);return result;};
@@ -28,7 +28,7 @@ test('rubble farms: ragged starting-disc seeds retain room for both starting bui
     const state=createZombieState(1,{settlementSeed});
     assert.equal(state.zombie.structures.filter(p=>p.type==='house').length,4,`seed ${settlementSeed}: starting house`);
     assert.equal(state.zombie.structures.filter(p=>p.type==='farm').length,16,`seed ${settlementSeed}: starting farm`);
-    assert.ok(state.zombie.structures.every(p=>!isRubble(state,p.x,p.y)),`seed ${settlementSeed}: starting footprints clear`);
+    assert.ok(built(state.zombie.structures).every(p=>!isRubble(state,p.x,p.y)),`seed ${settlementSeed}: starting footprints clear`);
   }
 });
 

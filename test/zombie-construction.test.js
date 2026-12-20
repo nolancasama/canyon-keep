@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { CONFIG } from '../src/config.js';
 import { graph } from '../src/sim/zombie/graph.js';
-import { zombieGame, zombieGameAt, place, line, quietSiege, tile } from './zombie-helpers.js';
+import { zombieGame, zombieGameAt, place, line, quietSiege, tile, built } from './zombie-helpers.js';
 
 const R = CONFIG.zombie;
 const ok = result => { assert.equal(result.ok, true, result.reason); return result; };
@@ -243,15 +243,15 @@ test('construction saves: v5 and v6 refund only approved unfinished tiles before
     assert.deepEqual(copy.z.reserve, version === 6 ? z.reserve : []);
     assert.deepEqual(copy.z.archers.map(a => a.id), z.archers.map(a => a.id));
     assert.equal(copy.state.salvage, state.salvage + 20);
-    assert.equal(copy.z.structures.length, 1);
-    assert.deepEqual(copy.z.structures[0], { ...wall, invest: [{ prep: 0, salvage: wall.cost }] });
+    assert.equal(built(copy.z.structures).length, 1);
+    assert.deepEqual(built(copy.z.structures)[0], { ...wall, invest: [{ prep: 0, salvage: wall.cost }] });
     assert.deepEqual(copy.api.refundOf(wall.x, wall.y), { refund: Math.floor(wall.cost * R.refunds.earlier), pieces: [wall.id] });
     assert.equal(copy.z.civilians[0].job, 'idle');
     assert.equal(copy.z.civilians[0].site, null);
     assert.equal(Object.hasOwn(copy.z, 'projects'), false);
     assert.equal(Object.hasOwn(copy.z, 'labour'), false);
     const canonical = copy.api.saveZombie();
-    assert.equal(JSON.parse(canonical).version, 8);
+    assert.equal(JSON.parse(canonical).version, 9);
     ok(copy.api.loadZombie(canonical));
     assert.equal(copy.api.saveZombie(), canonical);
   }

@@ -10,7 +10,7 @@ import { clearRubbleTile, isRubble, setRubbleTile } from '../src/sim/zombie/terr
 import { startWork, stepWork, aftermathWork, workInfo } from '../src/sim/zombie/work.js';
 import { stepCombat } from '../src/sim/zombie/combat.js';
 import { tickGates } from '../src/sim/zombie/gates.js';
-import { zombieGame, place, line, quietSiege, zombie, tile, node } from './zombie-helpers.js';
+import { zombieGame, place, line, quietSiege, zombie, tile, node, built } from './zombie-helpers.js';
 
 const R = CONFIG.zombie;
 const ok = result => { assert.equal(result.ok, true, result.reason); return result; };
@@ -18,6 +18,7 @@ const designation = (x, y, mode = 'tile', to = { x, y }) => ({ mode, from: { x, 
 
 function fixture(count = 1) {
   const g = zombieGame();
+  g.z.fog?.explored.fill(1);
   g.z.civilians = g.z.civilians.slice(0, count);
   while (g.z.civilians.length < count) g.z.civilians.push({ id: g.state.nextId++, job: 'idle', site: null, home: 'keep' });
   return g;
@@ -368,7 +369,7 @@ test('work: seeded sites are deterministic, spread in the prescribed annuli and 
     for (let y = s.y; y < s.y + 3; y++) for (let x = s.x; x < s.x + 3; x++) {
       assert.equal(occupied.has(tile(x, y)), false); occupied.add(tile(x, y));
       assert.equal(ZOMBIE_MAP.map[y][x], '.');
-      assert.equal(a.zombie.structures.some(p => p.x === x && p.y === y), false);
+      assert.equal(built(a.zombie.structures).some(p => p.x === x && p.y === y), false);
       assert.equal(isRubble(a, x, y), true);
     }
   }

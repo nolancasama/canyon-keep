@@ -7,7 +7,8 @@ import { assignHomes, startEvacuation } from './civilians.js';
 import { clearHistory } from './construction.js';
 import { clearRubbleTile, isRubble, rubbleSpeedAt, setRubbleTile, terrainSize } from './terrain.js';
 import { discoverSite, instantClearDesignated } from './work.js';
-import { revealMap, fogInfo } from './fog.js';
+import { revealMap, fogInfo, visibility } from './fog.js';
+import { W, N, graph, invalidate, rampHeight, pileHeight, rampThreshold, isSalvageBuilding, route, doorNodes } from './graph.js';
 
 // Debug sandbox (SPEC §16.16). A sandbox is an ordinary Zombie Siege state that
 // carries `zombie.debug`; the campaign state it was opened from is parked,
@@ -54,7 +55,7 @@ export function debugApi({ getState, setState, returnToTitle, run, prepareEncoun
     state.rng = createRng(seed);
     prepareEncounter(state);
   };
-  const chosenBuilding = (state, id) => state.zombie.structures.find(s => isBuilding(s) && (s.building === id || s.id === id));
+  const chosenBuilding = (state, id) => state.zombie.structures.find(s => (isBuilding(s) || isSalvageBuilding(s)) && (s.building === id || s.id === id));
   const damage = (state, id, amount) => {
     const piece = chosenBuilding(state, id);
     if (!piece || !standing(piece)) return fail('Choose a standing farm, house or granary');
@@ -159,6 +160,38 @@ export function debugApi({ getState, setState, returnToTitle, run, prepareEncoun
       return { ok: true, cleared };
     }),
     rubbleInfo: sandbox((state, x, y) => ({ rubble: isRubble(state, x, y), speed: rubbleSpeedAt(state, x, y) })),
+    // Active preparation (SPEC §16.31): set or skip the countdown.
+    debugPrepTime: sandbox((state, seconds) => {
+      if (state.phase !== 'prep') return fail('Preparation only');
+      if (!Number.isFinite(seconds) || seconds < 0 || seconds > CONFIG.zombie.prep.seconds) return fail(`Choose 0–${CONFIG.zombie.prep.seconds} seconds`);
+      state.zombie.prepRemaining = seconds; return { ok: true, remaining: seconds };
+    }),
+    // Height a heap climbs at (x,y): bodies, the rubble's share and the threshold
+    // of the deck it would reach (the walkway above, or the tallest face beside).
+    rampInfo: sandbox((state, x, y) => {
+      if (!Number.isInteger(x) || !Number.isInteger(y) || x < 0 || y < 0 || x >= W || y >= W) return fail('Choose a map tile');
+      const nav = graph(state), z = state.zombie, tile = y * W + x;
+      const bodies = pileHeight(z.corpses, nav.walk, nav.walls, tile, nav.ditches), height = rampHeight(z.corpses, nav.walk, nav.walls, tile, nav.ditches, z.rubble);
+      const faces = [tile, tile - 1, tile + 1, tile - W, tile + W].filter(t => t >= 0 && t < N && (t === tile ? nav.decks[t]?.type === 'walkway' : nav.walls[t] && nav.decks[t]));
+      const threshold = faces.length ? Math.min(...faces.map(t => rampThreshold(nav, t))) : null;
+      return { ok: true, corpses: z.corpses[tile], bodies, rubble: height - bodies, height, threshold, ramp: threshold !== null && height >= threshold };
+    }),
+    // A heap of `mass` bodies on one ground tile, e.g. beneath a walkway or by a building.
+    debugPile: sandbox((state, x, y, mass) => {
+      if (!Number.isInteger(x) || !Number.isInteger(y) || x < 0 || y < 0 || x >= W || y >= W) return fail('Choose a map tile');
+      if (!Number.isFinite(mass) || mass < 0) return fail('Choose a mass of zero or more');
+      state.zombie.corpses[y * W + x] = mass; state.zombie.rampRevision++; invalidate(state);
+      return { ok: true, mass };
+    }),
+    // Who may walk from the keep door onto a salvage building's roof.
+    roofAccess: sandbox((state, siteId) => {
+      const site = state.zombie.sites.find(s => s.id === siteId), pieces = state.zombie.structures.filter(s => isSalvageBuilding(s) && s.site === siteId);
+      if (!site || !pieces.length) return fail('Choose a site with a building');
+      const roof = pieces.filter(p => !p.destroyed && p.hp > 0).map(p => N + p.y * W + p.x);
+      const path = roof.length ? route(state, doorNodes().ground, roof) : null;
+      return { ok: true, standing: roof.length > 0, connected: !!path, steps: path ? path.length - 1 : null, height: pieces[0].high ? CONFIG.zombie.highWallHeight : CONFIG.zombie.wallHeight };
+    }),
+    fogAt: sandbox((state, x, y) => ({ ok: true, state: ['unexplored', 'explored', 'visible'][visibility(state, x, y)] })),
     debugEvacuate: sandbox(state => {
       if (!['prep', 'siege'].includes(state.phase)) return fail('Preparation or battle only');
       const forecast = startEvacuation(state);

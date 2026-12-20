@@ -21,9 +21,11 @@ test('fog: deployed soldiers reveal tiles and returning to reserve retains explo
   assert.equal(g.api.returnToReserve(ids).ok, true);
   assert.equal(g.api.deploy([ids[0]], 12, 30).ok, true);
   const a = g.z.archers.find(a => a.id === ids[0]);
+  g.api.prepTick(0.25);
   const x = Math.floor(a.x), y = Math.floor(a.y);
   assert.equal(visibility(g.state, x, y), 2);
   assert.equal(g.api.returnToReserve([a.id]).ok, true);
+  g.api.prepTick(0.25);
   assert.equal(visibility(g.state, x, y), 1);
 });
 

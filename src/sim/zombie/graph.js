@@ -37,10 +37,13 @@ export const isTall = s => !!s && alive(s) && !isThinDeck(s) && !lowObstacle(s);
 // High-wall family: high walls, high stairs and high scuttle connectors.
 export const isHighMasonry = s => s?.type === 'highwall' || s?.type === 'highstairs' || s?.type === 'highconnector';
 export const isConnector = s => s?.type === 'connector' || s?.type === 'highconnector';
+// An elevated salvage building (a site's depot, warehouse, factory or office):
+// a solid block with a walkable roof at standard or high elevation.
+export const isSalvageBuilding = s => s?.type === 'salvagebuilding';
 export const breachCostOf = s => isGate(s)
   ? (s.type === 'highgate' ? CONFIG.zombie.highGateBreachCost : CONFIG.zombie.gateBreachCost) + (s._gateAvoid != null ? CONFIG.zombie.gateAvoidCost : 0)
   : isHighMasonry(s) ? CONFIG.zombie.highBreachCost : CONFIG.zombie.breachCost;
-export const pieceHeight = s => !s || lowObstacle(s) ? 0 : isHighMasonry(s) || s.type === 'highgate' ? CONFIG.zombie.highWallHeight : isSpan(s) && Number.isFinite(s.height) ? s.height : CONFIG.zombie.wallHeight;
+export const pieceHeight = s => !s || lowObstacle(s) ? 0 : isHighMasonry(s) || s.type === 'highgate' || isSalvageBuilding(s) && s.high ? CONFIG.zombie.highWallHeight : isSpan(s) && Number.isFinite(s.height) ? s.height : CONFIG.zombie.wallHeight;
 export const corpseMass = (corpses, tile) => corpses?.[tile] ?? 0;
 export const ditchFillBucket = (corpses, tile) => Math.min(CONFIG.zombie.ditchFillBuckets, Math.floor(corpseMass(corpses, tile) / CONFIG.zombie.ditchFillMass * CONFIG.zombie.ditchFillBuckets));
 export const pileMass = (corpses, tile, ditches) => Math.max(0, corpseMass(corpses, tile) - (ditches?.[tile] ? CONFIG.zombie.ditchFillMass : 0));
@@ -51,6 +54,16 @@ export function ditchDepth(stateOrGraph, tile, { bucketed = false } = {}) {
   if (!nav.ditches[tile]) return 0;
   const filled = bucketed ? ditchFillBucket(nav.corpses, tile) / CONFIG.zombie.ditchFillBuckets : Math.min(1, corpseMass(nav.corpses, tile) / CONFIG.zombie.ditchFillMass);
   return CONFIG.zombie.ditchDepth * (1 - filled);
+}
+/**
+ * A heap's climbing height: its bodies (with the half-share spread along a
+ * wall face) plus the terrain rubble it lies on (SPEC §16.31). Rubble counts
+ * once, for its own tile, and only under an actual heap: rubble alone never
+ * ramps, and it is never corpse mass.
+ */
+export function rampHeight(corpses, walk, walls, tile, ditches, rubble) {
+  const bodies = pileHeight(corpses, walk, walls, tile, ditches);
+  return bodies > 0 && rubble?.[tile] ? bodies + CONFIG.zombie.rubbleRampHeight : bodies;
 }
 export function rampThreshold(stateOrGraph, tile) {
   const nav = stateOrGraph?.adj ? stateOrGraph : graph(stateOrGraph);
@@ -322,7 +335,7 @@ export function graph(state) {
     // same height threshold as a wall's (SPEC §16.26). Spans never ramp.
     if (isWalkway(decks[tile]) && walk[tile]) {
       const threshold = deckHeight[tile] >= CONFIG.zombie.highWallHeight ? CONFIG.zombie.rampAtHigh : CONFIG.zombie.rampAt;
-      if (pileHeight(zombie.corpses, walk, walls, tile, ditches) >= threshold) {
+      if (rampHeight(zombie.corpses, walk, walls, tile, ditches, terrainRubble) >= threshold) {
         ramps.push({ ground: tile, wall: tile });
         timed(tile, N + tile, CONFIG.zombie.climbSeconds, 'ramp');
       }
@@ -331,7 +344,7 @@ export function graph(state) {
     const around = neighbours(tile), byKeep = around.some(other => roof[other]);
     for (const other of around) if (walk[other]) {
       const threshold = deckHeight[tile] >= CONFIG.zombie.highWallHeight ? CONFIG.zombie.rampAtHigh : CONFIG.zombie.rampAt;
-      const ramp = pileHeight(zombie.corpses, walk, walls, other, ditches) >= threshold;
+      const ramp = rampHeight(zombie.corpses, walk, walls, other, ditches, terrainRubble) >= threshold;
       if (ramp) ramps.push({ ground: other, wall: tile });
       if (ramp) timed(other, N + tile, CONFIG.zombie.climbSeconds, 'ramp');
       else if (byKeep) timed(N + tile, other, CONFIG.zombie.keepJoinSeconds, 'keep-join', false);

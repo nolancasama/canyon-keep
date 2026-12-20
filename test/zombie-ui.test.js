@@ -255,7 +255,9 @@ test('zombie UI: HUD action slot and rail switch phases without moving the camer
   assert.equal(ui.el.palette.hidden,false);
   assert.match(slot.innerHTML,/Start Siege 1/);
   assert.match(slot.innerHTML,/All entries have an open ground route/);
-  assert.doesNotMatch(slot.innerHTML,/data-action="pause"/);
+  // Active preparation (SPEC §16.31): a countdown and its own Pause control.
+  assert.match(slot.innerHTML,/Siege in<\/span><strong data-prep-clock>2:00<\/strong>/);
+  assert.match(slot.innerHTML,/data-action="pause" aria-pressed="false">Pause \[P\]/);
   const ready=ui.readiness;
   ui.readiness={ok:false,reason:'North entry is blocked'};
   ui.refresh();

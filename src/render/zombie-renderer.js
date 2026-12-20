@@ -788,12 +788,54 @@ export class ZombieRenderer {
     }
   }
 
+  // A 3×3 salvage building drawn as one roofed block, lifted like a wall of
+  // its deck height so roof soldiers stand on it: standard roofs at wall
+  // height, high roofs (factory, office) at high-wall height.
+  salvageBuilding(c, s, ui) {
+    const x = s.x * TILE, y = s.y * TILE, lift = s.high ? 4 : 0, top = y - 2 - lift;
+    const same = (dx, dy) => { const n = this.byTile?.get((s.y + dy) * ZOMBIE_SIZE + s.x + dx); return n?.type === 'salvagebuilding' && n.building === s.building; };
+    const style = {
+      depot: { roof: '#6f7a62', seam: '#5b654f', face: '#454c3d', trim: '#9aa585' },
+      warehouse: { roof: '#80684f', seam: '#664f3b', face: '#54443a', trim: '#b39572' },
+      factory: { roof: '#5b5e63', seam: '#44474c', face: '#4b3a34', trim: '#8f9aa3' },
+      office: { roof: '#8d8f88', seam: '#73756f', face: '#56606a', trim: '#c4c9c1' },
+    }[s.variant] ?? { roof: '#6f6a5c', seam: '#58544a', face: '#4a463d', trim: '#a39d88' };
+    const south = !same(0, 1), north = !same(0, -1), west = !same(-1, 0), east = !same(1, 0);
+    const site = this.state?.zombie.sites?.find(p => p.id === s.site), col = site ? s.x - site.x : 1, row = site ? s.y - site.y : 1;
+    c.fillStyle = '#18231c88'; c.fillRect(x + 4, y + 6, TILE, TILE);
+    // Front wall on the south edge: taller for a high building, with windows.
+    if (south) {
+      const faceTop = top + TILE, faceH = 6 + lift + 2;
+      c.fillStyle = style.face; c.fillRect(x, faceTop, TILE, faceH);
+      if (s.variant === 'office' || s.variant === 'factory') for (let i = 0; i < 3; i++) { c.fillStyle = s.variant === 'office' ? '#a9c4d4' : '#d8a35a88'; c.fillRect(x + 2 + i * 6, faceTop + 2, 4, Math.max(2, faceH - 5)); }
+      else if (col === 1) { c.fillStyle = '#2c2a24'; c.fillRect(x + 4, faceTop + 1, 12, faceH - 1); for (let i = 0; i < 3; i++) line(c, x + 4, faceTop + 2 + i * 2.5, x + 16, faceTop + 2 + i * 2.5, '#5d594c', 1); }
+    }
+    c.fillStyle = style.roof; c.fillRect(x, top, TILE, TILE);
+    // Roof texture per variant.
+    if (s.variant === 'depot') for (let i = 2; i < TILE; i += 4) line(c, x + i, top + 1, x + i, top + TILE - 1, style.seam, 1);
+    else if (s.variant === 'warehouse') { for (let i = 3; i < TILE; i += 5) line(c, x + 1, top + i, x + TILE - 1, top + i, style.seam, 1); if (row === 1) line(c, x, top + 10, x + TILE, top + 10, style.trim, 2); }
+    else if (s.variant === 'factory') { if (row !== 1) { c.fillStyle = '#9fb6c2'; c.fillRect(x + 3, top + 6, 14, 6); line(c, x + 10, top + 6, x + 10, top + 12, style.seam, 1); } if (col === 0 && row === 0) { c.fillStyle = '#3b3532'; c.fillRect(x + 5, top - 10, 7, 16); c.fillStyle = '#7c5e4d'; c.fillRect(x + 5, top - 12, 7, 3); } }
+    else if (s.variant === 'office') { if (col === 1 && row === 1) { c.fillStyle = '#6d7070'; c.fillRect(x + 4, top + 4, 12, 9); c.fillStyle = '#4c4f50'; circle(c, x + 10, top + 8.5, 3, '#4c4f50'); } else { c.fillStyle = '#7f817a'; c.fillRect(x + 2, top + 2, 2, 2); } }
+    // Parapet on the outer edges, so the block reads as one roof.
+    c.fillStyle = style.trim;
+    if (north) c.fillRect(x, top, TILE, 2); if (south) c.fillRect(x, top + TILE - 2, TILE, 2);
+    if (west) c.fillRect(x, top, 2, TILE); if (east) c.fillRect(x + TILE - 2, top, 2, TILE);
+    if (s.high) { c.fillStyle = '#e1edf055'; if (north) c.fillRect(x, top - 1, TILE, 1); }
+    if (south && col === 1 && s.hp < s.maxHp) { c.fillStyle = '#242e26'; c.fillRect(x - 8, top + TILE + 9 + lift, 36, 3); c.fillStyle = '#e5a479'; c.fillRect(x - 8, top + TILE + 9 + lift, 36 * s.hp / s.maxHp, 3); }
+  }
+
   wall(c, s, ui) {
     if (SETTLEMENT.has(s.type)) { this.settlement(c, s, ui); return; }
     if (s.type === 'gate' || s.type === 'highgate') { this.gate(c, s, ui); return; }
     if (s.type === 'ditch') { this.ditch(c,s,ui); return; }
     if (s.type === 'charge') { this.charge(c, s, ui); return; }
     if (s.type === 'halfwall') { this.halfwall(c,s,ui); return; }
+    if (s.type === 'salvagebuilding') {
+      // Undiscovered ruins stay hidden under the fog (SPEC §16.32).
+      const site = this.state?.zombie.sites?.find(p => p.id === s.site);
+      if (site && !siteDiscovered(this.state, site)) return;
+      if (!(s.destroyed || s.hp <= 0)) { this.salvageBuilding(c, s, ui); return; }
+    }
     const x = s.x * TILE, y = s.y * TILE;
     if (s.rubble || s.destroyed || s.hp <= 0) {
       c.fillStyle = s.rubble ? '#343d38' : '#56574a'; c.fillRect(x + 1, y + 3, 18, 16);
@@ -916,7 +958,23 @@ export class ZombieRenderer {
   }
 
   civilians(c, state, ui, layer = 0) {
-    if (state.phase !== 'prep') {
+    // Active preparation gives civilians real bodies (SPEC §16.31): draw them
+    // where they are, like in battle. Before the first tick, the old
+    // presentation-only commute stands in.
+    const bodies = state.phase !== 'prep' || (state.zombie.civilians ?? []).some(p => p.alive !== false && p.work && Number.isFinite(p.x));
+    const chosen = ui.selectedCivilianId != null ? state.zombie.civilians?.find(p => p.id === ui.selectedCivilianId && p.alive !== false && !p.sheltered && Number.isFinite(p.x)) : null;
+    if (chosen && (chosen.layer === 1 ? 1 : 0) === layer) {
+      const tile = Math.floor(chosen.y) * ZOMBIE_SIZE + Math.floor(chosen.x), lift = layer ? (this.nav.deckHeight[tile] || CONFIG.zombie.wallHeight) * HEIGHT_PX : 0;
+      const path = chosen.work?.path;
+      if (path?.length) {
+        c.save(); c.setLineDash([3, 3]); c.strokeStyle = '#ffce70b0'; c.lineWidth = 1.2; c.beginPath(); c.moveTo(chosen.x * TILE, chosen.y * TILE - lift);
+        for (const n of path) { const deck = n >= N ? (this.nav.deckHeight[n % N] || CONFIG.zombie.wallHeight) * HEIGHT_PX : 0; c.lineTo(nodeX(n), nodeY(n) - deck); }
+        c.stroke(); c.setLineDash([]); const end = path.at(-1), endLift = end >= N ? (this.nav.deckHeight[end % N] || CONFIG.zombie.wallHeight) * HEIGHT_PX : 0;
+        c.strokeRect(nodeX(end) - 5, nodeY(end) - endLift - 5, 10, 10); c.restore();
+      }
+      c.strokeStyle = '#ffce70'; c.lineWidth = 1.5; c.beginPath(); c.ellipse(chosen.x * TILE, chosen.y * TILE - lift + 1, 7, 4, 0, 0, TAU); c.stroke();
+    }
+    if (bodies) {
       for (const person of state.zombie.civilians ?? []) if (person.alive !== false && !person.sheltered && Number.isFinite(person.x) && Number.isFinite(person.y) && (person.layer === 1 ? 1 : 0) === layer) this.civilian(c, person.x, person.y, person.id, person.evacuation?.blocked || person.work?.warned, person, layer);
       return;
     }

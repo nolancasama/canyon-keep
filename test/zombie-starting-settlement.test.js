@@ -1,4 +1,5 @@
 import test from 'node:test';
+import { built } from './zombie-helpers.js';
 import assert from 'node:assert/strict';
 import { CONFIG } from '../src/config.js';
 import { createGame } from '../src/sim/campaign.js';
@@ -42,7 +43,7 @@ test('starting settlement: every seed gives exactly one complete House and Farm 
     const { state } = newGame(seed), s = settlement(state);
     assert.equal(s.house.length, 1, `seed ${seed}: one house`);
     assert.equal(s.farm.length, 1, `seed ${seed}: one farm`);
-    assert.equal(state.zombie.structures.length, 4+E.farmSize**2, `seed ${seed}: nothing else is built`);
+    assert.equal(built(state.zombie.structures).length, 4+E.farmSize**2, `seed ${seed}: nothing else is built`);
     for (const [type, pieces] of [['house', s.housePieces], ['farm', s.farmPieces]]) {
       assert.equal(pieces.length, type==='farm'?E.farmSize**2:4);
       for (const p of pieces) {
@@ -126,7 +127,7 @@ test('starting settlement: save and load never duplicate it, and bare saves stay
     ok(game.api.zombie.loadZombie(text));
     const s = settlement(game.state);
     assert.equal(s.house.length, 1); assert.equal(s.farm.length, 1);
-    assert.equal(game.state.zombie.structures.length, 4+E.farmSize**2);
+    assert.equal(built(game.state.zombie.structures).length, 4+E.farmSize**2);
   }
   assert.equal(game.api.zombie.saveZombie(), text, 'round trip is exact');
   const bare = createGame({ stage: 'zombie' }), old = bare.api.zombie.saveZombie();

@@ -71,7 +71,11 @@ export function validateEconomy(state,ids) {
   if(!Number.isFinite(z.keep.food)||z.keep.food<0||z.keep.food>E().keepCapacity||!integer(z.legacyHousing)||
     !integer(z.harvested)||z.harvested>z.survived||!Array.isArray(z.civilians)) throw new Error('Invalid settlement economy');
   const groups=new Map();
-  for(const s of z.structures) if(!['house','farm','granary'].includes(s.type)&&s.building!==undefined) throw new Error('Invalid building identifier');
+  for(const s of z.structures) if(!['house','farm','granary','salvagebuilding'].includes(s.type)&&s.building!==undefined) throw new Error('Invalid building identifier');
+  // Salvage-site buildings (SPEC §16.32) are validated with their site; their
+  // group identifiers still share the saved identifier space.
+  const salvageGroups=new Set(z.structures.filter(s=>s.type==='salvagebuilding').map(s=>s.building));
+  for(const id of salvageGroups) {if(!integer(id)||id===0||ids.has(id)) throw new Error('Invalid building');ids.add(id);}
   for(const s of z.structures) if(['house','farm','granary'].includes(s.type)) {
     if(!integer(s.building)||s.building===0||ids.has(s.building)||typeof s.destroyed!=='boolean'||s.destroyed!==(s.hp===0)||s.rubble) throw new Error('Invalid building');
     const group=groups.get(s.building)??[];group.push(s);groups.set(s.building,group);

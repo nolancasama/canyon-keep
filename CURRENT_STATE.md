@@ -1,6 +1,30 @@
 # Current State
 
 ## Status
+**Active preparation, civilian control and elevated salvage buildings
+(2026-12-20).** The user's 15-section plan, accepted with amendments
+(DESIGN_DECISIONS same date; SPEC §16.31–16.32). Save v9.
+- **Preparation runs** on a 120 s HUD countdown (Pause [P], 1×/2×/4×, Start
+  Siege early); the siege starts by itself at zero, or holds while no route
+  reaches the keep. Civilians work, soldiers walk to posts, fog grows.
+- **Tactical pause** (`pauseState`, `setAutoPause`): tools, selections,
+  pending orders, menu, dialogs and the Economy/Garrison tabs hold the clock;
+  the Build tab with no tool and the camera do not. Paused time is dropped.
+- **Deployment walks** through the friendly graph; posts are recorded at once.
+  Headless fixtures use `setInstantDeployment` (never set by the game).
+- **Fog** only in running time; orders, construction and loads never reveal.
+- **Civilians** are clickable (after soldiers): panel + Move / Clear rubble /
+  Gather at site / Return to shelter / Resume auto; orders and carried loads
+  persist in saves.
+- **Clearance:** drag = rectangle, Shift+drag = line; label shows yield.
+- **Rubble under a corpse pile adds 5 bodies** of ramp height (9/14 standard,
+  17/22 high).
+- **Salvage buildings:** depot/warehouse (standard roof), factory/office (high
+  roof) are 3×3 solid blocks with walkable roofs; scrapyards stay open.
+  Free, repairable, not demolishable; collapse drops occupants.
+- Tests: `test/zombie-active-prep.test.js` (16). Main loop: `src/main.js`
+  calls `api.zombie.prepTick(SIM_DT)` per accumulator step in preparation.
+
 **Zombie Siege wasteland reclamation and economy overhaul (2026-12-20).**
 The user's 12-section plan, accepted with amendments (DESIGN_DECISIONS
 2026-12-20 "Wasteland reclamation and economy overhaul"; SPEC §16.28–16.30).
@@ -1029,6 +1053,14 @@ No browser suites, controller acceptance checks or screenshots were run/produced
 UI layout at 1366×768 and final aesthetics remain for controller/Claude review.
 
 ## Known Issues / Next Steps
+- **Active preparation (2026-12-20) needs a playtest.** Does auto-pausing feel
+  right, or does preparation rarely run because the Economy/Garrison tabs
+  pause it (collapse the panel or return to Build to resume)? Is 120 s enough
+  with walking soldiers? How much extra income does unpaused preparation
+  give, and does it trivialise early sieges? Are salvage-building roofs too
+  strong as free forward positions? Are civilians easy to click in crowds?
+  Known limits: farm yield ignores farmers on manual orders; civilians respawn
+  at home after a load; a walking soldier replans from its saved spot.
 - **Wasteland overhaul (2026-12-20) needs a playtest.** Is income enough
   without corpse recovery? Headless: about 300 victory + 90–120 from the
   aftermath + siege-time work per siege with default crews, against 500–1200

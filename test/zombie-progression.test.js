@@ -11,7 +11,7 @@ import { updateMorale } from '../src/sim/zombie/morale.js';
 import { campaignStage, commandSlots, rankForXp, unlocked, unlocksAt } from '../src/sim/zombie/progression.js';
 import { graph } from '../src/sim/zombie/graph.js';
 import { recoverableMass } from '../src/sim/zombie/zombie.js';
-import { place, position, quietSiege, tile, zombieGame, zombieGameAt } from './zombie-helpers.js';
+import { place, position, quietSiege, tile, zombieGame, zombieGameAt, built } from './zombie-helpers.js';
 
 const R = CONFIG.zombie;
 const near = (actual, expected) => assert.ok(Math.abs(actual - expected) < 1e-6, `${actual} ≈ ${expected}`);
@@ -166,8 +166,8 @@ test('progression: a v3 castle migrated into siege 2 retains early access to exi
   assert.deepEqual(g.z.leadership, { xp: 150, rank: 'Sergeant', rewarded: 1 });
   assert.equal(g.z.seenUnlocks, 1);
   assert.ok(g.z.archers.every(a => a.kind === 'archer'));
-  assert.equal(JSON.parse(g.api.saveZombie()).version, 8);
-  assert.deepEqual(g.z.structures, original.z.structures.map(piece => ({ ...piece, invest: [{ prep: 0, salvage: piece.cost }] })));
+  assert.equal(JSON.parse(g.api.saveZombie()).version, 9);
+  assert.deepEqual(built(g.z.structures), original.z.structures.map(piece => ({ ...piece, invest: [{ prep: 0, salvage: piece.cost }] })));
 
   assert.equal(g.api.repair(high.x, high.y).ok, true);
   assert.equal(g.z.structures.find(p => p.id === high.id).hp, high.maxHp);

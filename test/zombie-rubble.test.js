@@ -8,7 +8,7 @@ import { graph, N, W } from '../src/sim/zombie/graph.js';
 import { buildingPieces } from '../src/sim/zombie/buildings.js';
 import { projectedHarvest } from '../src/sim/zombie/economy.js';
 import { buildingAccess } from '../src/sim/zombie/logistics.js';
-import { zombieGameAt, place, line, quietSiege, tile } from './zombie-helpers.js';
+import { zombieGameAt, place, line, quietSiege, tile, built } from './zombie-helpers.js';
 
 const R=CONFIG.zombie;
 const ok=result=>{assert.equal(result.ok,true,result.reason);return result;};
@@ -33,7 +33,7 @@ test('rubble: seeded generation is deterministic without consuming battle RNG an
     if(e.x+dx>=0&&e.y+dy>=0&&e.x+dx<W&&e.y+dy<W) assert.equal(isRubble(a,e.x+dx,e.y+dy),false,'entry margin');
   for(let y=k.y;y<k.y+k.h;y++) for(let x=k.x;x<k.x+k.w;x++) assert.equal(isRubble(a,x,y),false,'keep');
   assert.equal(isRubble(a,R.keepDoor.x,R.keepDoor.y),false);
-  for(const s of a.zombie.structures) assert.equal(isRubble(a,s.x,s.y),false,'starting building');
+  for(const s of built(a.zombie.structures)) assert.equal(isRubble(a,s.x,s.y),false,'starting building');
   generateRubble(b,43);
   assert.notDeepEqual(a.zombie.rubble,b.zombie.rubble);
 });
@@ -146,7 +146,7 @@ test('rubble: v8 round-trip preserves every rubble bit and seed, and rejects mal
   const state=createZombieState(12,{settlementSeed:94});
   clearRubbleTile(state,5,5);setRubbleTile(state,20,20,1);
   const text=serializeZombie(state),saved=JSON.parse(text),loaded=deserializeZombie(text);
-  assert.equal(saved.version,8);assert.equal(typeof saved.state.zombie.rubble,'string');
+  assert.equal(saved.version,9);assert.equal(typeof saved.state.zombie.rubble,'string');
   assert.deepEqual(loaded.zombie.rubble,state.zombie.rubble);
   assert.equal(loaded.zombie.terrainSeed,94);assert.equal(serializeZombie(loaded),text);
   for(const field of [null,[],{},'','x'.repeat(N/4),'0'.repeat(N/4-1),'0'.repeat(N/4+1)]) {
@@ -167,7 +167,7 @@ test('rubble: legacy v7 protects all existing structures and neighbours, retains
   const loaded=deserializeZombie(JSON.stringify(saved));
   assert.ok(loaded.zombie.rubble.some(v=>v===1));
   assert.equal(loaded.zombie.structures.filter(s=>s.type==='farm').length,4);
-  for(const p of loaded.zombie.structures) for(let dy=-1;dy<=1;dy++) for(let dx=-1;dx<=1;dx++) assert.equal(isRubble(loaded,p.x+dx,p.y+dy),false);
+  for(const p of built(loaded.zombie.structures)) for(let dy=-1;dy<=1;dy++) for(let dx=-1;dx<=1;dx++) assert.equal(isRubble(loaded,p.x+dx,p.y+dy),false);
   delete saved.state.zombie.settlementSeed;
   assert.equal(deserializeZombie(JSON.stringify(saved)).zombie.rubble.some(v=>v===1),false);
 });
@@ -179,7 +179,7 @@ test('rubble: original v7 free settlements migrate even though their terrain see
   const loaded=deserializeZombie(JSON.stringify(saved));
   assert.equal(loaded.zombie.terrainSeed,123,'use the saved encounter seed for original campaign saves');
   assert.ok(loaded.zombie.rubble.some(Boolean));
-  for(const p of loaded.zombie.structures) for(let dy=-1;dy<=1;dy++) for(let dx=-1;dx<=1;dx++) assert.equal(isRubble(loaded,p.x+dx,p.y+dy),false);
+  for(const p of built(loaded.zombie.structures)) for(let dy=-1;dy<=1;dy++) for(let dx=-1;dx<=1;dx++) assert.equal(isRubble(loaded,p.x+dx,p.y+dy),false);
 });
 
 test('rubble: debug edits are instant, sandbox-only, salvage-free and report terrain speed',()=>{

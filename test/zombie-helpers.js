@@ -2,9 +2,13 @@ import assert from 'node:assert/strict';
 import { createGame } from '../src/sim/campaign.js';
 import { spawnZombie } from '../src/sim/zombie/combat.js';
 import { encounterAt } from '../src/sim/zombie/encounters.js';
+import { setInstantDeployment } from '../src/sim/zombie/zombie.js';
 
-export function zombieGame(seed=123) {
+// Mechanics fixtures place soldiers on their posts at once; physical
+// deployment has its own tests (zombie-active-prep.test.js).
+export function zombieGame(seed=123,{instant=true}={}) {
   const game=createGame({stage:'zombie',seed});
+  if(instant) setInstantDeployment(game.state);
   const api=game.api.zombie, reserve=game.state.zombie.reserve;
   if(reserve?.length) {
     const result=api.deploy(reserve.map(a=>a.id),31,33);
@@ -77,3 +81,6 @@ export function until(g,predicate,seconds,dt=1/10) {
   for(let i=0;i<Math.ceil(seconds/dt)&&!predicate();i++) g.api.step(dt);
   return predicate();
 }
+// Player-built and starting structures, without the seeded salvage-site
+// buildings every campaign map now carries (SPEC §16.32).
+export const built=structures=>structures.filter(s=>s.type!=='salvagebuilding');

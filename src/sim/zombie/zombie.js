@@ -9,8 +9,10 @@ import { resetFire } from './fire.js';
 import { shotCheck, spawnZombie, stepCombat, pileProgress, startDrawbridge, settleDrawbridges, drawbridgeJammed, detonateCharge, kindOf, sniperModes } from './combat.js';
 import { resetMorale } from './morale.js';
 import { pillarAt, derivePillars, foundationTiles, supported as walkwayHeld } from './walkways.js';
-import { isRubble, generateRubble, generateSites, encodeRubble, decodeRubble } from './terrain.js';
-import { previewClearance, designateClearance, cancelClearance, setClearCrew, setSiteTarget, discoverSite, startWork, stepWork, aftermathWork, workInfo, validateWork } from './work.js';
+import { isRubble, generateRubble, generateSites, encodeRubble, decodeRubble, raiseSiteBuildings } from './terrain.js';
+import { previewClearance, designateClearance, cancelClearance, setClearCrew, setSiteTarget, discoverSite, startWork, startPrepWork, stepWork, aftermathWork, workInfo, validateWork, orderCivilian, civilianInfo } from './work.js';
+import { tickPrepArchers } from './combat.js';
+import { rampHeight, isSalvageBuilding } from './graph.js';
 import { STANCES, fallbackStatus } from './stance.js';
 import { encounterAt, spawnSchedule } from './encounters.js';
 import { campaignComplete, garrisonCap, lockedTool, rankForXp, unlocksAt, victoryXp } from './progression.js';
@@ -33,6 +35,11 @@ const hidden = (object,key,value) => Object.defineProperty(object,key,{value,wri
 const alive = a => a.hp>0;
 const validTile = (x,y) => Number.isInteger(x)&&Number.isInteger(y)&&x>=0&&y>=0&&x<W&&y<W;
 const hpOf = type => rules().economy.hp[type] ?? rules().pieceHp[type] ?? rules().wallHp;
+const hpOfPiece = s => isSalvageBuilding(s) ? rules().sites.buildings[s.variant]?.hp : hpOf(s.type);
+// Headless fixtures may place soldiers on their posts at once. The game never
+// sets this: in a real preparation soldiers walk (SPEC §16.31).
+export function setInstantDeployment(state,on=true) {Object.defineProperty(state.zombie,'instantDeployment',{value:!!on,writable:true,configurable:true});}
+const instant = state => !!state.zombie.instantDeployment;
 // The high connector shares the Scuttle Connector unlock.
 const unlockKey = type => type==='highconnector'?'connector':type;
 const sideOf = (state,x,y) => {const s=validTile(x,y)&&at(state,x,y);return !!s&&!isThinDeck(s)&&carriesDeck(s);};
@@ -73,7 +80,7 @@ export function createZombieState(seed=CONFIG.seed,{settlementSeed}={}) {
   const state={stageId:'zombie',phase:'prep',siegeIndex:1,salvage:rules().startingSalvage,time:0,tick:0,speed:1,rng:createRng(seed),nextId:1,
     zombie:{keep,structures:[],archers:[],reserve:[],zombies:[],corpses:new Float32Array(N),rubble:new Uint8Array(N),rubbleRevision:0,structureRevision:0,rampRevision:0,postingRevision:0,
       survived:0,spawned:0,spawnIndex:0,killed:0,corpseLost:0,archerMass:0,blasts:[],schedule:[],keepReached:false,
-      clearance:{},clearCrew:rules().work.clearCrew,sites:[],aftermathWorked:0,
+      clearance:{},clearCrew:rules().work.clearCrew,sites:[],aftermathWorked:0,prepRemaining:rules().prep.seconds,
       encounterSeed:seed>>>0,seenUnlocks:0,leadership:{xp:0,rank:rankForXp(0),rewarded:0},groups:[],zones:[],alarms:[]}};
   prepareEncounter(state);
   for(let i=0;i<rules().startingArchers;i++) state.zombie.reserve.push(newArcher(state));
@@ -81,6 +88,7 @@ export function createZombieState(seed=CONFIG.seed,{settlementSeed}={}) {
   if(Number.isInteger(settlementSeed)) {
     state.zombie.settlementSeed=settlementSeed>>>0;
     generateRubble(state,settlementSeed>>>0);
+    raiseSiteBuildings(state);
     placeStartingSettlement(state,settlementSeed>>>0);assignHomes(state);
   }
   initFog(state);
@@ -145,7 +153,7 @@ function restorePieces(state,pieces,prices) {
 }
 // Repair All priority (SPEC §16.20): keep, defences, access, settlement, other.
 const REPAIR_TIERS={wall:2,highwall:2,halfwall:2,ditch:2,gate:2,highgate:2,connector:2,highconnector:2,
-  stairs:3,highstairs:3,bridge:3,drawbridge:3,walkway:3,walkwaystairs:3,house:4,granary:4,farm:4};
+  stairs:3,highstairs:3,bridge:3,drawbridge:3,walkway:3,walkwaystairs:3,house:4,granary:4,farm:4,salvagebuilding:4};
 // Three categories (SPEC §16.20): damaged (standing, below full health, and
 // the keep), destroyed (ruins: any piece at zero) and scuttled (connectors
 // the player detonated, left as rubble). Demolished pieces are gone from the
@@ -157,7 +165,7 @@ function repairOffer(state,x,y) {
   if(!check.ok) return {...check,action:null,cost:null,label:null};
   const action=s.type==='farm'?(check.pieces.some(ruined)?'restoreFarm':'replant'):
     check.pieces.some(p=>p.rubble&&isConnector(p))?'restore':check.pieces.some(ruined)?'rebuild':'repair';
-  const names={wall:'Steel Wall',highwall:'Concrete Wall',halfwall:'Pallet Barricade',ditch:'Trench',highconnector:'High Scuttle Connector',connector:'Scuttle Connector',walkwaystairs:'Walkway Stair'};
+  const names={wall:'Steel Wall',highwall:'Concrete Wall',halfwall:'Pallet Barricade',ditch:'Trench',highconnector:'High Scuttle Connector',connector:'Scuttle Connector',walkwaystairs:'Walkway Stair',salvagebuilding:'Salvage Building'};
   const name=names[s.type]??UNLOCKS[s.type]?.name??(s.type[0].toUpperCase()+s.type.slice(1));
   const label=`${{repair:'Repair',rebuild:'Rebuild',restore:'Restore',replant:'Replant',restoreFarm:'Restore'}[action]} ${name}`;
   const needed=check.pieces.some(p=>p.hp!==p.maxHp||p.destroyed||p.rubble||p.fuse!==undefined||p.type==='farm'&&p.crop<1);
@@ -177,7 +185,7 @@ function repairCandidates(state) {
   if(missing>0) plan.push({keep:true,category:'damaged',tier:1,rank:0,id:0,hp:missing,cost:keepRepairCost(missing)});
   for(const s of z.structures) {
     if(s.type==='charge') continue;
-    const key=isBuilding(s)?`b${s.building}`:isSpan(s)?`s${s.type}:${s.span}`:`p${s.id}`;
+    const key=s.building!=null?`b${s.building}`:isSpan(s)?`s${s.type}:${s.span}`:`p${s.id}`;
     if(seen.has(key)) continue;seen.add(key);
     const pieces=structurePieces(state,s),category=repairCategory(pieces);
     if(!category) continue;
@@ -226,7 +234,8 @@ function changed(state) {
   state.zombie.structureRevision++;state.zombie.postingRevision++;
   supportPreparationPosts(state);
   if(state.phase==='prep') {tickGates(state,0);assignHomes(state);}
-  if(state.zombie.fog && state.phase==='prep') recomputeFog(state);
+  // Construction never reveals fog: vision changes only in running time
+  // (SPEC §16.31), so build–reveal–demolish explores nothing.
 }
 function supportPreparationPosts(state) {
   // Preparation construction is instantaneous; leave displaced defenders on
@@ -263,7 +272,7 @@ function reserveInvalidPosts(state) {
 
 export function serializeZombie(state) {
   if(state.stageId!=='zombie'||state.phase!=='prep'||state.zombie.debug) return null;
-  return JSON.stringify({version:8,state},function(key,value) {
+  return JSON.stringify({version:9,state},function(key,value) {
     if(this===state.zombie&&key==='rubble') return encodeRubble(state);
     if(this===state.zombie&&key==='fog') return {explored:encodeFog(state)};
     if(this===state.zombie&&key==='civilians') return civilianRecords(state);
@@ -274,14 +283,17 @@ export function serializeZombie(state) {
 // JSON's typed-array object representation is accepted only with exactly N cells.
 export function deserializeZombie(text) {
   const saved=JSON.parse(text), state=saved?.state;
-  if(![1,2,3,4,5,6,7,8].includes(saved?.version)||state?.stageId!=='zombie'||state.phase!=='prep'||!state.zombie) throw new Error('Invalid Zombie Siege save');
+  if(![1,2,3,4,5,6,7,8,9].includes(saved?.version)||state?.stageId!=='zombie'||state.phase!=='prep'||!state.zombie) throw new Error('Invalid Zombie Siege save');
   const z=state.zombie,k=ZOMBIE_MAP.keep;
   if(z.clearance===undefined) z.clearance={};
   if(z.clearCrew===undefined) z.clearCrew=rules().work.clearCrew;
   if(z.aftermathWorked===undefined) z.aftermathWorked=z.survived;
+  // Saves from before active preparation start a full countdown (SPEC §16.31).
+  if(z.prepRemaining===undefined) z.prepRemaining=rules().prep.seconds;
+  if(!Number.isFinite(z.prepRemaining)||z.prepRemaining<0||z.prepRemaining>rules().prep.seconds) throw new Error('Invalid preparation countdown');
   if(z.terrainWidth!==undefined&&z.terrainWidth!==W||z.terrainHeight!==undefined&&z.terrainHeight!==W) throw new Error('Invalid rubble dimensions');
   for(const key of ['terrainSeed','settlementSeed']) if(z[key]!==undefined&&(!Number.isInteger(z[key])||z[key]!==(z[key]>>>0))) throw new Error('Invalid terrain seed');
-  if(saved.version===8) {
+  if(saved.version>=8) {
     z.rubble=decodeRubble(z.rubble,N);
     if(!Number.isSafeInteger(z.rubbleRevision)||z.rubbleRevision<0) throw new Error('Invalid rubble revision');
   } else {
@@ -331,12 +343,14 @@ export function deserializeZombie(text) {
     const gateTiles=new Set(z.structures.filter(isGate).map(s=>s.y*W+s.x));
     z.structures=z.structures.filter(s=>!(['wall','highwall'].includes(s.type)&&gateTiles.has(s.y*W+s.x)));
   }
+  // Salvage-site buildings arrived in v9; older saves regain them from their sites.
+  if(saved.version<9) z.structures=z.structures.filter(s=>!isSalvageBuilding(s));
   const occupied=new Set(),ids=new Set();
   for(const s of z.structures) {
-    if(!(Object.hasOwn(rules().prices,s.type)||isBuilding(s))||!validTile(s.x,s.y)||ZOMBIE_MAP.map[s.y][s.x]!=='.'||isDoorTile(s.x,s.y)||
+    if(!(Object.hasOwn(rules().prices,s.type)||isBuilding(s)||isSalvageBuilding(s)&&saved.version>=9&&Number.isSafeInteger(s.building)&&typeof s.high==='boolean')||!validTile(s.x,s.y)||ZOMBIE_MAP.map[s.y][s.x]!=='.'||isDoorTile(s.x,s.y)||
       (s.x>=k.x&&s.x<k.x+k.w&&s.y>=k.y&&s.y<k.y+k.h)||occupied.has(s.y*W+s.x)||
-      !Number.isSafeInteger(s.id)||ids.has(s.id)||!Number.isFinite(s.hp)||s.hp<0||s.hp>hpOf(s.type)||
-      s.maxHp!==hpOf(s.type)||!Number.isFinite(s.cost)||s.cost<0||
+      !Number.isSafeInteger(s.id)||ids.has(s.id)||!Number.isFinite(s.hp)||s.hp<0||s.hp>hpOfPiece(s)||
+      s.maxHp!==hpOfPiece(s)||!Number.isFinite(s.cost)||s.cost<0||
       isGate(s)&&(typeof s.open!=='boolean'||s.mode!==undefined&&!GATE_MODES.includes(s.mode))||
       isStairPiece(s)&&!(saved.version===1&&s.dir===undefined)&&!Object.hasOwn(DIRS,s.dir)||
       isSpan(s)&&(!Number.isSafeInteger(s.span)||!Array.isArray(s.anchors)||s.anchors.length!==2||!s.anchors.every(p=>validTile(p?.x,p?.y)))||
@@ -360,6 +374,9 @@ export function deserializeZombie(text) {
     z.sites=[];
     if(z.terrainSeed!==undefined) generateSites(state,z.terrainSeed);
   }
+  // Older sites become elevated buildings where their footprint is still
+  // free (SPEC §16.32); a footprint already built over stays an open site.
+  if(saved.version<9) {for(const site of z.sites) delete site.building;raiseSiteBuildings(state);}
   validateWork(state);
   for(const a of z.archers) {
     if(!Number.isSafeInteger(a.id)||ids.has(a.id)||!validTile(Math.floor(a.x),Math.floor(a.y))||![0,1].includes(a.layer)||
@@ -452,6 +469,36 @@ export function stepZombie(state,dt=rules().dt) {
     finish(state,'victory',null);z.zombies=z.zombies.filter(a=>!a.neutralised);
   }
 }
+// ---- Active preparation (SPEC §16.31) ----
+// Pause reasons are interface state, not saved: the interface reasserts its
+// automatic reasons every frame, and 'manual' is the player's own pause. Any
+// reason stops the whole preparation simulation and its countdown.
+const PAUSE_LABEL={manual:'Paused',menu:'Menu open',construction:'Construction',demolition:'Demolition',repair:'Repair',clearance:'Rubble clearance',
+  soldiers:'Soldier orders',deployment:'Deployment',civilian:'Civilian orders',economy:'Economy',garrison:'Garrison',inspection:'Inspecting',dialog:'Decision pending',blocked:'Siege route blocked'};
+export const PAUSE_REASONS=Object.keys(PAUSE_LABEL);
+function pauseSet(state) {
+  if(!state.zombie.pause) Object.defineProperty(state.zombie,'pause',{value:new Set(),writable:true,configurable:true});
+  return state.zombie.pause;
+}
+export function pauseState(state) {
+  const reasons=[...pauseSet(state)].sort((a,b)=>PAUSE_REASONS.indexOf(a)-PAUSE_REASONS.indexOf(b));
+  // A manual pause outranks every automatic one in what the player is told.
+  const first=reasons.includes('manual')?'manual':reasons[0];
+  return {paused:reasons.length>0,manual:reasons.includes('manual'),reasons,label:first?PAUSE_LABEL[first]:null,remaining:state.zombie.prepRemaining??0,blocked:state.zombie.prepBlocked??null};
+}
+/** One tick of preparation: the same work, movement, gates and fog as battle, without zombies. */
+export function stepPreparation(state,dt=rules().dt) {
+  if(state.stageId!=='zombie'||state.phase!=='prep'||pauseSet(state).size) return false;
+  const z=state.zombie;
+  startPrepWork(state);
+  tickGates(state,dt);
+  tickPrepArchers(state,dt);
+  if(stepWork(state,dt,{zombies:[]})) assignHomes(state);
+  tickFog(state,dt);
+  z.prepRemaining=Math.max(0,(z.prepRemaining??rules().prep.seconds)-dt);
+  return true;
+}
+
 // Corpse recovery (SPEC §16.8): after a victory the garrison recovers every
 // zombie corpse-equivalent on the field, plus the neutralised zombies it
 // finishes off (intact mass by kind). Fallen archers are buried, not recovered.
@@ -659,7 +706,8 @@ export function zombieApi(getState,setState,returnToTitle) {
       const s=at(state,x,y),g=graph(state);
       if(s&&blocksGround(s)) return {progress:pileProgress(state,x,y),wall:true};
       const tile=y*W+x,base=g.walk[tile]&&[[1,0],[-1,0],[0,1],[0,-1]].some(([dx,dy])=>validTile(x+dx,y+dy)&&g.walls[(y+dy)*W+x+dx]);
-      return {progress:pileHeight(state.zombie.corpses,g.walk,g.walls,tile,g.ditches)/rules().rampAt,count:state.zombie.corpses[tile],wall:false,base};
+      const bodies=pileHeight(state.zombie.corpses,g.walk,g.walls,tile,g.ditches),height=rampHeight(state.zombie.corpses,g.walk,g.walls,tile,g.ditches,state.zombie.rubble);
+      return {progress:height/rules().rampAt,count:state.zombie.corpses[tile],wall:false,base,bodies,rubble:height-bodies,height};
     }),
     refundOf:read(refundOf),
     previewDemolishMany:read((state,tiles)=>{
@@ -765,27 +813,28 @@ export function zombieApi(getState,setState,returnToTitle) {
     post:run((state,id,x,y,layer=0)=>{
       const check=postCheck(state,id,x,y,layer);if(!check.ok) return check;
       const a=state.zombie.archers.find(a=>a.id===id),target=check.node;
-      Object.assign(a,centerOf(target));a.node=target;a.post={x:a.x,y:a.y,layer};a.route=null;delete a._moveTo;delete a.climb;
-      state.zombie.postingRevision++;tickGates(state,0);recomputeFog(state);return {ok:true};
+      if(!sendToPost(state,a,target)) return fail('No route from where it stands');
+      state.zombie.postingRevision++;tickGates(state,0);return {ok:true,walking:!!a.route?.length};
     }),
     // Group deployment in preparation: a click spreads the selection over the
     // nearest free positions on that level; a drag lays it evenly along the
     // walkway section between the two tiles, round corners included. All
     // assignments are validated before any archer moves.
     previewGroup:run((state,ids,x0,y0,x1=x0,y1=y0,layer=0)=>group(state,ids,x0,y0,x1,y1,layer,true)),
-    postGroup:run((state,ids,x0,y0,x1=x0,y1=y0,layer=0)=>{const result=group(state,ids,x0,y0,x1,y1,layer,false);recomputeFog(state);return result;}),
+    postGroup:run((state,ids,x0,y0,x1=x0,y1=y0,layer=0)=>group(state,ids,x0,y0,x1,y1,layer,false)),
     previewDeploy:run((state,ids,x0,y0,x1=x0,y1=y0,layer=0)=>deploy(state,ids,x0,y0,x1,y1,layer,true)),
-    deploy:run((state,ids,x0,y0,x1=x0,y1=y0,layer=0)=>{const result=deploy(state,ids,x0,y0,x1,y1,layer,false);recomputeFog(state);return result;}),
+    // Orders never reveal fog: soldiers see only as they walk (SPEC §16.31).
+    deploy:run((state,ids,x0,y0,x1=x0,y1=y0,layer=0)=>deploy(state,ids,x0,y0,x1,y1,layer,false)),
     returnToReserve:run((state,ids)=>{
       if(!prep(state)) return fail('Preparation only');
       const soldiers=living(state,ids);if(!soldiers) return fail('Choose living soldiers');
       for(const a of soldiers) moveToReserve(state,a);
-      state.zombie.postingRevision++;tickGates(state,0);recomputeFog(state);return {ok:true,ids:[...ids]};
+      state.zombie.postingRevision++;tickGates(state,0);return {ok:true,ids:[...ids]};
     }),
     // Personnel decisions (SPEC §16.20): preparation only, permanent, outside
     // construction history, no refund. Deployed and reserve soldiers alike.
-    dismiss:run((state,ids)=>{const result=retire(state,ids,false);recomputeFog(state);return result;}),
-    convertToCivilian:run((state,ids)=>{const result=retire(state,ids,true);recomputeFog(state);return result;}),
+    dismiss:run((state,ids)=>retire(state,ids,false)),
+    convertToCivilian:run((state,ids)=>retire(state,ids,true)),
     // Battle move: the group spreads over free positions around the clicked
     // tile, keeping its formation where it can. Archers that cannot get
     // there stay put and are listed in `refused` with the reason.
@@ -933,8 +982,10 @@ export function zombieApi(getState,setState,returnToTitle) {
       for(const s of z.structures) if(s.type==='charge') {s.state='armed';s.detected=0;s.triggerTime=0;delete s.chain;}z.spawnIndex=0;z.keepReached=false;z.zombies=[];
       for(const a of z.archers) resetMorale(a);
       resetOrders(state);resetZones(state);resetFire(state);
+      // Everyone sets off from where the preparation left them (SPEC §16.31).
       startEvacuation(state);
-      startWork(state);
+      startWork(state,undefined,{fromPrep:true});
+      pauseSet(state).clear();delete z.prepBlocked;
       for(const a of z.archers) supply(a);
       const encounter=encounterAt(state.siegeIndex,z.encounterSeed);
       z.totalZombies=encounter.count;
@@ -946,8 +997,53 @@ export function zombieApi(getState,setState,returnToTitle) {
       for(let i=0,ticks=Math.round(seconds/rules().dt);i<ticks&&state.phase==='siege';i++) stepZombie(state);
       return state.phase;
     }),
-    setSpeed:run((state,speed)=>{if(![0,1,2,4].includes(speed)) return false;state.speed=speed;return true;}),
-    pause:run(state=>{state.speed=state.speed===0?1:0;return true;}),
+    setSpeed:run((state,speed)=>{if(![0,1,2,4].includes(speed)||state.phase==='prep'&&speed===0) return false;state.speed=speed;return true;}),
+    // In preparation Pause is the player's own pause reason; in battle, speed 0.
+    pause:run(state=>{
+      if(state.phase==='prep') {const set=pauseSet(state);if(set.has('manual')) set.delete('manual');else set.add('manual');return true;}
+      state.speed=state.speed===0?1:0;return true;
+    }),
+    // Automatic pause reasons, owned by the interface: `reasons` replaces every
+    // automatic reason at once; the manual pause is untouched.
+    setAutoPause:run((state,reasons=[])=>{
+      const set=pauseSet(state),manual=set.has('manual');set.clear();if(manual) set.add('manual');
+      if(state.phase!=='prep') return pauseState(state);
+      for(const reason of reasons) if(reason!=='manual'&&PAUSE_REASONS.includes(reason)) set.add(reason);
+      return pauseState(state);
+    }),
+    setPauseReason:run((state,reason,on=true)=>{
+      if(!PAUSE_REASONS.includes(reason)) return fail('Unknown pause reason');
+      if(state.phase!=='prep') return fail('Preparation only');
+      if(on) pauseSet(state).add(reason);else pauseSet(state).delete(reason);return pauseState(state);
+    }),
+    pauseState:read(pauseState),
+    // Advance an active preparation by `seconds` of running time (whole
+    // ticks, times the speed). Nothing moves while any pause reason holds, and
+    // paused time is never caught up. At zero the siege starts by itself, or
+    // waits, simulation held, while no ground route reaches the keep.
+    prepTick:run((state,seconds=rules().dt)=>{
+      if(state.phase!=='prep'||!Number.isFinite(seconds)||seconds<0) return {ok:false,phase:state.phase};
+      const z=state.zombie,ticks=Math.round(seconds/rules().dt)*Math.max(1,state.speed||1);
+      let ran=0;
+      for(let i=0;i<ticks&&state.phase==='prep';i++) {
+        if(pauseSet(state).size) break;
+        if(z.prepRemaining<=1e-9) {
+          const result=api.startSiege();
+          if(!result.ok) {hidden(z,'prepBlocked',result.reason);break;}
+          return {ok:true,started:true,ran,phase:state.phase};
+        }
+        if(!stepPreparation(state)) break;
+        ran++;
+      }
+      if(state.phase==='prep'&&z.prepRemaining<=1e-9&&!pauseSet(state).size&&!z.prepBlocked) {
+        const result=api.startSiege();if(result.ok) return {ok:true,started:true,ran,phase:state.phase};
+        hidden(z,'prepBlocked',result.reason);
+      } else if(z.prepRemaining>1e-9) delete z.prepBlocked;
+      return {ok:true,started:false,ran,phase:state.phase,...pauseState(state)};
+    }),
+    civilianInfo:read((state,id)=>civilianInfo(state,id)),
+    civilians:read(state=>state.zombie.civilians.filter(c=>c.alive!==false).map(c=>civilianInfo(state,c.id))),
+    orderCivilian:run((state,id,order)=>orderCivilian(state,id,order)),
     continue:run(state=>{
       if(state.phase!=='victory'||!state.results) return fail('Victory only');
       clearHistory(state);
@@ -960,7 +1056,7 @@ export function zombieApi(getState,setState,returnToTitle) {
       const work=aftermathWork(state),gathered=harvest(state);
       if(state.siegeIndex>z.survived) state.salvage+=state.results.salvagePayout;
       z.survived++;state.siegeIndex++;
-      state.phase='prep';state.time=0;state.tick=0;state.speed=1;
+      state.phase='prep';state.time=0;state.tick=0;state.speed=1;z.prepRemaining=rules().prep.seconds;pauseSet(state).clear();delete z.prepBlocked;
       z.zombies=[];z.corpses.fill(0);z.corpseLost=0;z.archerMass=0;z.blasts=[];z.rampRevision++;z.archers=z.archers.filter(alive);
       for(const s of z.structures) delete s.fuse;
       settleDrawbridges(state);
@@ -986,7 +1082,7 @@ export function zombieApi(getState,setState,returnToTitle) {
     }),
     returnToTitle,
     saveZombie:()=>current()?serializeZombie(current()):null,
-    loadZombie:text=>{try {const state=deserializeZombie(text);if(current()) clearHistory(current());setState(state);return {ok:true};}catch(error){return fail(error.message);}},
+    loadZombie:text=>{try {const state=deserializeZombie(text),keepInstant=current()?.zombie?.instantDeployment;if(current()) clearHistory(current());if(keepInstant) setInstantDeployment(state,true);setState(state);return {ok:true};}catch(error){return fail(error.message);}},
     results:()=>current()?.results?structuredClone(current().results):null,
     // Debug sandbox and read-only navigation diagnostics (SPEC §16.16).
     ...debugApi({getState,setState,returnToTitle,run,prepareEncounter,changed,create:createZombieState}),
@@ -1094,10 +1190,11 @@ export function zombieApi(getState,setState,returnToTitle) {
   return api;
 }
 
-// Rendered heap heights, in bodies; zero where nothing lies.
+// Rendered heap heights, in bodies; zero where nothing lies. A heap on rubble
+// is drawn as tall as it climbs (SPEC §16.31), so a ramp never looks short.
 function pileHeights(state,g) {
   const corpses=state.zombie.corpses,out=new Float32Array(N);
-  for(let t=0;t<N;t++) if(corpses[t]) out[t]=pileHeight(corpses,g.walk,g.walls,t,g.ditches);
+  for(let t=0;t<N;t++) if(corpses[t]) out[t]=rampHeight(corpses,g.walk,g.walls,t,g.ditches,state.zombie.rubble);
   return out;
 }
 // A successful direct order suspends the movement orders of the members'
@@ -1336,8 +1433,24 @@ function postCheck(state,id,x,y,layer) {
   const target=destination(state,x,y,layer);if(target===null) return fail(missingSurface(state,x,y,layer));
   if(!roofRoom(state,[id],target)) return fail('Keep roof is full');
   const access=accessReport(state,target);if(!access.ok) return {...fail(access.reason),access};
-  if(state.zombie.archers.some(a=>a.id!==id&&alive(a)&&nodeOf(a)===target)) return fail('Another archer is posted there');
+  if(state.zombie.archers.some(a=>a.id!==id&&alive(a)&&nodeOf(a.post??a)===target)) return fail('Another archer is posted there');
   return {ok:true,node:target,access};
+}
+// A posting order in preparation (SPEC §16.31): the post is set at once, and
+// the soldier walks there on the friendly graph while time runs. Returns false,
+// changing nothing, when there is no route from where it stands.
+function postRoute(state,a,target) {
+  if(instant(state)) return [];
+  const from=a.climb?a.climb.from:nodeOf(a);
+  return from===target?[]:route(state,from,[target]);
+}
+function sendToPost(state,a,target,path=postRoute(state,a,target)) {
+  if(!path) return false;
+  const p=centerOf(target);a.post={x:p.x,y:p.y,layer:p.layer};delete a._moveTo;delete a.blocked;
+  if(instant(state)) {Object.assign(a,p);a.node=target;a.route=null;delete a.climb;return true;}
+  if(a.climb) {Object.assign(a,centerOf(a.climb.from));a.node=a.climb.from;delete a.climb;}
+  a.route=path.length?path:null;a.routeRevision=`${state.zombie.structureRevision}:${state.zombie.rampRevision}:${state.zombie.rubbleRevision??0}`;
+  return true;
 }
 function deploy(state,ids,x0,y0,x1,y1,layer,preview) {
   const rejected=reason=>({ok:false,reason,deployed:[],remaining:Array.isArray(ids)?[...ids]:[],cells:[]});
@@ -1352,10 +1465,13 @@ function deploy(state,ids,x0,y0,x1,y1,layer,preview) {
   if(!nodes.length) return rejected('No free position there');
   const deployed=ids.slice(0,nodes.length),remaining=ids.slice(nodes.length);
   if(!preview) {
+    // Reserves leave the keep by its door and walk to their places.
+    const door=doorNodes().ground;
     for(let i=0;i<deployed.length;i++) {
       const a=state.zombie.reserve.find(a=>a.id===deployed[i]),node=nodes[i];
       state.zombie.reserve=state.zombie.reserve.filter(s=>s!==a);state.zombie.archers.push(a);
-      Object.assign(a,centerOf(node));a.node=node;a.post={x:a.x,y:a.y,layer:a.layer};a.route=null;
+      Object.assign(a,centerOf(instant(state)?node:door));a.node=instant(state)?node:door;a.route=null;
+      if(!sendToPost(state,a,node)) {Object.assign(a,centerOf(node));a.node=node;a.post={x:a.x,y:a.y,layer:a.layer};}
       a.ordered=false;a.lastStand=false;a.withdrawing=false;
       const group=state.zombie.groups.find(g=>g.members.includes(a.id));
       if(group?.priorityKind) a.priorityKind=group.priorityKind;else delete a.priorityKind;
@@ -1380,10 +1496,11 @@ function group(state,ids,x0,y0,x1,y1,layer,preview) {
     return {...fail(roof?`Keep roof is full: room for ${nodes.length} of ${archers.length}`:`Room for ${nodes.length} of ${archers.length} archers here`),cells};
   }
   const plan=arrange(archers,nodes,line),assignments=plan.map(({a,node})=>({id:a.id,...centerOf(node),node}));
+  // Every soldier needs a route from where it stands before anyone moves.
+  const paths=plan.map(({a,node})=>postRoute(state,a,node)),stuck=plan.filter((_,i)=>!paths[i]);
+  if(stuck.length) return {...fail(`No route from where #${stuck[0].a.id} stands`),cells,refused:stuck.map(({a})=>({id:a.id,reason:unreachableReason(state,a,'No route from where it stands')}))};
   if(preview) return {ok:true,assignments,cells,access};
-  for(const {a,node} of plan) {
-    Object.assign(a,centerOf(node));a.node=node;a.post={x:a.x,y:a.y,layer:a.layer};a.route=null;delete a._moveTo;delete a.climb;
-  }
+  plan.forEach(({a,node},i)=>sendToPost(state,a,node,paths[i]));
   state.zombie.postingRevision++;
   tickGates(state,0);
   return {ok:true,assignments,cells,access};

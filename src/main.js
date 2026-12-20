@@ -53,6 +53,9 @@ function frame(now){
     while(accumulator>=SIM_DT){
       const state=game.state;
       if(state.phase==='siege'&&state.speed>0)for(let i=0;i<state.speed&&game.state.phase==='siege';i++)game.api.tick();
+      // Active Zombie Siege preparation (SPEC §16.31): the api holds it while
+      // any pause reason stands, so paused time is dropped, never caught up.
+      else if(state.stageId==='zombie'&&state.phase==='prep')game.api.zombie.prepTick(SIM_DT);
       accumulator-=SIM_DT;
     }
   }catch(error){

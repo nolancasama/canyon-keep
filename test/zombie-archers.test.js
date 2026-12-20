@@ -9,7 +9,7 @@ import { graph, route, flow, doorNodes, keepRoofNodes, nodeOf } from '../src/sim
 import { shotCheck, canShoot, stepCombat } from '../src/sim/zombie/combat.js';
 import { courageOf, findRefuge } from '../src/sim/zombie/morale.js';
 import { COVER } from '../src/sim/zombie/zombie.js';
-import { zombieGame, zombieGameAt, place, line, quietSiege, zombie, tile, node, at, position, until, postRoof } from './zombie-helpers.js';
+import { zombieGame, zombieGameAt, place, line, quietSiege, zombie, tile, node, at, position, until, postRoof, built } from './zombie-helpers.js';
 
 const R = CONFIG.zombie;
 const onRoof = (g, a) => a.layer === 1 && keepRoofNodes(g.state).includes(nodeOf(a));
@@ -121,7 +121,7 @@ test('keep door: saves keep the door state; old saves gain a door and refund a p
   const legacy = createGame({ stage: 'zombie' });
   assert.equal(legacy.api.zombie.loadZombie(JSON.stringify(old)).ok, true);
   assert.equal(legacy.state.zombie.keep.door.hp, R.doorHp);
-  assert.equal(legacy.state.zombie.structures.length, 0); assert.equal(legacy.state.salvage, 505);
+  assert.equal(built(legacy.state.zombie.structures).length, 0); assert.equal(legacy.state.salvage, 505);
   const bad = JSON.parse(text); bad.state.zombie.keep.door.hp = -1;
   assert.equal(createGame({ stage: 'zombie' }).api.zombie.loadZombie(JSON.stringify(bad)).ok, false);
 });

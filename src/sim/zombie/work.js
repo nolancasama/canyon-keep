@@ -1,7 +1,7 @@
 import { CONFIG } from '../../config.js';
 import { graph, friendlyGraph, route, doorNodes, keepRoofNodes, isGate } from './graph.js';
 import { requestGateOpening, tickGates } from './gates.js';
-import { terrainSize, rubbleAt, rubbleSpeedAt, clearRubbleTile, siteAt } from './terrain.js';
+import { terrainSize, rubbleAt, rubbleSpeedAt, clearRubbleTile, siteAt, SITE_VARIANTS } from './terrain.js';
 import { assignHomes, shelterTiles, civilianContact, standingHouseIds, nearestGround } from './civilians.js';
 
 const rules = () => CONFIG.zombie.work;
@@ -30,8 +30,11 @@ export function previewClearance(state, { mode, from, to = from } = {}, dimensio
       while (y !== to.y) { y += Math.sign(to.y - y); candidates.push({ x, y }); }
     }
   }
-  const tiles = candidates.filter(p => rubbleAt(state, p.y * width + p.x) && !siteAt(state, p.x, p.y)).map(p => p.y * width + p.x);
-  return { ok: true, tiles, skipped: candidates.length - tiles.length };
+  // Undiscovered ground cannot be designated (SPEC §16.31): only explored tiles.
+  const explored = tile => !state.zombie.fog || state.zombie.debug?.fogOff || state.zombie.fog.explored[tile];
+  const tiles = candidates.filter(p => rubbleAt(state, p.y * width + p.x) && !siteAt(state, p.x, p.y) && explored(p.y * width + p.x)).map(p => p.y * width + p.x);
+  const fresh = tiles.filter(tile => !Object.hasOwn(state.zombie.clearance, tile)).length;
+  return { ok: true, tiles, skipped: candidates.length - tiles.length, fresh, yield: tiles.length * CONFIG.zombie.rubbleSalvage };
 }
 
 export function designateClearance(state, input) {
@@ -168,7 +171,7 @@ function siteSpots(site, width, height) {
   return spots;
 }
 
-function chooseJob(state, c, threats, width, height) {
+function chooseJob(state, c, threats, width, height, onlyTile = null) {
   const size = width * height, occupiedTiles = new Set(), occupiedSpots = new Set(), goals = new Map();
   for (const other of state.zombie.civilians) if (other !== c && living(other) && other.work?.target && !['sheltered', 'retreating', 'carrying'].includes(other.work.state)) {
     if (other.work.target.kind === 'clear') occupiedTiles.add(other.work.target.tile);
@@ -180,9 +183,9 @@ function chooseJob(state, c, threats, width, height) {
     for (const spot of spots) if (nav.walk[spot] && !occupiedSpots.has(spot) && !goals.has(spot)) goals.set(spot, { ...target, spot });
   };
   if (c.job === 'clear') {
-    for (const key of Object.keys(state.zombie.clearance)) {
+    for (const key of onlyTile === null ? Object.keys(state.zombie.clearance) : [String(onlyTile)]) {
       const tile = Number(key);
-      if (!occupiedTiles.has(tile)) add({ kind: 'clear', tile }, clearSpots(tile, width, height));
+      if (onlyTile !== null || !occupiedTiles.has(tile)) add({ kind: 'clear', tile }, clearSpots(tile, width, height));
     }
   } else if (c.job === 'salvage') {
     const site = state.zombie.sites.find(s => s.id === c.site && s.discovered && s.reserve > 0);
@@ -198,21 +201,54 @@ function retreat(state, c, width, size) {
   setPath(state, c, shelterTiles(state, c.home), 'retreating', width, size);
 }
 
-export function startWork(state, { width, height } = terrainSize(state), { resetTotals = true } = {}) {
+/**
+ * Siege start and the aftermath shift. `fromPrep` (siege start after an active
+ * preparation) keeps everyone where the preparation left them; otherwise
+ * workers set out from home. Manually ordered civilians keep working bodies.
+ */
+export function startWork(state, { width, height } = terrainSize(state), { resetTotals = true, fromPrep = false } = {}) {
   const z = state.zombie, size = width * height;
   if (resetTotals) z.workTotals = { salvageDelivered: 0, rubbleCleared: 0, aftermathSalvage: 0, aftermathCleared: 0 };
-  for (const c of z.civilians) if (living(c) && workJob(c)) {
-    const load = c.work?.load ?? 0, warned = !resetTotals && c.work?.warned, home = shelterTiles(state, c.home)[0] ?? doorNodes().ground;
-    Object.assign(c, point(home, width, size)); c.node = home; c.sheltered = false;
+  for (const c of z.civilians) if (living(c) && (workJob(c) || c.order)) {
+    const load = (c.work?.load ?? 0) + takeCarry(c), warned = !resetTotals && c.work?.warned, home = shelterTiles(state, c.home)[0] ?? doorNodes().ground;
+    if (!(fromPrep && Number.isFinite(c.x))) { Object.assign(c, point(home, width, size)); c.node = home; c.sheltered = false; }
     if (resetTotals) c.contactSeconds = 0;
     delete c.evacuation;
     c.work = { state: 'walking', target: null, load, path: null, index: 1, safeFor: 0, gather: 0, warned };
+    if (c.sheltered) c.work.state = 'sheltered';
+  }
+}
+const takeCarry = c => { const carry = c.carry ?? 0; delete c.carry; return carry; };
+
+/** Active preparation gives every living civilian a body, starting at home. */
+export function startPrepWork(state, { width, height } = terrainSize(state)) {
+  const size = width * height;
+  for (const c of state.zombie.civilians) if (living(c) && !c.work) {
+    const home = shelterTiles(state, c.home)[0] ?? doorNodes().ground;
+    Object.assign(c, point(home, width, size)); c.node = home; c.sheltered = false; c.contactSeconds = 0;
+    delete c.evacuation;
+    c.work = { state: 'walking', target: null, load: takeCarry(c), path: null, index: 1, safeFor: 0, gather: 0, warned: false };
   }
 }
 
-/** Siege and aftermath use this exact work loop. Preparation never advances it. */
+// Where a farmer or idle civilian rests while preparation runs: in its own
+// field, or outside its home. Never hidden, so it can be selected.
+function restGoals(state, c, width) {
+  if (c.job === 'farm') {
+    const tiles = state.zombie.structures.filter(s => s.type === 'farm' && s.building === c.site && !s.destroyed && s.hp > 0).map(s => s.y * width + s.x);
+    if (tiles.length) return tiles;
+  }
+  return shelterTiles(state, c.home).length ? shelterTiles(state, c.home) : [doorNodes().ground];
+}
+
+/**
+ * Active preparation, siege and aftermath use this exact work loop. Returns
+ * whether any civilian's job changed (an exhausted site, a finished order),
+ * so preparation can re-run automatic staffing.
+ */
 export function stepWork(state, dt, { zombies = state.zombie.zombies, width, height } = {}) {
-  if (!['siege', 'victory'].includes(state.phase)) return;
+  if (!['prep', 'siege', 'victory'].includes(state.phase)) return false;
+  let jobsChanged = false;
   ({ width, height } = { ...terrainSize(state), ...(width === undefined ? {} : { width }), ...(height === undefined ? {} : { height }) });
   const size = width * height, z = state.zombie, r = rules(), threats = zombies.filter(a => a.hp > 0 && !a.neutralised);
   let clearanceCount = Object.keys(z.clearance).length;
@@ -244,6 +280,8 @@ export function stepWork(state, dt, { zombies = state.zombie.zombies, width, hei
       continue;
     }
     if (w.state === 'sheltered') {
+      // Return to Shelter holds them indoors until the order is lifted.
+      if (c.order?.kind === 'shelter') continue;
       if (jobUnsafe(state, c, threats, width)) { w.safeFor = 0; continue; }
       w.safeFor += dt;
       if (w.safeFor + 1e-9 < r.resumeSeconds) continue;
@@ -255,6 +293,41 @@ export function stepWork(state, dt, { zombies = state.zombie.zombies, width, hei
       else if (!w.path) { warnUnreachable(state, c); retreat(state, c, width, size); }
       continue;
     }
+    // Manual orders (SPEC §16.31). Danger and retreat above still apply.
+    const order = c.order;
+    if (order?.kind === 'shelter') { retreat(state, c, width, size); continue; }
+    if (order?.kind === 'move') {
+      const rev = revision(state);
+      if (nodeOf(c, width, size) === order.node && !w.transition) { w.state = 'holding'; w.path = null; continue; }
+      if (w.state === 'blocked' && w.blockedRevision === rev) continue;
+      if (w.state !== 'moving' || !w.path) {
+        if (!setPath(state, c, [order.node], 'moving', width, size)) { w.state = 'blocked'; w.blockedRevision = rev; continue; }
+      }
+      if (walk(state, c, dt, width, size)) { w.state = 'holding'; w.path = null; }
+      else if (!w.path) { w.state = 'blocked'; w.blockedRevision = rev; }
+      continue;
+    }
+    if (order?.kind === 'clear' && !Object.hasOwn(z.clearance, order.tile)) {
+      delete c.order; jobsChanged = true;
+      if (w.target?.kind === 'clear') { w.target = null; w.path = null; }
+    }
+    if (order?.kind === 'salvage' && (c.job !== 'salvage' || c.site !== order.site)) { delete c.order; jobsChanged = true; }
+    if (!workJob(c)) {
+      // Preparation only: farmers stand in their field, the idle outside
+      // home. Anything carried is delivered first.
+      if (w.load > 0) { w.target = null; if (!setPath(state, c, dropOffPoints(state), 'carrying', width, size)) { warnUnreachable(state, c); retreat(state, c, width, size); } continue; }
+      // In battle and the aftermath, off-duty people go indoors.
+      if (state.phase !== 'prep') { retreat(state, c, width, size); continue; }
+      const rest = c.job === 'farm' ? 'farming' : 'idle', rev = revision(state), goals = restGoals(state, c, width);
+      if ((w.state === rest || w.state === 'blocked') && w.blockedRevision === rev) continue;
+      if (goals.includes(nodeOf(c, width, size)) && !w.transition) { w.state = rest; w.blockedRevision = rev; w.path = null; continue; }
+      if (w.state !== 'commuting' || !w.path) {
+        if (!setPath(state, c, goals, 'commuting', width, size)) { w.state = 'blocked'; w.blockedRevision = rev; continue; }
+      }
+      if (walk(state, c, dt, width, size)) { w.state = rest; w.blockedRevision = rev; w.path = null; }
+      else if (!w.path) { w.state = 'blocked'; w.blockedRevision = rev; }
+      continue;
+    }
     const site = c.job === 'salvage' ? z.sites.find(s => s.id === c.site) : null;
     const noWork = c.job === 'clear' ? clearanceCount === 0 : !site || site.reserve <= 0;
     if (w.load >= r.load || noWork && w.load > 0) {
@@ -263,11 +336,13 @@ export function stepWork(state, dt, { zombies = state.zombie.zombies, width, hei
       continue;
     }
     if (noWork) {
-      if (c.job === 'salvage') { c.job = 'idle'; c.site = null; }
+      if (c.job === 'salvage') { c.job = 'idle'; c.site = null; jobsChanged = true; }
       retreat(state, c, width, size); continue;
     }
+    const orderedTile = c.order?.kind === 'clear' ? c.order.tile : null;
+    if (orderedTile !== null && w.target && w.target.tile !== orderedTile) { w.target = null; w.path = null; w.state = 'walking'; }
     if (!w.target) {
-      const choice = chooseJob(state, c, threats, width, height);
+      const choice = chooseJob(state, c, threats, width, height, orderedTile);
       if (!choice.target) {
         if (choice.unreachable) { warnUnreachable(state, c); w.blockedRevision = revision(state); }
         retreat(state, c, width, size); continue;
@@ -294,9 +369,96 @@ export function stepWork(state, dt, { zombies = state.zombie.zombies, width, hei
       while (w.gather + 1e-9 >= r.gatherSeconds && w.load < r.load && site.reserve > 0) {
         w.gather -= r.gatherSeconds; w.load++; site.reserve--;
       }
-      if (site.reserve === 0) for (const worker of z.civilians) if (worker.job === 'salvage' && worker.site === site.id) { worker.job = 'idle'; worker.site = null; }
+      if (site.reserve === 0) for (const worker of z.civilians) if (worker.job === 'salvage' && worker.site === site.id) { worker.job = 'idle'; worker.site = null; jobsChanged = true; }
     }
   }
+  return jobsChanged;
+}
+
+/**
+ * Manual civilian orders (SPEC §16.31), in preparation or battle:
+ * {kind:'move',x,y,layer} · {kind:'clear',x,y} · {kind:'salvage',site} ·
+ * {kind:'shelter'} · {kind:'auto'} (resume automatic work). Move and shelter
+ * leave the civilian idle and out of automatic staffing; clear and salvage
+ * set the job and pin it. Carried salvage stays carried and is delivered.
+ */
+export function orderCivilian(state, id, order = {}) {
+  if (!['prep', 'siege'].includes(state.phase)) return fail('Preparation or battle only');
+  const z = state.zombie, c = z.civilians.find(p => p.id === id && living(p));
+  if (!c) return fail('Choose a living civilian');
+  const { width, height } = terrainSize(state), size = width * height, inside = (x, y) => Number.isInteger(x) && Number.isInteger(y) && x >= 0 && y >= 0 && x < width && y < height;
+  const restaff = () => { if (state.phase === 'prep') assignHomes(state); };
+  // A battle evacuee takes orders from where it stands (or its shelter).
+  if (state.phase === 'siege' && !c.work && order.kind !== 'auto') {
+    const start = Number.isFinite(c.x) ? Math.floor(c.y) * width + Math.floor(c.x) : shelterTiles(state, c.home)[0] ?? doorNodes().ground;
+    Object.assign(c, point(start, width, size)); c.node = start; delete c.evacuation;
+    c.work = { state: c.sheltered ? 'sheltered' : 'walking', target: null, load: 0, path: null, index: 1, safeFor: 0, gather: 0, warned: false };
+  }
+  const fresh = () => { if (c.work) { c.work.target = null; c.work.path = null; if (c.work.state !== 'retreating' && c.work.state !== 'sheltered') c.work.state = 'walking'; } };
+  switch (order.kind) {
+    case 'auto': {
+      if (!c.order) return { ok: true, id, kind: 'auto' };
+      const wasShelter = c.order.kind === 'shelter';
+      delete c.order; fresh();
+      if (wasShelter && c.work?.state === 'sheltered') c.work.safeFor = rules().resumeSeconds;
+      restaff(); return { ok: true, id, kind: 'auto' };
+    }
+    case 'shelter':
+      c.order = { kind: 'shelter' }; if (workJob(c)) { c.job = 'idle'; c.site = null; } fresh(); restaff();
+      return { ok: true, id, kind: 'shelter' };
+    case 'move': {
+      const layer = order.layer === 1 ? 1 : 0;
+      if (!inside(order.x, order.y)) return fail('Choose a map tile');
+      const node = layer * size + order.y * width + order.x, nav = friendlyGraph(graph(state));
+      if (layer === 0 ? !nav.walk[node] : !nav.decks[node - size] && !nav.roof[node - size]) return fail('Civilians can only go to open ground, walkways and roofs');
+      const from = c.work ? nodeOf(c, width, size) : doorNodes().ground;
+      if (from !== node && !route(state, from, [node])) return fail('No route there');
+      c.order = { kind: 'move', node }; if (c.job !== 'idle') { c.job = 'idle'; c.site = null; }
+      fresh(); restaff(); return { ok: true, id, kind: 'move', node };
+    }
+    case 'clear': {
+      if (!inside(order.x, order.y)) return fail('Choose a map tile');
+      const tile = order.y * width + order.x;
+      if (!Object.hasOwn(z.clearance, tile)) {
+        const designated = designateClearance(state, { mode: 'tile', from: { x: order.x, y: order.y } });
+        if (!designated.ok || !designated.tiles.includes(tile)) return fail('Choose discovered rubble outside a salvage site');
+      }
+      c.order = { kind: 'clear', tile }; c.job = 'clear'; c.site = null;
+      fresh(); restaff(); return { ok: true, id, kind: 'clear', tile };
+    }
+    case 'salvage': {
+      const site = z.sites.find(s => s.id === order.site);
+      if (!site?.discovered || site.reserve <= 0) return fail('Choose a discovered site with salvage left');
+      const pinned = z.civilians.filter(p => p !== c && living(p) && p.order?.kind === 'salvage' && p.order.site === site.id).length;
+      if (pinned >= site.slots) return fail('Every worker slot there is taken by ordered civilians');
+      c.order = { kind: 'salvage', site: site.id }; c.job = 'salvage'; c.site = site.id;
+      fresh(); restaff();
+      // In battle there is no restaffing: keep within the site's slots.
+      const crew = z.civilians.filter(p => living(p) && p.job === 'salvage' && p.site === site.id);
+      for (const extra of crew.filter(p => !p.order).slice(Math.max(0, site.slots - crew.filter(p => p.order).length))) { extra.job = 'idle'; extra.site = null; }
+      return { ok: true, id, kind: 'salvage', site: site.id };
+    }
+    default: return fail('Unknown civilian order');
+  }
+}
+
+/** One civilian's work state for the selection panel. */
+export function civilianInfo(state, id) {
+  const z = state.zombie, c = z.civilians.find(p => p.id === id && living(p));
+  if (!c) return null;
+  const w = c.work, { width } = terrainSize(state), size = width * width;
+  const tileXY = tile => tile == null ? null : { x: tile % size % width, y: Math.floor(tile % size / width), layer: tile >= size ? 1 : 0 };
+  const site = c.job === 'salvage' ? z.sites.find(s => s.id === c.site) : null;
+  const occupation = c.job === 'farm' ? 'Farmer' : c.job === 'clear' ? 'Rubble clearer' : c.job === 'salvage' ? 'Salvager' : 'Idle';
+  const task = c.order ? { move: 'Ordered: move', clear: 'Ordered: clear rubble', salvage: 'Ordered: gather salvage', shelter: 'Ordered: shelter' }[c.order.kind]
+    : w?.target?.kind === 'clear' ? 'Clearing rubble' : w?.target?.kind === 'salvage' ? `Gathering at ${site?.variant ?? 'site'}` : c.job === 'farm' ? 'Tending the farm' : c.job === 'idle' ? 'Waiting at home' : 'Looking for work';
+  const raw = c.sheltered ? 'sheltered' : w?.state ?? (c.evacuation ? (c.evacuation.blocked ? 'blocked' : 'retreating') : 'idle');
+  const status = { walking: 'moving', commuting: 'moving', moving: 'moving', carrying: 'delivering', working: 'working', farming: 'working', holding: 'holding', idle: 'idle', retreating: 'retreating', sheltered: 'sheltered', blocked: 'blocked' }[raw] ?? raw;
+  const destination = w?.path?.length ? tileXY(w.path.at(-1)) : c.order?.kind === 'move' ? tileXY(c.order.node) : w?.target ? tileXY(w.target.spot) : null;
+  const exposure = Math.min(1, (c.contactSeconds ?? 0) / CONFIG.zombie.civilians.contactSeconds);
+  return { id: c.id, name: `Civilian #${c.id}`, health: 1 - exposure, job: c.job, site: c.site, occupation, task, status, destination,
+    carried: (w?.load ?? 0) + (c.carry ?? 0), capacity: rules().load, order: c.order ? { ...c.order } : null, manual: !!c.order,
+    x: c.x ?? null, y: c.y ?? null, layer: c.layer ?? 0, warned: !!w?.warned };
 }
 
 export function aftermathWork(state) {
@@ -348,7 +510,8 @@ export function validateWork(state) {
   if (!z.clearance || Object.getPrototypeOf(z.clearance) !== Object.prototype || !Number.isSafeInteger(z.clearCrew) || z.clearCrew < 0 || !Array.isArray(z.sites) ||
       !Number.isSafeInteger(z.aftermathWorked) || z.aftermathWorked < 0 || z.aftermathWorked > z.survived) throw new Error('Invalid civilian work');
   for (const s of z.sites) {
-    if (!Number.isSafeInteger(s.id) || s.id < 1 || sites.has(s.id) || !['scrapyard', 'depot', 'factory', 'warehouse'].includes(s.variant) ||
+    if (s.building !== undefined && s.building !== null && !z.structures.some(p => p.type === 'salvagebuilding' && p.building === s.building && p.site === s.id)) throw new Error('Invalid salvage building');
+    if (!Number.isSafeInteger(s.id) || s.id < 1 || sites.has(s.id) || !SITE_VARIANTS.includes(s.variant) ||
         !Number.isInteger(s.x) || !Number.isInteger(s.y) || s.x < 0 || s.y < 0 || s.w !== 3 || s.h !== 3 || s.x + s.w > width || s.y + s.h > height ||
         s.slots !== CONFIG.zombie.sites.slots || !Number.isSafeInteger(s.reserve) || s.reserve < 0 || typeof s.discovered !== 'boolean' ||
         !Number.isSafeInteger(s.target) || s.target < 0 || s.target > s.slots || !s.discovered && s.target !== 0) throw new Error('Invalid salvage site');

@@ -3428,3 +3428,123 @@ stop drawing when they enter hidden tiles. Hidden heaps use `seenHeapMass`
 memory instead of live corpse mass. DOM counts, zone readouts, debug zombie
 picking and live enemy edge indicators use `visibleZombies`; announced entry
 markers remain briefing information. Fog never changes simulation sensors.
+
+### 16.31 Active preparation, tactical pause, deployment and civilian control (2026-12-20)
+
+**Supersedes** the static preparation of §16.29 and the "preparation changes
+refresh fog immediately" rule of §16.30.
+
+**Countdown.** Preparation is a running simulation with a visible countdown of
+`prep.seconds` (120 s, `src/config.js`). When it reaches zero the siege starts
+by itself; Start Siege still starts it early. If no ground route reaches the
+keep at zero, the preparation simulation holds (nothing moves, the HUD says
+"Waiting · <reason>") until the route is opened, then starts. Undeployed
+reserves at an automatic start stay in the keep, as when the player confirms
+the reserve dialog. No zombies exist in preparation. Speed 1×/2×/4× applies to
+preparation as to battle; speed 0 is not a preparation state. The 120 s
+aftermath shift (§16.29) is unchanged.
+
+**What runs.** Each preparation tick (`stepPreparation`) steps gates, soldiers
+walking to their posts, civilian work (`stepWork` without threats), re-staffing
+when a job ends, fog, and the countdown. Farm yield stays the abstract harvest
+at Continue; farmers stand in their fields.
+
+**Tactical pause.** Preparation holds while any pause reason stands. Reasons
+are independent: `manual` (Pause button or P) and automatic ones the interface
+reasserts every frame — `menu`, `dialog`, `construction` (any build tool or
+Replant), `demolition`, `repair`, `clearance`, `deployment` (reserves
+selected), `soldiers` (soldiers selected, Move/Fallback/command picks),
+`civilian` (a civilian selected or a civilian order pending), `economy` and
+`garrison` (those side tabs open and expanded), and `inspection` (a structure,
+site or resource popover selected). The Build tab with no tool, camera
+movement and hovering never pause. The HUD shows the countdown and the reason
+("Paused" for a manual pause, which outranks automatic labels). Every command
+remains available while paused; several placements can be made without
+resuming. Paused time is dropped, never caught up: the frame loop gives
+preparation one tick per accumulator step and the accumulator is capped as in
+battle. Pause reasons are not saved.
+
+**Physical deployment.** In preparation, Post, group posting and deployment
+record the destination at once and plan a route through the friendly graph
+from the soldier's current node (reserves start at the keep door). Soldiers
+walk there only while time runs, replan when construction changes the graph,
+and keep walking into the siege. A destination with no route is refused (as
+before); a route cut later leaves the soldier waiting until it reopens. A
+loaded save keeps each soldier's position and post and replans the walk.
+Headless test fixtures may call `setInstantDeployment(state)`, which the game
+never sets.
+
+**Fog in running time only.** Fog is evaluated only by running simulation
+(preparation unpaused, siege, aftermath). Orders, construction, demolition and
+loading never reveal: a load restores explored memory exactly, and tiles that
+would only become visible from new positions wait for the next running
+evaluation. Discovery stays permanent. Clearance and civilian site orders
+require explored tiles and discovered sites.
+
+**Civilians.** Every living civilian has a body in preparation (at its home
+shelter, farm or work). Clicking a civilian (after soldiers, so a crowd never
+steals a soldier click) selects it and opens a panel: name, health (contact
+exposure), occupation, task, status, destination, carried/capacity and
+whether it is under a manual order, with a highlight ring and its walking
+path. Orders (`orderCivilian`): **Move** to a reachable tile (holds there),
+**Clear rubble** at an explored tile (designated if needed; pins the civilian
+to the clearance crew and that tile first), **Gather at site** (a discovered
+site with reserve and a free slot; pins it to that site), **Return to shelter**
+and **Resume auto**. Manual orders persist in saves; automatic staffing works
+around pinned civilians. Redirecting never drops or duplicates carried
+salvage; a carrier delivers before a new job. Danger retreat in battle still
+overrides any order. Unreachable targets mark the civilian blocked and are
+reported in the panel.
+
+**Clearance gesture.** Clear Rubble and Cancel Clearance: click one tile, plain
+drag a rectangle, Shift+drag a wall-rule line. The live label shows the tile
+count, new tiles and their salvage yield (2 per tile). Unexplored, cleared and
+site tiles are excluded. Designation never adds workers; work order, 6 s per
+tile, carrying and delivery are as in §16.29.
+
+**Rubble-assisted corpse ramps.** A corpse pile on a rubble tile gains
+`rubbleRampHeight` (5) effective height, so 9 bodies on rubble ramp a standard
+wall or walkway (14 on clear ground) and 17 a high wall (22). It applies to
+wall ramps, walkway ramps and salvage-building roofs. Rubble alone never ramps,
+is never corpse mass, and does not spread to neighbours (the 0.5 neighbour
+spread uses bodies only). Clearing rubble removes the bonus; burning removes
+corpses but not rubble. Bridge spans stay immune. Rubble changes beside a pile
+bump the ramp revision so navigation rebuilds. Save v9.
+
+**Debug.** Sandbox: `debugPrepTime(seconds)`, `rampInfo(x,y)` (bodies,
+rubble bonus, threshold), `debugPile(x,y,mass)`, `roofAccess(siteId)` and
+`fogAt(x,y)`; `pauseState`, `civilians` and `civilianInfo` are read-only.
+
+### 16.32 Elevated salvage buildings (2026-12-20)
+
+Every non-scrapyard salvage site is a 3×3 building on its footprint
+(`type:'salvagebuilding'`, grouped by `building`, `site` and `variant`):
+
+| Variant | Roof | HP | Repair tile cost |
+| --- | --- | --- | --- |
+| Scrapyard | open yard, no building | — | — |
+| Depot | standard (deck 2) | 420 | 8 |
+| Warehouse | standard (deck 2) | 480 | 8 |
+| Factory | high (deck 3) | 640 | 12 |
+| Office | high (deck 3) | 560 | 12 |
+
+New campaigns draw variants from scrapyard, depot, factory, warehouse and
+office (seeded; existing campaigns keep their sites). Buildings block ground
+movement; their roofs are decks that join adjacent walls, walkways and decks
+of the same height and take stairs, bridges and corpse ramps like walls, so
+soldiers and civilians reach them through the ordinary elevated graph and
+archers fight from them with the usual deck vision and range bonus. Zombies
+reach a roof only by a ramp or a compromised connected structure. A building
+loses HP like a house: at zero it collapses, its roof deck goes, occupants
+drop to the ground and navigation rebuilds. A collapsed building stays a work
+site. Buildings are free (their ledger is zero), repairable at their tile cost,
+and cannot be demolished. Salvage reserve, slots, work spots (ground tiles
+around the footprint) and delivery are unchanged; depletion never removes the
+building, so roofs stay useful positions. Undiscovered buildings are not
+drawn. Clicking a building selects its site; the site panel shows roof height,
+HP and whether the roof is reachable from the keep.
+
+Save v9 stores the pieces. Loading a v1–v8 save raises a building on every
+non-scrapyard site whose footprint is free of structures and soldiers; a
+built-over site stays an open yard. Older saves start preparation with the
+full countdown and no manual civilian orders.

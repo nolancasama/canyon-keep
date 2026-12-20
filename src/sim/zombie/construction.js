@@ -7,7 +7,7 @@ import { buildingAccess } from './logistics.js';
 // Material tiers and settlement tools use the names from the economy panel.
 const economyNames = {
   wall:'Steel Wall', highwall:'Concrete Wall', halfwall:'Pallet Barricade', ditch:'Trench',
-  farm:'Farm', house:'House', granary:'Granary', highconnector:'High Scuttle Connector',
+  farm:'Farm', house:'House', granary:'Granary', highconnector:'High Scuttle Connector', salvagebuilding:'Salvage Building',
 };
 const nameOf = type => economyNames[type]??UNLOCKS[type]?.name??'Structure';
 const verbs = {build:'Build', demolish:'Demolish', upgrade:'Upgrade', repair:'Repair'};
@@ -25,9 +25,11 @@ export function forgetSoldierMoves(state,id) {
     transaction.soldiers = transaction.soldiers.filter(move=>move.id!==id);
 }
 export const spanPieces = (state,s) => state.zombie.structures.filter(p=>p.type===s.type&&p.span===s.span);
-export const structurePieces = (state,s) => isBuilding(s)?buildingPieces(state,s):isSpan(s)?spanPieces(state,s):[s];
+// Settlement and salvage buildings are one structure each (SPEC §16.32).
+const grouped = s => isBuilding(s)||s?.type==='salvagebuilding'&&s.building!=null;
+export const structurePieces = (state,s) => grouped(s)?buildingPieces(state,s):isSpan(s)?spanPieces(state,s):[s];
 export const investment = (state,salvage) => ({prep:state.siegeIndex,salvage});
-const groupOf = s => isBuilding(s)?s.building:isSpan(s)?s.span:s.id;
+const groupOf = s => grouped(s)?`b${s.building}`:isSpan(s)?s.span:s.id;
 
 function labelFor(kind,pieces) {
   const groups = new Map(pieces.map(s=>[groupOf(s),s.type]));
@@ -247,6 +249,7 @@ export function selectDemolition(state,tiles,warn=true) {
     const s = byTile.get(key);
     if(x===door.x&&y===door.y) excluded.push({x,y,reason:'The keep door is permanent'});
     else if(x>=keep.x&&x<keep.x+keep.w&&y>=keep.y&&y<keep.y+keep.h) excluded.push({x,y,reason:'The keep is permanent'});
+    else if(s?.type==='salvagebuilding') excluded.push({x,y,reason:'Salvage buildings cannot be demolished'});
     else if(s) {
       const id = groupOf(s), touched = selected.get(id)??[];
       touched.push(s);

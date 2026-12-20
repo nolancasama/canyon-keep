@@ -7,7 +7,7 @@ import { buildingAccess, logistics } from '../src/sim/zombie/logistics.js';
 import { graph, route, canStand, nodeOf } from '../src/sim/zombie/graph.js';
 import { destroyPiece } from '../src/sim/zombie/combat.js';
 import { ignitePiece } from '../src/sim/zombie/fire.js';
-import { zombieGame, zombieGameAt, place, line, quietSiege, zombie, tile, node } from './zombie-helpers.js';
+import { zombieGame, zombieGameAt, place, line, quietSiege, zombie, tile, node, built } from './zombie-helpers.js';
 
 const R = CONFIG.zombie, E = R.economy;
 const ok = result => { assert.equal(result.ok, true, result.reason); return result; };
@@ -42,7 +42,7 @@ test('settlement: v4 salvage migration preserves purchasing power, structures an
   ok(copy.api.loadZombie(JSON.stringify(fixture)));
   assert.equal(copy.state.salvage, old.gold);
   assert.equal(Object.hasOwn(copy.state, 'gold'), false);
-  assert.deepEqual(copy.z.structures, old.zombie.structures.map(piece => ({ ...piece, invest: [{ prep: 0, salvage: piece.cost }] })));
+  assert.deepEqual(built(copy.z.structures), old.zombie.structures.map(piece => ({ ...piece, invest: [{ prep: 0, salvage: piece.cost }] })));
   assert.deepEqual(copy.z.archers, old.zombie.archers);
   for (const field of ['survived', 'leadership', 'seenUnlocks', 'encounterSeed']) assert.deepEqual(copy.z[field], old.zombie[field]);
   assert.equal(copy.z.legacyHousing, Math.max(0, 12 + 2 * copy.z.survived + 6 - 20));

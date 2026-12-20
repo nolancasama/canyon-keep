@@ -37,10 +37,13 @@ export function initFog(state, encoded, legacy = false) {
   z.fog = { explored, visible: new Uint8Array(size), heaps: Float32Array.from(z.corpses ?? new Float32Array(size)), revision: 0, elapsed: 0, sources: [], signature: null, visibleTiles: [] };
   if (legacy) for (const s of z.structures) for (let y = Math.max(0, s.y - 2); y <= Math.min(height - 1, s.y + 2); y++)
     for (let x = Math.max(0, s.x - 2); x <= Math.min(width - 1, s.x + 2); x++) explored[y * width + x] = 1;
-  recomputeFog(state);
+  // A loaded save restores exploration exactly: only already-explored tiles
+  // show as visible until the running simulation next evaluates fog (SPEC §16.31).
+  recomputeFog(state, encoded === undefined || legacy);
+  if (encoded !== undefined && !legacy) z.fog.signature = null;
 }
 
-export function recomputeFog(state) {
+export function recomputeFog(state, reveal = true) {
   const z = zOf(state), fog = z.fog, { width, height } = terrainSize(state), list = sources(state);
   const signature = list.map(s => `${s.id}:${s.x}:${s.y}:${s.radius}`).join('|');
   const changed = signature !== fog.signature;
@@ -52,6 +55,7 @@ export function recomputeFog(state) {
       for (let y = top; y <= bottom; y++) for (let x = left; x <= right; x++) {
         if ((x + .5 - s.x) ** 2 + (y + .5 - s.y) ** 2 > s.radius ** 2) continue;
         const tile = y * width + x;
+        if (!reveal && !fog.explored[tile]) continue;
         if (!next[tile]) { next[tile] = 1; tiles.push(tile); }
       }
     }

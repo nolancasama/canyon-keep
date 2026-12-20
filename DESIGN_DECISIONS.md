@@ -3507,3 +3507,69 @@ defeat is retried. The headless shift steps at 1/15 s (identical yields to
 **Hardware target (user, 2026-12-20).** Canyon Keep targets higher-end desktop
 machines, not Chromebooks. 1366×768 remains a layout and readability check
 only; no Chromebook performance budget applies to this game.
+
+## 2026-12-20 — Active preparation, civilian control, exploration and elevated salvage buildings
+
+The user's 15-section plan, accepted with the amendments below and
+implemented by Claude directly at the user's request. Spec: SPEC §16.31–16.32.
+
+**Accepted as written.** A 120 s running preparation that starts the siege at
+zero (early start kept); automatic tactical pausing with independent reasons
+and a manual pause that outranks them; physical deployment along the friendly
+graph; fog that grows only in running simulation; selectable civilians with
+manual orders; rectangle clearance; rubble worth 5 bodies under corpse ramps
+(9/14 standard, 17/22 high); elevated salvage buildings; save v9 with
+migration; the debug tools; no economy compensation.
+
+**Amendments and choices.**
+- **What pauses.** Any build/demolish/repair/clearance tool, any soldier,
+  reserve, civilian, structure or site selection, pending orders, the menu,
+  confirmation dialogs, and the Economy and Garrison tabs while expanded. The
+  Build tab with no tool does not pause, so a player can watch the settlement
+  run. Rejected: pausing on hover or on any side panel (preparation would
+  almost never run).
+- **Blocked route at zero.** The countdown holds the whole simulation and says
+  why, instead of starting a siege the player cannot win or silently ignoring
+  the timer.
+- **Speed in preparation** is 1×/2×/4× like battle; speed 0 is not used, so
+  Pause has one meaning (the manual reason).
+- **Loads never reveal fog.** A loaded save restores explored memory exactly
+  and waits for the next running evaluation. Rejected: recomputing on load,
+  which let an order plus save/load reveal ground.
+- **Salvage buildings are free, repairable, not demolishable.** They are the
+  site, not player property: no ledger, a refund would mint salvage, and
+  demolition would erase a work site. Repair uses their tile cost. A
+  collapsed building stays a work site and depletion never removes it.
+- **Office joins the variant pool** (scrapyard, depot, factory, warehouse,
+  office). Existing campaigns keep their sites; new campaigns roll new ones.
+- **Manual civilian orders pin the job.** Clear and Gather set the civilian's
+  job and pin it; Move and Shelter leave the job idle and pinned; automatic
+  staffing works around pinned civilians; Resume auto releases them.
+  Rejected: a separate order layer over the job, which made crew counts lie.
+- **Carried loads persist** as `carry` in saves; redirecting delivers first.
+- **Civilians keep a visible body in preparation**, standing in their field or
+  outside their shelter when idle, so they can be selected; the old
+  presentation-only commute remains only before the first tick.
+- **Clearance gesture.** Plain drag is now a rectangle and Shift+drag a line
+  (was the reverse); rectangles are the common case for clearing ground.
+- **Test fixtures** use `setInstantDeployment` to keep 500+ mechanics tests on
+  instant posts; physical deployment has its own tests. The game never sets
+  it.
+
+**Balance implications (not compensated, per the plan).** Preparation is
+now up to 120 s more civilian work per siege, while time runs: clearance and
+site salvage during preparation add income on top of the siege and
+aftermath. Players who pause a lot earn the same as before; players who let
+time run earn more. Rubble-assisted ramps make fighting next to uncleared
+ground riskier (9 bodies instead of 14). Salvage-building roofs are free
+elevated positions near sites, which strengthens forward defence.
+Headless probe (seeds 1/7/42/99/1234, default crews, never paused): a full
+preparation adds 60–90 salvage from the near site, about 20–30% on top of
+the 300 victory reward; clearance adds 2 per tile designated.
+
+**Known limitations.** Farm yield ignores time a farmer spends on manual
+orders (harvest stays abstract). A v8 save whose site footprint was built
+over keeps an open yard there. Civilians respawn at home after a load (their
+order, job and carried load persist). Clear orders in battle need an existing
+designation. Soldiers who were walking when saved replan from where they
+stood.

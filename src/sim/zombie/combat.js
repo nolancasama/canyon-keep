@@ -1,6 +1,6 @@
 import { CONFIG } from '../../config.js';
 import { random } from '../rng.js';
-import { W, N, nodeOf, centerOf, graph, friendlyAdj, flow, route, invalidate, breachCostOf, carriesDeck, pileHeight, corpseMass, pileMass, ditchDepth, ditchFillBucket, rampThreshold, surfaceHeight, doorNodes, doorSecure, isDoorEdge, isSpan, isWalkway, isWalkwayStair, isGate, trenchIsTransition, congestedFlow } from './graph.js';
+import { W, N, nodeOf, centerOf, graph, friendlyAdj, flow, route, invalidate, breachCostOf, carriesDeck, pileHeight, rampHeight, isSalvageBuilding, corpseMass, pileMass, ditchDepth, ditchFillBucket, rampThreshold, surfaceHeight, doorNodes, doorSecure, isDoorEdge, isSpan, isWalkway, isWalkwayStair, isGate, trenchIsTransition, congestedFlow } from './graph.js';
 import { requestGateOpening, tickGates } from './gates.js';
 import { updateMorale, deathShock, fireFactor, danger } from './morale.js';
 import { updateStance, withdrawing } from './stance.js';
@@ -277,7 +277,7 @@ export function addCorpse(state, unit, mass = 1) {
   }
   // A body raises its own heap and, by spread, its neighbours' heaps.
   const affected = [destination, ...neighbourIndices(destination)].filter(t => wallBase(nav, t));
-  const height = t => pileHeight(z.corpses, nav.walk, nav.walls, t, nav.ditches);
+  const height = t => rampHeight(z.corpses, nav.walk, nav.walls, t, nav.ditches, z.rubble);
   const faces = affected.flatMap(t => neighbourIndices(t).filter(i => nav.walls[i]).map(w => ({ tile: t, threshold: rampThreshold(nav, w) })));
   // A heap beneath a walkway ramps onto its own deck (SPEC §16.26).
   for (const t of [destination, ...neighbourIndices(destination)]) if (nav.walk[t] && isWalkway(nav.decks[t])) faces.push({ tile: t, threshold: rampThreshold(nav, t) });
@@ -295,9 +295,9 @@ export function pileProgress(state, x, y) {
   const z = state.zombie, tile = y * W + x;
   let most = 0;
   const nav = graph(state);
-  if (nav.walk[tile] && isWalkway(nav.decks[tile])) return pileHeight(z.corpses, nav.walk, nav.walls, tile, nav.ditches) / rampThreshold(nav, tile);
+  if (nav.walk[tile] && isWalkway(nav.decks[tile])) return rampHeight(z.corpses, nav.walk, nav.walls, tile, nav.ditches, z.rubble) / rampThreshold(nav, tile);
   if (!nav.walls[tile] || !nav.decks[tile]) return 0;
-  for (const other of neighbourIndices(tile)) most = Math.max(most, pileHeight(z.corpses, nav.walk, nav.walls, other, nav.ditches));
+  for (const other of neighbourIndices(tile)) most = Math.max(most, rampHeight(z.corpses, nav.walk, nav.walls, other, nav.ditches, z.rubble));
   return most / rampThreshold(nav, tile);
 }
 
@@ -332,7 +332,8 @@ export function destroyPiece(state, s) {
   if (s.destroyed) return;
   if (s.building != null) {
     const fallen = collapseBuilding(state, s);
-    if (s.type === 'house') {
+    // A house or salvage building roof is a deck: its occupants fall with it.
+    if (s.type === 'house' || isSalvageBuilding(s)) {
       const tiles = new Set(fallen);
       for (const unit of [...state.zombie.archers, ...state.zombie.zombies]) if (unit.layer === 0 && unit.climb?.to >= N && tiles.has(unit.climb.to % N)) {
         unit._moveTo = null; unit.climb = null; unit.route = null;
@@ -934,6 +935,36 @@ function tickArchers(state, dt) {
       archer.lastTargetId = target.id; archer.shots = (archer.shots ?? 0) + 1;
       damageZombie(state, target, rules().archerDamage); archer.cooldown += 1 / rules().archerRate;
     }
+  }
+}
+
+/**
+ * Active preparation (SPEC §16.31): soldiers walk to their posts on the same
+ * friendly graph and with the same travel as in battle. No stance, morale or
+ * fire. A soldier off its post with no route plans one; one that cannot get
+ * there waits (`a.blocked`) until the castle changes.
+ */
+export function tickPrepArchers(state, dt) {
+  for (const archer of state.zombie.archers) {
+    if (!alive(archer) || !archer.post) continue;
+    const nav = graph(state), here = nodeOf(archer), post = nodeOf(archer.post);
+    if (archer.layer === 1 && !nav.decks[here % N] && !nav.roof[here % N]) landing(state, archer, nav);
+    if (!archer.route?.length && !archer.climb) {
+      if (nodeOf(archer) === post) { delete archer.blocked; continue; }
+      if (archer.blocked === revision(state)) continue;
+      archer.route = route(state, nodeOf(archer), [post]); archer.routeRevision = revision(state);
+      if (!archer.route) { archer.blocked = revision(state); continue; }
+      delete archer.blocked;
+    } else if (archer.routeRevision !== revision(state)) {
+      const committed = archer.climb && edgeExists(nav, archer.climb.from, archer.climb.to) ? route(state, archer.climb.to, [post]) : null;
+      archer.route = committed ?? route(state, nodeOf(archer), [post]); archer.routeRevision = revision(state);
+      const next = committed ? archer.climb.to : archer.route?.find(node => node !== nodeOf(archer));
+      if (archer.climb && (next !== archer.climb.to || !edgeExists(graph(state), archer.climb.from, archer.climb.to))) archer.climb = null;
+      if (!archer.route) { archer.blocked = revision(state); archer.climb = null; continue; }
+    }
+    while (archer.route?.[0] === nodeOf(archer)) archer.route.shift();
+    if (archer.route?.length && travel(state, archer, archer.route[0], rules().archerSpeed * dt, dt, true, true)) archer.route.shift();
+    if (archer.route && !archer.route.length) archer.route = null;
   }
 }
 

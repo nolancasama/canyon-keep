@@ -294,7 +294,22 @@ CONFIG.zombie = {
   terrain: { rubbleSpeed: 0.65, startRadius: 12, startNoise: 1.5, startCoherence: 0.5, entryMargin: 2, clearPatchShare: 0.1, clearPatchSize: 3 },
   rubbleSalvage: 2,
   work: { clearSeconds: 6, gatherSeconds: 1, load: 15, threatRadius: 6, dangerRadius: 7, resumeSeconds: 4, aftermathSeconds: 120, aftermathDt: 1 / 15, clearCrew: 2 },
-  sites: { count: 6, slots: 4, nearReserve: 400, farReserve: 800, nearMin: 13, nearMax: 16, farMin: 20, farMax: 28, margin: 1, angleJitter: 0.2, nearTarget: 2 },
+  sites: { count: 6, slots: 4, nearReserve: 400, farReserve: 800, nearMin: 13, nearMax: 16, farMin: 20, farMax: 28, margin: 1, angleJitter: 0.2, nearTarget: 2,
+    // Elevated salvage buildings (DESIGN_DECISIONS 2026-12-20 "Active
+    // preparation"). The scrapyard stays an open yard. HP is shared by the
+    // whole building; tileCost prices repairs only (it is never paid to occupy).
+    buildings: {
+      depot: { height: 'standard', hp: 420, tileCost: 8 },
+      warehouse: { height: 'standard', hp: 480, tileCost: 8 },
+      factory: { height: 'high', hp: 640, tileCost: 12 },
+      office: { height: 'high', hp: 560, tileCost: 12 },
+    } },
+  // Active preparation (DESIGN_DECISIONS 2026-12-20): a countdown of unpaused
+  // simulation time; the siege starts when it reaches zero.
+  prep: { seconds: 120, saveEvery: 5 },
+  // Rubble beneath a heap stands in for this many bodies of height. It is
+  // never corpse mass, and it never spreads to neighbouring heaps.
+  rubbleRampHeight: 5,
   economy: {
     startingFood: 40, startingCivilians: 6, keepHousing: 20, keepCapacity: 60, granaryCapacity: 100,
     prices: {house:35, farm:40, granary:50}, hp: {house:160, farm:1, granary:200},

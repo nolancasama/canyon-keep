@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { CONFIG } from '../src/config.js';
 import { graph, route, invalidate, surfaceHeight } from '../src/sim/zombie/graph.js';
-import { zombieGame, zombieGameAt, place, line, quietSiege, zombie, tile, node, until } from './zombie-helpers.js';
+import { zombieGame, zombieGameAt, place, line, quietSiege, zombie, tile, node, until, built } from './zombie-helpers.js';
 
 const R = CONFIG.zombie;
 const edge = (g, from, to) => graph(g.state).adj[from].find(e => e.node === to);
@@ -173,9 +173,9 @@ test('zombie elevation migration: v1 stairs prefer a side with a ground route to
   assert.equal(copy.api.loadZombie(legacySave(g)).ok, true);
   assert.equal(copy.state.salvage, 410);
   assert.deepEqual(roster(copy), expectedRoster);
-  assert.deepEqual(copy.z.structures.map(s => ({ id: s.id, type: s.type, x: s.x, y: s.y, hp: s.hp })), expectedPieces);
+  assert.deepEqual(built(copy.z.structures).map(s => ({ id: s.id, type: s.type, x: s.x, y: s.y, hp: s.hp })), expectedPieces);
   assert.equal(copy.z.structures.find(s => s.type === 'stairs').dir, 'e');
-  assert.equal(JSON.parse(copy.api.saveZombie()).version, 8);
+  assert.equal(JSON.parse(copy.api.saveZombie()).version, 9);
 });
 
 test('zombie elevation migration: v1 stairs use an isolated walkable side, or revert and refund 5 salvage when fully enclosed', () => {
@@ -193,7 +193,7 @@ test('zombie elevation migration: v1 stairs use an isolated walkable side, or re
   const restored = copy.z.structures.find(s => s.id === stair.id);
   assert.equal(restored.type, 'wall'); assert.equal(restored.dir, undefined);
   assert.equal(copy.state.salvage, 415); assert.deepEqual(roster(copy), expectedRoster);
-  assert.equal(copy.z.structures.length, g.z.structures.length, 'the castle is preserved');
+  assert.equal(built(copy.z.structures).length, built(g.z.structures).length, 'the castle is preserved');
 });
 
 test('zombie elevation: a Keep Distance archer retreats from a captured outer wall to its high-wall fallback by the stair, never stepping straight up', () => {

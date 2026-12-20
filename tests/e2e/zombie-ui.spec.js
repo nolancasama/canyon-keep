@@ -844,6 +844,7 @@ test.describe('touch', () => {
     await roster(page, a).tap();
     expect(await selected(page)).toEqual([a]);
     const zoom = (await camera(page)).zoom;
+    const routeBefore = await ui(page, id => window.__game.state.zombie.archers.find(x => x.id === id).route ?? null, a);
     const rect = await canvas(page).boundingBox();
     const cx = rect.x + rect.width / 2, cy = rect.y + rect.height / 2;
     // Two real touch points spread apart (browser-generated pointer events).
@@ -853,7 +854,8 @@ test.describe('touch', () => {
     for (let d = 45; d <= 120; d += 15) await touch('touchMove', d);
     await touch('touchEnd', 120);
     await expect.poll(async () => (await camera(page)).zoom).toBeGreaterThan(zoom);
-    expect(await ui(page, id => window.__game.state.zombie.archers.find(x => x.id === id).route ?? null, a)).toBeNull();
+    // Soldiers may still be walking to their posts (SPEC §16.31): the pinch must not change their route.
+    expect(await ui(page, id => window.__game.state.zombie.archers.find(x => x.id === id).route ?? null, a)).toEqual(routeBefore);
     expect(await selected(page)).toEqual([a]);
   });
 });
@@ -897,8 +899,8 @@ test('new game: the title New button starts with one House and one Farm, placed 
   await page.waitForFunction(() => window.__game && window.__zombieUi, null, { timeout: 10_000 });
   const settlement = () => ui(page, () => {
     const { state } = window.__game, z = state.zombie, groups = new Map();
-    for (const s of z.structures) if (s.building != null) groups.set(s.building, [...(groups.get(s.building) ?? []), s]);
-    return { salvage: state.salvage, total: z.structures.length,
+    for (const s of z.structures) if (s.building != null && s.type !== 'salvagebuilding') groups.set(s.building, [...(groups.get(s.building) ?? []), s]);
+    return { salvage: state.salvage, total: z.structures.filter(s => s.type !== 'salvagebuilding').length,
       buildings: [...groups.values()].map(p => ({ type: p[0].type, x: Math.min(...p.map(s => s.x)), y: Math.min(...p.map(s => s.y)), whole: p.length === (p[0].type === 'farm' ? 16 : 4) && p.every(s => s.hp === s.maxHp) })) };
   });
   const layouts = [];
@@ -945,7 +947,7 @@ test('walkway: the palette tool drags a raised deck that leaves the ground open,
   expect(errors).toEqual([]);
 });
 
-test('clearance: real line and Shift rectangle gestures designate rubble, and the crew stepper changes its target', async ({ page }) => {
+test('clearance: real Shift line and rectangle gestures designate rubble, and the crew stepper changes its target', async ({ page }) => {
   await startZombie(page);
   const fixture = await page.evaluate(() => {
     const api = window.__game.api.zombie;
@@ -958,15 +960,19 @@ test('clearance: real line and Shift rectangle gestures designate rubble, and th
   expect(fixture, 'HARNESS_PRECONDITION_FAILED: clearance fixture').toBeNull();
   await sideTab(page, 'economy').click();
   await page.locator('[data-tool="clearance"]').click();
-  await dragTiles(page, [27, 36], [30, 36], async () => {
-    await expect.poll(() => ui(page, () => window.__zombieUi.cursorLabel)).toContain('Clear 4 tiles');
-  });
+  // SPEC §16.31: Shift+drag marks a line, a plain drag a rectangle.
+  await page.keyboard.down('Shift');
+  try {
+    await dragTiles(page, [27, 36], [30, 36], async () => {
+      await expect.poll(() => ui(page, () => window.__zombieUi.cursorLabel)).toContain('Clear 4 tiles');
+    });
+  } finally { await page.keyboard.up('Shift'); }
   const designated = () => ui(page, () => Object.keys(window.__game.state.zombie.clearance).map(Number).sort((a, b) => a - b));
   const line = [27, 28, 29, 30].map(x => 36 * 64 + x);
   await expect.poll(designated).toEqual(line);
-  await page.keyboard.down('Shift');
-  try { await dragTiles(page, [27, 37], [29, 38]); }
-  finally { await page.keyboard.up('Shift'); }
+  await dragTiles(page, [27, 37], [29, 38], async () => {
+    await expect.poll(() => ui(page, () => window.__zombieUi.cursorLabel)).toContain('+12 salvage');
+  });
   const rectangle = [37, 38].flatMap(y => [27, 28, 29].map(x => y * 64 + x));
   await expect.poll(designated).toEqual([...line, ...rectangle]);
   const before = await ui(page, () => window.__game.state.zombie.clearCrew);
@@ -1024,4 +1030,41 @@ test('fog: debug toggle changes the rendered flag and hidden zombies stay out of
   });
   const horde = page.locator('#zombie-resources .resource').filter({ hasText: 'Visible horde' });
   await expect(horde.locator('strong')).toHaveText(String(visibleCount));
+});
+
+// SPEC §16.31: civilians are clicked on their drawn figure, the click pauses
+// preparation, and a Move order targets the next clicked tile.
+test('civilians: a real click selects a civilian, pauses preparation and a Move order takes the next tile', async ({ page }) => {
+  await startZombie(page);
+  const person = await page.evaluate(() => {
+    const game = window.__game, ui = window.__zombieUi;
+    // A seeded settlement: farmers walk out to the field, away from soldiers.
+    game.api.selectStage('zombie', { settlementSeed: 1 });
+    game.api.zombie.prepTick(6);
+    const z = game.state.zombie, k = z.keep;
+    const clear = p => z.archers.every(a => Math.hypot(a.x - p.x, a.y - p.y) > 2) && z.civilians.every(o => o === p || o.sheltered || !Number.isFinite(o.x) || Math.hypot(o.x - p.x, o.y - p.y) > 1);
+    const c = z.civilians.find(p => p.alive !== false && !p.sheltered && Number.isFinite(p.x) && (p.layer ?? 0) === 0 && clear(p));
+    if (!c) return null;
+    // Hold it still for the click: open the menu-free manual pause.
+    game.api.zombie.pause();
+    ui.camera.zoom = 2; ui.centerOn({ x: c.x, y: c.y }); ui.setSideTab('build'); ui.refresh();
+    return { id: c.id, x: c.x, y: c.y, target: { x: k.x + 1, y: k.y + k.h + 2 } };
+  });
+  expect(person, 'HARNESS_PRECONDITION_FAILED: a civilian stands outside').not.toBeNull();
+  const point = await canvas(page).evaluate((element, { x, y }) => {
+    const { camera } = window.__zombieUi, rect = element.getBoundingClientRect();
+    return { x: rect.left + (x * 20 - camera.x) * camera.zoom * rect.width / element.width, y: rect.top + (y * 20 - 5 - camera.y) * camera.zoom * rect.height / element.height };
+  }, person);
+  await page.mouse.click(point.x, point.y);
+  await expect.poll(() => readState(page, () => window.__zombieUi.selectedCivilianId)).toBe(person.id);
+  await expect(page.locator('#zombie-info')).toContainText(`Civilian #${person.id}`);
+  await page.evaluate(() => window.__game.api.zombie.pause()); // release the manual pause
+  await expect.poll(() => readState(page, () => window.__game.api.zombie.pauseState().reasons)).toContain('civilian');
+  await page.locator('[data-action="civilianOrder"][data-value="move"]').click();
+  await clickTile(page, person.target.x, person.target.y);
+  await expect.poll(() => readState(page, id => window.__game.state.zombie.civilians.find(c => c.id === id).order?.kind, person.id)).toBe('move');
+  await page.keyboard.press('Escape');
+  await expect.poll(() => readState(page, () => window.__zombieUi.selectedCivilianId)).toBeNull();
+  // The Economy tab the selection opened still pauses on its own.
+  await expect.poll(() => readState(page, () => window.__game.api.zombie.pauseState().reasons)).toEqual(['economy']);
 });

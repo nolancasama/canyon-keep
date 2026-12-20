@@ -133,7 +133,10 @@ export function autoAssignWorkers(state) {
   const people = state.zombie.civilians.filter(living).sort(byId);
   const ordered = active.map(farm => ({ farm, route: buildingAccess(state, buildingPieces(state, farm))[0] }))
     .sort((a,b) => (b.route?.access.factor ?? 0) - (a.route?.access.factor ?? 0) || (a.route?.distance ?? Infinity) - (b.route?.distance ?? Infinity) || a.farm.building - b.farm.building);
-  const assigned = new Set();
+  // Manually ordered civilians (SPEC §16.31) keep their job; staffing works
+  // around them, and they count toward their site's slots.
+  const assigned = new Set(people.filter(c => c.order));
+  const pinnedAt = site => people.filter(c => c.order && c.job === 'salvage' && c.site === site).length;
   const allocate = (job, site, count) => {
     const current = people.filter(c => !assigned.has(c) && c.job === job && c.site === site);
     const selected = current.slice(0, count);
@@ -153,17 +156,17 @@ export function autoAssignWorkers(state) {
     const retained = people.filter(c => assigned.has(c) && c.job === 'farm' && c.site === farm.building).length;
     allocate('farm', farm.building, Math.max(0, count - retained));
   }
-  if (Object.keys(state.zombie.clearance ?? {}).length) allocate('clear', null, state.zombie.clearCrew ?? CONFIG.zombie.work.clearCrew);
+  if (Object.keys(state.zombie.clearance ?? {}).length) allocate('clear', null, Math.max(0, (state.zombie.clearCrew ?? CONFIG.zombie.work.clearCrew) - people.filter(c => c.order && c.job === 'clear').length));
   const sites = (state.zombie.sites ?? []).filter(s => s.discovered && s.reserve > 0).sort((a, b) => a.id - b.id);
   // Existing workers at all valid sites have precedence over filling a different
   // site's empty slots, after the higher-priority farm and clearance allocations.
   for (const site of sites) {
-    const count = Math.min(site.target, site.slots ?? CONFIG.zombie.sites.slots);
+    const count = Math.max(0, Math.min(site.target, (site.slots ?? CONFIG.zombie.sites.slots) - pinnedAt(site.id)));
     for (const c of people.filter(c => !assigned.has(c) && c.job === 'salvage' && c.site === site.id).slice(0, count)) assigned.add(c);
   }
   for (const site of sites) {
-    const count = Math.min(site.target, site.slots ?? CONFIG.zombie.sites.slots);
-    const retained = people.filter(c => assigned.has(c) && c.job === 'salvage' && c.site === site.id).length;
+    const count = Math.max(0, Math.min(site.target, (site.slots ?? CONFIG.zombie.sites.slots) - pinnedAt(site.id)));
+    const retained = people.filter(c => assigned.has(c) && !c.order && c.job === 'salvage' && c.site === site.id).length;
     allocate('salvage', site.id, Math.max(0, count - retained));
   }
   for (const c of people) if (!assigned.has(c)) { c.job = 'idle'; c.site = null; }
@@ -226,9 +229,18 @@ export function evacuate(state, c, start, home) {
 /** Snapshot preparation and initialise the command feed before calling this. */
 export function startEvacuation(state) {
   const forecast = evacuationForecast(state);
-  for (const c of state.zombie.civilians) if (living(c) && c.job !== 'clear' && c.job !== 'salvage') {
+  for (const c of state.zombie.civilians) if (living(c) && c.job !== 'clear' && c.job !== 'salvage' && !c.order) {
     c.contactSeconds = 0;
-    evacuate(state, c, workplace(state, c), c.home);
+    // After an active preparation they set off from where they stand; any
+    // salvage still in hand is counted delivered rather than lost.
+    let start = workplace(state, c);
+    if (c.work && Number.isFinite(c.x)) {
+      if (c.work.load > 0) { state.salvage += c.work.load; c.work.load = 0; }
+      const tile = Math.floor(c.y) * W + Math.floor(c.x);
+      start = c.layer !== 1 && logistics(state).walk[tile] ? tile : nearestGround(state, c.x, c.y);
+    }
+    delete c.work; delete c.node; c.layer = 0;
+    evacuate(state, c, start, c.home);
   }
   warnBlocked(state, forecast.blocked);
   return forecast;
@@ -303,8 +315,15 @@ export function stepCivilians(state, dt) {
 }
 
 /** Continue removes deaths; save writers use civilianRecords for the same rule. */
+// Manual orders persist, and salvage still being carried is kept as `carry`
+// (SPEC §16.31): saving never duplicates or drops it.
 export function civilianRecords(state) {
-  return state.zombie.civilians.filter(living).map(({ id, job, site, home }) => ({ id, job, site, home }));
+  return state.zombie.civilians.filter(living).map(({ id, job, site, home, order, work, carry }) => {
+    const load = (work?.load ?? 0) + (carry ?? 0);
+    // An order already finished (its tile cleared, its site gone) is not kept.
+    const live = order && !(order.kind === 'clear' && !Object.hasOwn(state.zombie.clearance, order.tile)) && !(order.kind === 'salvage' && (job !== 'salvage' || site !== order.site));
+    return { id, job, site, home, ...(live ? { order: { ...order } } : {}), ...(load > 0 ? { carry: load } : {}) };
+  });
 }
 
 export function resetCivilians(state) {
@@ -326,5 +345,13 @@ export function validateCivilians(state) {
       if (!site?.discovered || count > (site.slots ?? CONFIG.zombie.sites.slots)) throw new Error('Invalid salvage worker allocation');
     } else if (!['idle', 'clear'].includes(c.job) || c.site !== null) throw new Error('Invalid civilian workplace');
     if (c.alive === false || runtimeFields.some(key => Object.hasOwn(c, key))) throw new Error('Invalid saved civilian runtime');
+    if (c.carry !== undefined && (!Number.isSafeInteger(c.carry) || c.carry <= 0 || c.carry > CONFIG.zombie.work.load)) throw new Error('Invalid carried salvage');
+    const o = c.order;
+    if (o !== undefined && (!o || typeof o !== 'object' ||
+      o.kind === 'move' && !(Number.isSafeInteger(o.node) && o.node >= 0 && o.node < 2 * N && c.job === 'idle') ||
+      o.kind === 'shelter' && c.job !== 'idle' ||
+      o.kind === 'clear' && !(Number.isSafeInteger(o.tile) && Object.hasOwn(state.zombie.clearance, o.tile) && c.job === 'clear') ||
+      o.kind === 'salvage' && !(c.job === 'salvage' && c.site === o.site) ||
+      !['move', 'shelter', 'clear', 'salvage'].includes(o.kind))) throw new Error('Invalid civilian order');
   }
 }

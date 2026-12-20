@@ -51,13 +51,44 @@ export function setRubbleTile(state, x, y, rubble) {
   z.rubble ??= new Uint8Array(width * height);
   z.rubble[tile] = value;
   z.rubbleRevision = (z.rubbleRevision ?? 0) + 1;
-  invalidateTerrainTile(state, tile);
+  // Rubble under a heap adds to its ramp height (SPEC §16.31). With bodies
+  // on or beside the tile, ramps may appear or vanish: rebuild topology.
+  const near = [tile, x > 0 ? tile - 1 : -1, x < width - 1 ? tile + 1 : -1, y > 0 ? tile - width : -1, y < height - 1 ? tile + width : -1];
+  if (near.some(t => t >= 0 && (z.corpses?.[t] ?? 0) > 0)) { z.rampRevision = (z.rampRevision ?? 0) + 1; invalidate(state); }
+  else invalidateTerrainTile(state, tile);
   return true;
 }
 
 /** The caller owns any clearance reward. A cleared tile is an idempotent no-op. */
 export function clearRubbleTile(state, x, y) {
   return setRubbleTile(state, x, y, false);
+}
+
+export const SITE_VARIANTS = ['scrapyard', 'depot', 'factory', 'warehouse', 'office'];
+
+/**
+ * Elevated salvage buildings (SPEC §16.32): every site but a scrapyard stands
+ * as one solid building over its footprint, with a walkable roof. They are
+ * free to occupy (their ledger is zero, so they refund nothing) and are
+ * priced only for repairs. A footprint already holding a structure or a
+ * soldier (an older save) stays an open site. Returns the buildings raised.
+ */
+export function raiseSiteBuildings(state) {
+  const z = branch(state), raised = [];
+  for (const site of z.sites ?? []) {
+    if (site.building !== undefined) continue;
+    const spec = CONFIG.zombie.sites.buildings[site.variant];
+    const covers = (x, y) => x >= site.x && x < site.x + site.w && y >= site.y && y < site.y + site.h;
+    const blocked = z.structures.some(s => covers(s.x, s.y)) || [...(z.archers ?? [])].some(a => covers(Math.floor(a.x), Math.floor(a.y)) || a.post && covers(Math.floor(a.post.x), Math.floor(a.post.y)));
+    if (!spec || blocked) { site.building = null; continue; }
+    const building = state.nextId++, high = spec.height === 'high';
+    for (let y = site.y; y < site.y + site.h; y++) for (let x = site.x; x < site.x + site.w; x++) z.structures.push({
+      id: state.nextId++, building, type: 'salvagebuilding', variant: site.variant, site: site.id, high, x, y,
+      hp: spec.hp, maxHp: spec.hp, cost: spec.tileCost, invest: [{ prep: 0, salvage: 0 }], destroyed: false, rubble: false });
+    site.building = building; raised.push(building);
+  }
+  if (raised.length) { z.structureRevision = (z.structureRevision ?? 0) + 1; invalidate(state); }
+  return raised;
 }
 
 /** Site selection has its own deterministic noise and never consumes battle RNG. */
@@ -67,7 +98,7 @@ export function generateSites(state, seed, options = {}) {
   const keep = options.keep ?? z.keep ?? ZOMBIE_MAP.keep;
   const entries = options.entries ?? ZOMBIE_MAP.entries, door = options.door ?? CONFIG.zombie.keepDoor;
   const r = CONFIG.zombie.sites, size = 3, cx = keep.x + keep.w / 2, cy = keep.y + keep.h / 2;
-  const variants = ['scrapyard', 'depot', 'factory', 'warehouse'], sites = [];
+  const variants = SITE_VARIANTS, sites = [];
   const phase = noise(seed, 0, 0x2af31ec7) * Math.PI * 2;
   const candidates = [];
   for (let y = 0; y <= height - size; y++) for (let x = 0; x <= width - size; x++) {

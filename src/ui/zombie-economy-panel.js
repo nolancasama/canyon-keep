@@ -112,7 +112,12 @@ export class EconomyPanel {
   }
   siteInfo(site){
     const count=this.workers.sites.find(s=>s.site===site.id)?.count??0,status=this.siteStatuses.get(site.id)??'Idle';
-    return `<section class="economy-work-row" data-site-id="${site.id}"><h3>${button('inspectSite',esc(this.siteName(site)),site.id)}</h3><p>${site.reserve} reserve · <b>${status}</b></p><p>Workers ${count}/${site.slots} slots · ${site.target} target</p>${this.state.phase==='prep'?this.workStepper('siteTarget',site.target,site.id,`${this.siteName(site)} workers`,this.siteIncreaseReason(site)):''}</section>`;
+    // Elevated salvage buildings (SPEC §16.32): the roof is a free deck.
+    const pieces=this.state.zombie.structures.filter(s=>s.type==='salvagebuilding'&&s.site===site.id),first=pieces[0];
+    const standingRoof=pieces.filter(p=>!p.destroyed&&p.hp>0);
+    const roof=!first?'<p>Open yard · no roof</p>':!standingRoof.length?'<p>Building collapsed · its rubble stays a work site</p>':
+      `<p>${first.high?'High':'Standard'} roof · deck height ${first.high?CONFIG.zombie.highWallHeight:CONFIG.zombie.wallHeight} · ${Math.ceil(first.hp)}/${first.maxHp} HP</p><p>Roof ${standingRoof.some(p=>fromKeep(this.state,N+p.y*W+p.x))?'reachable from the keep':'not connected · build a stair or wall to it'}</p>`;
+    return `<section class="economy-work-row" data-site-id="${site.id}"><h3>${button('inspectSite',esc(this.siteName(site)),site.id)}</h3><p>${site.reserve} reserve · <b>${status}</b></p>${roof}<p>Workers ${count}/${site.slots} slots · ${site.target} target</p>${this.state.phase==='prep'?this.workStepper('siteTarget',site.target,site.id,`${this.siteName(site)} workers`,this.siteIncreaseReason(site)):''}</section>`;
   }
   stepper(job,count,site='keep',max=this.workers.total){return `<div class="economy-stepper">${button('workers','−',`${job}:${site}:${Math.max(0,count-1)}`,`aria-label="Fewer farm ${site} workers" ${count?'':'disabled'}`)}<b>${count}/2</b>${button('workers','+',`${job}:${site}:${count+1}`,`aria-label="More farm ${site} workers" ${count>=max?'disabled':''}`)}</div>`;}
   render(){

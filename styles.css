@@ -93,6 +93,15 @@
 .zombie-app .zombie-phase-actions > span{color:var(--muted);font-size:12px;line-height:1.25;overflow-wrap:anywhere}
 .zombie-app .zombie-phase-actions .primary{padding:6px 10px;min-height:36px;letter-spacing:0}
 .zombie-app .zombie-speeds{display:flex;gap:4px}
+.zombie-app .zombie-prep-clock{display:flex;flex-direction:column;align-items:flex-start;min-width:96px;line-height:1.1}
+.zombie-app .zombie-prep-clock span{font-size:10px;letter-spacing:.06em;text-transform:uppercase;color:var(--muted)}
+.zombie-app .zombie-prep-clock strong{font-size:18px;font-variant-numeric:tabular-nums;color:#f3e2b0}
+.zombie-app .zombie-prep-clock small{font-size:11px;color:#9fd3a4;white-space:nowrap}
+.zombie-app .zombie-prep-clock.paused strong{color:#e9b07a}
+.zombie-app .zombie-prep-clock.paused small{color:#e9b07a}
+.zombie-app .zombie-prep-clock.urgent strong{color:#ff8f70}
+.zombie-civilian-orders{display:grid;grid-template-columns:1fr 1fr;gap:4px;margin-top:6px}
+.zombie-civilian-orders button[aria-pressed="true"]{outline:2px solid #ffce70}
 .zombie-app .zombie-hud > button{flex:none;min-width:32px;padding:5px 7px;letter-spacing:0}
 .zombie-app #zombie-keep.damaged strong{color:var(--red)}
 .zombie-app #zombie-keep.damaged .meter i{background:var(--red)}
