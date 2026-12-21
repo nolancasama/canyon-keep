@@ -161,7 +161,8 @@ test('civilians: Continue removes losses and saves preserve assignments without 
   const saved = g.api.saveZombie(), copy = zombieGame();
   ok(copy.api.loadZombie(saved));
   assert.deepEqual(civilianRecords(copy.state), civilianRecords(g.state));
-  assert.doesNotThrow(() => validateCivilians(copy.state));
+  assert.doesNotThrow(() => validateCivilians(JSON.parse(saved).state), 'canonical save records validate before v11 source runtime is restored');
+  assert.ok(copy.z.civilians.every(c => !Object.hasOwn(c,'evacuation')));
   const invalid = JSON.parse(saved);
   invalid.state.zombie.civilians[0].job = 'construction';
   invalid.state.zombie.civilians[0].site = farm.building;

@@ -3622,3 +3622,94 @@ all navigation remain unchanged. Emplacements have no weapons yet.
 Save version 10 records the level; older saves migrate to level 1 without
 repairing damage. The preparation restart snapshot preserves the purchased level
 and salvage. The API exposes `keepUpgradeQuote()` and `upgradeKeep()`.
+
+### 16.36 Condition and productivity (2026-12-21)
+
+A standing house below `condition.houseHalfBelow` (0.5) of maximum HP provides
+`floor(supportedHousing / 2)` civilian places. Exactly 50% HP retains full
+supported capacity; a destroyed house provides none. Housing totals,
+recruitment and automatic home assignment use the same capacity. Existing
+civilians are not killed or evicted from the settlement when capacity falls.
+
+Salvage buildings multiply gathering time by
+`1 / (condition.gatherFloor + (1 - condition.gatherFloor) * hp / maxHp)`.
+With `gatherFloor:0.5`, full HP gives normal speed, half HP gives 75% speed,
+and a collapsed building remains a work site at 50% speed. Open scrapyards
+and legacy sites without a building retain normal gathering speed. Farms
+retain their existing mean-crop yield multiplier. Existing preparation
+Repair and Repair All restore damaged buildings and below-full farm crop
+through their existing costs and paths. Fractional salvage reserves can be
+gathered and carried without reducing reserve below zero.
+
+### 16.37 Human scent and investigation (2026-12-21)
+
+`scent.js` maintains a pure sparse grid of 2-by-2-tile cells. A deterministic
+accumulator processes each 0.5 simulation seconds. Every living unsheltered
+civilian deposits 1.0 scent/second while working or farming, otherwise 0.3,
+at its own cell. Each sheltered civilian deposits 0.5/second at its house's
+cell or the keep door's cell. Soldiers deposit none. Each step adds deposits,
+clamps cells to 100, multiplies by `0.5^(0.5/150)`, then drops values below
+0.5. This ordering is deliberate: a lone worker's 0.5 deposit decays below
+the retention floor immediately; isolated walking and shelter deposits also
+vanish unless enough scent shares the cell.
+
+Scent runs during active preparation (including Finish Preparation), siege
+and the aftermath shift, and freezes while paused. It never reveals fog.
+Simulation helpers are `scentAt(state,x,y)`, `assetScent(state,asset)` (the
+maximum across footprint cells), and `scentLevel(value)`: null below 10,
+Low at 10, Moderate at 30, High at 60 and Very High at 85. Any future UI
+scent getter must first require an explored tile; this slice exposes no
+scent values to the UI.
+
+A living, non-neutralised ground zombie that is not climbing and has no
+aggro target may investigate farms, houses, salvage buildings or scrapyards;
+the keep is excluded. Evaluations are staggered by zombie ID and occur at
+most once per second. Among assets with scent at least 30 within 10 tiles,
+choose the greatest scent/distance, measured to the footprint. Skip that
+zombie's exhausted assets and assets with six investigators. At most
+`floor(0.2 * livingZombies)` may investigate simultaneously. Scented assets
+are cached per scent revision, with structure changes invalidating the cache;
+there is no per-zombie full-map scan.
+
+Commitment performs one graph search to reachable ground inside or cardinally
+adjacent to the footprint through normal zombie navigation. Unreachable
+assets become exhausted for that zombie without retries. Investigators walk
+the route, dwell for at most eight seconds and spend at most 25 seconds in
+total. They do not switch scents while committed. A live target in aggro
+range interrupts immediately. On completion or timeout, mark the asset
+exhausted, halve its footprint scent and resume the ordinary flow field.
+Combat interruptions mark it exhausted without consuming scent.
+
+Investigative damage shares one per-asset budget across every investigator
+in a siege, recorded as `zombie.investigation = {siege,spent,log}` and reset
+at siege start:
+
+| Asset | Per-siege budget | Damage per investigator per second |
+|---|---:|---:|
+| Farm | 40% of full footprint crop | 0.02 mean crop |
+| House | 25% of maximum HP | 4 HP |
+| Factory, office, depot, warehouse | 15% of maximum HP | 6 HP |
+| Scrapyard | 10% of starting reserve | 2 reserve |
+
+Investigation cannot lower farm crop below 0.1, building HP below 10% of
+maximum HP, or scrapyard reserve below 10% of its original starting reserve,
+including across repeated sieges. Farm damage is distributed over pieces
+still above the floor; already lower pieces are never repaired. It never
+sets destroyed. Ordinary trampling, combat, fire and other destruction paths
+keep their existing rules. Generated sites persist their original
+`startingReserve`; legacy sites missing it capture current reserve at their
+first investigation under these rules. DPS defaults are unchanged.
+
+Save version 11 stores scent cells, the fixed-step remainder and investigation
+budgets/log. Civilian preparation positions, routes, work progress and carried
+loads also resume, so reloading cannot relocate scent sources to their homes.
+Version 10 and older load with empty scent and budgets.
+Preparation restart and the siege retry snapshot restore the matching scent
+and remainder, preventing extra accumulation through restart or save/load.
+Saves remain preparation-only; no mid-siege save format is introduced.
+Victory results expose `investigation:[{kind,building,damageFraction}]`
+separately from ordinary combat defence damage. The read-only
+`investigationStatus()` API exposes each living zombie's commitment,
+exhausted assets and next evaluation, plus the siege budget ledger, for the
+acceptance harness. Report UI, scent inspectors, warnings and fertile land
+remain deferred.

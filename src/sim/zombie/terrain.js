@@ -130,7 +130,7 @@ export function generateSites(state, seed, options = {}) {
     const choice = choices[0];
     if (!choice) continue; // Smaller custom maps can have no eligible annulus.
     sites.push({ id: i + 1, variant: variants[Math.floor(noise(seed, i, 0x187ef639) * variants.length)], x: choice.x, y: choice.y, w: size, h: size,
-      slots: r.slots, reserve: near ? r.nearReserve : r.farReserve, discovered: near, target: near ? r.nearTarget : 0 });
+      slots: r.slots, reserve: near ? r.nearReserve : r.farReserve, startingReserve: near ? r.nearReserve : r.farReserve, discovered: near, target: near ? r.nearTarget : 0 });
   }
   z.sites = sites;
   z.rubble ??= new Uint8Array(width * height);

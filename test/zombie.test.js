@@ -215,12 +215,14 @@ test('zombie: kills pay no salvage, victory pays its reward once, authored encou
   assert.notDeepEqual(announcedEntries(1).map(e=>e.id),announcedEntries(3).map(e=>e.id),'authored approaches change');
 });
 
-test('zombie: pause and speed validate inputs, step remains a deterministic fixed-duration API',()=>{
+test('zombie: pause holds the simulation and running step is deterministic independent of speed',()=>{
   const a=zombieGame(),b=zombieGame();quietSiege(a);quietSiege(b);
   zombie(a,1,1);zombie(b,1,1);
   assert.equal(a.api.setSpeed(3),false);assert.equal(a.api.setSpeed(4),true);
   assert.equal(b.api.pause(),true);
   a.api.step(1);b.api.step(1);
+  assert.equal(b.state.tick,0,'paused simulation does not advance scent or combat');
+  assert.equal(b.api.pause(),true);b.api.step(1);
   assert.equal(a.state.tick,b.state.tick);assert.deepEqual(a.z.zombies,b.z.zombies);
   assert.equal(a.api.returnToTitle(),true);assert.equal(a.state.phase,'title');
 });

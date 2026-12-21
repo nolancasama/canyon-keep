@@ -3713,3 +3713,23 @@ All numbers are configurable defaults in `src/config.js`
   asset separately from combat losses; asset inspectors show condition,
   productivity, repair cost and a qualitative scent (Low / Moderate / High /
   Very High); at most one passive warning per kind per siege.
+
+## 2026-12-21 - Condition and scent implementation, Stage B/C
+
+Implemented condition productivity and budget-capped scent investigation;
+report UI, scent feedback/warnings and fertile land remain deferred. All
+investigation DPS defaults are retained: multiple investigators can reach the
+shared budgets during a normal siege, so no DPS tuning was necessary.
+
+Scrapyard `startingReserve` is the original generated reserve, persisted as
+the reference for both per-siege budgets and the permanent 10% investigative
+floor. A legacy site without that field captures its current reserve at its
+first investigation under the new rules. Gathering preserves fractional reserves and
+loads so investigation cannot cause a negative reserve on the final pickup.
+
+Scent strictly follows gain, clamp, decay, then drop-below-0.5 ordering. At
+the 0.5-second step, a lone worker's deposit decays below 0.5 immediately;
+isolated walking and shelter deposits also disappear. This implements the
+specified retention rule without silently changing gains or decay. The
+fixed-step remainder, grid and budget ledger persist in v11 preparation
+saves and matching restart/retry snapshots; older saves begin empty.

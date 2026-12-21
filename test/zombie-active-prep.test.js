@@ -233,7 +233,7 @@ test('civilians: redirecting a carrier keeps its load, and orders survive a save
   ok(copy.api.zombie.loadZombie(g.api.saveZombie()));
   const again = copy.state.zombie.civilians.find(p => p.id === c.id);
   assert.equal(again.order?.kind, 'move');
-  assert.equal(again.carry, 4);
+  assert.equal((again.work?.load ?? 0) + (again.carry ?? 0), 4, 'v11 resumes the original carried-load split');
   ok(copy.api.zombie.orderCivilian(c.id, { kind: 'shelter' }));
   assert.equal(copy.api.zombie.civilianInfo(c.id).task, 'Ordered: shelter');
 });
@@ -320,7 +320,7 @@ test('salvage buildings: roofs connect to matching walls, cannot be demolished a
 
 test('salvage buildings: saves round-trip exactly and v8 saves gain buildings from their sites', () => {
   const state = createZombieState(123, { settlementSeed: 42 }), text = serializeZombie(state);
-  assert.equal(JSON.parse(text).version, 10);
+  assert.equal(JSON.parse(text).version, 11);
   assert.equal(serializeZombie(deserializeZombie(text)), text);
   const old = JSON.parse(text); old.version = 8;
   old.state.zombie.structures = old.state.zombie.structures.filter(s => s.type !== 'salvagebuilding');

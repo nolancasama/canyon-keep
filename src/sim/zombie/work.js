@@ -3,6 +3,7 @@ import { graph, friendlyGraph, route, doorNodes, keepRoofNodes, isGate } from '.
 import { requestGateOpening, tickGates } from './gates.js';
 import { terrainSize, rubbleAt, rubbleSpeedAt, clearRubbleTile, siteAt, SITE_VARIANTS } from './terrain.js';
 import { assignHomes, shelterTiles, civilianContact, standingHouseIds, nearestGround } from './civilians.js';
+import { stepScent } from './scent.js';
 
 const rules = () => CONFIG.zombie.work;
 const living = c => c.alive !== false;
@@ -12,6 +13,13 @@ const caches = new WeakMap();
 const revision = state => `${state.zombie.structureRevision}:${state.zombie.rampRevision}:${state.zombie.rubbleRevision}`;
 const point = (node, width, size) => ({ x: node % size % width + .5, y: Math.floor(node % size / width) + .5, layer: node >= size ? 1 : 0 });
 const nodeOf = (c, width, size) => c.node ?? Math.floor(c.y) * width + Math.floor(c.x) + (c.layer === 1 ? size : 0);
+
+function salvageGatherSeconds(state, site) {
+  const building = site.building == null ? null : state.zombie.structures.find(s => s.type === 'salvagebuilding' && s.building === site.building);
+  if (!building) return rules().gatherSeconds;
+  const condition = Math.max(0, Math.min(1, building.hp / building.maxHp)), floor = CONFIG.zombie.condition.gatherFloor;
+  return rules().gatherSeconds / (floor + (1 - floor) * condition);
+}
 
 /** Same horizontal-then-vertical tile line as construction drags. */
 export function previewClearance(state, { mode, from, to = from } = {}, dimensions = terrainSize(state)) {
@@ -426,9 +434,11 @@ export function stepWork(state, dt, { zombies = state.zombie.zombies, width, hei
         delete z.clearance[tile]; clearanceCount--; w.target = null; w.path = null; w.state = 'walking';
       }
     } else {
+      const gatherSeconds = salvageGatherSeconds(state, site);
       w.gather += dt;
-      while (w.gather + 1e-9 >= r.gatherSeconds && w.load < r.load && site.reserve > 0) {
-        w.gather -= r.gatherSeconds; w.load++; site.reserve--;
+      while (w.gather + 1e-9 >= gatherSeconds && w.load < r.load && site.reserve > 0) {
+        const amount = Math.min(1, r.load - w.load, site.reserve);
+        w.gather -= gatherSeconds; w.load += amount; site.reserve -= amount;
       }
       if (site.reserve === 0) for (const worker of z.civilians) if (worker.job === 'salvage' && worker.site === site.id) { worker.job = 'idle'; worker.site = null; jobsChanged = true; }
     }
@@ -535,9 +545,9 @@ export function aftermathWork(state) {
     const step = rules().aftermathDt ?? CONFIG.zombie.dt;
     for (let elapsed = 0; elapsed < rules().aftermathSeconds - 1e-9; elapsed += step) {
       const dt = Math.min(step, rules().aftermathSeconds - elapsed);
-      tickGates(state, dt); stepWork(state, dt, { zombies: [] });
+      tickGates(state, dt); stepWork(state, dt, { zombies: [] }); stepScent(state, dt);
     }
-  }
+  } else stepScent(state, rules().aftermathSeconds);
   z.workTotals.aftermathSalvage = z.workTotals.salvageDelivered - before.salvageDelivered;
   z.workTotals.aftermathCleared = z.workTotals.rubbleCleared - before.rubbleCleared;
   if (state.results) Object.assign(state.results, z.workTotals, { salvageAfter: state.salvage + state.results.salvagePayout });
@@ -572,7 +582,8 @@ export function validateWork(state) {
     if (s.building !== undefined && s.building !== null && !z.structures.some(p => p.type === 'salvagebuilding' && p.building === s.building && p.site === s.id)) throw new Error('Invalid salvage building');
     if (!Number.isSafeInteger(s.id) || s.id < 1 || sites.has(s.id) || !SITE_VARIANTS.includes(s.variant) ||
         !Number.isInteger(s.x) || !Number.isInteger(s.y) || s.x < 0 || s.y < 0 || s.w !== 3 || s.h !== 3 || s.x + s.w > width || s.y + s.h > height ||
-        s.slots !== CONFIG.zombie.sites.slots || !Number.isSafeInteger(s.reserve) || s.reserve < 0 || typeof s.discovered !== 'boolean' ||
+        s.slots !== CONFIG.zombie.sites.slots || !Number.isFinite(s.reserve) || s.reserve < 0 ||
+        s.startingReserve !== undefined && (!Number.isFinite(s.startingReserve) || s.startingReserve < 0 || s.reserve > s.startingReserve) || typeof s.discovered !== 'boolean' ||
         !Number.isSafeInteger(s.target) || s.target < 0 || s.target > s.slots || !s.discovered && s.target !== 0) throw new Error('Invalid salvage site');
     sites.add(s.id);
     for (let y = s.y; y < s.y + s.h; y++) for (let x = s.x; x < s.x + s.w; x++) {

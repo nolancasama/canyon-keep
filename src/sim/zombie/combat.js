@@ -10,6 +10,7 @@ import { burnFactor, ignite, ignitePiece, stagger, tickFire } from './fire.js';
 import { collapseBuilding, damageBuilding, trampleFarms } from './buildings.js';
 import { unsupportedWalkways } from './walkways.js';
 import { rubbleSpeedAt } from './terrain.js';
+import { scentedAssets, investigationAsset, consumeAssetScent } from './scent.js';
 
 const directions = [[1, 0], [0, 1], [-1, 0], [0, -1]];
 const rules = () => CONFIG.zombie;
@@ -1035,23 +1036,179 @@ export function canReachArcher(state, zombie) {
 //          shared field) or 'mill' (no route, pacing a cut-off deck)
 function note(zombie, act, step = null, hit = null) { zombie._act = act; zombie._step = step; zombie._hit = hit; }
 
-function tickZombie(state, zombie, dt) {
+// One tick's counters are shared by all decisions. Neither selecting an asset
+// nor walking a committed route scans the map or the rest of the horde.
+function investigationFrame(state) {
+  const frame = { living: 0, active: 0, counts: new Map() };
+  for (const u of state.zombie.zombies) if (alive(u)) {
+    frame.living++;
+    if (u.investigation && !u.neutralised) {
+      frame.active++;
+      const key = u.investigation.key;
+      frame.counts.set(key, (frame.counts.get(key) ?? 0) + 1);
+    }
+  }
+  return frame;
+}
+
+function endInvestigation(state, zombie, frame, consume = true) {
+  const task = zombie.investigation;
+  if (!task) return;
+  const exhausted = zombie.investigationExhausted ??= [];
+  if (!exhausted.includes(task.key)) exhausted.push(task.key);
+  if (consume) {
+    const asset = investigationAsset(state, task.key);
+    if (asset) consumeAssetScent(state, asset);
+  }
+  frame.active = Math.max(0, frame.active - 1);
+  frame.counts.set(task.key, Math.max(0, (frame.counts.get(task.key) ?? 0) - 1));
+  delete zombie.investigation;
+  zombie._moveTo = null; zombie.climb = null; zombie._via = null;
+  zombie.idleSeconds = 0;
+}
+
+function investigationReference(asset) {
+  return asset.kind === 'farm' ? 1 : asset.kind === 'scrapyard'
+    ? (asset.site.startingReserve ??= asset.site.reserve) : asset.pieces[0].maxHp;
+}
+
+function investigationRemaining(state, asset) {
+  const reference = investigationReference(asset), r = rules().investigation;
+  const spent = state.zombie.investigation?.spent[asset.key] ?? 0;
+  const condition = asset.kind === 'farm'
+    ? asset.pieces.reduce((sum, p) => sum + p.crop, 0) / asset.pieces.length
+    : asset.kind === 'scrapyard' ? asset.site.reserve : asset.pieces[0].hp;
+  return Math.max(0, Math.min(reference * r.budgets[asset.kind] - spent, condition - reference * r.minCondition));
+}
+
+function investigativeDamage(state, asset, dt) {
+  const r = rules().investigation, reference = investigationReference(asset);
+  const damage = Math.min(investigationRemaining(state, asset), (r.dps[asset.kind] ?? r.dps.building) * dt);
+  if (!(damage > 0)) return 0;
+  if (asset.kind === 'farm') {
+    // Amounts are fractions of the complete footprint, including old 2x2 farms.
+    // Redistribute over tiles still above the floor; never repair a trampled tile.
+    let left = damage * asset.pieces.length;
+    const pieces = asset.pieces.filter(p => p.crop > r.minCondition);
+    while (left > 1e-12 && pieces.length) {
+      const share = left / pieces.length;
+      for (let i = pieces.length - 1; i >= 0; i--) {
+        const p = pieces[i], take = Math.min(share, p.crop - r.minCondition);
+        p.crop -= take; left -= take;
+        if (p.crop <= r.minCondition + 1e-12) pieces.splice(i, 1);
+      }
+    }
+  } else if (asset.kind === 'scrapyard') asset.site.reserve = Math.max(reference * r.minCondition, asset.site.reserve - damage);
+  else {
+    const hp = Math.max(reference * r.minCondition, asset.pieces[0].hp - damage);
+    for (const p of asset.pieces) p.hp = hp;
+  }
+  const ledger = state.zombie.investigation ??= { siege: state.siegeIndex, spent: {}, log: [] };
+  ledger.spent[asset.key] = (ledger.spent[asset.key] ?? 0) + damage;
+  let entry = ledger.log.find(e => e.key === asset.key);
+  if (!entry) { entry = { key: asset.key, kind: asset.kind, building: asset.building, amount: 0, reference }; ledger.log.push(entry); }
+  entry.amount += damage;
+  return damage;
+}
+
+function investigationGoals(state, asset) {
+  const nav = graph(state), goals = [];
+  for (let y = Math.max(0, asset.y - 1); y <= Math.min(W - 1, asset.y + asset.h); y++) {
+    for (let x = Math.max(0, asset.x - 1); x <= Math.min(W - 1, asset.x + asset.w); x++) {
+      // Cardinal adjacency, including reachable ground inside an open footprint.
+      if ((x < asset.x || x >= asset.x + asset.w) && (y < asset.y || y >= asset.y + asset.h)) continue;
+      const node = y * W + x;
+      if (nav.walk[node] && !activeWall(nav.walls[node])) goals.push(node);
+    }
+  }
+  return goals;
+}
+
+function tickInvestigation(state, zombie, dt, frame) {
+  const r = rules().investigation;
+  if (!zombie.investigation) {
+    if (zombie.layer !== 0 || zombie.climb) return false;
+    // Absolute simulation-time slots stagger ids and survive save/snapshot cloning.
+    zombie.investigationNext ??= state.time + (zombie.id * 0.61803398875 % 1) * r.evalEvery;
+    if (state.time + 1e-9 < zombie.investigationNext) return false;
+    zombie.investigationNext = state.time + r.evalEvery;
+    if (frame.active + 1 > Math.floor(frame.living * r.maxShare)) return false;
+    let best = null, score = -Infinity;
+    for (const asset of scentedAssets(state)) {
+      if (asset.scent < r.threshold || zombie.investigationExhausted?.includes(asset.key) ||
+          (frame.counts.get(asset.key) ?? 0) >= r.maxPerAsset || investigationRemaining(state, asset) <= 1e-9) continue;
+      const dx = Math.max(asset.x + .5 - zombie.x, 0, zombie.x - (asset.x + asset.w - .5));
+      const dy = Math.max(asset.y + .5 - zombie.y, 0, zombie.y - (asset.y + asset.h - .5));
+      const d = Math.hypot(dx, dy);
+      if (d > r.radius) continue;
+      const value = d > 0 ? asset.scent / d : Infinity;
+      if (value > score) { score = value; best = asset; }
+    }
+    if (!best) return false;
+    const path = route(state, nodeOf(zombie), investigationGoals(state, best), { hostile: true });
+    if (!path) { (zombie.investigationExhausted ??= []).push(best.key); return false; }
+    zombie.investigation = { key: best.key, state: 'walking', path, index: 1, elapsed: dt, dwell: 0 };
+    zombie._moveTo = null; zombie._via = 'investigation';
+    frame.active++; frame.counts.set(best.key, (frame.counts.get(best.key) ?? 0) + 1);
+  }
+  const task = zombie.investigation, asset = investigationAsset(state, task.key);
+  if (!asset || task.elapsed >= r.maxSeconds - 1e-9 || investigationRemaining(state, asset) <= 1e-9) {
+    endInvestigation(state, zombie, frame); return false;
+  }
+  zombie._via = 'investigation'; zombie.idleSeconds = 0;
+  if (task.index < task.path.length) {
+    const next = task.path[task.index];
+    if (!edgeExists(graph(state), nodeOf(zombie), next) || next < N && activeWall(graph(state).walls[next])) {
+      endInvestigation(state, zombie, frame); return false;
+    }
+    note(zombie, 'investigate-walk', next);
+    const slow = zombie.layer === 0 && pileMass(state.zombie.corpses, nodeOf(zombie) % N, graph(state).ditches) >= rules().corpseSlowAt ? rules().corpseSlow : 1;
+    if (travel(state, zombie, next, zombie.speed * slow * dt, dt, true)) task.index++;
+  } else {
+    task.state = 'dwelling'; note(zombie, 'investigate-dwell');
+    const work = Math.min(dt, r.dwell - task.dwell, r.maxSeconds - task.elapsed);
+    investigativeDamage(state, asset, Math.max(0, work)); task.dwell += Math.max(0, work);
+    if (task.dwell >= r.dwell - 1e-9 || investigationRemaining(state, asset) <= 1e-9) endInvestigation(state, zombie, frame);
+  }
+  return true;
+}
+
+export function investigationResults(state) {
+  return (state.zombie.investigation?.log ?? []).map(e => ({ kind: e.kind, building: e.building, damageFraction: e.amount / e.reference }));
+}
+
+/** Detached semantic state for acceptance; no scent values or grid are exposed. */
+export function investigationStatus(state) {
+  return { siege: state.zombie.investigation?.siege ?? state.siegeIndex,
+    spent: { ...state.zombie.investigation?.spent }, log: structuredClone(state.zombie.investigation?.log ?? []),
+    zombies: state.zombie.zombies.filter(alive).map(u => ({ id: u.id, neutralised: !!u.neutralised,
+      investigation: u.investigation ? structuredClone(u.investigation) : null,
+      exhausted: [...u.investigationExhausted ?? []], nextEvaluation: u.investigationNext ?? null })) };
+}
+
+function tickZombie(state, zombie, dt, investigations) {
   zombie._push = false;
   if (!alive(zombie)) return;
   let field = flow(state), nav = field.graph, current = nodeOf(zombie);
   const finite = Number.isFinite(field.dist[current]) || canReachArcher(state, zombie);
   zombie.noRouteSeconds = finite ? 0 : (zombie.noRouteSeconds ?? 0) + dt;
   zombie.neutralised = zombie.noRouteSeconds >= rules().neutralSeconds - 1e-9;
-  if (zombie.neutralised) { note(zombie, 'neutralised'); return; }
+  if (zombie.neutralised) { endInvestigation(state, zombie, investigations, false); note(zombie, 'neutralised'); return; }
+  const target = aggroTarget(state, zombie);
+  if (zombie.investigation) {
+    zombie.investigation.elapsed += dt;
+    if (target) endInvestigation(state, zombie, investigations, false);
+    else if (zombie.investigation.elapsed >= rules().investigation.maxSeconds - 1e-9) endInvestigation(state, zombie, investigations);
+  }
   // Burning zombies may stagger, and a screaming one stops attacking (SPEC §16.12).
   if (stagger(state, zombie, dt)) { note(zombie, 'stagger'); return; }
   const stats = kindOf(zombie), keepDamage = rules().wallDps * stats.wallDpsMultiplier * dt;
-  const target = aggroTarget(state, zombie);
   zombie._prey = target?.id ?? null;
   if (target && !zombie.climb && distance(zombie, target) <= rules().meleeRadius && sameLayerComponent(nav, zombie, target)) {
     note(zombie, 'melee');
     damageArcher(state, target, rules().unitDps * stats.unitDpsMultiplier * dt); zombie.idleSeconds = (zombie.idleSeconds ?? 0) + dt; return;
   }
+  if (!target && tickInvestigation(state, zombie, dt, investigations)) return;
   // A zombie hunting the roof's defenders makes for the door, not the masonry.
   const huntingRoof = target && target.layer === 1 && zombie.layer === 0 && onKeep(state, nodeOf(target) % N);
   if (zombie.layer === 0 && !huntingRoof && !zombie.climb && (field.dist[current] === 0 || onKeep(state, current % N))) {
@@ -1253,7 +1410,8 @@ export function stepCombat(state, dt) {
   tickWalkways(state, dt);
   tickGates(state, dt);
   tickArchers(state, dt);
-  for (const zombie of state.zombie.zombies) tickZombie(state, zombie, dt);
+  const investigations = investigationFrame(state);
+  for (const zombie of state.zombie.zombies) tickZombie(state, zombie, dt, investigations);
   trampleFarms(state, dt);
   tickFire(state, dt, damageZombie, destroyPiece);
   // After every death of the tick, so the fallen no longer push.

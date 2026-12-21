@@ -6,7 +6,7 @@ import { W, N, nodeOf, centerOf, graph, friendlyGraph, canStand, route, flow, gr
 import { GATE_MODES, setGateMode, gateStatus, settleGates, tickGates } from './gates.js';
 import { accessReport, stairStatus, missingSurface } from './access.js';
 import { resetFire } from './fire.js';
-import { shotCheck, spawnZombie, stepCombat, pileProgress, startDrawbridge, settleDrawbridges, drawbridgeJammed, detonateCharge, kindOf, sniperModes } from './combat.js';
+import { shotCheck, spawnZombie, stepCombat, pileProgress, startDrawbridge, settleDrawbridges, drawbridgeJammed, detonateCharge, kindOf, sniperModes, investigationResults, investigationStatus } from './combat.js';
 import { resetMorale } from './morale.js';
 import { pillarAt, derivePillars, foundationTiles, supported as walkwayHeld } from './walkways.js';
 import { isRubble, siteAt, generateRubble, generateSites, encodeRubble, decodeRubble, raiseSiteBuildings } from './terrain.js';
@@ -26,6 +26,7 @@ import { initializeEconomy, validateEconomy, recruitmentCheck, spendFood, harves
 import { clearHistory, constructionHistory, forgetSoldierMoves, investment, logisticsPreview, migrateConstruction, refundOf, replayConstruction, selectDemolition, spanPieces, structurePieces, transact, validateInvestments } from './construction.js';
 import { assignWorkers, assignHomes, workerCounts, commuteRoutes, evacuationForecast, resetCivilians, validateCivilians, civilianRecords } from './civilians.js';
 import { initFog, recomputeFog, tickFog, encodeFog, visibility, isVisiblePoint, zombieVisible, visibleZombies, seenHeapMass, siteDiscovered } from './fog.js';
+import { ensureScent, stepScent, validateScent } from './scent.js';
 
 const rules = () => CONFIG.zombie;
 const fail = reason => ({ok:false, reason});
@@ -85,6 +86,8 @@ export function createZombieState(seed=CONFIG.seed,{settlementSeed}={}) {
   prepareEncounter(state);
   for(let i=0;i<rules().startingArchers;i++) state.zombie.reserve.push(newArcher(state));
   initializeEconomy(state);
+  ensureScent(state);
+  state.zombie.investigation={siege:state.siegeIndex,spent:{},log:[]};
   if(Number.isInteger(settlementSeed)) {
     state.zombie.settlementSeed=settlementSeed>>>0;
     generateRubble(state,settlementSeed>>>0);
@@ -272,19 +275,90 @@ function reserveInvalidPosts(state) {
 
 export function serializeZombie(state) {
   if(state.stageId!=='zombie'||state.phase!=='prep'||state.zombie.debug) return null;
-  return JSON.stringify({version:10,state},function(key,value) {
+  return JSON.stringify({version:11,state},function(key,value) {
     if(this===state.zombie&&key==='rubble') return encodeRubble(state);
     if(this===state.zombie&&key==='fog') return {explored:encodeFog(state)};
-    if(this===state.zombie&&key==='civilians') return civilianRecords(state);
+    if(this===state.zombie&&key==='civilians') return savedCivilianRecords(state);
     return isGate(this)&&(key==='motion'||key.startsWith('_gate'))?undefined:value;
   });
+}
+
+const CIVILIAN_RUNTIME=['x','y','layer','node','sheltered','contactSeconds','work','carry'];
+function savedCivilianRecords(state) {
+  const people=new Map(state.zombie.civilians.map(c=>[c.id,c]));
+  return civilianRecords(state).map(record=>{
+    const c=people.get(record.id);
+    if(!Number.isFinite(c.x)) return record;
+    const scentRuntime=Object.fromEntries(CIVILIAN_RUNTIME.filter(key=>c[key]!==undefined).map(key=>[key,c[key]]));
+    if(c.work?.target?.site) scentRuntime.work={...c.work,target:{...c.work.target,site:c.work.target.site.id}};
+    return {...record,scentRuntime};
+  });
+}
+
+// Source positions and their work phase must resume together. Resetting a
+// commuter to home on reload would change the scent deposited at the next step.
+function restoreCivilianRuntime(state,version) {
+  const node=n=>Number.isSafeInteger(n)&&n>=0&&n<2*N;
+  const nonnegative=n=>Number.isFinite(n)&&n>=0;
+  const object=value=>value&&typeof value==='object'&&!Array.isArray(value);
+  for(const c of state.zombie.civilians) {
+    const runtime=c.scentRuntime;delete c.scentRuntime;
+    if(version<11||runtime===undefined) continue;
+    if(!object(runtime)||Object.keys(runtime).some(key=>!CIVILIAN_RUNTIME.includes(key))||
+      !Number.isFinite(runtime.x)||!Number.isFinite(runtime.y)||runtime.x<0||runtime.y<0||runtime.x>=W||runtime.y>=W||![0,1].includes(runtime.layer)||
+      runtime.node!==undefined&&!node(runtime.node)||runtime.sheltered!==undefined&&typeof runtime.sheltered!=='boolean'||
+      runtime.contactSeconds!==undefined&&!nonnegative(runtime.contactSeconds)||runtime.carry!==undefined&&(!nonnegative(runtime.carry)||runtime.carry>rules().work.load)) throw new Error('Invalid saved civilian scent runtime');
+    const w=runtime.work;
+    if(w!==undefined) {
+      if(!object(w)||!['walking','working','farming','idle','commuting','moving','holding','blocked','carrying','evacuating','sheltered','retreating'].includes(w.state)||
+        !nonnegative(w.load)||w.load+(runtime.carry??0)>rules().work.load||
+        ['safeFor','gather','transition'].some(key=>w[key]!=null&&!nonnegative(w[key]))||
+        w.warned!==undefined&&typeof w.warned!=='boolean'||
+        ['revision','blockedRevision'].some(key=>w[key]!==undefined&&typeof w[key]!=='string')||
+        ['path','goals'].some(key=>w[key]!=null&&(!Array.isArray(w[key])||!w[key].every(node)))||
+        w.index!==undefined&&(!Number.isSafeInteger(w.index)||w.index<1||w.path&&w.index>w.path.length)) throw new Error('Invalid saved civilian work');
+      const target=w.target;
+      if(target!=null) {
+        if(!object(target)||!['clear','salvage'].includes(target.kind)||!Number.isInteger(target.spot)||target.spot<0||target.spot>=N||
+          target.kind==='clear'&&(!Number.isInteger(target.tile)||target.tile<0||target.tile>=N)||
+          target.kind==='salvage'&&!state.zombie.sites.some(site=>site.id===target.site)) throw new Error('Invalid saved civilian work target');
+        if(target.kind==='salvage') target.site=state.zombie.sites.find(site=>site.id===target.site);
+      }
+    }
+    // Canonical records merge carried salvage for older saves. Runtime already
+    // records the original split, so replace that merge instead of adding it.
+    delete c.carry;Object.assign(c,runtime);
+  }
+}
+
+// Preparation saves preserve the fixed-step remainder exactly: loading cannot
+// grant an extra scent step or erase a siege's shared investigative budget.
+function validateScentSave(state) {
+  validateScent(state);
+  const {investigation}=state.zombie;
+  const record=value=>value!==null&&typeof value==='object'&&!Array.isArray(value);
+  if(!record(investigation)||!Number.isSafeInteger(investigation.siege)||investigation.siege<1||investigation.siege>state.siegeIndex||
+    !record(investigation.spent)||!Array.isArray(investigation.log)||Object.values(investigation.spent).some(value=>!Number.isFinite(value)||value<0)) throw new Error('Invalid investigation budget');
+  const seen=new Set();
+  for(const entry of investigation.log) {
+    if(!record(entry)||typeof entry.key!=='string'||seen.has(entry.key)||!Object.hasOwn(investigation.spent,entry.key)||
+      !['farm','house','factory','office','depot','warehouse','scrapyard'].includes(entry.kind)||!Number.isSafeInteger(entry.building)||entry.building<1||
+      !Number.isFinite(entry.amount)||entry.amount<0||!Number.isFinite(entry.reference)||entry.reference<=0||
+      entry.amount!==investigation.spent[entry.key]||entry.amount>entry.reference*rules().investigation.budgets[entry.kind]+1e-9) throw new Error('Invalid investigation log');
+    seen.add(entry.key);
+  }
+  if(Object.keys(investigation.spent).some(key=>!seen.has(key))) throw new Error('Invalid investigation log');
 }
 
 // JSON's typed-array object representation is accepted only with exactly N cells.
 export function deserializeZombie(text) {
   const saved=JSON.parse(text), state=saved?.state;
-  if(![1,2,3,4,5,6,7,8,9,10].includes(saved?.version)||state?.stageId!=='zombie'||state.phase!=='prep'||!state.zombie) throw new Error('Invalid Zombie Siege save');
+  if(![1,2,3,4,5,6,7,8,9,10,11].includes(saved?.version)||state?.stageId!=='zombie'||state.phase!=='prep'||!state.zombie) throw new Error('Invalid Zombie Siege save');
   const z=state.zombie,k=ZOMBIE_MAP.keep;
+  if(saved.version<11) {
+    delete z.scent;ensureScent(state);
+    z.investigation={siege:state.siegeIndex,spent:{},log:[]};
+  } else validateScentSave(state);
   if(z.clearance===undefined) z.clearance={};
   if(z.clearCrew===undefined) z.clearCrew=rules().work.clearCrew;
   if(z.aftermathWorked===undefined) z.aftermathWorked=z.survived;
@@ -450,17 +524,19 @@ export function deserializeZombie(text) {
   for(const {site,target} of siteTargets) site.target=target;
   const savedFog=z.fog;
   if(savedFog!==undefined && (!savedFog || typeof savedFog!=='object' || typeof savedFog.explored!=='string')) throw new Error('Invalid fog field');
+  restoreCivilianRuntime(state,saved.version);
   initFog(state,savedFog?.explored,savedFog===undefined);
   return state;
 }
 
 export function stepZombie(state,dt=rules().dt) {
-  if(state.stageId!=='zombie'||state.phase!=='siege') return;
+  if(state.stageId!=='zombie'||state.phase!=='siege'||state.speed===0) return;
   state.time+=dt;state.tick++;
   const z=state.zombie;
   while(z.spawnIndex<z.schedule.length&&z.schedule[z.spawnIndex].t<=state.time) spawnZombie(state,z.schedule[z.spawnIndex++]);
   stepCombat(state,dt);
   stepWork(state,dt);
+  stepScent(state,dt);
   tickFog(state,dt);
   warnGates(state);
   stepOrders(state,ORDER_ACTIONS);
@@ -497,6 +573,7 @@ export function stepPreparation(state,dt=rules().dt,ignorePause=false) {
   tickGates(state,dt);
   tickPrepArchers(state,dt);
   if(stepWork(state,dt,{zombies:[]})) assignHomes(state);
+  stepScent(state,dt);
   tickFog(state,dt);
   z.prepRemaining=Math.max(0,(z.prepRemaining??rules().prep.seconds)-dt);
   return true;
@@ -521,8 +598,9 @@ function finish(state,result,reason) {
   // Damage to the player's defences this siege, by piece id (charges spent
   // are not damage). Pieces built before the siege are in the snapshot.
   const before=new Map(state.snapshot.zombie.structures.filter(s=>s.type!=='charge').map(s=>[s.id,s.hp]));
+  const investigativeHp=new Map((z.investigation?.log??[]).filter(entry=>!['farm','scrapyard'].includes(entry.kind)).map(entry=>[entry.building,entry.amount]));
   let defenceDamage=0;
-  for(const s of z.structures) if(before.has(s.id)) defenceDamage+=Math.max(0,before.get(s.id)-s.hp);
+  for(const s of z.structures) if(before.has(s.id)) defenceDamage+=Math.max(0,before.get(s.id)-s.hp-(investigativeHp.get(s.building)??0));
   const archersAlive=z.archers.filter(alive).length,garrison=state.snapshot.zombie.archers.filter(alive).length;
   const ordersCompleted=new Set(z.command?.completed??[]).size,xpEarned=victoryXp(state,archersAlive,garrison,ordersCompleted);
   const rank=rankForXp(z.leadership.xp+xpEarned);
@@ -534,7 +612,7 @@ function finish(state,result,reason) {
     recoveryMass,corpseLost:z.corpseLost??0,corpseBurned:z.fire?.burned??0,recoverySalvage,victorySalvage,salvagePayout,
     archersAlive,archersLost:garrison-archersAlive,reserveCount:z.reserve.filter(alive).length,ordersCompleted,xpEarned,rank,promoted:rank!==z.leadership.rank,
     campaignComplete:campaignComplete(state),
-    defenceDamage,keepHp:z.keep.hp,keepDamage:state.snapshot.zombie.keep.hp-z.keep.hp,duration:state.time,
+    defenceDamage,investigation:investigationResults(state),keepHp:z.keep.hp,keepDamage:state.snapshot.zombie.keep.hp-z.keep.hp,duration:state.time,
     salvageAfter:state.salvage+salvagePayout};
 }
 
@@ -1018,6 +1096,7 @@ export function zombieApi(getState,setState,returnToTitle) {
       assignHomes(state);
       state.snapshot=structuredClone(state);state.phase='siege';state.time=0;state.tick=0;state.speed=1;
       const z=state.zombie;z.killed=0;z.corpseLost=0;z.archerMass=0;z.blasts=[];delete z.bountySalvage;z.spawned=0;
+      z.investigation={siege:state.siegeIndex,spent:{},log:[]};
       for(const s of z.structures) if(s.type==='charge') {s.state='armed';s.detected=0;s.triggerTime=0;delete s.chain;}z.spawnIndex=0;z.keepReached=false;z.zombies=[];
       for(const a of z.archers) resetMorale(a);
       resetOrders(state);resetZones(state);resetFire(state);
@@ -1106,6 +1185,7 @@ export function zombieApi(getState,setState,returnToTitle) {
     }),
     civilianInfo:read((state,id)=>civilianInfo(state,id)),
     civilians:read(state=>state.zombie.civilians.filter(c=>c.alive!==false).map(c=>civilianInfo(state,c.id))),
+    investigationStatus:read(investigationStatus),
     orderCivilian:run((state,id,order)=>orderCivilian(state,id,order)),
     continue:run(state=>{
       if(state.phase!=='victory'||!state.results) return fail('Victory only');

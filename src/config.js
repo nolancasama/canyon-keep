@@ -291,6 +291,11 @@ for (const type of ['shop', 'warehouse', 'workshop', 'barn']) CONFIG.structures[
 // Zombie Siege has independent balance and no Castle/Frontier resources.
 CONFIG.zombie = {
   startingSalvage: 1500, startingArchers: 12,
+  scent: { cell: 2, workGain: 1.0, walkGain: 0.3, shelterGain: 0.5, max: 100, prune: 0.05, halfLife: 150, step: 0.5, levels: { low: 10, moderate: 30, high: 60, veryHigh: 85 } },
+  investigation: { threshold: 30, radius: 10, maxShare: 0.2, maxPerAsset: 6, dwell: 8, maxSeconds: 25, evalEvery: 1, scentConsume: 0.5,
+    budgets: { farm: 0.4, house: 0.25, factory: 0.15, office: 0.15, depot: 0.15, warehouse: 0.15, scrapyard: 0.1 },
+    minCondition: 0.1, dps: { farm: 0.02, house: 4, building: 6, scrapyard: 2 } },
+  condition: { houseHalfBelow: 0.5, gatherFloor: 0.5 },
   terrain: { rubbleSpeed: 0.65, startRadius: 12, startNoise: 1.5, startCoherence: 0.5, entryMargin: 2, clearPatchShare: 0.1, clearPatchSize: 3 },
   rubbleSalvage: 2,
   work: { clearSeconds: 6, gatherSeconds: 1, load: 15, threatRadius: 6, dangerRadius: 7, resumeSeconds: 4, aftermathSeconds: 120, aftermathDt: 1 / 15, clearCrew: 2 },

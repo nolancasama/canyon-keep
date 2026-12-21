@@ -7,8 +7,13 @@ const E=()=>CONFIG.zombie.economy;
 export const population=state=>state.zombie.archers.filter(a=>a.hp>0).length+state.zombie.reserve.filter(a=>a.hp>0).length+state.zombie.civilians.filter(c=>c.alive!==false).length;
 export const militaryPopulation=state=>state.zombie.archers.filter(a=>a.hp>0).length+state.zombie.reserve.filter(a=>a.hp>0).length;
 export const civilianPopulation=state=>state.zombie.civilians.filter(c=>c.alive!==false).length;
+export function houseHousing(state,house) {
+  if(!standing(house)) return 0;
+  const capacity=buildingAccess(state,buildingPieces(state,house))[0]?.access.housing??0;
+  return house.hp/house.maxHp<CONFIG.zombie.condition.houseHalfBelow?Math.floor(capacity/2):capacity;
+}
 export function housing(state) {
-  return E().keepCivilianHousing+state.zombie.legacyHousing+buildings(state,'house').filter(standing).reduce((n,s)=>n+(buildingAccess(state,buildingPieces(state,s))[0]?.access.housing??0),0);
+  return E().keepCivilianHousing+state.zombie.legacyHousing+buildings(state,'house').reduce((n,s)=>n+houseHousing(state,s),0);
 }
 export function foodStores(state) {
   return logistics(state).stores.map(store=>({...store,

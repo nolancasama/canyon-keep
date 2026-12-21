@@ -74,7 +74,7 @@ test('saves: charges keep their settings; corpses are Float32; old versions stil
   const charge = place(g, 'charge', 50, 50);
   assert.equal(g.api.configureCharge(charge.id, { mode: 'manual', threshold: 20 }).ok, true);
   const text = g.api.saveZombie();
-  assert.equal(JSON.parse(text).version, 10);
+  assert.equal(JSON.parse(text).version, 11);
   const copy = zombieGame(9);
   assert.equal(copy.api.loadZombie(text).ok, true);
   assert.equal(copy.api.saveZombie(), text, 'round trip is exact');

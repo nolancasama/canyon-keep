@@ -3,6 +3,7 @@ import { W, N, doorNodes, centerOf, graph, friendlyGraph, route } from './graph.
 import { buildings, buildingPieces, standing } from './buildings.js';
 import { logistics, buildingAccess } from './logistics.js';
 import { rubbleSpeedAt } from './terrain.js';
+import { houseHousing } from './economy.js';
 
 const rules = () => CONFIG.zombie.civilians;
 const living = c => c.alive !== false;
@@ -180,7 +181,7 @@ export function assignHomes(state) {
   }
   const homes = buildings(state, 'house').filter(standing).map(s => {
     const pieces = buildingPieces(state, s);
-    return { id: s.building, room: buildingAccess(state, pieces)[0]?.access.housing ?? 0,
+    return { id: s.building, room: houseHousing(state, s),
       tiles: perimeter(pieces, logistics(state).walk) };
   }).sort((a, b) => a.id - b.id);
   for (const c of state.zombie.civilians.filter(living).sort(byId)) {
@@ -349,7 +350,7 @@ export function validateCivilians(state) {
       if (!site?.discovered || count > (site.slots ?? CONFIG.zombie.sites.slots)) throw new Error('Invalid salvage worker allocation');
     } else if (!['idle', 'clear'].includes(c.job) || c.site !== null) throw new Error('Invalid civilian workplace');
     if (c.alive === false || runtimeFields.some(key => Object.hasOwn(c, key))) throw new Error('Invalid saved civilian runtime');
-    if (c.carry !== undefined && (!Number.isSafeInteger(c.carry) || c.carry <= 0 || c.carry > CONFIG.zombie.work.load)) throw new Error('Invalid carried salvage');
+    if (c.carry !== undefined && (!Number.isFinite(c.carry) || c.carry <= 0 || c.carry > CONFIG.zombie.work.load)) throw new Error('Invalid carried salvage');
     const o = c.order;
     if (o !== undefined && (!o || typeof o !== 'object' ||
       o.kind === 'move' && !(Number.isSafeInteger(o.node) && o.node >= 0 && o.node < 2 * N && c.job === 'idle') ||
