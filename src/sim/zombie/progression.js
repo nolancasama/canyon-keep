@@ -36,8 +36,9 @@ export function campaignStage(state) {
   return state.siegeIndex > lastSiege ? 'endless' : 'campaign';
 }
 
-export function campaignComplete(state) {
-  return state.siegeIndex === lastSiege && state.phase === 'victory';
+// Asked at the moment a major horde is defeated, before the index advances.
+export function campaignComplete(state, won = state.phase === 'victory') {
+  return state.siegeIndex === lastSiege && won;
 }
 
 export function siegeTitle(state) {
@@ -58,8 +59,8 @@ export function fearMultiplier(state) {
   return 1 - fearPerRank * Math.max(0, index);
 }
 
-export function victoryXp(state, survivors, garrison, ordersCompleted) {
-  if (state.zombie.debug || state.phase !== 'victory' || state.siegeIndex <= state.zombie.leadership.rewarded) return 0;
+export function victoryXp(state, survivors, garrison, ordersCompleted, won = state.phase === 'victory') {
+  if (state.zombie.debug || !won || state.siegeIndex <= state.zombie.leadership.rewarded) return 0;
   const config = CONFIG.zombie.leadership;
   const { hp, maxHp } = state.zombie.keep;
   return config.victoryXp +

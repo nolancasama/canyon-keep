@@ -42,11 +42,10 @@ export function recruitmentCheck(state,count,kind,salvageCost,cap=housing(state)
 // Projection uses virtual store balances and never changes crop, stores or guards.
 export function projectedHarvest(state) {
   const stores=foodStores(state),balances=new Map(stores.map(s=>[s.id,s.holder.food]));
-  const eligible=state.phase==='prep'?null:new Set(state.snapshot?.zombie.structures.filter(s=>s.type==='farm'&&standing(s)).map(s=>s.building)??[]);
   let harvest=0,waste=0;
   const farms=[];
   for(const farm of buildings(state,'farm')) {
-    if(!standing(farm)||eligible&&!eligible.has(farm.building)) continue;
+    if(!standing(farm)) continue;
     const pieces=buildingPieces(state,farm),routes=buildingAccess(state,pieces);
     const workers=state.zombie.civilians.filter(c=>c.alive!==false&&c.job==='farm'&&c.site===farm.building).length;
     const crop=pieces.reduce((sum,s)=>sum+s.crop,0)/pieces.length;
@@ -62,7 +61,7 @@ export function projectedHarvest(state) {
   return {harvest,waste,stored:harvest-waste,farms,stores:[...balances].map(([id,food])=>({id,food}))};
 }
 export function harvest(state) {
-  if(state.phase!=='victory'||state.zombie.harvested>=state.siegeIndex) return {harvest:0,waste:0,stored:0};
+  if(state.phase!=='live'||state.zombie.harvested>=state.siegeIndex) return {harvest:0,waste:0,stored:0};
   const result=projectedHarvest(state);
   for(const store of result.stores) foodStores(state).find(s=>s.id===store.id).holder.food=store.food;
   state.zombie.harvested=state.siegeIndex;

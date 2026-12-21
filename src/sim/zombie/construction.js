@@ -104,7 +104,7 @@ function replayFootprint(source,target) {
 }
 
 function checkReplay(state,transaction,direction) {
-  if(state.phase!=='prep') return fail('Preparation only');
+  if(state.phase!=='live') return fail('Live campaign only');
   const {before,after,keepHp} = transaction, undo = direction==='undo';
   const source = undo?after:before, target = undo?before:after;
   const pieces = new Map(state.zombie.structures.map(s=>[s.id,s]));
@@ -136,7 +136,7 @@ export function constructionHistory(state) {
 
 export function replayConstruction(state,direction,changed) {
   const history = historyBySiege.get(state.zombie), transaction = history?.[direction].at(-1);
-  if(state.phase!=='prep') return {...fail('Preparation only'),label:transaction?.label??null,salvageDelta:0};
+  if(state.phase!=='live') return {...fail('Live campaign only'),label:transaction?.label??null,salvageDelta:0};
   if(!transaction) return {...fail(direction==='undo'?'Nothing to undo':'Nothing to redo'),label:null,salvageDelta:0};
   const check = checkReplay(state,transaction,direction);
   if(!check.ok) return {...check,label:transaction.label,salvageDelta:0};
@@ -249,7 +249,7 @@ function demolitionWarnings(state,pieces) {
 
 export function selectDemolition(state,tiles,warn=true) {
   const none = {ok:false,pieces:[],count:0,refund:0,excluded:[],warnings:[]};
-  if(state.phase!=='prep') return {...none,reason:'Preparation only'};
+  if(state.phase!=='live') return {...none,reason:'Live campaign only'};
   if(!Array.isArray(tiles)) return {...none,reason:'Choose tiles to demolish'};
   const structures = state.zombie.structures, selected = new Map(), visited = new Set(), excluded = [];
   const byTile = new Map(structures.map(s=>[`${s.x},${s.y}`,s]));

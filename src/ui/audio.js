@@ -26,5 +26,10 @@ export class Audio {
     if(e.type==='supplyDelivered'){this.tone(760,.05,'triangle',.012,900);return;}
     switch(e.type){case'arrow':this.tone(680,.1,'triangle',.025,150);break;case'chisel':this.tone(1600,.04,'square',.013,800);break;case'explosion':this.noise(.5,.23,850);this.tone(85,.4,'sine',.2,24);break;case'pendulumRelease':this.tone(90,.7,'sawtooth',.06,230);this.noise(.8,.06,300);break;case'pendulumHit':case'pendulumImpact':this.tone(65,.55,'sine',.23,20);this.noise(.4,.12,900);break;case'bossSlam':this.tone(55,.4,'sine',.16,20);this.noise(.3,.09,500);break;case'bossSpawn':this.tone(110,1.6,'sawtooth',.045,92);this.tone(165,1.3,'triangle',.07,138);break;case'victory':this.tone(262,.4,'triangle',.08);setTimeout(()=>this.tone(330,.45,'triangle',.08),140);setTimeout(()=>this.tone(392,.7,'triangle',.08),280);break;case'defeat':this.tone(180,.6,'triangle',.08,120);setTimeout(()=>this.tone(110,.8,'triangle',.08,65),220);break;}
   }
+  // Evacuation alarm (DESIGN_DECISIONS 2026-12-21): a rising two-tone siren
+  // when sounded, a falling chime for the all-clear; once per toggle.
+  alarm(on){if(!this.context||this.muted)return;const at=t=>setTimeout(t.fn,t.ms);
+    if(on)for(let i=0;i<3;i++){at({ms:i*420,fn:()=>this.tone(520,.36,'sawtooth',.045,880)});}
+    else{this.tone(660,.22,'sine',.05,660);at({ms:220,fn:()=>this.tone(495,.32,'sine',.05,440)});}}
   toggle(){this.muted=!this.muted;return this.muted;}
 }

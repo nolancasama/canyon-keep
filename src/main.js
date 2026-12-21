@@ -46,27 +46,24 @@ function frame(now){
   requestAnimationFrame(frame);
   const elapsed=Math.min(.1,Math.max(0,(now-previous)/1000));previous=now;accumulator=Math.min(accumulator+elapsed,SIM_DT*6);
   try{
-    if(zombieUi.finishingPreparation){
-      accumulator=0;zombieUi.advancePreparationFinish();
-      if(zombieUi.finishingPreparation)return;
-      // The siege begins at its boundary, without advancing combat in this frame.
-    }else{
+    {
     if(game.state.stageId!=='zombie'&&!game.state.scoutReport)game.api.advancePrep(elapsed);
     // Castle settlement clock: runs in preparation unless a report or card is open.
     const econ=game.state.castle?.economy;
     if(econ&&game.state.phase==='prep'&&!game.state.scoutReport&&!castleUi.modalOpen&&econ.speed>0)game.api.stepSettlement(elapsed*econ.speed);
     while(accumulator>=SIM_DT){
       const state=game.state;
-      if(state.phase==='siege'&&state.speed>0)for(let i=0;i<state.speed&&game.state.phase==='siege';i++)game.api.tick();
-      // Active Zombie Siege preparation (SPEC §16.31): the api holds it while
-      // any pause reason stands, so paused time is dropped, never caught up.
-      else if(state.stageId==='zombie'&&state.phase==='prep')game.api.zombie.prepTick(SIM_DT);
+      // The continuous Zombie Siege campaign (DESIGN_DECISIONS 2026-12-21): the
+      // api holds it while any pause reason stands, so paused time is dropped.
+      if(state.stageId==='zombie'){if(state.phase==='live')game.api.zombie.tick(SIM_DT);}
+      else if(state.phase==='siege'&&state.speed>0)for(let i=0;i<state.speed&&game.state.phase==='siege';i++)game.api.tick();
       accumulator-=SIM_DT;
     }
     }
   }catch(error){
     accumulator=0;
     if(game.state.phase==='siege')game.state.speed=0;
+    if(game.state.stageId==='zombie'&&game.state.phase==='live')game.api.zombie.setPauseReason('manual',true);
     reportFrameError('simulation',error);
   }
   try{

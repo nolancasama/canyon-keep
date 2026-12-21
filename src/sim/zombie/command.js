@@ -75,7 +75,7 @@ function release(state, ids) {
   for (const g of groupsOf(state)) g.members = g.members.filter(id => !ids.includes(id));
   for (const a of state.zombie.archers) if (ids.includes(a.id)) delete a.priorityKind;
 }
-const editable = state => ['prep', 'siege'].includes(state.phase) ? null : fail('Preparation or battle only');
+const editable = state => state.phase === 'live' ? null : fail('Live campaign only');
 
 // Validation of one condition or action against the current unlocks. Locked
 // parts refuse with the registry's reason (`locked: true`).
@@ -333,12 +333,12 @@ export function commandApi(run, hooks) {
     }),
     raiseAlarm: run((state, id) => {
       const locked = lockedTool(state, 'alarms'); if (locked) return locked;
-      if (state.phase !== 'siege') return fail('Battle only');
+      if (state.phase !== 'live') return fail('Live campaign only');
       if (!alarmList(state).some(a => a.id === id)) return fail('Choose an alarm');
       return hooks.soundAlarm(state, id, 'Commander');
     }),
     resetAlarm: run((state, id) => {
-      if (state.phase !== 'siege') return fail('Battle only');
+      if (state.phase !== 'live') return fail('Live campaign only');
       const live = state.zombie.command?.alarms?.[id];
       if (!live?.active) return fail('That alarm is not sounding');
       live.active = false; return { ok: true };

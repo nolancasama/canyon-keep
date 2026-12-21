@@ -117,7 +117,7 @@
 .zombie-app .zombie-menu-card .zombie-controls{text-align:left;margin-top:8px}
 .zombie-app #zombie-menu{z-index:5}
 .zombie-app .zombie-theater{display:grid;min-width:0;min-height:0;grid-template-rows:minmax(0,1fr) var(--zombie-status-height)}
-.zombie-app:not(.in-battle) .zombie-theater{grid-template-rows:auto var(--zombie-status-height);align-content:start}
+.zombie-app .zombie-theater{grid-template-rows:auto var(--zombie-status-height);align-content:start}
 .zombie-app .zombie-wrap{
   align-self:center;
   width:min(100%,calc(var(--zombie-map-height) * var(--zombie-aspect,1.6)));
@@ -390,3 +390,6 @@
    is its only scroller. Selection info and contextual commands sit beneath it
    at natural height; the palette keeps at least 160px, and only past that does
    a very long inspection scroll on its own. */
+/* Continuous campaign (DESIGN_DECISIONS 2026-12-21): the horde report sits in a corner and never blocks the map; the evacuation alarm is always in reach. */
+.zombie-app .results.report{background:none;pointer-events:none;justify-content:flex-end;align-items:flex-start;padding:12px}.zombie-app .results.report .result-card{pointer-events:auto;width:340px;max-height:calc(100% - 24px);padding:16px 20px}.zombie-app .results.report .result-card h1{font-size:22px}
+.zombie-alarm{border-color:#a0614f;color:#f0b9a5}.zombie-alarm.sounding{background:#8f3b2c;border-color:#e58d76;color:#fff;animation:alarm-pulse 1.2s infinite}.zombie-alarm-status{font-size:11px;color:var(--muted)}.zombie-alarm-status.warn{color:var(--red)}@keyframes alarm-pulse{50%{box-shadow:0 0 12px #e58d7680}}

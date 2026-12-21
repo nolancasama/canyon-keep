@@ -130,7 +130,7 @@ function zoneView(cache, zone) {
 function editZone(state, id, edit) {
   const locked = lockedTool(state, 'zoneCounts');
   if (locked) return locked;
-  if (!['prep', 'siege'].includes(state.phase)) return fail('Preparation or battle only');
+  if (state.phase !== 'live') return fail('Live campaign only');
   const zones = state.zombie.zones, index = zones.findIndex(zone => zone.id === id);
   if (index < 0) return fail('Choose a custom zone');
   return edit(zones, index);
@@ -161,7 +161,7 @@ export function zoneApi(run) {
     addZone: run((state, name, x0, y0, x1, y1) => {
       const locked = lockedTool(state, 'zoneCounts');
       if (locked) return locked;
-      if (!['prep', 'siege'].includes(state.phase)) return fail('Preparation or battle only');
+      if (state.phase !== 'live') return fail('Live campaign only');
       const zones = state.zombie.zones;
       if (zones.length >= rules.maxZones) return fail('Custom zone limit reached');
       if (!validCommandName(name)) return fail('Enter a zone name');

@@ -102,7 +102,7 @@ export function soundAlarm(state, id, by, at = null) {
 const runtimeOf = (state, group) => state.zombie.command.groups[group.id] ??= { manualUntil: -1, active: null, activeFallback: -1, left: [], skipped: {} };
 // A direct player order to any member suspends its group's movement orders.
 export function noteManual(state, ids) {
-  if (state.phase !== 'siege' || !state.zombie.command) return;
+  if (state.phase !== 'live' || !state.zombie.command) return;
   for (const g of state.zombie.groups ?? []) if (g.members.some(id => ids.includes(id))) {
     const rt = runtimeOf(state, g);
     rt.manualUntil = state.time + rules.manualSeconds;
@@ -315,7 +315,7 @@ function settle(state, actions) {
 
 export function stepOrders(state, actions) {
   const z = state.zombie, c = z.command;
-  if (!c || state.phase !== 'siege') return;
+  if (!c || state.phase !== 'live') return;
   // Casualties leave their groups at once.
   for (const g of z.groups ?? []) if (g.members.length) {
     const kept = g.members.filter(id => z.archers.some(a => a.id === id && alive(a)) ||
@@ -359,7 +359,7 @@ export function stepOrders(state, actions) {
 // Player Fall Back [B] on a group: the next eligible fallback after the
 // active one, else the members' ordinary Fall Back.
 export function groupFallBack(state, group, actions) {
-  if (state.phase !== 'siege') return { ok: false, reason: 'Battle only' };
+  if (state.phase !== 'live') return { ok: false, reason: 'Live campaign only' };
   const ids = members(state, group).map(a => a.id);
   if (!ids.length) return { ok: false, reason: `${group.name} has no living members` };
   if (!group.fallbacks.length) { const r = actions.fallBack(state, ids); if (r.ok) noteManual(state, ids); return r; }

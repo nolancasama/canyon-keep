@@ -139,7 +139,7 @@ test('zombie alerts: compromised, routing and cut-off soldiers focus the affecte
 test('zombie alerts: waves and command alarms use their actual locations and clear when over', () => {
   const g = zombieGameAt(4);
   assert.deepEqual(derive(g).alerts, []);
-  assert.equal(g.api.startSiege().ok, true);
+  assert.equal(g.api.callHordeNow().ok, true);
   const opening = alertFor(derive(g), 'wave:1');
   assert.equal(opening.severity, 'info');
   assert.match(opening.text, /Wave 1 arriving \(North-east/);
@@ -161,7 +161,7 @@ test('zombie alerts: waves and command alarms use their actual locations and cle
 test('zombie alerts: severity precedes recency, the strip caps at three, and updates are pure', () => {
   const g = zombieGameAt(4);
   const gate = southGate(g);
-  assert.equal(g.api.startSiege().ok, true);
+  assert.equal(g.api.callHordeNow().ok, true);
   gate._gateStress = gate._gatePressure = 15;
   const first = derive(g);
   assert.deepEqual(first.alerts.map(a => a.severity), ['warning', 'info']);

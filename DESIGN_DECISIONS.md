@@ -3926,3 +3926,27 @@ cut-off status and a warning per cause.
 ### Rejected or deferred
 - New shelter buildings, recurring food upkeep, a third resource, road speed
   bonuses and walled-district productivity bonuses (plan already excludes them).
+
+### B and C implementation notes (2026-12-21)
+- The live tick is `stepZombie`: horde countdown, ambient spawns, combat, work,
+  scent, fog and orders all run every tick. `prepTick`, `startSiege`,
+  `continue` and `retry` remain only as aliases of `tick`, `callHordeNow`,
+  `dismissReport` and `restartFromCheckpoint`.
+- The countdown holds at 0 (not negative) while ground readiness blocks a
+  horde; the HUD shows "Held" with the reason.
+- **Saves are skipped while a horde is active.** A reload resumes from the last
+  calm save. Saving mid-horde would need schedule, fire and blast state, which
+  is not worth the save size. Rejected: serializing the full battle.
+- At horde start and horde defeat: charges re-arm, ammunition resupplies and
+  undo history clears. At defeat the harvest is paid, corpses are cleared, keep
+  doors rehang, civilians reset to work, the investigation resets and the
+  checkpoint is written. Corpses from ambient fights persist between hordes
+  (saved sparsely).
+- Soldiers' battle orders update their post, so there is no separate
+  preparation walk. Posting sets a route that the ordinary soldier tick walks.
+- The horde report is a non-modal corner card. Esc or "Close report" dismisses
+  it. The defeat card stays modal and offers only "Restart from checkpoint".
+- The layout no longer changes during a horde: the canvas stays at the top of
+  the theater in every state, so the map does not jump when a horde arrives.
+- Alarm: `soundEvacuation` / `allClear`, A key and HUD button, with a siren and
+  all-clear chime. While it sounds, civilians cannot be ordered.

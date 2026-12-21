@@ -299,7 +299,9 @@ CONFIG.zombie = {
   terrain: { rubbleSpeed: 0.65, startRadius: 12, startNoise: 1.5, startCoherence: 0.5, entryMargin: 2, clearPatchShare: 0.1, clearPatchSize: 3 },
   fertile: { patches: 3, minRadius: 6, maxRadius: 9, minDistance: 10, maxDistance: 22, bonus: 0.5, shareNeeded: 0.5 },
   rubbleSalvage: 2,
-  work: { clearSeconds: 6, gatherSeconds: 1, load: 15, threatRadius: 6, dangerRadius: 7, resumeSeconds: 4, aftermathSeconds: 120, aftermathDt: 1 / 15, clearCrew: 2 },
+  // Self-preservation (DESIGN_DECISIONS 2026-12-21): retreat within 6 tiles,
+  // resume only after 8 s with no zombie within 9 tiles of the work.
+  work: { clearSeconds: 6, gatherSeconds: 1, load: 15, threatRadius: 6, dangerRadius: 9, resumeSeconds: 8, clearCrew: 2 },
   sites: { count: 6, slots: 4, nearReserve: 400, farReserve: 800, nearMin: 13, nearMax: 16, farMin: 20, farMax: 28, margin: 1, angleJitter: 0.2, nearTarget: 2,
     // Elevated salvage buildings (DESIGN_DECISIONS 2026-12-20 "Active
     // preparation"). The scrapyard stays an open yard. HP is shared by the
@@ -310,9 +312,14 @@ CONFIG.zombie = {
       factory: { height: 'high', hp: 640, tileCost: 12 },
       office: { height: 'high', hp: 560, tileCost: 12 },
     } },
-  // Active preparation (DESIGN_DECISIONS 2026-12-20): a countdown of unpaused
-  // simulation time; the siege starts when it reaches zero.
+  // Legacy preparation duration is retained only for pre-v13 migration.
   prep: { seconds: 120, saveEvery: 5 },
+  hordes: { first: 300, interval: 300 },
+  ambient: { grace: 180, wandererInterval: 40, wandererMin: 1, wandererMax: 2,
+    wandererCap: 4, capPerHorde: 2, groupMinInterval: 150, groupMaxInterval: 240,
+    groupSize: 4, groupPerHorde: 2, groupCap: 20, hordeExclusion: 60,
+    structureDistance: 20, runnerHorde: 4, runnerShare: 0.2 },
+  safety: { repairSeconds: 5, repairRadius: 3, keepUpgradeSeconds: 10 },
   // Rubble beneath a heap stands in for this many bodies of height. It is
   // never corpse mass, and it never spreads to neighbouring heaps.
   rubbleRampHeight: 5,

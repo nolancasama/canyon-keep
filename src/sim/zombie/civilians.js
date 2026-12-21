@@ -84,7 +84,7 @@ export function workerCounts(state) {
 
 /** Set an exact job/site count, retaining current workers before selecting IDs. */
 export function assignWorkers(state, job, count, site = null) {
-  if (state.phase !== 'prep') return { ok: false, reason: 'Preparation only' };
+  if (state.phase !== 'live') return { ok: false, reason: 'Live campaign only' };
   if (!['farm', 'idle', 'clear', 'salvage'].includes(job) || !Number.isSafeInteger(count) || count < 0) return { ok: false, reason: 'Choose a valid worker count' };
   if (job === 'clear' || job === 'salvage') {
     if (job === 'clear' && count > state.zombie.civilians.filter(living).length) return { ok: false, reason: 'Not enough civilians' };
@@ -126,7 +126,7 @@ export function assignWorkers(state, job, count, site = null) {
 }
 
 export function autoAssignWorkers(state) {
-  if (state.phase !== 'prep') return;
+  if (state.phase !== 'live') return;
   const targets = state.zombie.farmTargets ??= {};
   const farms = buildings(state, 'farm'), existing = new Set(farms.map(s => String(s.building)));
   for (const key of Object.keys(targets)) if (!existing.has(key)) delete targets[key];
@@ -175,7 +175,7 @@ export function autoAssignWorkers(state) {
 
 /** Nearest reachable supported house from each workplace; ties use building ID. */
 export function assignHomes(state) {
-  if (state.phase === 'prep') autoAssignWorkers(state);
+  if (state.phase === 'live') autoAssignWorkers(state);
   for (const c of state.zombie.civilians) if (c.job === 'farm' && !state.zombie.structures.some(s => s.type === 'farm' && s.building === c.site)) {
     c.job = 'idle'; c.site = null;
   }

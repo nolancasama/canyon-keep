@@ -49,7 +49,7 @@ export class DebugPanel {
   }
   /** The living zombie under a canvas point while the panel is open. */
   zombieAt(p) {
-    if (!this.open || this.ui.state.phase !== 'siege') return null;
+    if (!this.open || this.ui.state.phase !== 'live') return null;
     const c = this.ui.camera, rect = this.ui.canvas.getBoundingClientRect(), scale = rect.width / VIEW.width;
     let best = null, distance = 14;
     for (const unit of visibleZombies(this.ui.state)) {
@@ -118,14 +118,14 @@ export class DebugPanel {
         ${button('addSalvage', 'Add salvage')}
         <h3>Settlement economy</h3>
         <label>Add civilians<input data-debug="civilianCount" type="number" min="1" max="${CONFIG.zombie.economy.debugHousing}" value="1"></label>
-        <div class="debug-pair">${button('addCivilians', 'Add civilians', s.phase === 'prep' ? '' : 'disabled')}${button('evacuate', 'Test evacuation', ['prep', 'siege'].includes(s.phase) ? '' : 'disabled')}</div>
+        <div class="debug-pair">${button('addCivilians', 'Add civilians', s.phase === 'live' ? '' : 'disabled')}${button('evacuate', 'Test evacuation', s.phase === 'live' ? '' : 'disabled')}</div>
         <p class="debug-note">${selectedBuilding ? `Selected ${building.type} · ${hp(building)}` : 'Select a standing farm, house or granary to damage it.'}</p>
         <label>Building damage<input data-debug="buildingDamage" type="number" min="1" value="50"></label>
         <div class="debug-pair">${button('damageBuilding', 'Damage selected building', selectedBuilding ? '' : 'disabled')}${button('destroyBuilding', 'Destroy selected building', selectedBuilding ? '' : 'disabled')}</div>
         <label>Siege<select data-debug="siege">${sieges}</select></label>
         <label>Seed<input data-debug="seed" inputmode="numeric" maxlength="10" value="${status.seed}"></label>
         <div class="debug-pair">${button('setSeed', 'Set seed')}${button('restoreSeed', 'Restore seed', 'title="Rewind the random generator to this seed"')}</div>
-        <div class="debug-pair">${button('restart', 'Restart from preparation', `title="Your castle as it stood when this battle began" ${s.phase === 'prep' ? 'disabled' : ''}`)}${button('reset', 'Reset test battle', 'title="Clear the field: starting castle and garrison, same siege and seed"')}</div>`
+        <div class="debug-pair">${button('restart', 'Restart this horde', `title="Your castle as it stood when this horde arrived" ${s.snapshot ? '' : 'disabled'}`)}${button('reset', 'Reset test battle', 'title="Clear the field: starting castle and garrison, same siege and seed"')}</div>`
       : `<p>Test any siege with everything unlocked, on a copy of this castle. Your campaign is not affected.</p>${button('enter', 'Enable Debug Mode', 'class="debug-exit"')}`)
       + `<h3>Economy routes</h3><div class="debug-layers">${Object.entries(ECONOMY_LAYERS).map(([id, [name, hint]]) => button('economyLayer', name, `data-value="${id}" aria-pressed="${this.economyLayers.has(id)}" title="${hint}"`)).join('')}</div>`
       + `<h3>Zombie navigation</h3><div class="debug-layers">${Object.entries(LAYERS).map(([id, [name, hint]]) => button('layer', name, `data-value="${id}" aria-pressed="${this.layers.has(id)}" title="${hint}"`)).join('')}</div>`);
@@ -146,7 +146,7 @@ export class DebugPanel {
   }
   zombieInfo() {
     const i = this.zombie;
-    if (!i) return `<p class="zombie-hint">${this.zombieId != null ? `Zombie ${this.zombieId} is dead.` : this.ui.state.phase === 'siege' ? 'Click a zombie to see its decision. Deselect soldiers first; pausing helps.' : 'Start the siege, then click a zombie to see its decision.'}</p>`;
+    if (!i) return `<p class="zombie-hint">${this.zombieId != null ? `Zombie ${this.zombieId} is dead.` : this.ui.state.phase === 'live' ? 'Click a zombie to see its decision. Deselect soldiers first; pausing helps.' : 'Start the siege, then click a zombie to see its decision.'}</p>`;
     const row = (label, value, bad) => `<div class="debug-row${bad ? ' bad' : ''}"><dt>${label}</dt><dd>${value}</dd></div>`;
     const prey = i.prey && `${SOLDIER[i.prey.kind] ?? 'Archer'} ${i.prey.id}`, building = i.attacking ?? i.breach;
     const target = i.decision === 'melee' || i.chasing ? prey : i.decision === 'keep' || i.via === 'keep' ? 'The keep' : 'None';

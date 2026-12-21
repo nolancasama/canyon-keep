@@ -156,7 +156,7 @@ export class ZombieRenderer {
     }
     const chosen = z.structures.find(s => s.id === ui.selectedStructureId);
     this.selectedSpan = SPANS.has(chosen?.type) ? chosen.span : null;
-    if (state.phase === 'prep' && ui.coverageVisible && ui.coverageData) {
+    if (state.phase === 'live' && ui.coverageVisible && ui.coverageData) {
       this.cacheCoverage(ui.coverageData); c.drawImage(this.coverage, 0, 0);
     }
     // Layer order: masonry, heaps against it, the ground crowd, bridge decks
@@ -168,9 +168,9 @@ export class ZombieRenderer {
     this.economyOverlays(c, state, ui);
     this.clearance(c, state, ui);
     const garrisonOverlay = ui.sideTab === 'garrison' || ui.coverageVisible;
-    if (garrisonOverlay && state.phase === 'prep' && ui.selectedIds?.size) this.roofSlots(c, z);
+    if (garrisonOverlay && state.phase === 'live' && ui.selectedIds?.size) this.roofSlots(c, z);
     this.drawPiles(c, state, ui);
-    if (state.phase === 'prep') this.entries(c, ui.observation?.entries ?? z.entries, ui.blockedEntries);
+    if (state.phase === 'live') this.entries(c, ui.observation?.entries ?? z.entries, ui.blockedEntries);
     if (garrisonOverlay) this.selectedRanges(c, state, ui);
     this.zombies(c, this.visibleEnemies, 0);
     for (const a of z.archers) if (a.hp > 0 && a.layer !== 1&&!a.climb) this.archer(c, a, ui.selectedIds?.has(a.id), ui.hoverUnitId === a.id);
@@ -178,7 +178,7 @@ export class ZombieRenderer {
     for (const s of z.structures) if (s.type === 'walkway') this.walkway(c, s, ui);
     for (const s of z.structures) if(SPANS.has(s.type)){c.save();c.translate(0,-Math.max(0,(this.nav.deckHeight[s.y*ZOMBIE_SIZE+s.x]||s.height||2)-2)*HEIGHT_PX);if(s.type==='bridge')this.bridge(c,s,ui);else this.drawbridge(c,s,ui);c.restore();}
     for (const landing of this.nav.landings ?? []) this.landing(c, {x:landing.anchor%ZOMBIE_SIZE,y:Math.floor(landing.anchor/ZOMBIE_SIZE),dir:landing.dir}, this.nav.deckHeight[landing.anchor]);
-    if(state.phase==='prep'&&ui.coverageVisible&&ui.coverageData?.deckCounts)this.deckCoverage(c,ui.coverageData);
+    if(state.phase==='live'&&ui.coverageVisible&&ui.coverageData?.deckCounts)this.deckCoverage(c,ui.coverageData);
     this.zombies(c, this.visibleEnemies, 1);
     this.civilians(c, state, ui, 1);
     for (const a of z.archers) if (a.hp > 0 && (a.layer === 1||a.climb)) this.archer(c, a, ui.selectedIds?.has(a.id), ui.hoverUnitId === a.id);
@@ -189,8 +189,8 @@ export class ZombieRenderer {
     this.fire(c, state);
     this.arrows(c, state);
     this.blasts(c, z, state);
-    if (state.phase === 'siege' && cam.zoom > VIEW.height / (ZOMBIE_SIZE * TILE)) this.strainMarks(c, z);
-    this.keepLabels(c, z.keep, z.archers, this.visibleEnemies, state.phase === 'siege');
+    if (state.phase === 'live' && cam.zoom > VIEW.height / (ZOMBIE_SIZE * TILE)) this.strainMarks(c, z);
+    this.keepLabels(c, z.keep, z.archers, this.visibleEnemies, state.phase === 'live');
     if (!z.debug?.fogOff) { c.imageSmoothingEnabled = true; c.drawImage(this.fog, 0, 0, WORLD, WORLD); }
     this.siteBadges(c, state, ui);
     if (ui.debug?.open) drawNavigation(c, this.nav, ui);
@@ -218,11 +218,11 @@ export class ZombieRenderer {
       c.fillStyle = '#1b2b23e6'; c.fillRect(view.width - w - 14, 12, w, 24);
       this.label(c, text, view.width - w / 2 - 14, 28, '#ffe4a0', '600 12px system-ui');
     }
-    if (state.phase === 'siege' && state.speed === 0) {
+    if (state.phase === 'live' && state.zombie.pause?.has?.('manual')) {
       if (!ui.debug?.open) { c.fillStyle = '#17252260'; c.fillRect(0, 0, view.width, view.height); }
       this.label(c, 'PAUSED', view.width / 2, 42, '#f5e5b7', '600 20px system-ui');
     }
-    if (state.phase === 'prep' && ui.coverageVisible) this.legend(c);
+    if (state.phase === 'live' && ui.coverageVisible) this.legend(c);
     this.soldierTooltip(c, state, ui);
     if (ui.toast && ui.toast.until > performance.now()) {
       const x = Math.max(150, Math.min(view.width - 150, ((ui.toast.x + .5) * TILE - cam.x) * cam.zoom));
@@ -976,7 +976,7 @@ export class ZombieRenderer {
     // Active preparation gives civilians real bodies (SPEC §16.31): draw them
     // where they are, like in battle. Before the first tick, the old
     // presentation-only commute stands in.
-    const bodies = state.phase !== 'prep' || (state.zombie.civilians ?? []).some(p => p.alive !== false && p.work && Number.isFinite(p.x));
+    const bodies = state.phase !== 'live' || (state.zombie.civilians ?? []).some(p => p.alive !== false && p.work && Number.isFinite(p.x));
     const chosen = ui.selectedCivilianId != null ? state.zombie.civilians?.find(p => p.id === ui.selectedCivilianId && p.alive !== false && !p.sheltered && Number.isFinite(p.x)) : null;
     if (chosen && (chosen.layer === 1 ? 1 : 0) === layer) {
       const tile = Math.floor(chosen.y) * ZOMBIE_SIZE + Math.floor(chosen.x), lift = layer ? (this.nav.deckHeight[tile] || CONFIG.zombie.wallHeight) * HEIGHT_PX : 0;
@@ -1129,7 +1129,7 @@ export class ZombieRenderer {
     const C = CONFIG.zombie.charge, shown = [];
     const hovered = ui.hover && this.byTile?.get(ui.hover.y * ZOMBIE_SIZE + ui.hover.x);
     for (const s of z.structures) if (s.type === 'charge' && (s.id === ui.selectedStructureId || s === hovered)) shown.push({ x: s.x, y: s.y, s });
-    if (ui.tool === 'charge' && ui.hover && this.state.phase === 'prep') shown.push({ x: ui.hover.x, y: ui.hover.y, s: null });
+    if (ui.tool === 'charge' && ui.hover && this.state.phase === 'live') shown.push({ x: ui.hover.x, y: ui.hover.y, s: null });
     for (const { x, y, s } of shown) {
       const cx = (x + .5) * TILE, cy = (y + .5) * TILE;
       const grad = c.createRadialGradient(cx, cy, 0, cx, cy, C.blastRadius * TILE);
@@ -1255,7 +1255,7 @@ export class ZombieRenderer {
     const sx = d.roofX * TILE, sy = d.roofY * TILE;
     c.fillStyle = '#2f3c37cc'; c.fillRect(sx + 5, sy + 4, 10, 9);
     for (let i = 0; i < 3; i++) line(c, sx + 6, sy + 6 + i * 3, sx + 14, sy + 6 + i * 3, door.hp > 0 ? '#cfe3d6' : '#ffb59a', 1.2);
-    if (phase === 'prep') this.label(c, '▲ DOOR', cx, (d.y + 1) * TILE - 2, '#e8dcb0', 'bold 7px system-ui');
+    if (phase === 'live') this.label(c, '▲ DOOR', cx, (d.y + 1) * TILE - 2, '#e8dcb0', 'bold 7px system-ui');
   }
 
   // Free keep-roof positions while archers are selected in preparation.
@@ -1444,9 +1444,10 @@ export class ZombieRenderer {
   // Screen-space signposts only: no DOM hit target and no pointer capture.
   entryArrows(c, state, ui) {
     const z = state.zombie, cam = ui.camera, entries = ui.observation?.entries ?? z.entries ?? [];
-    if (!['prep', 'siege'].includes(state.phase)) return;
-    const threatened = new Set();
-    if (state.phase === 'siege') {
+    if (state.phase !== 'live') return;
+    // During a major horde only entries still sending zombies are signposted.
+    const threatened = new Set(), active = !!z.horde?.active;
+    if (active) {
       // The schedule and the horde retain spawn order throughout battle.
       for (let i = 0; i < (z.schedule?.length ?? 0); i++) {
         const unit = z.zombies[i];
@@ -1461,7 +1462,7 @@ export class ZombieRenderer {
     const feedRight = showing ? (feed.offsetWidth + 40) * k : 0, feedBottom = showing ? (feed.offsetHeight + 30) * k : 0;
     const compass = { 'north-west': 'NW', 'north-east': 'NE', 'east-north': 'ENE', 'east-south': 'ESE', 'south-east': 'SE', 'south-west': 'SW', 'west-south': 'WSW', 'west-north': 'WNW' };
     for (const e of entries) {
-      if (state.phase === 'siege' && !threatened.has(e.id)) continue;
+      if (active && !threatened.has(e.id)) continue;
       const x = ((e.x + .5) * TILE - cam.x) * cam.zoom, y = ((e.y + .5) * TILE - cam.y) * cam.zoom;
       if (x >= 0 && x <= VIEW.width && y >= 0 && y <= VIEW.height) continue;
       const dx = x - cx, dy = y - cy, tx = dx ? (dx < 0 ? left - cx : right - cx) / dx : Infinity;
@@ -1639,7 +1640,7 @@ export class ZombieRenderer {
     for (const a of z.archers) {
       const before = this.cooldowns.get(a.id); this.cooldowns.set(a.id, a.cooldown);
       // Combat is instant in the API. Cooldown resets supply cosmetic shot timing.
-      if (state.phase !== 'siege' || a.hp <= 0 || before == null || a.cooldown <= before + .1) continue;
+      if (state.phase !== 'live' || a.hp <= 0 || before == null || a.cooldown <= before + .1) continue;
       // The simulation records whom each archer actually shot.
       const target = z.zombies.find(e => e.id === a.lastTargetId) ?? null;
       // A machicolation shot leaves from the opening on the wall face, not over the parapet.
@@ -1741,7 +1742,7 @@ export class ZombieRenderer {
     else if (build && ui.hover) this.chip(c, ui, ui.hover.x, ui.hover.y, build, bad ? ACCESS.blocked : ACCESS.connected);
     else if (SPANS.has(ui.tool) && ui.bridgePlan && ui.hover) this.chip(c,ui,ui.hover.x,ui.hover.y,`${ui.bridgePlan.cost} salvage${ui.bridgePlan.landing?' · internal stair included':''}`,ui.bridgePlan.ok?ACCESS.connected:ACCESS.blocked);
     // Deployment and stairs say beside the pointer what will happen, or why not.
-    if (ui.hover && this.state.phase === 'prep' && (ui.groupPlan || bad && ui.tool === 'stairs')) {
+    if (ui.hover && this.state.phase === 'live' && (ui.groupPlan || bad && ui.tool === 'stairs')) {
       const plan=ui.groupPlan, count=plan?.cells?.length??0, total=ui.reserveSelection?.size??0;
       const text = bad ? bad.reason : plan?.reserve ? (count===total?`Deploy ${count}`:`Room for ${count} of ${total}`) : ui.accessPlan?.ok ? ui.surfaceName(ui.accessPlan) : null;
       if (text) this.chip(c, ui, ui.hover.x, ui.hover.y, text, bad ? ACCESS.blocked : ACCESS.connected);

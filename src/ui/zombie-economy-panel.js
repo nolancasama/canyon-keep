@@ -32,7 +32,7 @@ export class EconomyPanel {
   get state(){labelState=this.ui.state;return labelState;}
   sync(){
     const s=this.state,z=s.zombie;
-    const prep=s.phase==='prep';
+    const prep=s.phase==='live';
     const key=prep?preparationEconomyKey(s):JSON.stringify([s.phase,z.structureRevision,z.rubbleRevision,z.rampRevision,z.clearCrew,z.sites,z.keep.food,z.structures.filter(p=>p.type==='granary'&&p.food!==undefined).map(p=>[p.building,p.hp,p.food]),z.civilians.map(c=>[c.id,c.job,c.site,c.home,c.alive,c.sheltered,c.work?.state])]);
     if(this.stateRef===s&&this.key===key)return;
     this.stateRef=s;this.key=key;this.previewKey=null;
@@ -58,7 +58,7 @@ export class EconomyPanel {
       const site=this.state.zombie.sites.find(s=>s.id===Number(value)&&s.discovered);if(!site)return true;
       ui.selectedSiteId=site.id;ui.selectedStructureId=null;ui.selectedIds.clear();ui.reserveSelection.clear();ui.setSideTab('economy',false);ui.refresh();return true;
     }
-    if(this.state.phase!=='prep')return false;
+    if(this.state.phase!=='live')return false;
     let r;
     switch(action){
       case 'prepView':this.view=value;break;
@@ -76,13 +76,13 @@ export class EconomyPanel {
   }
   renderPopover(){
     if(!this.popover)return;
-    if(this.state.phase!=='prep'){this.popover.hidden=true;return;}
+    if(this.state.phase!=='live'){this.popover.hidden=true;return;}
     const s=this.state,z=s.zombie,w=this.workers;
     let content='';
     if(this.resource==='salvage')content=`${Math.floor(s.salvage)} salvage available for construction, repairs and recruitment.`;
     if(this.resource==='food')content=`${this.stores.map(t=>`${storeName(t.id)}: ${t.holder.food}/${t.capacity}`).join('<br>')}<p>Expected next harvest: ${this.harvest.harvest}</p>${this.harvest.farms.map(f=>`<p>${label("farm",f.building)}: ${f.harvest} food (${f.waste} waste)</p>`).join('')}<p>Projected waste: ${this.harvest.waste}</p>`;
     if(this.resource==='population')content=`<p>Civilians: ${w.total} · Soldiers: ${[...z.archers,...z.reserve].filter(a=>a.hp>0).length}</p><p>Civilian housing: ${w.total} / ${this.housing} · Idle civilians: ${w.idle}</p>`;
-    this.popover.hidden=!content||s.phase!=='prep';set(this.popover,content?`<h2>${esc(this.resource)} details</h2>${content}${button('closeResource','Close')}`:'');
+    this.popover.hidden=!content||s.phase!=='live';set(this.popover,content?`<h2>${esc(this.resource)} details</h2>${content}${button('closeResource','Close')}`:'');
   }
   warning(){
     const z=this.state.zombie,warnings=[];
@@ -115,7 +115,7 @@ export class EconomyPanel {
     return `<div class="economy-stepper" role="group" aria-label="${esc(label)}">${button(action,'−',next(Math.max(0,target-1)),`aria-label="Fewer ${esc(label)}" ${target?'':'disabled'}`)}<b title="Worker target">${target}</b>${button(action,'+',next(target+1),`aria-label="More ${esc(label)}" ${reason?'disabled':''}`)}</div>${reason?`<p class="zombie-hint work-refusal">${esc(reason)}</p>`:''}`;
   }
   crewInfo(){
-    const z=this.state.zombie,target=z.clearCrew,count=this.workers.clear,prep=this.state.phase==='prep';
+    const z=this.state.zombie,target=z.clearCrew,count=this.workers.clear,prep=this.state.phase==='live';
     return `<section class="economy-work-row" aria-label="Clearance crew"><h3>Clearance crew</h3><p>${count} current / ${target} target · ${Object.keys(z.clearance).length} designated tiles</p>${prep?this.workStepper('clearCrew',target,null,'clearance crew',this.clearIncreaseReason()):''}</section>`;
   }
   siteInfo(site){
@@ -125,15 +125,15 @@ export class EconomyPanel {
     const standingRoof=pieces.filter(p=>!p.destroyed&&p.hp>0);
     const condition=first?Math.max(0,Math.min(1,first.hp/first.maxHp)):Math.max(0,Math.min(1,site.reserve/(site.startingReserve||site.reserve||1)));
     const speed=first?CONFIG.zombie.condition.gatherFloor+(1-CONFIG.zombie.condition.gatherFloor)*condition:1;
-    const quote=first&&this.state.phase==='prep'?this.ui.api.repairQuote(first.x,first.y):null;
+    const quote=first&&this.state.phase==='live'?this.ui.api.repairQuote(first.x,first.y):null;
     const feedback=`<p>Condition ${Math.round(condition*100)}% · Gathering ${Math.round(speed*100)}% speed${quote?.cost?` · Repair ${Math.ceil(quote.cost)} salvage`:''}</p>${this.feedback(site.variant,first?.building??site.id,pieces,site)}`;
     const roof=!first?'<p>Open yard · no roof</p>':!standingRoof.length?'<p>Building collapsed · its rubble stays a work site</p>':
       `<p>${first.high?'High':'Standard'} roof · deck height ${first.high?CONFIG.zombie.highWallHeight:CONFIG.zombie.wallHeight} · ${Math.ceil(first.hp)}/${first.maxHp} HP</p><p>Roof ${standingRoof.some(p=>fromKeep(this.state,N+p.y*W+p.x))?'reachable from the keep':'not connected · build a stair or wall to it'}</p>`;
-    return `<section class="economy-work-row" data-site-id="${site.id}"><h3>${button('inspectSite',esc(this.siteName(site)),site.id)}</h3><p>${site.reserve} reserve · <b>${status}</b></p>${feedback}${roof}<p>Workers ${count}/${site.slots} slots · ${site.target} target</p>${this.state.phase==='prep'?this.workStepper('siteTarget',site.target,site.id,`${this.siteName(site)} workers`,this.siteIncreaseReason(site)):''}</section>`;
+    return `<section class="economy-work-row" data-site-id="${site.id}"><h3>${button('inspectSite',esc(this.siteName(site)),site.id)}</h3><p>${site.reserve} reserve · <b>${status}</b></p>${feedback}${roof}<p>Workers ${count}/${site.slots} slots · ${site.target} target</p>${this.state.phase==='live'?this.workStepper('siteTarget',site.target,site.id,`${this.siteName(site)} workers`,this.siteIncreaseReason(site)):''}</section>`;
   }
   stepper(job,count,site='keep',max=this.workers.total){return `<div class="economy-stepper">${button('workers','−',`${job}:${site}:${Math.max(0,count-1)}`,`aria-label="Fewer farm ${site} workers" ${count?'':'disabled'}`)}<b>${count}/2</b>${button('workers','+',`${job}:${site}:${count+1}`,`aria-label="More farm ${site} workers" ${count>=max?'disabled':''}`)}</div>`;}
   render(){
-    if(!this.el)return;const prep=this.state.phase==='prep',view=this.ui.sideTab??this.view;this.el.hidden=view!=='economy';
+    if(!this.el)return;const prep=this.state.phase==='live',view=this.ui.sideTab??this.view;this.el.hidden=view!=='economy';
     if(this.el.hidden){this.renderPopover();return;}
     let body='';
     if(view==='build')body='';
@@ -142,7 +142,7 @@ export class EconomyPanel {
     set(this.el,`<div class="economy-view" data-side-view="${view}">${body}</div>`);this.renderPopover();
   }
   buildingInfo(s){
-    const pieces=buildingPieces(this.state,s),prep=this.state.phase==='prep';
+    const pieces=buildingPieces(this.state,s),prep=this.state.phase==='live';
     const crop=s.type==='farm'?pieces.reduce((n,p)=>n+p.crop,0)/pieces.length:0,condition=s.type==='farm'?crop:Math.max(0,s.hp/s.maxHp);
     const capacity=s.type==='house'?buildingAccess(this.state,pieces)[0]?.access.housing??0:0;
     const quote=prep?this.ui.api.repairQuote(s.x,s.y):null;

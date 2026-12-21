@@ -140,7 +140,7 @@ export function fallbackStatus(state, archer) {
   const target = fallbackNode(archer);
   if (target < 0) return null;
   if (!standing(graph(state), target)) return 'lost';
-  const from = state.phase === 'siege' ? nodeOf(archer) : nodeOf(archer.post);
+  const from = nodeOf(archer);
   return from === target || route(state, from, [target]) ? 'available' : 'blocked';
 }
 

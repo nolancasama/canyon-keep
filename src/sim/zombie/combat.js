@@ -460,7 +460,7 @@ function spawnTile(state, entry, id) {
 }
 
 export function spawnZombie(state, entry) {
-  const id = state.nextId++, lane = laneOf(id), from = spawnTile(state, entry, id);
+  const id = state.nextId++, lane = laneOf(id), from = entry.exact ? { x: entry.x, y: entry.y } : spawnTile(state, entry, id);
   const kind = entry.kind ?? 'shambler', stats = kindOf(entry);
   const hp = stats.hp * zombieHpMultiplier(state.siegeIndex);
   const zombie = {
@@ -469,8 +469,11 @@ export function spawnZombie(state, entry) {
     speed: rules().zombieSpeed * stats.speedMultiplier * (1 + (random(state) * 2 - 1) * rules().speedVariation),
     neutralised: false, noRouteSeconds: 0, idleSeconds: 0, climb: null,
   };
+  // Ambient wanderers and roaming groups (DESIGN_DECISIONS 2026-12-21,
+  // continuous gameplay) never count toward a major horde's total.
+  if (entry.ambient) { zombie.ambient = entry.ambient; if (entry.group != null) zombie.group = entry.group; }
   state.zombie.zombies.push(zombie);
-  state.zombie.spawned = (state.zombie.spawned ?? 0) + 1;
+  if (!entry.ambient) state.zombie.spawned = (state.zombie.spawned ?? 0) + 1;
   return zombie;
 }
 

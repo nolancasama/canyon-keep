@@ -55,25 +55,28 @@ export async function startZombie(page, { siegeIndex = 1, pieces = [], posts = [
   precondition(fixture, 'Zombie Siege fixture setup').toBeNull();
   await pollPrecondition(() => readState(page, () => {
     const { __game: game, __zombieUi: ui } = window;
-    return ui.lastState === game.state && ui.lastPhase === 'prep' ? game.state.siegeIndex : null;
-  }), 'the UI entered preparation for the requested siege').toBe(siegeIndex);
+    return ui.lastState === game.state && ui.lastPhase === 'live' ? game.state.siegeIndex : null;
+  }), 'the UI entered the live campaign for the requested siege').toBe(siegeIndex);
   await precondition(canvas(page), 'the Zombie Siege canvas is visible').toBeVisible();
 }
 
+// The campaign is continuous (DESIGN_DECISIONS 2026-12-21): a major horde
+// arrives on its countdown. Tests call it at once through the api, which is
+// what the countdown reaching zero does; there is no Start Siege button.
 export async function startSiege(page) {
-  const start = action(page, 'start');
-  await precondition(start, 'the HUD Start Siege button is visible and ready').toBeVisible();
-  await precondition(start, 'the HUD Start Siege button is enabled').toBeEnabled();
-  await start.click();
-  await pollPrecondition(() => phase(page), 'the HUD Start Siege click entered battle').toBe('siege');
+  const result = await readState(page, () => window.__game.api.zombie.callHordeNow());
+  precondition(result?.ok, `the next horde can be called now (${result?.reason ?? ''})`).toBe(true);
+  await pollPrecondition(() => hordeActive(page), 'the horde is attacking').toBe(true);
 }
 
 export async function pauseSiege(page) {
   const pause = action(page, 'pause');
-  await precondition(pause, 'the HUD offers Pause in a running battle').toHaveText(/Pause/);
+  await precondition(pause, 'the HUD offers Pause while the campaign runs').toHaveText(/Pause/);
   await pause.click();
-  await pollPrecondition(() => readState(page, () => window.__game.state.speed), 'the battle is paused').toBe(0);
+  await pollPrecondition(() => readState(page, () => window.__game.api.zombie.pauseState().manual), 'the campaign is paused').toBe(true);
 }
+
+export const hordeActive = page => readState(page, () => !!window.__game.state.zombie.horde?.active);
 
 export const phase = page => readState(page, () => window.__game.state.phase);
 

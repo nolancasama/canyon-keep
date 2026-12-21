@@ -61,7 +61,7 @@ export function requestGateOpening(state, gate) {
 }
 
 export function setGateMode(state, id, mode) {
-  if (!['prep', 'siege'].includes(state.phase)) return { ok: false, reason: 'Preparation or battle only' };
+  if (state.phase !== 'live') return { ok: false, reason: 'Live campaign only' };
   const gate = state.zombie.structures.find(s => s.id === id);
   if (!intact(gate)) return { ok: false, reason: 'Choose an intact gate' };
   if (!GATE_MODES.includes(mode)) return { ok: false, reason: 'Choose Automatic, Hold Open or Locked' };
@@ -74,14 +74,9 @@ export function setGateMode(state, id, mode) {
     delete gate.motion; delete gate._gateIdle;
     physical(state, gate, true);
   } else {
-    // A preparation command on an empty passage takes effect at once, even
-    // while paused; after that, running preparation uses battle timing in
-    // tickGates (SPEC §16.33).
+    // Commands request normal gate motion; pause holds that motion in place.
     const use = useOf(state, gate);
-    if (state.phase === 'prep') {
-      delete gate.motion;
-      if (!use.obstructed) physical(state, gate, false);
-    } else if (mode === 'locked' && gate.open && !use.obstructed) {
+    if (mode === 'locked' && gate.open && !use.obstructed) {
       const total = CONFIG.zombie.gateCloseSeconds;
       gate.motion ??= { to: 'closed', remaining: total, total };
     }

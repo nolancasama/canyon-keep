@@ -20,7 +20,7 @@ function ladderCorner(x,y,dir) {
   return {n:{x,y},e:{x:x+1,y},s:{x:x+1,y:y+1},w:{x,y:y+1}}[dir];
 }
 export function rotateHouseLadder(state,s,dir) {
-  if(state.phase!=='prep') return {ok:false,reason:'Preparation only'};
+  if(state.phase!=='live') return {ok:false,reason:'Live campaign only'};
   if(s?.type!=='house'||!standing(s)||!s.ladder) return {ok:false,reason:'Choose an intact house ladder'};
   if(!['n','e','s','w'].includes(dir)) return {ok:false,reason:'Choose a ladder direction'};
   const pieces=buildingPieces(state,s),corner=ladderCorner(Math.min(...pieces.map(p=>p.x)),Math.min(...pieces.map(p=>p.y)),dir);
@@ -32,7 +32,7 @@ export function rotateHouseLadder(state,s,dir) {
 }
 export function previewBuilding(state,type,x,y,options={}) {
   const cost=E().prices[type], fail=reason=>({ok:false,reason,cost}), free=options?.starting===true;
-  if(state.phase!=='prep') return fail('Preparation only');
+  if(state.phase!=='live') return fail('Live campaign only');
   if(!isBuilding({type})) return fail('Choose a settlement building');
   if(!Number.isInteger(x)||!Number.isInteger(y)) return fail('Unbuildable ground');
   const k=state.zombie.keep,d=CONFIG.zombie.keepDoor,size=buildingSize(type);
@@ -164,7 +164,7 @@ export function trampleFarms(state,dt) {
   }
 }
 export function replant(state,s) {
-  if(state.phase!=='prep'||s?.type!=='farm') return {ok:false,reason:'Choose a farm in preparation'};
+  if(state.phase!=='live'||s?.type!=='farm') return {ok:false,reason:'Choose a farm in a live campaign'};
   const pieces=buildingPieces(state,s),missing=1-pieces.reduce((sum,p)=>sum+p.crop,0)/pieces.length;
   const cost=Math.ceil(E().replantCost*missing-1e-9);
   if(state.salvage<cost) return {ok:false,reason:'Not enough salvage',cost};

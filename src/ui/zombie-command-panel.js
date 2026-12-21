@@ -79,7 +79,7 @@ export class CommandPanel {
     return this.pick?.groupId != null && (this.pick.groupId !== group?.id || !this.matchesSelection(group));
   }
   notice(text) { this.message = text; this.messageUntil = performance.now() + 4000; }
-  result(r, success) { if (!r) return; if (r.ok) { if (success) this.notice(success); if (this.state.phase === 'prep') this.ui.save?.(); } else this.notice(r.reason); this.render(); }
+  result(r, success) { if (!r) return; if (r.ok) { if (success) this.notice(success); if (this.state.phase === 'live') this.ui.save?.(); } else this.notice(r.reason); this.render(); }
   toggle(force) {
     this.open = force ?? !this.open;
     if (!this.open) {
@@ -169,7 +169,7 @@ export class CommandPanel {
         this.groupId = id; this.draft = null; this.pick = null;
         ui.reserveSelection.clear(); ui.selectedIds = new Set(group.members.filter(id => this.state.zombie.archers.some(a => a.id === id && a.hp > 0))); ui.selectedStructureId = null;
         ui.movePending = false; ui.fallbackPending = false;
-        ui.tool = this.state.phase === 'prep' ? 'post' : 'select';
+        ui.tool = this.state.phase === 'live' ? 'post' : 'select';
         ui.preview(); ui.refresh(); return;
       }
       case 'newGroup': {
@@ -293,7 +293,7 @@ export class CommandPanel {
     if (alerts?.has(`compromised:group:${group.id}`)) warnings.push('Position compromised');
     if (members.some(a => a.moraleState === 'routing')) warnings.push('Routing');
     if (alerts?.has(`cut-off:group:${group.id}`) ||
-      this.state.phase === 'prep' && members.some(a => !fromKeep(this.state, nodeOf(a)))) warnings.push('Cut off');
+      this.state.phase === 'live' && members.some(a => !fromKeep(this.state, nodeOf(a)))) warnings.push('Cut off');
     return `<button class="zombie-group-row" data-cmd="selectGroup" data-value="${group.id}" aria-pressed="${active}" title="Select ${esc(group.name)} · double-click to focus [Z]">
       <strong>${esc(group.name)}</strong><span>${members.length} soldier${members.length === 1 ? '' : 's'}</span><span>${stance}${letter ? ` · Fallback ${letter}` : ''}</span>
       ${warnings.length ? `<span class="zombie-group-warning"><span aria-hidden="true">⚠</span> ${warnings.join(' · ')}</span>` : ''}</button>`;
@@ -306,8 +306,8 @@ export class CommandPanel {
     if (this.pickSelectionChanged(g)) this.pick = null;
     if (this.pick || ui.intent.kind === 'command') ui.preview();
     ui.refreshPointer();
-    if (!passive) ui.renderPending(!['prep', 'siege'].includes(s.phase));
-    const sel = ui.selectedIds.size, battle = s.phase === 'siege';
+    if (!passive) ui.renderPending(s.phase !== 'live');
+    const sel = ui.selectedIds.size, battle = s.phase === 'live';
     const live = z.archers.filter(a => a.hp > 0);
     const rows = groups.map(group => this.rosterRow(group, live.filter(a => group.members.includes(a.id)), this.matchesSelection(group)));
     html(this.el.groups, rows.join(''));
@@ -432,7 +432,7 @@ export class CommandPanel {
     return `<h3>Zones · zombies inside</h3><ul class="zombie-command-list">${rows}</ul><div class="zombie-command-tools"><button data-cmd="addZone" aria-pressed="${this.pick?.kind === 'zone'}" ${zones.filter(z => typeof z.id === 'number').length >= CONFIG.zombie.command.maxZones ? 'disabled' : ''}>Pick zone corners</button></div>`;
   }
   alarmTab() {
-    const s = this.state, battle = s.phase === 'siege', custom = unlocked(s, 'customAlarms');
+    const s = this.state, battle = s.phase === 'live', custom = unlocked(s, 'customAlarms');
     const rows = this.api.alarms().map(a => `<li class="${a.active ? 'blocked' : ''}"><div class="zombie-command-row"><span>${esc(a.name)}${a.active ? ` · sounding (${esc(a.by)})` : ''}</span><span class="zombie-command-tools">${battle ? (a.active ? `<button data-cmd="resetAlarm" data-value="${a.id}">Reset</button>` : `<button data-cmd="raiseAlarm" data-value="${a.id}">Raise</button>`) : ''}${a.custom ? `<button data-cmd="alarmRemove" data-value="${a.id}" aria-label="Delete alarm">✕</button>` : ''}</span></div></li>`).join('');
     return `<h3>Alarms</h3><ul class="zombie-command-list">${rows}</ul>${custom ? `<div class="zombie-command-row"><input data-alarm-name maxlength="48" placeholder="New alarm name" aria-label="New alarm name"><button data-cmd="addAlarm">Add</button></div>` : `<p class="zombie-hint">🔒 ${esc(lockedTool(s, 'customAlarms').reason)}</p>`}<p class="zombie-hint">An alarm sounds once; reset it to let it sound again. It only coordinates groups.</p>`;
   }
@@ -441,7 +441,7 @@ export class CommandPanel {
     return log.length ? `<h3>Recent</h3><ul class="zombie-command-list">${log.slice(-6).reverse().map(e => `<li class="${e.kind === 'blocked' ? 'blocked' : ''}">${Math.floor(e.time / 60)}:${String(Math.floor(e.time % 60)).padStart(2, '0')} ${esc(e.text)}</li>`).join('')}</ul>` : '';
   }
   renderFeed() {
-    const s = this.state, battle = s.phase === 'siege', feedSeconds = CONFIG.zombie.command.feedSeconds;
+    const s = this.state, battle = s.phase === 'live', feedSeconds = CONFIG.zombie.command.feedSeconds;
     const workKey=`${s.siegeIndex}:${s.phase}`;
     if(this.workerFeedState!==s||this.workerFeedKey!==workKey){this.workerFeedState=s;this.workerFeedKey=workKey;this.workerStates=new Map();this.workerMessages=[];this.workerNoticeAt={};}
     if(battle){

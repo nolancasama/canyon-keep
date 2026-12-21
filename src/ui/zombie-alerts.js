@@ -151,7 +151,7 @@ function informationAlerts(state, keepTarget, add) {
 export function deriveZombieAlerts(state, observation, previous) {
   const active = new Map();
   const economyNotices = new Map(previous?.economyNotices);
-  if (state.phase !== 'siege') return { alerts: [], memory: { active, order: 0, economyNotices: new Map() } };
+  if (state.phase !== 'live') return { alerts: [], memory: { active, order: 0, economyNotices: new Map() } };
   let order = previous?.order ?? 0;
   const add = (key, severity, icon, text, target, selection) => {
     const alert = { key, severity, icon, text, target, ...selection };

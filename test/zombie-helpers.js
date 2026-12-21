@@ -2,7 +2,8 @@ import assert from 'node:assert/strict';
 import { createGame } from '../src/sim/campaign.js';
 import { spawnZombie } from '../src/sim/zombie/combat.js';
 import { encounterAt } from '../src/sim/zombie/encounters.js';
-import { setInstantDeployment } from '../src/sim/zombie/zombie.js';
+import { setInstantDeployment, serializeZombie } from '../src/sim/zombie/zombie.js';
+import { CONFIG } from '../src/config.js';
 
 // Mechanics fixtures place soldiers on their posts at once; physical
 // deployment has its own tests (zombie-active-prep.test.js).
@@ -84,3 +85,39 @@ export function until(g,predicate,seconds,dt=1/10) {
 // Player-built and starting structures, without the seeded salvage-site
 // buildings every campaign map now carries (SPEC §16.32).
 export const built=structures=>structures.filter(s=>s.type!=='salvagebuilding');
+
+// ---- Continuous campaign helpers (DESIGN_DECISIONS 2026-12-21) ----
+
+// An old-format save made from the current calm state: phase 'prep', a
+// preparation countdown and dense, empty corpses, as v1–v12 saves held them.
+// Callers then reshape the version-specific fields they are testing.
+export function legacySave(g,version=12) {
+  const saved=JSON.parse(serializeZombie(g.state));
+  const s=saved.state,z=s.zombie;
+  saved.version=version;s.phase='prep';
+  z.prepRemaining=Math.min(z.horde.countdown,CONFIG.zombie.prep.seconds);
+  for(const key of ['horde','ambient','alarm','hordeBlocked','keepHitAt']) delete z[key];
+  delete s.checkpoint;delete s.results;
+  z.zombies=[];
+  z.corpses=Object.fromEntries(Array.from({length:64*64},(_,t)=>[t,0]));
+  return saved;
+}
+
+// Step until the active horde is defeated; returns whether it was.
+export function untilHordeDefeated(g,seconds=600,dt=1/10) {
+  const index=g.state.siegeIndex;
+  return until(g,()=>g.state.siegeIndex>index||g.state.phase==='defeat',seconds,dt)&&g.state.siegeIndex>index;
+}
+
+// Defeat the active horde at once: every horde zombie dies and nothing more is
+// scheduled. Rewards, checkpoint and countdown follow the live rules.
+export function beatHorde(g) {
+  assert.equal(g.z.horde.active,true,'a horde is active');
+  g.z.schedule=[];g.z.spawnIndex=g.z.entries?.length??0;
+  for(const unit of g.z.zombies) if(!unit.ambient) unit.hp=0;
+  g.z.totalZombies=g.z.spawned;
+  assert.equal(untilHordeDefeated(g,30),true,'horde defeated');
+}
+
+// Let timed motions (gates, drawbridges, deployment walks) finish.
+export const settle=(g,seconds=5)=>{for(let i=0;i<seconds*10;i++) g.api.step(.1);};

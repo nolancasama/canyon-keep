@@ -49,7 +49,7 @@ export function debugApi({ getState, setState, returnToTitle, run, prepareEncoun
   let parked = null;
   const sandbox = fn => run((state, ...args) => state.zombie.debug ? fn(state, ...args) : fail('Debug sandbox only'));
   // Siege and seed changes start from a preparation: mid-battle, the one before it.
-  const preparation = state => state.phase === 'prep' ? state : restorePreparation(state);
+  const preparation = state => state.phase === 'live' && !state.zombie.horde?.active ? state : restorePreparation(state);
   const reseed = (state, seed) => {
     state.zombie.debug.seed = state.zombie.encounterSeed = seed;
     state.rng = createRng(seed);
@@ -62,7 +62,7 @@ export function debugApi({ getState, setState, returnToTitle, run, prepareEncoun
     if (!Number.isFinite(amount) || amount <= 0) return fail('Choose positive damage');
     if (damageBuilding(state, piece, amount) <= 0) destroyPiece(state, piece);
     changed(state);
-    if (state.phase === 'prep') assignHomes(state);
+    if (state.phase === 'live') assignHomes(state);
     return { ok: true, building: piece.building, hp: piece.hp, destroyed: piece.destroyed };
   };
   return {
@@ -85,7 +85,9 @@ export function debugApi({ getState, setState, returnToTitle, run, prepareEncoun
       const origin = getState(), fromTitle = origin.phase === 'title';
       if (!fromTitle && origin.stageId !== 'zombie') return fail('No Zombie Siege');
       if (origin.zombie?.debug) return fail('Already in the debug sandbox');
-      const next = fromTitle ? create(CONFIG.seed) : structuredClone(origin.phase === 'prep' ? origin : origin.snapshot);
+      const calm = origin.phase === 'live' && !origin.zombie.horde?.active;
+      const next = fromTitle ? create(CONFIG.seed) : structuredClone(calm ? origin : origin.checkpoint?.state ?? origin);
+      delete next.checkpoint; delete next.snapshot; delete next.results; next.phase = 'live';
       next.zombie.fertile = new Uint8Array(Math.ceil(N / 8));
       next.zombie.debug = { unlockAll: true, unlimitedSalvage: true, unlimitedFood: true,
         salvage: next.salvage, food: rememberFood(next), seed: 0 };
@@ -122,7 +124,7 @@ export function debugApi({ getState, setState, returnToTitle, run, prepareEncoun
       return { ok: true };
     }),
     debugAddCivilians: sandbox((state, count = 1, job = 'idle') => {
-      if (state.phase !== 'prep') return fail('Preparation only');
+      if (state.phase !== 'live') return fail('Live campaign only');
       if (!Number.isSafeInteger(count) || count < 1 || count > CONFIG.zombie.economy.debugHousing) return fail('Choose a positive civilian count');
       if (job !== 'idle') return fail('New civilians start idle');
       const ids = [];
@@ -161,11 +163,12 @@ export function debugApi({ getState, setState, returnToTitle, run, prepareEncoun
       return { ok: true, cleared };
     }),
     rubbleInfo: sandbox((state, x, y) => ({ rubble: isRubble(state, x, y), speed: rubbleSpeedAt(state, x, y) })),
-    // Active preparation (SPEC §16.31): set or skip the countdown.
+    // Set or skip the countdown to the next major horde.
     debugPrepTime: sandbox((state, seconds) => {
-      if (state.phase !== 'prep') return fail('Preparation only');
-      if (!Number.isFinite(seconds) || seconds < 0 || seconds > CONFIG.zombie.prep.seconds) return fail(`Choose 0–${CONFIG.zombie.prep.seconds} seconds`);
-      state.zombie.prepRemaining = seconds; return { ok: true, remaining: seconds };
+      const limit = Math.max(CONFIG.zombie.hordes.first, CONFIG.zombie.hordes.interval);
+      if (state.phase !== 'live' || state.zombie.horde.active) return fail('Only while no horde is here');
+      if (!Number.isFinite(seconds) || seconds < 0 || seconds > limit) return fail(`Choose 0–${limit} seconds`);
+      state.zombie.horde.countdown = seconds; return { ok: true, remaining: seconds };
     }),
     // Height a heap climbs at (x,y): bodies, the rubble's share and the threshold
     // of the deck it would reach (the walkway above, or the tallest face beside).
@@ -194,7 +197,7 @@ export function debugApi({ getState, setState, returnToTitle, run, prepareEncoun
     }),
     fogAt: sandbox((state, x, y) => ({ ok: true, state: ['unexplored', 'explored', 'visible'][visibility(state, x, y)] })),
     debugEvacuate: sandbox(state => {
-      if (!['prep', 'siege'].includes(state.phase)) return fail('Preparation or battle only');
+      if (state.phase !== 'live') return fail('Live campaign only');
       const forecast = startEvacuation(state);
       return { ok: true, ...forecast };
     }),
@@ -217,9 +220,9 @@ export function debugApi({ getState, setState, returnToTitle, run, prepareEncoun
       if (next !== state) setState(next);
       return { ok: true, seed };
     }),
-    // Back to preparation with the castle as it stood when the battle began.
+    // Back to the castle as it stood when the horde arrived.
     debugRestart: sandbox(state => {
-      if (state.phase === 'prep') return fail('Already in preparation');
+      if (!state.snapshot) return fail('No horde to restart');
       setState(restorePreparation(state));
       return { ok: true };
     }),

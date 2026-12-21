@@ -1,5 +1,5 @@
 import { expect, test } from '@playwright/test';
-import { VIEWPORTS, action, canvas, clickTile, dragTiles, pauseSiege, phase, readState, startSiege, startZombie, tilePoint } from './helpers.js';
+import { VIEWPORTS, action, canvas, clickTile, dragTiles, hordeActive, pauseSiege, phase, readState, startSiege, startZombie, tilePoint } from './helpers.js';
 
 // Real mouse, keyboard and touch input against the redesigned Zombie Siege UI
 // (DESIGN_DECISIONS 2026-12-06, UI/UX redesign). State is read only to check
@@ -58,10 +58,13 @@ test('sidebar rail and pause menu preserve cancellation and battle speed', async
   for (const speed of [4, 2, 0]) {
     if (speed) await action(page, 'speed').filter({ hasText: `${speed}×` }).click();
     else await action(page, 'pause').click();
+    // The menu holds the clock; resuming keeps the chosen speed, and a manual
+    // pause survives the menu (DESIGN_DECISIONS 2026-12-21).
     await page.keyboard.press('Escape');
-    await expect.poll(() => ui(page, () => window.__game.state.speed)).toBe(0);
+    await expect.poll(() => ui(page, () => window.__game.api.zombie.pauseState().paused)).toBe(true);
     await action(page, 'resume').click();
-    await expect.poll(() => ui(page, () => window.__game.state.speed)).toBe(speed);
+    await expect.poll(() => ui(page, () => window.__game.api.zombie.pauseState().paused)).toBe(speed === 0);
+    if (speed) expect(await ui(page, () => window.__game.state.speed)).toBe(speed);
   }
   // A pending move destination, then the selection, are cancelled before the menu opens.
   await clickSoldier(page, (await archerIds(page))[0]);
@@ -148,8 +151,9 @@ test('preparation management and recruitment stay available in their contextual 
   else await expect(civilian).not.toContainText('salvage');
   await expect(civilian).toContainText(`${quote.food} food`);
   await expect(civilian).toContainText(/Civilian housing \d+ \/ \d+/);
+  // Construction and repair stay available while a horde attacks.
   await startSiege(page);
-  await expect(toolbar).toBeHidden();
+  await expect(toolbar).toBeVisible();
 });
 
 test('an unselected Keep opens Economy and repair previews name farm replanting', async ({ page }) => {
@@ -198,16 +202,10 @@ test('reserve deployment, cancellation, return and siege confirmation', async ({
   const before = await counts();
   await page.locator('[data-action="returnReserve"]').click();
   await expect.poll(counts).toEqual({ reserve: before.reserve + 1, deployed: before.deployed - 1 });
-  const start = action(page, 'start');
-  await expect(start, 'HARNESS_PRECONDITION_FAILED: Start Siege is enabled').toBeEnabled();
-  await start.click();
-  await expect(page.locator('#zombie-modal')).toContainText(/undeployed soldiers?\. Start the siege anyway\?/);
-  await action(page, 'continueDeployment').click();
-  await expect(sideTab(page, 'garrison')).toHaveAttribute('aria-pressed', 'true');
-  await expect.poll(() => ui(page, () => window.__zombieUi.reserveSelection.size)).toBeGreaterThan(0);
-  await start.click();
-  await action(page, 'confirmStart').click();
-  await expect.poll(() => phase(page)).toBe('siege');
+  // A horde arrives on its countdown with no confirmation (DESIGN_DECISIONS
+  // 2026-12-21); undeployed soldiers simply wait in the keep.
+  await startSiege(page);
+  await expect(page.locator('#zombie-modal')).toBeHidden();
   await expect(page.locator('#zombie-side')).toContainText('In the keep (noncombatant)');
 });
 
@@ -637,6 +635,9 @@ test('battle: a constructed gate with walls, farm, house and granary keeps rende
   await expect(page.locator('#frame-error')).toHaveCount(0);
   expect(errors).toEqual([]);
   await pauseSiege(page);
+  // A build tool was still active, so the horde did not switch tabs.
+  await page.keyboard.press('Escape');
+  await sideTab(page, 'garrison').click();
   const [soldier] = await archerIds(page);
   await roster(page, soldier).click();
   expect(await selected(page)).toEqual([soldier]);
@@ -646,13 +647,13 @@ test('battle: a constructed gate with walls, farm, house and granary keeps rende
   expect(errors).toEqual([]);
 });
 
-test('battle: the rail is hidden, the map widens and the camera does not jump', async ({ page }) => {
+test('horde arrival: the layout and camera do not move and the controls stay', async ({ page }) => {
   await startZombie(page);
   const prepCamera = await camera(page);
+  const box = () => canvas(page).evaluate(el => { const r = el.getBoundingClientRect(); return [r.left, r.top, r.width, r.height].map(Math.round); });
+  const before = await box();
   await startSiege(page);
-  await expect(page.locator('#zombie-palette')).toBeHidden();
-  const width = await canvas(page).evaluate(el => el.getBoundingClientRect().width / innerWidth);
-  expect(width).toBeGreaterThanOrEqual(.77);
+  await expect.poll(box).toEqual(before);
   expect(await camera(page)).toEqual(prepCamera);
   await expect(page.locator('#zombie-phase-actions').getByRole('button', { name: /^Pause/ })).toBeVisible();
   await page.locator('#zombie-phase-actions [data-action="speed"][data-value="2"]').click();
@@ -769,7 +770,7 @@ test('orders can be edited while the battle is paused', async ({ page }) => {
   await command.locator('[data-cmd="newOrder"]').click();
   await command.getByRole('button', { name: /Save order/ }).click();
   await expect.poll(() => ui(page, () => window.__game.api.zombie.groups()[0].orders.length)).toBe(1);
-  expect(await ui(page, () => window.__game.state.speed)).toBe(0);
+  expect(await ui(page, () => window.__game.api.zombie.pauseState().manual)).toBe(true);
 });
 
 test('alerts: a critical keep alert appears and a click selects the keep', async ({ page }) => {
@@ -826,6 +827,8 @@ test('scuttle connector: one tool converts standard and high walls by drag, labe
   expect(row).toEqual(['wall', 'connector', 'connector', 'highconnector', 'highconnector', 'highconnector', 'connector']);
   await page.screenshot({ path: test.info().outputPath('connector-built.png') });
   await startSiege(page); await pauseSiege(page);
+  // The build tool stays active through a horde's arrival: drop it to inspect.
+  await page.keyboard.press('Escape');
   await clickTile(page, 28, 36);
   await expect(page.locator('#zombie-info')).toContainText('High scuttle connector');
   await page.keyboard.press('x');
@@ -873,7 +876,7 @@ test.describe('reduced motion', () => {
   test.use({ reducedMotion: 'reduce' });
   test('interface transitions are off', async ({ page }) => {
     await startZombie(page);
-    const duration = await page.locator('#zombie-phase-actions [data-action="start"]').evaluate(el => getComputedStyle(el).transitionDuration);
+    const duration = await page.locator('#zombie-phase-actions [data-action="pause"]').evaluate(el => getComputedStyle(el).transitionDuration);
     expect(duration.split(',').every(d => parseFloat(d) === 0)).toBe(true);
   });
 });
@@ -896,7 +899,7 @@ for (const viewport of VIEWPORTS) {
       await page.mouse.move(point.x, point.y);
       await expect.poll(() => ui(page, () => window.__zombieUi.hover), `${step}: hover tile`).toEqual({ x: 33, y: 36 });
     }
-    expect(await phase(page)).toBe('siege');
+    expect(await hordeActive(page)).toBe(true);
   });
 }
 
@@ -952,7 +955,7 @@ test('walkway: the palette tool drags a raised deck that leaves the ground open,
   await expect(page.locator('#zombie-info')).toContainText(/Walkway[\s\S]*Raised deck/);
   await page.keyboard.press('Escape');
   await startSiege(page);
-  await expect.poll(() => phase(page)).toBe('siege');
+  await expect.poll(() => hordeActive(page)).toBe(true);
   expect(errors).toEqual([]);
 });
 
@@ -1083,9 +1086,9 @@ test('civilians: a real click selects a civilian, pauses preparation and a Move 
 
 // SPEC §16.33: preparation runs in real time; only the player's Pause stops
 // it, and opening or closing the menu never resumes a manual pause.
-test('preparation countdown: tools, tabs and selections never pause; the manual pause survives the menu', async ({ page }) => {
+test('horde countdown: tools, tabs and selections never pause; the manual pause survives the menu', async ({ page }) => {
   await startZombie(page);
-  const remaining = () => readState(page, () => window.__game.state.zombie.prepRemaining);
+  const remaining = () => readState(page, () => window.__game.state.zombie.horde.countdown);
   const reasons = () => readState(page, () => window.__game.api.zombie.pauseState().reasons);
   await page.evaluate(() => { const ui = window.__zombieUi; ui.tool = 'wall'; ui.setSideTab('economy'); ui.refresh(); });
   const start = await remaining();
