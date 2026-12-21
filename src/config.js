@@ -410,6 +410,9 @@ CONFIG.zombie = {
   // from further. 2 was tried with the spread crowd (SPEC §16.4): ramp
   // assaults then overran corridor archers and a corridor lost to a plain wall.
   rampAggroBonus: 3, rampSense: 1,
+  // A ramp hunter remembers its prey across the change of acquisition range.
+  pursuitRetainBonus: 3, pursuitCloserRatio: 0.5,
+  rampReverseCooldown: 6, rampLoopReversals: 3, rampLoopWindow: 30,
   fuseSeconds: 1, blastDamage: 30, neutralSeconds: 15,
   maxHorde: 900, spawnSeconds: 45,
   spawnGroupSize: 16, spawnGroupWindow: 0.4,

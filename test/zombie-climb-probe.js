@@ -1,7 +1,8 @@
 // Run with: node test/zombie-climb-probe.js [A|...|I|all]
 import { pathToFileURL } from 'node:url';
 import { CONFIG } from '../src/config.js';
-import { zombieGameAt, postRoof } from './zombie-helpers.js';
+import { zombieGameAt, postRoof, place, line, quietSiege, zombie, tile, node } from './zombie-helpers.js';
+import { graph, invalidate, nodeOf } from '../src/sim/zombie/graph.js';
 import { releaseHorde } from './zombie-defences.js';
 import { TRENCH_LAYOUTS } from './zombie-trench-probe.js';
 import { ClimbTracker } from './zombie-climb-tracker.js';
@@ -12,6 +13,75 @@ function ring(g) {
   for(let x=26;x<=36;x++) for(const y of [25,36]) put(g,'wall',x,y);
   for(let y=26;y<36;y++) for(const x of [26,36]) put(g,'wall',x,y);
   put(g,'gate',30,25);
+}
+
+// Stage R: unlike the keep-stair probes, this fixture puts the nearest
+// defender outside normal acquisition range but inside ground ramp sense.
+// Count completed transitions by zombie id and undirected ramp identity;
+// a stream of different climbers cannot be mistaken for one body cycling.
+export function rampPursuitFixture({ high = false, rubble = false } = {}) {
+  const g = zombieGameAt(7, 777);
+  g.state.salvage = 1e6;
+  g.z.keep.hp = g.z.keep.maxHp = 1e9;
+  for (let y = 19; y <= 23; y++) for (let x = 19; x <= 30; x++) g.z.rubble[tile(x, y)] = 0;
+  g.z.rubbleRevision++;
+  invalidate(g.state);
+  line(g, high ? 'highwall' : 'wall', 20, 20, 25, 20);
+  if (high) {
+    line(g, 'walkway', 25, 21, 28, 21);
+    place(g, 'highstairs', 25, 20, { dir: 's' });
+    place(g, 'stairs', 29, 21, { dir: 's' });
+  } else {
+    line(g, 'walkway', 26, 20, 28, 20);
+    // Put the ordinary stair away from the keep. Otherwise the keep flow
+    // happens to carry a forgetful climber east into reacquisition range,
+    // masking the same targeting error visible on the high-wall fixture.
+    place(g, 'stairs', 19, 20, { dir: 's' });
+  }
+  g.z.archers = g.z.archers.slice(0, 2);
+  const [target, walkwaySoldier] = g.z.archers;
+  const placements = [[target, 25, 20], [walkwaySoldier, 28, high ? 21 : 20]];
+  for (const [soldier, x, y] of placements) {
+    const result = g.api.post(soldier.id, x, y, 1);
+    if (!result.ok) throw Error(`ramp fixture post: ${result.reason}`);
+    soldier.cooldown = 1e6; soldier.hp = soldier.maxHp = 1e9;
+  }
+  g.api.stance(g.z.archers.map(a => a.id), 'hold');
+  const ground = node(20, 21), top = node(20, 20, 1);
+  g.z.rubble[ground] = rubble ? 1 : 0;
+  g.z.rubbleRevision++;
+  const threshold = high ? CONFIG.zombie.rampAtHigh : CONFIG.zombie.rampAt;
+  g.z.corpses[ground] = threshold - (rubble ? CONFIG.zombie.rubbleRampHeight : 0);
+  g.z.rampRevision++;
+  invalidate(g.state);
+  if (!graph(g.state).adj[ground].some(e => e.node === top && e.transition === 'ramp')) throw Error('ramp fixture needs its corpse edge');
+  quietSiege(g);
+  const climber = zombie(g, 20, 21, { hp: 1e9, maxHp: 1e9, speed: CONFIG.zombie.zombieSpeed });
+  return { g, climber, target, walkwaySoldier, ground, top, threshold };
+}
+
+export function runRampPursuitScenario(options = {}) {
+  const fixture = rampPursuitFixture(options), { g, climber, target } = fixture;
+  const units = new Map(), starts = [], transitions = [], tick = CONFIG.zombie.dt;
+  let previous = null, melee = false, maxElevatedX = 0;
+  for (let i = 0; i < Math.ceil((options.seconds ?? 45) / tick); i++) {
+    g.api.step(tick);
+    const current = climber.climb;
+    if (previous && current !== previous.object && nodeOf(climber) === previous.to) {
+      const key = [previous.from, previous.to].sort((a, b) => a - b).join(':');
+      let unit = units.get(climber.id);
+      if (!unit) { unit = { id: climber.id, up: 0, down: 0, reversals: 0, ramps: new Map() }; units.set(climber.id, unit); }
+      const prior = unit.ramps.get(key);
+      if (prior && prior.from === previous.to && prior.to === previous.from) unit.reversals++;
+      const event = { id: climber.id, time: +g.state.time.toFixed(3), ramp: key, from: previous.from, to: previous.to, direction: previous.to >= 4096 ? 'up' : 'down', target: climber._prey };
+      unit[event.direction]++; unit.ramps.set(key, event); transitions.push(event);
+    }
+    if (current?.transition === 'ramp' && current !== previous?.object) starts.push({ id: climber.id, time: g.state.time, from: current.from, to: current.to, target: climber._prey });
+    previous = current?.transition === 'ramp' ? { object: current, from: current.from, to: current.to } : null;
+    if (climber.layer === 1) maxElevatedX = Math.max(maxElevatedX, climber.x);
+    melee ||= climber._act === 'melee' && climber._prey === target.id;
+  }
+  return { ...fixture, starts, transitions, units, melee, maxElevatedX };
 }
 export function runScenario(name, options={}) {
   const base=name[0], count=options.count ?? ({A:10,B:50,C:200,D:50,E:50,F:50,G:50,H:10,I:10}[base]);

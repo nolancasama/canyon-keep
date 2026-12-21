@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { runScenario } from './zombie-climb-probe.js';
+import { runScenario, runRampPursuitScenario } from './zombie-climb-probe.js';
 import { ClimbTracker } from './zombie-climb-tracker.js';
 import { zombieGame, quietSiege, zombie, node } from './zombie-helpers.js';
 
@@ -33,3 +33,14 @@ for(const name of ['A','D','E','F','G','H']) test(`climb lifecycle: scenario ${n
 });
 test('climb lifecycle: bounded 200-zombie congestion', () => healthy(runScenario('C',{count:200,seconds:35})));
 for(const approach of ['A','D']) for(const speed of ['1/60','1/20','2x','4x']) test(`climb lifecycle: ${approach} ${speed}`, () => healthy(runScenario(`I-${approach}-${speed}`,{count:10})));
+
+for (const high of [false, true]) for (const rubble of [false, true]) {
+  test(`ramp pursuit: ${high ? 'high' : 'standard'} wall and walkway on ${rubble ? 'rubble' : 'cleared ground'}`, () => {
+    const r = runRampPursuitScenario({ high, rubble });
+    const unit = r.units.get(r.climber.id);
+    assert.ok(unit?.up > 0, 'fixture completes a corpse-ramp ascent');
+    assert.equal(unit.reversals, 0, `same zombie repeats ramp: ${JSON.stringify({ id: r.climber.id, up: unit.up, down: unit.down, reversals: unit.reversals, transitions: r.transitions })}`);
+    assert.ok(r.maxElevatedX > 24, 'climber pursues along the connected elevated network');
+    assert.equal(r.melee, true, 'climber reaches and attacks the soldier acquired from ground');
+  });
+}

@@ -442,7 +442,7 @@ export function keepPath(state, node) {
 
 // `hostile` routes may not use the keep stair while its door holds. Anything
 // but a soldier plans on the `physical` graph: closed gates are walls to it.
-export function route(state, startNode, goalNodes, { hostile = false, physical = hostile, groundOnly = false } = {}) {
+export function route(state, startNode, goalNodes, { hostile = false, physical = hostile, groundOnly = false, avoidEdge = null } = {}) {
   const base = graph(state), g = physical ? base : friendlyGraph(base), goals = new Set(typeof goalNodes === 'number' ? [goalNodes] : goalNodes);
   if (startNode < 0 || startNode >= N * 2 || (startNode < N ? !g.walk[startNode] : !g.decks[startNode - N] && !g.roof[startNode - N])) return null;
   const previous = new Int32Array(N * 2).fill(-1), best = new Float64Array(N * 2).fill(Infinity), heap = [[0, startNode]];
@@ -456,6 +456,7 @@ export function route(state, startNode, goalNodes, { hostile = false, physical =
       return path.reverse();
     }
     for (const edge of g.adj[node]) {
+      if (avoidEdge && node === avoidEdge.from && edge.node === avoidEdge.to) continue;
       if (groundOnly && edge.node >= N) continue;
       if (hostile && edge.stair && g.doorSecure) continue;
       const candidate = cost + edgeCost(edge, hostile ? CONFIG.zombie.zombieSpeed : CONFIG.zombie.archerSpeed);
@@ -516,6 +517,19 @@ export function flow(state) {
 export function congestedFlow(state, penalty) {
   const field = flow(state);
   return { ...solveField(state, field.incoming, penalty), graph: field.graph, adj: field.adj };
+}
+
+// Shared per graph revision and directed ramp edge, rather than a search for
+// each zombie. The ordinary breach/door rules still determine the keep route.
+export function rampAvoidanceFlow(state, from, to) {
+  const field = flow(state), key = `${from}:${to}`;
+  field.rampAvoidance ??= new Map();
+  if (!field.rampAvoidance.has(key)) {
+    const incoming = field.incoming.slice();
+    incoming[to] = incoming[to].filter(edge => edge.node !== from);
+    field.rampAvoidance.set(key, { ...solveField(state, incoming), graph: field.graph });
+  }
+  return field.rampAvoidance.get(key);
 }
 
 function solveField(state, incoming, penalty = null) {

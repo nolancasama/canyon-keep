@@ -1,6 +1,6 @@
 import { CONFIG } from '../../config.js';
 import { random } from '../rng.js';
-import { W, N, nodeOf, centerOf, graph, friendlyAdj, flow, route, invalidate, breachCostOf, carriesDeck, pileHeight, rampHeight, isSalvageBuilding, corpseMass, pileMass, ditchDepth, ditchFillBucket, rampThreshold, surfaceHeight, doorNodes, doorSecure, isDoorEdge, isSpan, isWalkway, isWalkwayStair, isGate, trenchIsTransition, congestedFlow } from './graph.js';
+import { W, N, nodeOf, centerOf, graph, friendlyAdj, flow, route, invalidate, breachCostOf, carriesDeck, pileHeight, rampHeight, isSalvageBuilding, corpseMass, pileMass, ditchDepth, ditchFillBucket, rampThreshold, surfaceHeight, doorNodes, doorSecure, isDoorEdge, isSpan, isWalkway, isWalkwayStair, isGate, trenchIsTransition, congestedFlow, rampAvoidanceFlow } from './graph.js';
 import { requestGateOpening, tickGates } from './gates.js';
 import { updateMorale, deathShock, fireFactor, danger } from './morale.js';
 import { updateStance, withdrawing } from './stance.js';
@@ -335,10 +335,6 @@ export function destroyPiece(state, s) {
     const fallen = collapseBuilding(state, s);
     // A house or salvage building roof is a deck: its occupants fall with it.
     if (s.type === 'house' || isSalvageBuilding(s)) {
-      const tiles = new Set(fallen);
-      for (const unit of [...state.zombie.archers, ...state.zombie.zombies]) if (unit.layer === 0 && unit.climb?.to >= N && tiles.has(unit.climb.to % N)) {
-        unit._moveTo = null; unit.climb = null; unit.route = null;
-      }
       deckGone(state, fallen);
     }
     else { state.zombie.structureRevision++; invalidate(state); }
@@ -492,6 +488,31 @@ function putAt(unit, node) {
   unit._moveTo = null; unit.climb = null;
 }
 
+// Timed movement keeps x/y on the source. Its interpolated position, including
+// height, is instead given by progress along the committed edge. If the edge
+// disappears, choose a surviving endpoint; never jump to a disconnected deck
+// beside it or land on the solid ground inside a wall.
+function resolveClimb(state, unit, nav = graph(state), fallingDeck = false) {
+  const climb = unit.climb;
+  if (!climb || edgeExists(nav, climb.from, climb.to)) return false;
+  const valid = n => n < N ? nav.walk[n] : nav.decks[n - N] || nav.roof[n - N];
+  const progress = 1 - climb.remaining / climb.total;
+  const endpoints = progress > .5 ? [climb.to, climb.from] : [climb.from, climb.to];
+  let destination = endpoints.find(valid);
+  // Both decks can vanish in one collapse. Open ground directly beneath the
+  // lost endpoint is a legal fall, unlike a neighbouring tile through masonry.
+  if (destination == null) destination = endpoints.map(n => n % N).find(n => nav.walk[n]);
+  const fallen = fallingDeck && unit.layer === 1 && !valid(climb.from) && destination != null && destination < N;
+  if (destination != null) putAt(unit, destination);
+  else { unit.climb = null; unit._moveTo = null; }
+  if (fallen) {
+    if (state.zombie.zombies.includes(unit)) damageZombie(state, unit, rules().fallDamage);
+    else damageArcher(state, unit, rules().fallDamage);
+  }
+  unit.route = null;
+  return true;
+}
+
 function landing(state, unit, nav, excluded = -1) {
   const index = excluded >= 0 ? excluded : nodeOf(unit) % N;
   let candidates = neighbourIndices(index).map(i => (unit.layer === 1 ? N : 0) + i)
@@ -521,7 +542,9 @@ function deckGone(state, fallen) {
   z.structureRevision++; invalidate(state);
   const nav = graph(state), tiles = new Set(fallen);
   for (const unit of [...z.archers, ...z.zombies]) {
-    if (!alive(unit) || unit.layer !== 1) continue;
+    if (!alive(unit)) continue;
+    if (unit.climb && resolveClimb(state, unit, nav, true)) continue;
+    if (unit.layer !== 1) continue;
     const tile = nodeOf(unit) % N;
     if (tiles.has(tile)) dropFromDeck(state, unit, nav, tile);
     else if (unit._moveTo != null && tiles.has(unit._moveTo % N) || unit.climb && tiles.has(unit.climb.to % N)) { unit._moveTo = null; unit.climb = null; }
@@ -670,6 +693,7 @@ function destroyWall(state, wall) {
   state.zombie.structureRevision++; invalidate(state);
   const nav = graph(state), tile = wall.y * W + wall.x, thin = isWalkway(wall) || isWalkwayStair(wall);
   for (const unit of [...state.zombie.archers, ...state.zombie.zombies]) {
+    if (alive(unit) && unit.climb && resolveClimb(state, unit, nav, thin)) continue;
     // A walkway, or a walkway stair, leaves open ground: whoever stood on it falls straight down.
     if (thin && alive(unit) && unit.layer === 1 && nodeOf(unit) % N === tile) dropFromDeck(state, unit, nav, tile);
     else if (alive(unit) && unit.layer === 1 && (nodeOf(unit) % N === tile || unit._moveTo === N + tile)) landing(state, unit, nav);
@@ -1001,13 +1025,90 @@ function antiIdleWall(state, zombie, field) {
   return best;
 }
 
-export function chasePath(state, zombie, target) {
-  const key = `${revision(state)}:${nodeOf(zombie)}:${nodeOf(target)}`;
+export function chasePath(state, zombie, target, avoidEdge = null) {
+  const key = `${revision(state)}:${nodeOf(zombie)}:${nodeOf(target)}:${avoidEdge ? `${avoidEdge.from}:${avoidEdge.to}` : ''}`;
   let cache = state.zombieChaseCache;
   if (!cache || cache.revision !== revision(state)) cache = hidden(state, 'zombieChaseCache', { revision: revision(state), paths: new Map() });
   // The keep stair stays in the plan: a hunter that reaches the secure door bashes it.
-  if (!cache.paths.has(key)) cache.paths.set(key, route(state, nodeOf(zombie), [nodeOf(target)], { physical: true }));
+  if (!cache.paths.has(key)) cache.paths.set(key, route(state, nodeOf(zombie), [nodeOf(target)], { physical: true, avoidEdge }));
   return cache.paths.get(key);
+}
+
+function abandonPursuit(zombie, reason) {
+  const memory = zombie._pursuit;
+  if (memory) {
+    hidden(zombie, '_pursuitDebug', { previousTargetId: memory.targetId, abandonReason: reason });
+    zombie._pursuit = null;
+  }
+  if (!zombie.climb) { zombie._moveTo = null; zombie._via = null; }
+}
+
+function rememberPursuit(state, zombie, target) {
+  const acquireRange = rules().aggroRange + (zombie.layer === 0 && target.layer === 1 ? rules().rampAggroBonus : 0);
+  hidden(zombie, '_pursuit', { targetId: target.id, acquireRange, revision: revision(state) });
+}
+
+function pursuitTarget(state, zombie) {
+  const candidate = aggroTarget(state, zombie), memory = zombie._pursuit;
+  if (!memory) {
+    if (candidate && zombie.climb?.transition === 'ramp') rememberPursuit(state, zombie, candidate);
+    return candidate;
+  }
+  const target = state.zombie.archers.find(a => a.id === memory.targetId);
+  // Finish a still-valid climb before planning its continuation.
+  const source = zombie.climb ? { node: zombie.climb.to } : zombie;
+  let reason = null;
+  if (!target || !alive(target)) reason = 'target-dead';
+  else if (sheltered(state, target)) reason = 'unreachable';
+  else if (distance(zombie, target) > memory.acquireRange + rules().pursuitRetainBonus) reason = 'beyond-retain-range';
+  else if (!chasePath(state, source, target)) reason = memory.revision !== revision(state) ? 'route-destroyed' : 'unreachable';
+  else if (candidate && candidate.id !== target.id && distance(zombie, candidate) < distance(zombie, target) * rules().pursuitCloserRatio && chasePath(state, source, candidate)) reason = 'closer-target';
+  if (reason) {
+    abandonPursuit(zombie, reason);
+    const replacement = candidate && candidate.id !== target?.id ? candidate : null;
+    if (replacement && (reason === 'closer-target' || zombie.climb?.transition === 'ramp')) rememberPursuit(state, zombie, replacement);
+    return replacement;
+  }
+  memory.revision = revision(state);
+  return target;
+}
+
+const rampKey = (from, to) => `${Math.min(from, to)}:${Math.max(from, to)}`;
+
+function rampCompleted(state, zombie, from, to) {
+  const memory = zombie._rampMemory ?? hidden(zombie, '_rampMemory', { last: new Map(), transitions: [], loops: 0, evaluated: new Map(), reevaluate: false });
+  const key = rampKey(from, to), previous = memory.last.get(key);
+  const event = { from, to, time: state.time, reversal: previous?.from === to && previous?.to === from };
+  memory.last.set(key, event);
+  memory.transitions = memory.transitions.filter(e => state.time - e.time <= rules().rampLoopWindow);
+  memory.transitions.push(event);
+  const reversals = memory.transitions.filter(e => rampKey(e.from, e.to) === key && e.reversal && e.time > (memory.evaluated.get(key) ?? -Infinity)).length;
+  if (reversals >= rules().rampLoopReversals) {
+    memory.loops++; memory.reevaluate = true; memory.evaluated.set(key, state.time);
+  }
+}
+
+function rampAlternative(state, zombie, next, target) {
+  const current = nodeOf(zombie), memory = zombie._rampMemory;
+  const previous = memory?.last.get(rampKey(current, next));
+  let avoid = zombie._rampAvoid;
+  if (avoid && state.time >= avoid.until - 1e-9) { zombie._rampAvoid = null; avoid = null; }
+  if (!avoid && previous?.from === next && previous.to === current && state.time - previous.time < rules().rampReverseCooldown - 1e-9) {
+    avoid = { from: current, to: next, until: previous.time + rules().rampReverseCooldown };
+  }
+  if (!avoid) return next;
+  // A real route to the prey/keep must exist without the reverse edge. A
+  // sideways step that merely returns to this ramp is not an alternative.
+  const path = target ? chasePath(state, zombie, target, avoid) : null;
+  if (path) { hidden(zombie, '_rampAvoid', avoid); return path.find(node => node !== current) ?? next; }
+  const alternative = rampAvoidanceFlow(state, avoid.from, avoid.to);
+  if (Number.isFinite(alternative.dist[current]) && alternative.next[current] >= 0) {
+    hidden(zombie, '_rampAvoid', avoid);
+    zombie._via = 'keep';
+    return alternative.next[current];
+  }
+  if (zombie._rampAvoid) zombie._rampAvoid = null;
+  return next; // Stranded: allow the only exit immediately.
 }
 
 export function canReachArcher(state, zombie) {
@@ -1190,11 +1291,17 @@ function tickZombie(state, zombie, dt, investigations) {
   zombie._push = false;
   if (!alive(zombie)) return;
   let field = flow(state), nav = field.graph, current = nodeOf(zombie);
+  if (resolveClimb(state, zombie, nav)) current = nodeOf(zombie);
+  if (zombie._rampMemory?.reevaluate) {
+    abandonPursuit(zombie, 'ramp-loop');
+    zombie._rampMemory.reevaluate = false;
+    zombie._moveTo = null; zombie._via = null;
+  }
   const finite = Number.isFinite(field.dist[current]) || canReachArcher(state, zombie);
   zombie.noRouteSeconds = finite ? 0 : (zombie.noRouteSeconds ?? 0) + dt;
   zombie.neutralised = zombie.noRouteSeconds >= rules().neutralSeconds - 1e-9;
   if (zombie.neutralised) { endInvestigation(state, zombie, investigations, false); note(zombie, 'neutralised'); return; }
-  const target = aggroTarget(state, zombie);
+  const target = pursuitTarget(state, zombie);
   if (zombie.investigation) {
     zombie.investigation.elapsed += dt;
     if (target) endInvestigation(state, zombie, investigations, false);
@@ -1233,6 +1340,7 @@ function tickZombie(state, zombie, dt, investigations) {
         zombie._via = 'mill';
       }
     }
+    if (next != null) next = rampAlternative(state, zombie, next, target);
   }
   const before = field.dist[current];
   zombie.idleSeconds = (zombie.idleSeconds ?? 0) + dt;
@@ -1268,7 +1376,12 @@ function tickZombie(state, zombie, dt, investigations) {
     // later in the same tick see it.
     if (fresh) { crowd[next]++; if (crowd[current]) crowd[current]--; }
     const slow = zombie.layer === 0 && pileMass(state.zombie.corpses, current % N, nav.ditches) >= rules().corpseSlowAt ? rules().corpseSlow : 1;
+    const ramp = nav.adj[current].find(edge => edge.node === next)?.transition === 'ramp';
+    if (ramp && !zombie.climb && target && zombie._via === 'chase' && zombie._pursuit?.targetId !== target.id) {
+      rememberPursuit(state, zombie, target);
+    }
     if (travel(state, zombie, next, zombie.speed * slow * dt, dt, true)) {
+      if (ramp) rampCompleted(state, zombie, current, next);
       zombie._previousNode = current;
       field = flow(state);
       if (field.dist[nodeOf(zombie)] < before) zombie.idleSeconds = 0;

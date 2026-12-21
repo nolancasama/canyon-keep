@@ -1,5 +1,5 @@
 import { CONFIG } from '../../config.js';
-import { N, nodeOf, centerOf, graph, flow, breachCostOf, doorNodes, doorSecure, isDoorEdge, isStairPiece, isWalkwayStair, stairEntry, surfaceHeight } from './graph.js';
+import { N, nodeOf, centerOf, graph, flow, breachCostOf, doorNodes, doorSecure, isDoorEdge, isStairPiece, isWalkwayStair, stairEntry, surfaceHeight, rampAvoidanceFlow } from './graph.js';
 import { canReachArcher, chasePath } from './combat.js';
 
 // Read-only navigation diagnostics (SPEC §16.16). There is no pathfinder here:
@@ -30,13 +30,15 @@ export function inspectZombie(state, id) {
   const prey = passive ? null : z.archers.find(a => a.id === zombie._prey && a.hp > 0) ?? null;
   const step = zombie.climb?.to ?? zombie._step ?? null;
   const keepRoute = Number.isFinite(field.dist[current]), chasing = zombie._via === 'chase' && zombie._act !== 'keep' && !!prey;
+  const avoid = zombie._rampAvoid?.until > state.time ? zombie._rampAvoid : null;
+  const plannedField = avoid ? rampAvoidanceFlow(state, avoid.from, avoid.to) : field;
   let path = [current];
   if (chasing) {
     // Mid-step it finishes the step, then plans again from there.
-    path = step == null ? chasePath(state, zombie, prey) ?? path : [current, ...chasePath(state, { node: step }, prey) ?? [step]];
+    path = step == null ? chasePath(state, zombie, prey, avoid) ?? path : [current, ...chasePath(state, { node: step }, prey, avoid) ?? [step]];
   } else if (!passive && !['keep', 'melee'].includes(zombie._act)) {
-    path = step == null ? keepRoute ? fieldPath(field, current) : [current]
-      : [current, ...zombie._via === 'mill' ? [step] : fieldPath(field, step)];
+    path = step == null ? keepRoute ? fieldPath(plannedField, current) : [current]
+      : [current, ...zombie._via === 'mill' ? [step] : fieldPath(plannedField, step)];
   }
   // The first thing on that route that must be broken: a wall, a closed gate,
   // or the keep's secure door (which only hunters path through).
@@ -54,6 +56,13 @@ export function inspectZombie(state, id) {
     height: surfaceHeight(nav, zombie),
     decision: zombie._act ?? null, via: zombie._via ?? null, climbing: zombie.climb ? stair ? 'stair' : zombie.climb.transition ?? 'climb' : null,
     prey: prey && { id: prey.id, kind: prey.kind, x: prey.x, y: prey.y, layer: prey.layer },
+    pursuit: { targetId: zombie._pursuit?.targetId ?? null,
+      previousTargetId: zombie._pursuitDebug?.previousTargetId ?? null,
+      abandonReason: zombie._pursuitDebug?.abandonReason ?? null,
+      retainRange: zombie._pursuit ? zombie._pursuit.acquireRange + rules().pursuitRetainBonus : null },
+    currentClimb: zombie.climb ? { ...zombie.climb } : null,
+    rampTransitions: (zombie._rampMemory?.transitions ?? []).filter(e => state.time - e.time <= rules().rampLoopWindow).map(e => ({ ...e })),
+    rampLoops: zombie._rampMemory?.loops ?? 0,
     chasing, attacking, breach: ['breach', 'push', 'door'].includes(zombie._act) ? attacking : breach,
     next: step == null ? null : point(step), goal: path.length > 1 ? point(path.at(-1)) : null, path: path.map(point),
     // Only a keep route or a reachable soldier keeps a zombie from being neutralised.

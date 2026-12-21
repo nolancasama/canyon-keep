@@ -3770,6 +3770,50 @@ simulation), C (alarm), D (worker construction), E (urban wasteland), F
 - Ramp thresholds (14/22), rubble +5 contribution, spreading, burning and
   rubble penalties are unchanged. Pursuit memory is runtime-only (not saved).
 
+### R implementation notes
+
+- **Confirmed cause:** ground ramp sensing acquired a soldier within 7 tiles
+  (`aggroRange` 4 + `rampAggroBonus` 3), then elevated acquisition dropped that
+  same soldier outside 4 tiles. The keep field sent the zombie down the ramp,
+  where it reacquired the soldier. This was one zombie cycling, not a stream.
+  The headless wall/connected-walkway probe, at standard and high height on
+  cleared ground and rubble, recorded 15 up / 15 down transitions and 29
+  same-ramp reversals per zombie in 45 seconds (standard id 29; high id 30).
+  A stair toward the keep could mask the symptom by carrying the forgetful
+  zombie back into acquisition range; the regression places it away from the
+  keep so the shortest keep route exposes the reversal.
+- **Rubble's role:** it supplies the existing +5 effective heap height, so the
+  fixtures need 9/17 bodies on rubble versus 14/22 when cleared. The same
+  targeting failure occurs in both. Heap spreading/burning, terrain speed,
+  wall/stair/keep access and all existing balance numbers remain unchanged.
+- **Pursuit:** a ramp hunter remembers its soldier and the range at acquisition,
+  retaining it for 3 more tiles. Death, shelter/unreachability, a destroyed
+  route, excessive distance or a reachable target at less than half the current
+  distance releases the commitment. The half-distance switch and retain bonus
+  are in CONFIG. Replacement targets acquired during a climb also retain their
+  proper acquisition range. Valid active edges keep their original timer;
+  invalid edges resolve to the nearest surviving endpoint by climb progress,
+  or legal ground directly under a vanished deck, preserving existing fall
+  damage and avoiding disconnected neighbouring decks or solid wall interiors.
+- **Reversal safeguards:** CONFIG supplies the 6-second same-ramp reverse-edge
+  cooldown and the 3-reversals/30-second reevaluation rule. A cooldown chooses
+  a real alternative prey/keep route with that edge excluded, keeps the detour
+  across steps, and immediately permits the reverse edge when no route exists
+  without it. It never makes ramps one-way. Three reversals force a fresh
+  target/route decision. Chase paths reuse the existing cache; alternative
+  keep fields are shared per base-flow identity and directed edge, respecting
+  terrain and breach-weight invalidation rather than searching per zombie
+  every tick.
+- **Evidence and persistence:** the four regression fixtures now reach and
+  melee their soldier with zero same-ramp reversals. Pursuit still succeeds
+  with the cooldown disabled, independently proving the targeting fix.
+  Focused checks cover climb revisions/removal, target abandonment/replacement,
+  alternate/only-route descents, actual loop detection and save round-trips.
+  Pursuit, reversal history and detour state are non-enumerable runtime data;
+  the save format/version is unchanged. Existing navigation diagnostics expose
+  current/previous prey, abandon reason, climb, recent transitions and loop
+  count without production logging or UI changes.
+
 ### A — Entrapment
 - Placement (and, after stage D, blueprint completion) checks unit occupancy of
   the footprint. Ground civilians/soldiers on it step to the nearest reachable
