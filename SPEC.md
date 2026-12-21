@@ -2505,10 +2505,10 @@ All are pure and deterministic like the rest of `src/sim/`.
   rules below.
 - **Food** is held in *stores*: the keep (capacity 60) and each granary
   (capacity 100). Total food = the sum of the stores. Never negative.
-- **Population** = living soldiers + living civilians. **Housing** = keep 20 +
-  `legacyHousing` + each standing house's supported capacity (below). When
-  population ≥ housing nobody can be recruited or taken in; nobody is evicted,
-  starved or killed for it.
+- **Civilian housing** = keep 8 + `legacyHousing` + each standing house's
+  supported capacity (below). Only living civilians count against it. Military
+  capacity is separate and depends on keep level (§16.35); nobody is evicted,
+  starved or killed when a capacity is exceeded.
 - Fuel stays per-siege flamethrower bursts. No fuel resource, chip or tool yet.
   No water, power, morale upkeep, ammunition industry, food upkeep or starvation.
 
@@ -2522,7 +2522,7 @@ The starting disc is cleared of rubble (§16.28).
 #### Costs
 | Thing | Salvage | Food |
 |---|---:|---:|
-| Archer / Sniper / Flamethrower recruit | existing price | 10 / 15 / 15 |
+| Archer / Sniper / Flamethrower recruit | 0 / existing price / existing price | 20 / 15 / 15 |
 | Take in a civilian | — | 8 |
 | Pallet barricade (`halfwall`) / Trench (`ditch`) | 4 / 6 | — |
 | Steel wall (`wall`) / Stairs | 10 / 15 | — |
@@ -2677,12 +2677,12 @@ clears redo. Start Siege, Continue, Retry, loading a save and entering,
 resetting or restarting the debug sandbox clear history.
 
 #### Recruitment and rewards
-Recruiting needs housing room, salvage and food. The siege-based garrison cap
-(`capGrowth`) is replaced by housing; unlocks are unchanged. Victory still pays
+Recruiting needs military capacity, salvage where applicable, and food (§16.35).
+Unlocks are unchanged. Victory still pays
 300 salvage. Corpse recovery pays no salvage; recovered mass, fire losses and
 blast losses remain in results, and Continue still clears the corpses.
 Recruits enter the keep reserve and do not need an open route from the keep.
-Recruit buttons show their salvage, food and one housing costs and visible
+Recruit buttons show their salvage and food costs, military capacity and visible
 availability reasons; locked military kinds remain visible as disabled rows.
 Recruiting a soldier adds it to the current reserve selection.
 
@@ -2745,8 +2745,8 @@ The starting garrison and recruits enter `state.zombie.reserve`, separate from
 the deployed `state.zombie.archers`. Reserve soldiers retain their identity,
 health, kind, stance, targeting, morale, XP and other persistent attributes,
 but have no battlefield location, post, route, fallback or movement state.
-Population and housing count living soldiers in both arrays and living
-civilians. Reserves cannot fight, be targeted or damaged, provide coverage,
+Military capacity counts living soldiers in both arrays; civilian housing counts
+only living civilians. Reserves cannot fight, be targeted or damaged, provide coverage,
 occupy roofs, affect battlefield morale or refuge, or prevent keep defeat.
 Groups retain reserve members, but field orders and alarms skip them.
 
@@ -2788,9 +2788,9 @@ remove the soldiers from `archers`/`reserve` and from every command group's
 members, and drop their recorded construction-history moves. Groups own
 conditional orders and fallback plans, so emptied groups are kept. Neither
 refunds salvage or food, and neither enters construction history. Dismissal
-lowers population and frees housing. Conversion adds one idle civilian per
-soldier (`{id:nextId++,job:'idle',site:null,home}`, homes reassigned), which
-keeps population and housing unchanged. Converted IDs leave service, so a
+frees military capacity. Conversion adds one idle civilian per soldier
+(`{id:nextId++,job:'idle',site:null,home}`, homes reassigned), freeing military
+capacity and using civilian housing. Converted IDs leave service, so a
 repeat call fails.
 
 The three actions, side by side: **Return to Reserve** keeps the soldier but
@@ -3596,3 +3596,29 @@ remain vulnerable until sheltered and stay sheltered throughout the siege.
 Civilian orders are refused and no civilian work or delivery occurs in siege.
 After victory survivors resume valid assignments and deliver carried loads from
 their current positions. `civilianInfo` exposes evacuating, sheltered or blocked.
+
+### 16.35 Military cap and keep upgrades (2026-12-21)
+
+Living soldiers of every kind, deployed or in reserve, count against a military
+cap determined solely by keep level. Civilian housing is separate (§16.18).
+Existing soldiers above a cap remain; further recruitment is refused until
+there is room. The unlock-all sandbox retains its generous military cap.
+
+| Keep level | Requires Siege | Salvage | Military cap | Keep HP multiplier | Door HP multiplier | Visual height | Empty mounts |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| 1 | 1 | 0 | 12 | 1 | 1 | 1 | 0 |
+| 2 | 3 | 350 | 16 | 1.25 | 1.25 | 1 | 0 |
+| 3 | 5 | 600 | 20 | 1.5 | 1.5 | 1.5 | 0 |
+| 4 | 7 | 900 | 24 | 1.8 | 1.75 | 1.5 | 2 |
+| 5 | 9 | 1300 | 30 | 2.2 | 2 | 1.5 | 4 |
+
+Upgrades are purchased in preparation. Each increases current keep and door
+HP by exactly the increase in their respective maximum HP, preserving damage.
+They cannot be undone and clear the existing construction undo/redo history.
+Siege advancement alone does not upgrade the keep. Height and emplacements
+are visual only: footprint, hit areas, roof capacity, stair, keep joins and
+all navigation remain unchanged. Emplacements have no weapons yet.
+
+Save version 10 records the level; older saves migrate to level 1 without
+repairing damage. The preparation restart snapshot preserves the purchased level
+and salvage. The API exposes `keepUpgradeQuote()` and `upgradeKeep()`.

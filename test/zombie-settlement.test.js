@@ -45,7 +45,7 @@ test('settlement: v4 salvage migration preserves purchasing power, structures an
   assert.deepEqual(built(copy.z.structures), old.zombie.structures.map(piece => ({ ...piece, invest: [{ prep: 0, salvage: piece.cost }] })));
   assert.deepEqual(copy.z.archers, old.zombie.archers);
   for (const field of ['survived', 'leadership', 'seenUnlocks', 'encounterSeed']) assert.deepEqual(copy.z[field], old.zombie[field]);
-  assert.equal(copy.z.legacyHousing, Math.max(0, 12 + 2 * copy.z.survived + 6 - 20));
+  assert.equal(copy.z.legacyHousing, Math.max(0, 12 + 2 * copy.z.survived + 6 - E.keepCivilianHousing));
   assert.equal(housing(copy.state), 12 + 2 * copy.z.survived + 6);
   assert.equal(copy.z.keep.food, 40);
   assert.equal(copy.z.civilians.length, 6);
@@ -55,13 +55,13 @@ test('settlement: v4 salvage migration preserves purchasing power, structures an
   assert.equal(copy.state.salvage, old.gold - price);
 });
 
-test('settlement: shared housing blocks recruitment and survivors without evicting an over-capacity population', () => {
+test('settlement: separate capacities block intake without evicting an over-capacity population', () => {
   const g = zombieGame();
-  assert.equal(housing(g.state), 20);
+  assert.equal(housing(g.state), 8);
   assert.equal(g.z.archers.length + g.z.civilians.length, 18);
-  ok(g.api.recruit(2));
+  ok(g.api.takeInSurvivor()); ok(g.api.takeInSurvivor());
   const salvage = g.state.salvage, food = totalFood(g.state);
-  assert.match(g.api.recruit().reason, /housing/i);
+  assert.match(g.api.recruit().reason, /Military capacity/);
   assert.match(g.api.takeInSurvivor().reason, /housing/i);
   assert.equal(g.state.salvage, salvage); assert.equal(totalFood(g.state), food);
   g.z.civilians.push({ id: g.state.nextId++, job: 'idle', site: null, home: 'keep' });
@@ -113,20 +113,23 @@ test('settlement: v7 round-trips a damaged house and destroyed granary and farm'
   assert.equal(copy.z.structures.find(s => s.type === 'granary' && s.food !== undefined).food, 0);
 });
 
-test('settlement: each soldier charges salvage and the correct food cost; neither failed payment is partial', () => {
-  for (const [kind, price, food] of [['archer', R.recruitCost, 10], ['sniper', R.sniper.cost, 15], ['flamer', R.flamer.cost, 15]]) {
+test('settlement: soldiers charge their equipment and food costs; failed payment is not partial', () => {
+  for (const [kind, price, food] of [['archer', R.recruitCost, 20], ['sniper', R.sniper.cost, 15], ['flamer', R.flamer.cost, 15]]) {
     const g = zombieGameAt(8), salvage = g.state.salvage;
+    ok(g.api.dismiss([g.z.archers[0].id]));
     const result = ok(g.api.recruit(1, kind));
     assert.equal(result.food, food);
     assert.equal(g.z.keep.food, 40 - food);
     assert.equal(g.state.salvage, salvage - price);
-    const h = zombieGameAt(8); h.z.keep.food = food - 1;
+    const h = zombieGameAt(8); ok(h.api.dismiss([h.z.archers[0].id])); h.z.keep.food = food - 1;
     const before = h.state.salvage;
     assert.equal(h.api.recruit(1, kind).ok, false);
     assert.equal(h.state.salvage, before); assert.equal(h.z.keep.food, food - 1);
-    h.z.keep.food = 40; h.state.salvage = price - 1;
-    assert.equal(h.api.recruit(1, kind).ok, false);
-    assert.equal(h.z.keep.food, 40); assert.equal(h.state.salvage, price - 1);
+    if (price > 0) {
+      h.z.keep.food = 40; h.state.salvage = price - 1;
+      assert.equal(h.api.recruit(1, kind).ok, false);
+      assert.equal(h.z.keep.food, 40); assert.equal(h.state.salvage, price - 1);
+    }
   }
   const g = zombieGame(), salvage = g.state.salvage;
   ok(g.api.takeInSurvivor());
@@ -237,11 +240,11 @@ test('settlement: gate mode changes real walking access tiers and housing despit
   const gate = place(g, 'gate', 31, 36), house = place(g, 'house', 31, 38), farm = place(g, 'farm', 31, 41);
   farmWorkers(g, farm);
   const direct = buildingAccess(g.state, pieces(g, house))[0];
-  assert.equal(direct.distance, 4); assert.equal(direct.access.factor, 1); assert.equal(housing(g.state), 24);
+  assert.equal(direct.distance, 4); assert.equal(direct.access.factor, 1); assert.equal(housing(g.state), 12);
   const cached = logistics(g.state); assert.equal(logistics(g.state), cached);
   ok(g.api.setGateMode(gate.id, 'locked'));
   const detour = buildingAccess(g.state, pieces(g, house))[0];
-  assert.ok(detour.distance > 16); assert.equal(detour.access.factor, .5); assert.equal(housing(g.state), 22);
+  assert.ok(detour.distance > 16); assert.equal(detour.access.factor, .5); assert.equal(housing(g.state), 10);
   assert.notEqual(logistics(g.state), cached);
   assert.ok(buildingAccess(g.state, pieces(g, farm))[0].distance > 16);
   ok(g.api.setGateMode(gate.id, 'auto'));

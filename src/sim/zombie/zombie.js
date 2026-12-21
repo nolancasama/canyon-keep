@@ -22,7 +22,7 @@ import { zoneApi, loadZones, resetZones } from './zones.js';
 import { commandApi, loadCommand } from './command.js';
 import { stepOrders, warnGates, resetOrders, noteManual, soundAlarm, groupFallBack } from './orders.js';
 import { isBuilding, buildings, previewBuilding, placeBuilding, rotateHouseLadder, placeStartingSettlement } from './buildings.js';
-import { initializeEconomy, validateEconomy, recruitmentCheck, spendFood, harvest, projectedHarvest } from './economy.js';
+import { initializeEconomy, validateEconomy, recruitmentCheck, spendFood, harvest, projectedHarvest, civilianPopulation, housing } from './economy.js';
 import { clearHistory, constructionHistory, forgetSoldierMoves, investment, logisticsPreview, migrateConstruction, refundOf, replayConstruction, selectDemolition, spanPieces, structurePieces, transact, validateInvestments } from './construction.js';
 import { assignWorkers, assignHomes, workerCounts, commuteRoutes, evacuationForecast, resetCivilians, validateCivilians, civilianRecords } from './civilians.js';
 import { initFog, recomputeFog, tickFog, encodeFog, visibility, isVisiblePoint, zombieVisible, visibleZombies, seenHeapMass, siteDiscovered } from './fog.js';
@@ -76,7 +76,7 @@ function prepareEncounter(state) {
 // the siege seed stays fixed. Without it the field is bare, as mechanics
 // fixtures and the debug sandbox expect.
 export function createZombieState(seed=CONFIG.seed,{settlementSeed}={}) {
-  const keep={...ZOMBIE_MAP.keep,hp:rules().keepHp,maxHp:rules().keepHp,door:{hp:rules().doorHp,maxHp:rules().doorHp}};
+  const keep={...ZOMBIE_MAP.keep,level:1,hp:rules().keepHp,maxHp:rules().keepHp,door:{hp:rules().doorHp,maxHp:rules().doorHp}};
   const state={stageId:'zombie',phase:'prep',siegeIndex:1,salvage:rules().startingSalvage,time:0,tick:0,speed:1,rng:createRng(seed),nextId:1,
     zombie:{keep,structures:[],archers:[],reserve:[],zombies:[],corpses:new Float32Array(N),rubble:new Uint8Array(N),rubbleRevision:0,structureRevision:0,rampRevision:0,postingRevision:0,
       survived:0,spawned:0,spawnIndex:0,killed:0,corpseLost:0,archerMass:0,blasts:[],schedule:[],keepReached:false,
@@ -272,7 +272,7 @@ function reserveInvalidPosts(state) {
 
 export function serializeZombie(state) {
   if(state.stageId!=='zombie'||state.phase!=='prep'||state.zombie.debug) return null;
-  return JSON.stringify({version:9,state},function(key,value) {
+  return JSON.stringify({version:10,state},function(key,value) {
     if(this===state.zombie&&key==='rubble') return encodeRubble(state);
     if(this===state.zombie&&key==='fog') return {explored:encodeFog(state)};
     if(this===state.zombie&&key==='civilians') return civilianRecords(state);
@@ -283,7 +283,7 @@ export function serializeZombie(state) {
 // JSON's typed-array object representation is accepted only with exactly N cells.
 export function deserializeZombie(text) {
   const saved=JSON.parse(text), state=saved?.state;
-  if(![1,2,3,4,5,6,7,8,9].includes(saved?.version)||state?.stageId!=='zombie'||state.phase!=='prep'||!state.zombie) throw new Error('Invalid Zombie Siege save');
+  if(![1,2,3,4,5,6,7,8,9,10].includes(saved?.version)||state?.stageId!=='zombie'||state.phase!=='prep'||!state.zombie) throw new Error('Invalid Zombie Siege save');
   const z=state.zombie,k=ZOMBIE_MAP.keep;
   if(z.clearance===undefined) z.clearance={};
   if(z.clearCrew===undefined) z.clearCrew=rules().work.clearCrew;
@@ -309,10 +309,13 @@ export function deserializeZombie(text) {
   if(saved.version<5) {state.salvage=state.gold;delete state.gold;}
   else if(Object.hasOwn(state,'gold')) throw new Error('Invalid Zombie Siege resources');
   delete z.debug;
+  if(saved.version<10&&z.keep) z.keep.level=1;
+  const keepLevel=z.keep?.level, keepRules=rules().keepLevels[keepLevel-1];
+  if(!Number.isInteger(keepLevel)||!keepRules||z.keep.maxHp!==Math.round(rules().keepHp*keepRules.hpMult)) throw new Error('Invalid keep level');
   if(!Number.isSafeInteger(state.siegeIndex)||state.siegeIndex<1||!Number.isFinite(state.salvage)||state.salvage<0||
     !Number.isInteger(state.rng?.seed)||!Number.isSafeInteger(state.nextId)||state.nextId<1||
     !Array.isArray(z.structures)||!Array.isArray(z.archers)||!z.keep||
-    ['x','y','w','h'].some(key=>z.keep[key]!==k[key])||!Number.isFinite(z.keep.hp)||z.keep.hp<=0||z.keep.hp>rules().keepHp||
+    ['x','y','w','h'].some(key=>z.keep[key]!==k[key])||!Number.isFinite(z.keep.hp)||z.keep.hp<=0||z.keep.hp>z.keep.maxHp||
     !Number.isInteger(z.survived)||z.survived!==state.siegeIndex-1) throw new Error('Invalid Zombie Siege state');
   if(saved.version<4) {
     const xp=rules().leadership.legacyXpPerSiege*z.survived;
@@ -335,7 +338,7 @@ export function deserializeZombie(text) {
     z.structures=z.structures.filter(s=>!isDoorTile(s.x,s.y));
   }
   const door=z.keep.door;
-  if(!door||door.maxHp!==rules().doorHp||!Number.isFinite(door.hp)||door.hp<0||door.hp>door.maxHp) throw new Error('Invalid keep door');
+  if(!door||door.maxHp!==Math.round(rules().doorHp*keepRules.doorMult)||!Number.isFinite(door.hp)||door.hp<0||door.hp>door.maxHp) throw new Error('Invalid keep door');
   delete door.nextEntry;
   // v5 saves could keep the wall a constructed gate replaced, on the gate's
   // own tile. Drop that leftover wall; any other shared tile stays invalid.
@@ -811,6 +814,22 @@ export function zombieApi(getState,setState,returnToTitle) {
         byCategory:{damaged:list('damaged'),destroyed:list('destroyed'),scuttled:list('scuttled')},
         skipped:skipped.map(({keep,type,x,y,category,reason})=>keep?{keep:true,category,reason}:{type,x,y,category,reason})};
     }),
+    keepUpgradeQuote:run(state=>{
+      const level=state.zombie.keep.level, spec=rules().keepLevels[level];
+      const next=spec?{level:level+1,cost:spec.cost,siege:spec.siege,military:spec.military,hpMult:spec.hpMult,doorMult:spec.doorMult,mounts:spec.mounts}:null;
+      const reason=!prep(state)?'Preparation only':!next?'Maximum level':state.siegeIndex<next.siege?`Requires Siege ${next.siege}`:state.salvage<next.cost?'Not enough salvage':null;
+      return {level,next,ok:!reason,reason};
+    }),
+    upgradeKeep:run(state=>{
+      const quote=api.keepUpgradeQuote();if(!quote.ok) return quote;
+      const keep=state.zombie.keep,next=quote.next;
+      const maxHp=Math.round(rules().keepHp*next.hpMult),doorMaxHp=Math.round(rules().doorHp*next.doorMult);
+      state.salvage-=next.cost;keep.level=next.level;
+      keep.hp+=maxHp-keep.maxHp;keep.maxHp=maxHp;
+      keep.door.hp+=doorMaxHp-keep.door.maxHp;keep.door.maxHp=doorMaxHp;
+      clearHistory(state);
+      return {ok:true,level:keep.level,cost:next.cost};
+    }),
     // Keep repair (SPEC §16.15). The quote: full price, the fixed step, and
     // what the treasury's whole salvage buys when that is less than a full repair.
     keepRepair:run(state=>{
@@ -932,7 +951,7 @@ export function zombieApi(getState,setState,returnToTitle) {
     }),
     takeInSurvivor:run(state=>{
       if(!prep(state)) return fail('Preparation only');
-      const check=recruitmentCheck(state,1,'survivor',0,garrisonCap(state));if(!check.ok) return check;
+      const check=recruitmentCheck(state,1,'survivor',0);if(!check.ok) return check;
       spendFood(state,check.food);const id=state.nextId++;
       state.zombie.civilians.push({id,job:'idle',site:null,home:'keep'});assignHomes(state);return {ok:true,id,food:check.food};
     }),
@@ -1334,6 +1353,7 @@ function retire(state,ids,convert) {
   if(!Array.isArray(ids)||ids.length===0||new Set(ids).size!==ids.length) return fail('Choose soldiers');
   const soldiers=ids.map(id=>z.archers.find(a=>a.id===id&&alive(a))??z.reserve.find(a=>a.id===id&&alive(a)));
   if(!soldiers.every(Boolean)) return fail('Choose living soldiers');
+  if(convert&&civilianPopulation(state)+soldiers.length>housing(state)) return fail('Housing capacity reached');
   const leaving=new Set(ids),kinds={};
   for(const a of soldiers) {kinds[a.kind??'archer']=(kinds[a.kind??'archer']??0)+1;forgetSoldierMoves(state,a.id);}
   const deployed=z.archers.some(a=>leaving.has(a.id));

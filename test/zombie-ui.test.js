@@ -164,6 +164,7 @@ test('zombie UI: preparation resource details and views preserve camera and sold
 
 test('zombie UI: repeated recruitment adds soldiers to the reserve selection',t=>{
   const {game,ui}=interfaceFixture(t),api=game.api.zombie;
+  game.state.zombie.archers.splice(0,2); // Make room under the level-one military cap.
   assert.equal(api.recruitQuote('archer').ok,true);
   ui.action('recruit','archer');
   const first=[...ui.reserveSelection];

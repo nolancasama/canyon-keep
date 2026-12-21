@@ -69,15 +69,18 @@ test('recruit quotes match costs and new civilians fill vacancies',()=>{
 });
 
 test('recruit quotes explain refusals and recruiting deducts the quoted costs',()=>{
-  const g=zombieGame(),q=g.api.recruitQuote('archer');
+  const g=zombieGame();ok(g.api.dismiss([g.z.archers[0].id]));const q=g.api.recruitQuote('archer');
   assert.equal(q.ok,true);assert.equal(q.salvage,CONFIG.zombie.recruitCost);
   const salvage=g.state.salvage,food=totalFood(g.state);
   ok(g.api.recruit(1,'archer'));
   assert.equal(g.state.salvage,salvage-q.salvage);assert.equal(totalFood(g.state),food-q.food);
-  g.state.salvage=q.salvage-1;assert.equal(g.api.recruitQuote('archer').reason,'Not enough salvage');
+  ok(g.api.dismiss([g.z.reserve[0].id]));
+  g.state.siegeIndex=5;g.state.salvage=CONFIG.zombie.sniper.cost-1;assert.equal(g.api.recruitQuote('sniper').reason,'Not enough salvage');
   g.state.salvage=10000;g.z.keep.food=0;assert.equal(g.api.recruitQuote('archer').reason,'Not enough food');
   g.z.keep.food=E.keepCapacity;g.z.legacyHousing=0;
   while(g.api.recruitQuote('survivor').ok) ok(g.api.takeInSurvivor());
   assert.equal(g.api.recruitQuote('survivor').reason,'Housing full');
-  assert.equal(g.api.recruitQuote('archer').reason,'Housing full');
+  assert.equal(g.api.recruitQuote('archer').ok,true,'civilian housing does not limit soldiers');
+  ok(g.api.recruit(1,'archer'));
+  assert.equal(g.api.recruitQuote('archer').reason,'Military capacity reached - upgrade the keep');
 });

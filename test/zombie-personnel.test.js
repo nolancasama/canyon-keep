@@ -1,7 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createGame } from '../src/sim/campaign.js';
-import { population, housing } from '../src/sim/zombie/economy.js';
+import { population, housing, militaryPopulation } from '../src/sim/zombie/economy.js';
+import { garrisonCap } from '../src/sim/zombie/progression.js';
 import { zombieGame, line } from './zombie-helpers.js';
 
 const fresh = () => {
@@ -11,7 +12,7 @@ const fresh = () => {
 const ok = r => { assert.equal(r.ok, true, r.reason); return r; };
 const allIds = g => [...g.z.archers, ...g.z.reserve].map(a => a.id);
 
-test('personnel: dismissing one and several reserve soldiers frees housing without a refund', () => {
+test('personnel: dismissing one and several reserve soldiers frees military capacity without a refund', () => {
   const g = fresh(), pop = population(g.state), salvage = g.state.salvage, food = g.z.keep.food;
   const [a, b, c] = g.z.reserve.map(s => s.id);
   const one = ok(g.api.dismiss([a]));
@@ -22,7 +23,7 @@ test('personnel: dismissing one and several reserve soldiers frees housing witho
   assert.ok(!allIds(g).some(id => [a, b, c].includes(id)));
   assert.equal(g.state.salvage, salvage);
   assert.equal(g.z.keep.food, food);
-  assert.ok(housing(g.state) - population(g.state) >= 3);
+  assert.equal(garrisonCap(g.state) - militaryPopulation(g.state), 3);
 });
 
 test('personnel: dismissing deployed soldiers clears groups and keeps the rest posted', () => {

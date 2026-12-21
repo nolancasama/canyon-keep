@@ -160,6 +160,31 @@ test('zombie: text saves preserve prep exactly and defeat retry restores the exa
   assert.equal(loaded.api.saveZombie(),saved,'retry restores salvage, RNG, roster, posts, structures and damage');
 });
 
+test('zombie: keep levels migrate and validate without repairing damage',()=>{
+  const g=zombieGame(), saved=JSON.parse(g.api.saveZombie()), keep=saved.state.zombie.keep;
+  saved.version=9;delete keep.level;keep.hp-=123;keep.door.hp-=17;
+  const copy=zombieGame();
+  assert.equal(copy.api.loadZombie(JSON.stringify(saved)).ok,true);
+  assert.equal(copy.z.keep.level,1);
+  assert.equal(copy.z.keep.hp,keep.hp);assert.equal(copy.z.keep.door.hp,keep.door.hp);
+  const upgraded=JSON.parse(copy.api.saveZombie()), next=upgraded.state.zombie.keep;
+  next.level=3;next.maxHp=Math.round(CONFIG.zombie.keepHp*CONFIG.zombie.keepLevels[2].hpMult);
+  next.door.maxHp=Math.round(CONFIG.zombie.doorHp*CONFIG.zombie.keepLevels[2].doorMult);
+  assert.equal(copy.api.loadZombie(JSON.stringify(upgraded)).ok,true);
+  assert.equal(copy.z.keep.level,3);assert.equal(copy.z.keep.hp,keep.hp);
+  for(const invalid of [0,6,1.5,'2']) {
+    const bad=structuredClone(upgraded);bad.state.zombie.keep.level=invalid;
+    assert.equal(copy.api.loadZombie(JSON.stringify(bad)).ok,false);
+  }
+  for(const field of ['keep','door']) {
+    const bad=structuredClone(upgraded), target=field==='keep'?bad.state.zombie.keep:bad.state.zombie.keep.door;
+    target.maxHp++;
+    assert.equal(copy.api.loadZombie(JSON.stringify(bad)).ok,false);
+  }
+  const badLegacy=structuredClone(saved);badLegacy.state.zombie.keep.maxHp++;
+  assert.equal(copy.api.loadZombie(JSON.stringify(badLegacy)).ok,false);
+});
+
 test('zombie: kills pay no salvage, victory pays its reward once, authored encounters change entries and replacements grow with survival',()=>{
   const g=zombieGame();
   const wall=place(g,'wall',25,27);wall.hp=70;
@@ -180,12 +205,11 @@ test('zombie: kills pay no salvage, victory pays its reward once, authored encou
   assert.equal(g.z.totalZombies,250);assert.equal(g.z.entries.length,2);
   assert.equal(g.z.structures.find(s=>s.id===wall.id).hp,70);
   assert.equal(g.z.corpses.reduce((sum,n)=>sum+n,0),0,'corpses are burned');
-  assert.equal(g.api.observations().archerCap,20,'shared keep housing does not grow with sieges');
+  assert.equal(g.api.observations().archerCap,12,'military capacity does not grow with sieges');
   const beforeRecruit=g.state.salvage;
-  assert.equal(g.api.recruit(1).ok,true);assert.equal(g.state.salvage,beforeRecruit-60);
-  assert.ok([...g.z.archers,...g.z.reserve].filter(a=>a.hp>0).length<=14);
-  while([...g.z.archers,...g.z.reserve].filter(a=>a.hp>0).length<14&&g.state.salvage>=60) assert.equal(g.api.recruit().ok,true);
-  assert.equal(g.api.recruit().ok,false,'cap or funds rejects replacement');
+  assert.equal(g.api.recruit(1).ok,true);assert.equal(g.state.salvage,beforeRecruit);
+  assert.equal([...g.z.archers,...g.z.reserve].filter(a=>a.hp>0).length,12);
+  assert.equal(g.api.recruit().reason,'Military capacity reached - upgrade the keep');
   assert.equal(hordeSize(1),180);assert.equal(hordeSize(3),330);assert.equal(hordeSize(20),900);
   assert.equal(announcedEntries(3).length,3);
   assert.notDeepEqual(announcedEntries(1).map(e=>e.id),announcedEntries(3).map(e=>e.id),'authored approaches change');

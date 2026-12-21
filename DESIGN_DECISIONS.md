@@ -3631,3 +3631,85 @@ high roofs had no standalone approach. Rubble remains beneath the stair and
 clearance cannot remove it. Rejected simply deleting stair names from the
 rubble restriction list: stairs were conversions, so that alone adds no new
 placement. A general rubble exemption would also loosen unrelated foundations.
+
+## 2026-12-21 — Military progression, keep upgrades, condition, human scent and fertile land
+
+User's 18-section plan ("Military Progression, Economic Expansion and Zombie
+Scent System"), reviewed by Claude and accepted with the amendments below.
+All numbers are configurable defaults in `src/config.js`
+(`CONFIG.zombie.keepLevels`, `.scent`, `.investigation`, `.fertile`,
+`.condition`). Not yet playtested.
+
+**Agreed rules, as amended**
+
+- **Eras are siege bands, not a new system.** The game has no eras; Siege N
+  is the progression clock. Keep level L unlocks at Siege 1/3/5/7/9 (era =
+  ceil(siege/2), capped at 5; endless stays at level 5). The UI says
+  "Requires Siege 5", never "Era 3". Rejected: a parallel era counter.
+- **Military cap:** 12/16/20/24/30 by keep level (not by siege). Every living
+  soldier (archers, snipers, flamers, deployed or in reserve) counts. Older
+  saves above the cap keep their soldiers; recruitment is refused until under.
+- **Housing split.** Soldiers no longer use housing. Civilian housing =
+  `keepCivilianHousing` 8 (was a shared 20 with 12 archers inside) + houses +
+  legacy housing. Same free headroom at the start (6 of 12 vs 6 of 24−18).
+- **Recruitment costs.** Archers cost food only (salvage 60 → 0; food
+  10 → 20). Snipers and flamers keep their salvage price as equipment plus
+  food. This makes food the military resource and salvage the construction
+  resource, as the plan asks. The cap stops abundant food buying an army.
+- **Keep upgrades** cost 350 / 600 / 900 / 1300 salvage for L2–L5, in
+  preparation only. Structural and door max HP multiply by the plan's table;
+  on upgrade current HP rises by the same amount as max HP, so damage stays
+  damage (an upgrade never repairs). Footprint, door, roof stair, keep-join
+  and roof capacity (6) are unchanged.
+- **Keep height is visual only.** L3+ draws a taller keep; the functional
+  `keepHeight` (3.5) and every climb, ramp and keep-join rule are unchanged.
+  Rejected for now: a real height change, which would alter corpse-ramp
+  thresholds to the roof and walkway keep-joins. Documented limitation.
+- **Weapon mounts** (L4: 2, L5: 4) are recorded and drawn as empty
+  emplacements. Nothing can be mounted yet (no third resource; deferred).
+- **Posting capacity is already implemented** and kept: one soldier per
+  wall/walkway/stair/salvage-roof tile, keep roof 6, house roof 2. There are
+  no towers in Zombie Siege. Movement is never blocked by posts. Only a
+  regression test is added.
+- **Condition and productivity.** Farms: existing crop (0–1) scales yield.
+  Houses: below 50% HP a house gives half housing (rounded down). Salvage
+  buildings: gather time scales by 1 / (0.5 + 0.5 × hp/maxHp). Scrapyards
+  (no building) lose reserve instead. Existing repair prices restore them.
+- **Human scent.** A sparse grid of 2×2-tile cells. Each living civilian
+  adds scent where it is, more while working than walking; sheltered
+  civilians add to their shelter (keep or house). Soldiers add none (they
+  are already combat targets). Cap 100 per cell, exponential decay
+  (half-life 150 s of simulation time). Runs in preparation (so the
+  fast-forward includes it), the siege and the headless aftermath; frozen
+  while paused. Saved, and part of the restart snapshot. Never revealed on
+  unexplored tiles.
+- **Investigation.** Ground zombies with no live target may divert to the
+  strongest scented asset within 10 tiles (farm, house, salvage building or
+  scrapyard; never the keep). At most 20% of living zombies investigate at
+  once and at most 6 per asset. The destination must be reachable through
+  the normal zombie graph (walls and gates respected; no teleporting). A
+  zombie spends at most 8 s at the asset and 25 s in total, then marks that
+  asset exhausted for itself for the rest of the siege. Each finished
+  investigation halves the asset's scent, so a horde cannot camp on a cheap
+  farm. Live humans in aggro range always win. Evaluation is staggered (each
+  zombie at most once per second) against a cached list of scented assets.
+- **Investigative damage** draws from a per-asset, per-siege budget shared by
+  every zombie: farm 40% crop, house 25% HP, factory/office/depot/warehouse
+  15% HP, scrapyard 10% of its starting reserve. It never takes an asset
+  below 10% condition, across any number of sieges, so it can disable but
+  never destroy. Ordinary combat damage (breach routes, fire, charges) is
+  unchanged and can still destroy.
+- **Amendment — occupied houses** are investigated like any other asset
+  (budget-capped), not attacked as "living humans". Sheltered civilians are
+  hidden; turning every occupied house into a full combat target would gut
+  the economy every siege.
+- **Fertile land.** Deterministic fertile patches from the map seed, mostly
+  beyond the starting clearing. A farm with at least half its tiles on
+  fertile ground yields +50%. Shown only on explored tiles.
+- **Deferred:** depleted-site reuse (scrap processing, storage), fuel or any
+  third resource, keep weaponry, recurring food upkeep, keep height in
+  navigation, roads.
+- **Report and feedback:** the victory report lists investigative damage per
+  asset separately from combat losses; asset inspectors show condition,
+  productivity, repair cost and a qualitative scent (Low / Moderate / High /
+  Very High); at most one passive warning per kind per siege.

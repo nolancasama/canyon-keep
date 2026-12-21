@@ -131,11 +131,12 @@ test('undo: build, demolish, undo and redo cycles preserve total salvage and ref
 });
 
 test('undo: spending a demolition refund on a recruit disables undo until the debit is affordable', () => {
-  const g = zombieGame();
+  const g = zombieGameAt(5);
+  g.z.archers.pop(); // Make room under the level-one military cap.
   place(g, 'wall', 30, 35);
-  g.state.salvage = R.recruitCost - R.prices.wall;
+  g.state.salvage = R.sniper.cost - R.prices.wall;
   ok(g.api.demolish(30, 35));
-  ok(g.api.recruit(1));
+  ok(g.api.recruit(1, 'sniper'));
   const after = g.api.saveZombie(), status = g.api.history().undo;
   assert.equal(status.ok, false);
   assert.match(status.reason, /10.*salvage.*0/i);
@@ -147,7 +148,7 @@ test('undo: spending a demolition refund on a recruit disables undo until the de
   g.state.salvage += R.prices.wall;
   assert.equal(g.api.history().undo.ok, true);
   ok(g.api.undo());
-  assert.equal(g.z.archers.length, R.startingArchers);
+  assert.equal(g.z.archers.length, R.startingArchers - 1);
   assert.equal(g.z.reserve.length, 1);
 });
 
@@ -164,6 +165,7 @@ test('undo: changed HP invalidates the construction fingerprint', () => {
 test('redo: farm repair clears demolition redo; spending restored granary food blocks it', () => {
   for (const type of ['farm', 'granary']) {
     const g = zombieGame(), p = place(g, type, 35, 35);
+    if (type === 'granary') g.z.archers.pop(); // Make room for the recruit.
     if (type === 'farm') p.crop = .5;
     else p.food = 10;
     ok(g.api.demolish(p.x, p.y));

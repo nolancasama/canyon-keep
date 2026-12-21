@@ -1179,6 +1179,13 @@ export class ZombieRenderer {
   keep(c, k) {
     const x = k.x * TILE, y = k.y * TILE, w = k.w * TILE, h = k.h * TILE;
     c.fillStyle = '#16221b80'; c.fillRect(x + 5, y + 8, w + 2, h + 2);
+    const level = k.level ?? 1;
+    // Extra masonry is decorative: the roof and all navigation stay in place.
+    if (level >= 3) {
+      c.fillStyle = '#69776c'; c.fillRect(x + 5, y - 12, w - 10, 12);
+      c.fillStyle = '#a1ab94'; c.fillRect(x + 7, y - 14, w - 14, 4);
+      for (let i = 0; i < 5; i++) c.fillRect(x + 8 + i * 10, y - 17, 6, 4);
+    }
     // Machicolations (SPEC §16.3): a corbelled gallery standing proud of all
     // four faces, its floor pierced by dark openings between the corbels.
     // North, west and east are drawn under the keep's top, so only the
@@ -1199,6 +1206,15 @@ export class ZombieRenderer {
     gallery(x - out, y + h - 4, w + 2 * out, true);
     c.fillStyle = '#d5cfaa';
     for (let i = 0; i < 6; i++) { c.fillRect(x + i * 10, y - 2, 6, 6); c.fillRect(x + i * 10, y + h - 9, 6, 5); }
+    if (level >= 2) {
+      c.fillStyle = '#465851'; c.fillRect(x + 2, y + 2, w - 4, 2); c.fillRect(x + 2, y + h - 12, w - 4, 2);
+      for (let i = 0; i < 6; i++) { c.fillRect(x + 2 + i * 10, y - 2, 2, 6); c.fillRect(x + 2 + i * 10, y + h - 9, 2, 5); }
+    }
+    if (level >= 4) {
+      const mounts = level >= 5 ? [[6, 6], [w - 6, 6], [6, h - 16], [w - 6, h - 16]] : [[6, 6], [w - 6, 6]];
+      for (const [mx, my] of mounts) { c.fillStyle = '#34443d'; c.beginPath(); c.arc(x + mx, y + my, 4, 0, Math.PI * 2); c.fill(); c.strokeStyle = '#c1c4a5'; c.lineWidth = 1; c.stroke(); }
+    }
+    if (level >= 5) { c.strokeStyle = '#d1d4b3'; c.lineWidth = 2; c.strokeRect(x + 2, y + 1, w - 4, h - 11); }
   }
 
   // The keep's own entrance on its south face, and the head of its internal
@@ -1212,6 +1228,7 @@ export class ZombieRenderer {
       c.fillStyle = '#7a5532'; c.beginPath(); c.moveTo(cx - 6, face + 9); c.lineTo(cx - 6, face - 3); c.arc(cx, face - 3, 6, Math.PI, 0); c.lineTo(cx + 6, face + 9); c.fill();
       line(c, cx - 2, face - 7, cx - 2, face + 9, '#4b321d', 1); line(c, cx + 2, face - 7, cx + 2, face + 9, '#4b321d', 1);
       c.fillStyle = '#2b2622'; c.fillRect(cx - 6, face - 1, 12, 1.6); c.fillRect(cx - 6, face + 5, 12, 1.6);
+      if ((k.level ?? 1) >= 2) { c.fillStyle = '#a4a68e'; c.fillRect(cx - 6, face + 1, 12, 2); if (k.level >= 5) c.fillRect(cx - 6, face - 5, 12, 2); }
       const damage = 1 - door.hp / door.maxHp;
       for (let i = 0; i < Math.ceil(damage * 4); i++) line(c, cx - 4 + i * 2.5, face - 4 + i * 2, cx - 1 + i * 2.5, face + 1 + i * 2, '#1c140d', 1.2);
       if (damage > 0) { c.fillStyle = '#242e26'; c.fillRect(cx - 9, face + 11, 18, 2.5); c.fillStyle = '#e5a479'; c.fillRect(cx - 9, face + 11, 18 * door.hp / door.maxHp, 2.5); }

@@ -11,7 +11,16 @@ import { line, place, quietSiege, zombie, zombieGameAt, at, node, position, tile
 
 const R = CONFIG.zombie, F = R.fire, dt = R.dt;
 const ok = r => { assert.equal(r.ok, true, r.reason); return r; };
-const fieldRecruit = (g, count, kind) => { const r=ok(g.api.recruit(count,kind)); ok(g.api.deploy(r.ids,31,33)); return r; };
+// Give combat scenarios room for recruits through the actual keep purchase.
+const addHeadroom = g => { if(g.z.archers.length+g.z.reserve.length>=g.api.observations().archerCap) ok(g.api.upgradeKeep()); };
+const fieldRecruit = (g, count, kind) => {
+  const ids=[];
+  for(let i=0;i<count;i++) {
+    addHeadroom(g);g.z.keep.food=R.economy.keepCapacity;
+    ids.push(...ok(g.api.recruit(1,kind)).ids);
+  }
+  ok(g.api.deploy(ids,31,33));return {ids};
+};
 const still = (g, x, y, o = {}) => zombie(g, x, y, { speed: 0, ...o });
 const mass = g => g.z.corpses.reduce((s, v) => s + v, 0);
 function squad(siege, kind, x = 20, y = 20) {
@@ -28,18 +37,20 @@ const withConfig = (patch, fn) => { const saved = { ...F }; Object.assign(F, pat
 test('specialists unlock on schedule, cost their price and share the roster cap', () => {
   const four = zombieGameAt(4); four.state.salvage = 1e4;
   assert.equal(four.api.recruit(1, 'sniper').locked, true);
-  const five = zombieGameAt(5); five.state.salvage = 1e4;
+  const five = zombieGameAt(5); five.state.salvage = 1e4; addHeadroom(five);
   const salvage = five.state.salvage; ok(five.api.recruit(1, 'sniper'));
   assert.equal(salvage - five.state.salvage, R.sniper.cost);
   assert.equal(five.api.recruit(1, 'flamer').locked, true);
-  const eight = zombieGameAt(8); eight.state.salvage = 1e4;
+  const eight = zombieGameAt(8); eight.state.salvage = 1e4; addHeadroom(eight);
   const before = eight.state.salvage; const r = ok(eight.api.recruit(1, 'flamer'));
   assert.equal(before - eight.state.salvage, R.flamer.cost);
   const unit = eight.z.reserve.find(a => a.id === r.ids[0]);
   assert.equal(unit.kind, 'flamer'); assert.equal(unit.maxHp, R.flamer.hp); assert.equal(unit.fuel, R.flamer.bursts);
   const cap = eight.api.observations().archerCap;
-  while (eight.z.archers.length + eight.z.reserve.length + eight.z.civilians.length < cap) ok(eight.api.recruit(1, 'archer'));
-  assert.match(eight.api.recruit(1, 'sniper').reason, /housing/i);
+  while (eight.z.archers.length + eight.z.reserve.length < cap) {
+    eight.z.keep.food=R.economy.keepCapacity;ok(eight.api.recruit(1, 'archer'));
+  }
+  assert.match(eight.api.recruit(1, 'sniper').reason, /military capacity/i);
   assert.equal(eight.api.recruit(1, 'dragoon').ok, false);
 });
 

@@ -22,6 +22,7 @@ test('campaign: ten sieges on one castle, rewards once, unlocks on time, then en
   let xp = 0;
   for (let siege = 1; siege <= 10; siege++) {
     assert.equal(g.state.siegeIndex, siege);
+    if (siege === 3) ok(g.api.upgradeKeep());
     assert.equal(g.api.commandSlots(), commandSlots(g.state));
     // New tools arrive at the start of their siege's preparation, never earlier.
     for (const key of unlocksAt(siege + 1)) if (key === 'sniper' || key === 'flamethrower')

@@ -129,9 +129,12 @@ test('preparation management and recruitment stay available in their contextual 
   for (const kind of ['archer', 'sniper', 'flamer']) {
     const quote = await ui(page, kind => window.__game.api.zombie.recruitQuote(kind), kind);
     const button = page.locator(`#zombie-recruitment [data-action="recruit"][data-value="${kind}"]`);
-    await expect(button).toContainText(`${quote.salvage} salvage`);
+    if (quote.salvage) await expect(button).toContainText(`${quote.salvage} salvage`);
+    else await expect(button).not.toContainText('salvage');
     await expect(button).toContainText(`${quote.food} food`);
-    await expect(button).toContainText('1 housing');
+    // Soldiers use the keep's military capacity, not housing (2026-12-21).
+    await expect(button).toContainText(/Soldiers \d+ \/ \d+/);
+    await expect(button).not.toContainText('housing');
     if (!quote.unlocked) {
       await expect(button).toBeDisabled();
       await expect(button).toContainText(new RegExp(`unlocks at Siege ${quote.unlockSiege}`, 'i'));
@@ -144,7 +147,7 @@ test('preparation management and recruitment stay available in their contextual 
   if (quote.salvage) await expect(civilian).toContainText(`${quote.salvage} salvage`);
   else await expect(civilian).not.toContainText('salvage');
   await expect(civilian).toContainText(`${quote.food} food`);
-  await expect(civilian).toContainText('1 housing');
+  await expect(civilian).toContainText(/Civilian housing \d+ \/ \d+/);
   await startSiege(page);
   await expect(toolbar).toBeHidden();
 });
@@ -210,14 +213,17 @@ test('reserve deployment, cancellation, return and siege confirmation', async ({
 
 test('reserve recruitment and invalid deployment leave soldiers in the keep', async ({ page }) => {
   await startZombie(page, { deploy: false, pieces: [['wall', 24, 24]] });
+  // A new game starts at the level-1 military cap (12 of 12): free two places.
+  const freed = await ui(page, () => window.__game.api.zombie.dismiss(window.__game.state.zombie.reserve.slice(0, 2).map(a => a.id)));
+  expect(freed.ok, 'HARNESS_PRECONDITION_FAILED: two soldiers dismissed').toBe(true);
   await sideTab(page, 'garrison').click();
   const recruit = page.locator('#zombie-recruitment [data-action="recruit"]').first();
   await expect(recruit, 'HARNESS_PRECONDITION_FAILED: recruitment is available').toBeEnabled();
   await recruit.click();
-  await expect.poll(() => ui(page, () => window.__game.state.zombie.reserve.length)).toBe(13);
+  await expect.poll(() => ui(page, () => window.__game.state.zombie.reserve.length)).toBe(11);
   await expect.poll(() => ui(page, () => window.__zombieUi.reserveSelection.size)).toBe(1);
   await recruit.click();
-  await expect.poll(() => ui(page, () => window.__game.state.zombie.reserve.length)).toBe(14);
+  await expect.poll(() => ui(page, () => window.__game.state.zombie.reserve.length)).toBe(12);
   await expect.poll(() => ui(page, () => window.__zombieUi.reserveSelection.size)).toBe(2);
   const point = await tilePoint(page, 24, 24);
   await page.mouse.move(point.x, point.y);
@@ -225,7 +231,7 @@ test('reserve recruitment and invalid deployment leave soldiers in the keep', as
   await expect(banner(page)).not.toBeEmpty();
   await page.mouse.click(point.x, point.y);
   expect(await ui(page, () => window.__game.state.zombie.archers.length)).toBe(0);
-  expect(await ui(page, () => window.__game.state.zombie.reserve.length)).toBe(14);
+  expect(await ui(page, () => window.__game.state.zombie.reserve.length)).toBe(12);
 });
 
 test('reserve wall drag leaves a partial selection in reserve', async ({ page }) => {

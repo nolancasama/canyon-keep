@@ -69,7 +69,8 @@ test('keep distance: zombies below an intact wall are no threat; a corpse ramp u
 
 test('stances: every recruit defaults to distance; explicit stances survive save, continue, retry and sandbox restart', () => {
   const g = zombieGameAt(8); g.state.salvage = 1e4;
-  g.z.archers.pop(); // Leave shared housing room for all three soldier kinds.
+  assert.equal(g.api.upgradeKeep().ok, true);
+  g.z.keep.food = R.economy.keepCapacity;
   const recruits = ['archer', 'sniper', 'flamer'].map(kind => {
     const r = g.api.recruit(1, kind); assert.equal(r.ok, true);
     assert.equal(g.api.deploy(r.ids, 31, 33).ok, true);

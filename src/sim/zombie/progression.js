@@ -22,9 +22,10 @@ export function commandSlots(state) {
   return COMMAND_SLOTS[(allUnlocked(state) ? lastSiege : Math.min(state.siegeIndex, lastSiege)) - 1];
 }
 
-// Soldiers and civilians share housing; sandbox unlocks retain generous room.
+// The debug sandbox retains its generous military capacity.
 export function garrisonCap(state) {
-  return allUnlocked(state) ? Math.max(housing(state),CONFIG.zombie.economy.debugHousing) : housing(state);
+  const cap=CONFIG.zombie.keepLevels[state.zombie.keep.level-1].military;
+  return allUnlocked(state) ? Math.max(cap,housing(state),CONFIG.zombie.economy.debugHousing) : cap;
 }
 
 export function unlocksAt(siege) {

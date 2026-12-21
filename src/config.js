@@ -311,9 +311,9 @@ CONFIG.zombie = {
   // never corpse mass, and it never spreads to neighbouring heaps.
   rubbleRampHeight: 5,
   economy: {
-    startingFood: 40, startingCivilians: 6, keepHousing: 20, keepCapacity: 60, granaryCapacity: 100,
+    startingFood: 40, startingCivilians: 6, keepCivilianHousing: 8, keepCapacity: 60, granaryCapacity: 100,
     prices: {house:35, farm:40, granary:50}, hp: {house:160, farm:1, granary:200},
-    foodCosts: {archer:10, sniper:15, flamer:15, survivor:8},
+    foodCosts: {archer:20, sniper:15, flamer:15, survivor:8},
     baseYield:30, workersPerFarm:2, farmSize:4, roofCapacity:2, replantCost:10,
     tramplePerSecond:.04, bruteTrample:3, lossOnDestroyed:1,
     access:[{max:8,factor:1,housing:4},{max:16,factor:.75,housing:4},{max:Infinity,factor:.5,housing:2}],
@@ -326,6 +326,13 @@ CONFIG.zombie = {
   refunds: { current: 1, earlier: 0.75 },
   civilians: { speed:1.2, contactRadius:.6, contactSeconds:1, commuteCap:40 },
   keepHp: 2200, keepDamageFactor: 0.5, keepHeight: 3.5,
+  keepLevels: [
+    {siege:1,cost:0,military:12,hpMult:1,doorMult:1,visualHeight:1,mounts:0},
+    {siege:3,cost:350,military:16,hpMult:1.25,doorMult:1.25,visualHeight:1,mounts:0},
+    {siege:5,cost:600,military:20,hpMult:1.5,doorMult:1.5,visualHeight:1.5,mounts:0},
+    {siege:7,cost:900,military:24,hpMult:1.8,doorMult:1.75,visualHeight:1.5,mounts:2},
+    {siege:9,cost:1300,military:30,hpMult:2.2,doorMult:2,visualHeight:1.5,mounts:4},
+  ],
   wallHeight: 2, highWallHeight: 3, halfWallHeight: 0.55, wallHp: 150,
   prices: { wall: 10, stairs: 15, highwall: 28, highstairs: 33, halfwall: 4, ditch: 6, connector: 30, highconnector: 48, gate: 40, highgate: 70, bridge: 20, drawbridge: 45, walkway: 6, walkwaystairs: 11, charge: 70 },
   // Per-piece durability. Gates are the weak point a horde prefers to breach;
@@ -495,7 +502,7 @@ CONFIG.zombie = {
     ] },
   ],
   // Corpse recovery clears the field but pays no salvage.
-  victorySalvage: 300, recoverySalvage: 0, recruitCost: 60,
+  victorySalvage: 300, recoverySalvage: 0, recruitCost: 0,
   roofOverrun: 8, repairRate: 0.5,
   // Keep repair (SPEC §16.15): preparation only, 1 salvage per hpPerSalvage HP,
   // rounded up to whole salvage. `step` is the fixed partial repair on offer.

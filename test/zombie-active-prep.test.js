@@ -320,7 +320,7 @@ test('salvage buildings: roofs connect to matching walls, cannot be demolished a
 
 test('salvage buildings: saves round-trip exactly and v8 saves gain buildings from their sites', () => {
   const state = createZombieState(123, { settlementSeed: 42 }), text = serializeZombie(state);
-  assert.equal(JSON.parse(text).version, 9);
+  assert.equal(JSON.parse(text).version, 10);
   assert.equal(serializeZombie(deserializeZombie(text)), text);
   const old = JSON.parse(text); old.version = 8;
   old.state.zombie.structures = old.state.zombie.structures.filter(s => s.type !== 'salvagebuilding');

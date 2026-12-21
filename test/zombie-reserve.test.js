@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createGame } from '../src/sim/campaign.js';
 import { CONFIG } from '../src/config.js';
-import { population, housing } from '../src/sim/zombie/economy.js';
+import { population, militaryPopulation } from '../src/sim/zombie/economy.js';
 import { place, line, zombie } from './zombie-helpers.js';
 
 const fresh = () => {
@@ -23,12 +23,13 @@ test('reserve: campaign and fresh sandbox start with twelve unlocated soldiers',
 
 test('reserve: recruitment pays normally and population is independent of deployment', () => {
   const g=fresh(), pop=population(g.state), salvage=g.state.salvage, food=g.z.keep.food;
+  ok(g.api.dismiss(ids(g).slice(0,2)));
   const r=ok(g.api.recruit(2));
   assert.equal(r.cost,2*CONFIG.zombie.recruitCost); assert.equal(g.state.salvage,salvage-r.cost);
-  assert.equal(g.z.keep.food,food-r.food); assert.equal(population(g.state),pop+2);
+  assert.equal(g.z.keep.food,food-r.food); assert.equal(population(g.state),pop);
   assert.ok(r.ids.every(id=>g.z.reserve.some(a=>a.id===id)));
-  assert.equal(population(g.state),housing(g.state)); assert.match(g.api.recruit().reason,/housing/i);
-  ok(g.api.deploy(r.ids,31,33)); assert.equal(population(g.state),pop+2);
+  assert.equal(militaryPopulation(g.state),12); assert.match(g.api.recruit().reason,/Military capacity/);
+  ok(g.api.deploy(r.ids,31,33)); assert.equal(population(g.state),pop);
 });
 
 test('reserve: preview is pure, click deploys in selection order and return preserves identity', () => {
@@ -70,7 +71,7 @@ test('reserve: siege forbids transfers, leaves reserves inert and counts deploye
 test('reserve: retry restores both rosters; v6 and v7 retain reserves and v5 keeps soldiers deployed', () => {
   const g=fresh(); ok(g.api.deploy(ids(g).slice(0,2),31,33));
   const before=structuredClone({archers:g.z.archers,reserve:g.z.reserve});
-  const text=g.api.saveZombie(), copy=fresh(); assert.equal(JSON.parse(text).version,9); ok(copy.api.loadZombie(text));
+  const text=g.api.saveZombie(), copy=fresh(); assert.equal(JSON.parse(text).version,10); ok(copy.api.loadZombie(text));
   // A walking soldier's path is replanned from its saved post after a load.
   assert.deepEqual(copy.z.archers,before.archers.map(a=>({...a,route:null}))); assert.deepEqual(copy.z.reserve,before.reserve);
   ok(g.api.startSiege()); g.z.keep.hp=0; g.api.step(.1); assert.equal(g.state.phase,'defeat'); ok(g.api.retry());

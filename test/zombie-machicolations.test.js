@@ -95,6 +95,7 @@ test('long shots keep their direct line and planar range', () => {
 
 test('a keep-edge sniper uses the opening at normal damage and cooldown', () => {
   const g = zombieGameAt(5);
+  assert.equal(g.api.dismiss([g.z.archers[0].id]).ok, true);
   const recruited = g.api.recruit(1, 'sniper');
   assert.equal(recruited.ok, true, recruited.reason);
   assert.equal(g.api.deploy(recruited.ids, 31, 30, 31, 30, 1).ok, true);

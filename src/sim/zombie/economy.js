@@ -5,8 +5,10 @@ import { doorNodes } from './graph.js';
 
 const E=()=>CONFIG.zombie.economy;
 export const population=state=>state.zombie.archers.filter(a=>a.hp>0).length+state.zombie.reserve.filter(a=>a.hp>0).length+state.zombie.civilians.filter(c=>c.alive!==false).length;
+export const militaryPopulation=state=>state.zombie.archers.filter(a=>a.hp>0).length+state.zombie.reserve.filter(a=>a.hp>0).length;
+export const civilianPopulation=state=>state.zombie.civilians.filter(c=>c.alive!==false).length;
 export function housing(state) {
-  return E().keepHousing+state.zombie.legacyHousing+buildings(state,'house').filter(standing).reduce((n,s)=>n+(buildingAccess(state,buildingPieces(state,s))[0]?.access.housing??0),0);
+  return E().keepCivilianHousing+state.zombie.legacyHousing+buildings(state,'house').filter(standing).reduce((n,s)=>n+(buildingAccess(state,buildingPieces(state,s))[0]?.access.housing??0),0);
 }
 export function foodStores(state) {
   return logistics(state).stores.map(store=>({...store,
@@ -24,7 +26,8 @@ export function spendFood(state,amount) {
   return true;
 }
 export function recruitmentCheck(state,count,kind,salvageCost,cap=housing(state)) {
-  if(population(state)+count>cap) return {ok:false,reason:'Housing capacity reached'};
+  if(kind==='survivor' ? civilianPopulation(state)+count>housing(state) : militaryPopulation(state)+count>cap)
+    return {ok:false,reason:kind==='survivor'?'Housing capacity reached':state.zombie.keep.level===5?'Military capacity reached':'Military capacity reached - upgrade the keep'};
   if(state.salvage<salvageCost) return {ok:false,reason:'Not enough salvage'};
   const food=count*E().foodCosts[kind];
   if(!(state.zombie.debug?.unlimitedFood??state.zombie.debug?.unlimitedSalvage)&&totalFood(state)<food) return {ok:false,reason:'Not enough food'};
@@ -61,7 +64,7 @@ export function harvest(state) {
 export function initializeEconomy(state,{legacy=false}={}) {
   const z=state.zombie;
   z.keep.food=E().startingFood;
-  z.legacyHousing=legacy?Math.max(0,E().legacyCap+E().legacyGrowth*z.survived+E().startingCivilians-E().keepHousing):0;
+  z.legacyHousing=legacy?Math.max(0,E().legacyCap+E().legacyGrowth*z.survived+E().startingCivilians-E().keepCivilianHousing):0;
   z.harvested=z.survived;
   z.farmTargets={};
   z.civilians=Array.from({length:E().startingCivilians},()=>({id:state.nextId++,job:'idle',site:null,home:'keep'}));
