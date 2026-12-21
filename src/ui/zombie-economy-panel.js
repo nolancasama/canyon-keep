@@ -1,6 +1,7 @@
 import { CONFIG } from '../config.js';
 import { buildings, buildingPieces, standing } from '../sim/zombie/buildings.js';
-import { foodStores, population, housing } from '../sim/zombie/economy.js';
+import { foodStores, population, housing, houseHousing } from '../sim/zombie/economy.js';
+import { scentAt, scentLevel } from '../sim/zombie/scent.js';
 import { buildingAccess } from '../sim/zombie/logistics.js';
 import { fromKeep, N, W } from '../sim/zombie/graph.js';
 import { salvageSiteStatus, workCommute } from './zombie-work-status.js';
@@ -90,6 +91,13 @@ export class EconomyPanel {
     return warnings.join(' · ');
   }
   siteName(site){return `${site.variant[0].toUpperCase()+site.variant.slice(1)} ${site.id}`;}
+  feedback(kind,id,pieces,site=null){
+    const state=this.state, tiles=pieces.length?pieces:Array.from({length:site.w*site.h},(_,i)=>({x:site.x+i%site.w,y:site.y+Math.floor(i/site.w)}));
+    const explored=tiles.filter(p=>state.zombie.fog?.explored[p.y*W+p.x]);
+    const level=scentLevel(Math.max(0,...explored.map(p=>scentAt(state,p.x,p.y))));
+    const entry=state.zombie.investigation?.log.find(e=>e.kind===kind&&e.building===id);
+    return `${level?`<p>Recent human activity: ${level}</p>`:''}${entry&&tiles.length&&explored.length===tiles.length?`<p>Investigated this siege: -${Math.round(entry.amount/entry.reference*100)}%</p>`:''}`;
+  }
   clearIncreaseReason(){
     const farmWorkers=this.workers.farms.reduce((n,f)=>n+f.count,0);
     return this.state.zombie.clearCrew>=this.workers.total-farmWorkers?'No civilians available after farm assignments':'';
@@ -115,9 +123,13 @@ export class EconomyPanel {
     // Elevated salvage buildings (SPEC §16.32): the roof is a free deck.
     const pieces=this.state.zombie.structures.filter(s=>s.type==='salvagebuilding'&&s.site===site.id),first=pieces[0];
     const standingRoof=pieces.filter(p=>!p.destroyed&&p.hp>0);
+    const condition=first?Math.max(0,Math.min(1,first.hp/first.maxHp)):Math.max(0,Math.min(1,site.reserve/(site.startingReserve||site.reserve||1)));
+    const speed=first?CONFIG.zombie.condition.gatherFloor+(1-CONFIG.zombie.condition.gatherFloor)*condition:1;
+    const quote=first&&this.state.phase==='prep'?this.ui.api.repairQuote(first.x,first.y):null;
+    const feedback=`<p>Condition ${Math.round(condition*100)}% · Gathering ${Math.round(speed*100)}% speed${quote?.cost?` · Repair ${Math.ceil(quote.cost)} salvage`:''}</p>${this.feedback(site.variant,first?.building??site.id,pieces,site)}`;
     const roof=!first?'<p>Open yard · no roof</p>':!standingRoof.length?'<p>Building collapsed · its rubble stays a work site</p>':
       `<p>${first.high?'High':'Standard'} roof · deck height ${first.high?CONFIG.zombie.highWallHeight:CONFIG.zombie.wallHeight} · ${Math.ceil(first.hp)}/${first.maxHp} HP</p><p>Roof ${standingRoof.some(p=>fromKeep(this.state,N+p.y*W+p.x))?'reachable from the keep':'not connected · build a stair or wall to it'}</p>`;
-    return `<section class="economy-work-row" data-site-id="${site.id}"><h3>${button('inspectSite',esc(this.siteName(site)),site.id)}</h3><p>${site.reserve} reserve · <b>${status}</b></p>${roof}<p>Workers ${count}/${site.slots} slots · ${site.target} target</p>${this.state.phase==='prep'?this.workStepper('siteTarget',site.target,site.id,`${this.siteName(site)} workers`,this.siteIncreaseReason(site)):''}</section>`;
+    return `<section class="economy-work-row" data-site-id="${site.id}"><h3>${button('inspectSite',esc(this.siteName(site)),site.id)}</h3><p>${site.reserve} reserve · <b>${status}</b></p>${feedback}${roof}<p>Workers ${count}/${site.slots} slots · ${site.target} target</p>${this.state.phase==='prep'?this.workStepper('siteTarget',site.target,site.id,`${this.siteName(site)} workers`,this.siteIncreaseReason(site)):''}</section>`;
   }
   stepper(job,count,site='keep',max=this.workers.total){return `<div class="economy-stepper">${button('workers','−',`${job}:${site}:${Math.max(0,count-1)}`,`aria-label="Fewer farm ${site} workers" ${count?'':'disabled'}`)}<b>${count}/2</b>${button('workers','+',`${job}:${site}:${count+1}`,`aria-label="More farm ${site} workers" ${count>=max?'disabled':''}`)}</div>`;}
   render(){
@@ -131,9 +143,14 @@ export class EconomyPanel {
   }
   buildingInfo(s){
     const pieces=buildingPieces(this.state,s),prep=this.state.phase==='prep';
-    if(!prep)return `<h2>${label(s.type,s.building)}</h2><p>${Math.ceil(s.hp)}/${s.maxHp} HP</p>${s.type==='granary'?`<p>Food ${pieces.find(p=>p.food!==undefined)?.food??0}/${CONFIG.zombie.economy.granaryCapacity}</p>`:s.type==='farm'?`<p>Crop ${Math.round(pieces.reduce((n,p)=>n+p.crop,0)/pieces.length*100)}%</p>`:''}`;
+    const crop=s.type==='farm'?pieces.reduce((n,p)=>n+p.crop,0)/pieces.length:0,condition=s.type==='farm'?crop:Math.max(0,s.hp/s.maxHp);
+    const capacity=s.type==='house'?buildingAccess(this.state,pieces)[0]?.access.housing??0:0;
+    const quote=prep?this.ui.api.repairQuote(s.x,s.y):null;
+    const effect=s.type==='farm'?`Yield ${Math.round(crop*100)}%`:s.type==='house'?`Housing ${houseHousing(this.state,s)} of ${capacity}`:'';
+    const feedback=['farm','house'].includes(s.type)?`<p>Condition ${Math.round(condition*100)}% · ${effect}${quote?.cost?` · Repair ${Math.ceil(quote.cost)} salvage`:''}</p>${this.feedback(s.type,s.building,pieces)}`:'';
+    if(!prep)return `<h2>${label(s.type,s.building)}</h2>${feedback}<p>${Math.ceil(s.hp)}/${s.maxHp} HP</p>${s.type==='granary'?`<p>Food ${pieces.find(p=>p.food!==undefined)?.food??0}/${CONFIG.zombie.economy.granaryCapacity}</p>`:s.type==='farm'?`<p>Crop ${Math.round(crop*100)}%</p>`:''}`;
     const access=buildingAccess(this.state,pieces)[0],w=this.workers.farms.find(w=>w.site===s.building)?.count??0;
-    let body=`<h2>${label(s.type,s.building)}</h2><p>${Math.ceil(s.hp)}/${s.maxHp} HP</p><p>Refund: ${Math.floor(this.ui.api.refundOf(s.x,s.y).refund)} salvage</p>`;
+    let body=`<h2>${label(s.type,s.building)}</h2>${feedback}<p>${Math.ceil(s.hp)}/${s.maxHp} HP</p><p>Refund: ${Math.floor(this.ui.api.refundOf(s.x,s.y).refund)} salvage</p>`;
     if(s.type==='farm'){
       const crop=pieces.reduce((n,p)=>n+p.crop,0)/pieces.length,target=this.state.zombie.farmTargets?.[s.building]??CONFIG.zombie.economy.workersPerFarm;
       const short=w<CONFIG.zombie.economy.workersPerFarm?(target<CONFIG.zombie.economy.workersPerFarm?`Held at ${target} by you`:`${CONFIG.zombie.economy.workersPerFarm-w} worker${CONFIG.zombie.economy.workersPerFarm-w===1?'':'s'} short: no idle civilians`):'';

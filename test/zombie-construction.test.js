@@ -251,7 +251,7 @@ test('construction saves: v5 and v6 refund only approved unfinished tiles before
     assert.equal(Object.hasOwn(copy.z, 'projects'), false);
     assert.equal(Object.hasOwn(copy.z, 'labour'), false);
     const canonical = copy.api.saveZombie();
-    assert.equal(JSON.parse(canonical).version, 11);
+    assert.equal(JSON.parse(canonical).version, 12);
     ok(copy.api.loadZombie(canonical));
     assert.equal(copy.api.saveZombie(), canonical);
   }

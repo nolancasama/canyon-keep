@@ -297,6 +297,7 @@ CONFIG.zombie = {
     minCondition: 0.1, dps: { farm: 0.02, house: 4, building: 6, scrapyard: 2 } },
   condition: { houseHalfBelow: 0.5, gatherFloor: 0.5 },
   terrain: { rubbleSpeed: 0.65, startRadius: 12, startNoise: 1.5, startCoherence: 0.5, entryMargin: 2, clearPatchShare: 0.1, clearPatchSize: 3 },
+  fertile: { patches: 3, minRadius: 6, maxRadius: 9, minDistance: 10, maxDistance: 22, bonus: 0.5, shareNeeded: 0.5 },
   rubbleSalvage: 2,
   work: { clearSeconds: 6, gatherSeconds: 1, load: 15, threatRadius: 6, dangerRadius: 7, resumeSeconds: 4, aftermathSeconds: 120, aftermathDt: 1 / 15, clearCrew: 2 },
   sites: { count: 6, slots: 4, nearReserve: 400, farReserve: 800, nearMin: 13, nearMax: 16, farMin: 20, farMax: 28, margin: 1, angleJitter: 0.2, nearTarget: 2,

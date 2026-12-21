@@ -86,6 +86,7 @@ export function debugApi({ getState, setState, returnToTitle, run, prepareEncoun
       if (!fromTitle && origin.stageId !== 'zombie') return fail('No Zombie Siege');
       if (origin.zombie?.debug) return fail('Already in the debug sandbox');
       const next = fromTitle ? create(CONFIG.seed) : structuredClone(origin.phase === 'prep' ? origin : origin.snapshot);
+      next.zombie.fertile = new Uint8Array(Math.ceil(N / 8));
       next.zombie.debug = { unlockAll: true, unlimitedSalvage: true, unlimitedFood: true,
         salvage: next.salvage, food: rememberFood(next), seed: 0 };
       reseed(next, next.zombie.encounterSeed);

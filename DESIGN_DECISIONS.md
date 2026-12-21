@@ -3733,3 +3733,11 @@ isolated walking and shelter deposits also disappear. This implements the
 specified retention rule without silently changing gains or decay. The
 fixed-step remainder, grid and budget ledger persist in v11 preparation
 saves and matching restart/retry snapshots; older saves begin empty.
+
+## 2026-12-21 - Fertile land and investigation feedback, Stage D
+
+Fertility uses a separately hashed terrain-seed stream and a packed tile grid;
+version 12 saves preserve it, while older campaigns and debug sandboxes have
+none. Farms qualify by footprint share, and the bonus is applied before yield
+rounding. Feedback uses explored terrain and the existing investigation ledger;
+passive warnings are limited by siege and kind.

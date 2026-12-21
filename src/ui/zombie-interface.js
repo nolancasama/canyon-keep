@@ -11,6 +11,7 @@ import { DebugPanel } from './zombie-debug-panel.js';
 import { compassLocation, deriveZombieAlerts } from './zombie-alerts.js';
 import { EconomyPanel } from './zombie-economy-panel.js';
 import { isVisiblePoint, seenHeapMass, siteDiscovered, visibleZombies } from '../sim/zombie/fog.js';
+import { scentAt, scentedAssets } from '../sim/zombie/scent.js';
 import { siteAt } from '../sim/zombie/terrain.js';
 
 const WORLD=ZOMBIE_SIZE*TILE;
@@ -647,6 +648,17 @@ export class ZombieInterface {
     if(this.selectedIds.size){let n=0;x=0;y=0;for(const a of this.state.zombie.archers)if(this.selectedIds.has(a.id)&&a.hp>0){x+=a.x;y+=a.y;n++;}if(n){x/=n;y/=n;}else{x=this.state.zombie.keep.x;y=this.state.zombie.keep.y;}}
     this.toast={text,x,y,until};
   }
+  warnOnce(kind,text,siege=this.state.siegeIndex){
+    this.feedbackWarnings??=new Set();const key=`${siege}:${kind}`;
+    if(this.feedbackWarnings.has(key))return false;
+    this.feedbackWarnings.add(key);this.notify(text,false,8000,true);return true;
+  }
+  exploredInvestigation(entry){
+    const z=this.state.zombie,site=z.sites.find(s=>s.id===entry.building&&s.variant===entry.kind);
+    const pieces=z.structures.filter(p=>p.building===entry.building&&(p.type===entry.kind||p.type==='salvagebuilding'&&p.variant===entry.kind));
+    const tiles=pieces.length?pieces:site?Array.from({length:site.w*site.h},(_,i)=>({x:site.x+i%site.w,y:site.y+Math.floor(i/site.w)})):[];
+    return tiles.length>0&&tiles.every(p=>z.fog?.explored[p.y*ZOMBIE_SIZE+p.x]);
+  }
   handleResult(result,success,banner=false){
     if(!result)return;
     const refusals=result.refused?.map(r=>`#${r.id}: ${r.reason}`).join(' · ');
@@ -731,7 +743,7 @@ export class ZombieInterface {
           const waiting=r.skipped.filter(s=>!/salvage/.test(s.reason)).length,wait=waiting?` ${waiting} waiting for anchors.`:'';
           this.handleResult(r,r.complete?`${what} · ${spent} salvage spent.${wait}`:done.length===1?`${r.count} of ${r.total} ${things(r.total)} ${done[0][1]} · Insufficient salvage.${wait}`:`${r.count} of ${r.total} done: ${what} · Insufficient salvage.${wait}`);}
         else result=r;break;}
-      case 'recruit':result=api.recruit(1,value||'archer');if(result.ok){this.selectedIds.clear();this.selectedStructureId=null;this.setSideTab('garrison');this.tool='select';for(const id of result.ids)this.reserveSelection.add(id);}break;
+      case 'recruit':result=api.recruit(1,value||'archer');if(result.ok){this.selectedIds.clear();this.selectedStructureId=null;this.setSideTab('garrison');this.tool='select';for(const id of result.ids)this.reserveSelection.add(id);}else if(result.reason?.startsWith('Military capacity reached')){this.warnOnce('capacity','Military capacity reached - upgrade the keep');result=null;}break;
       case 'move':if(!this.selectedIds.size)break;this.movePending=!this.movePending;this.fallbackPending=false;this.movePlan=null;this.preview();break;
       case 'setFallback':if(!this.selectedIds.size)break;this.fallbackPending=!this.fallbackPending;this.movePending=false;if(this.fallbackPending)this.showHint('fallback',()=>this.fallbackPending&&this.selectedIds.size>0);this.preview();break;
       case 'repairPiece':case 'demolishPiece':{
@@ -769,7 +781,7 @@ export class ZombieInterface {
       case 'civilianOrder':{if(this.selectedCivilianId==null)break;if(['move','clear','salvage'].includes(value)){this.civilianPick=this.civilianPick===value?null:value;break;}result=api.orderCivilian(this.selectedCivilianId,{kind:value});if(result.ok){this.civilianPick=null;this.handleResult(result,value==='auto'?'Civilian back on the work plan':'Civilian returning to shelter');result=null;}break;}
       case 'selectAll':this.reserveSelection.clear();this.clearCivilian();this.selectedIds=new Set(this.state.zombie.archers.filter(a=>a.hp>0).map(a=>a.id));this.selectedConnectorId=null;break;
       case 'archer':this.reserveSelection.clear();this.clearCivilian();if(shift){const id=Number(value);if(!this.selectedIds.delete(id))this.selectedIds.add(id);}else this.selectedIds=new Set([Number(value)]);this.selectedConnectorId=null;this.setSideTab('garrison');if(this.state.phase==='prep')this.tool='select';break;
-      case 'continue':result=api.continue();if(result.ok){this.selectedConnectorId=null;this.selectedSiteId=null;this.tool='select';this.save();this.aftermathNotice=(result.aftermathSalvage||result.aftermathCleared)?`Aftermath shift: +${result.aftermathSalvage??0} salvage, ${result.aftermathCleared??0} tiles cleared`:null;}break;
+      case 'continue':{const damaged=(this.state.results?.investigation??[]).filter(e=>this.exploredInvestigation(e));const completedSiege=this.state.siegeIndex;result=api.continue();if(result.ok){this.selectedConnectorId=null;this.selectedSiteId=null;this.tool='select';this.save();this.aftermathNotice=(result.aftermathSalvage||result.aftermathCleared)?`Aftermath shift: +${result.aftermathSalvage??0} salvage, ${result.aftermathCleared??0} tiles cleared`:null;const warnings=[];if(damaged.some(e=>e.kind==='farm'))warnings.push('Farm damaged: food production reduced');for(const kind of new Set(damaged.filter(e=>['factory','office','depot','warehouse'].includes(e.kind)).map(e=>e.kind)))warnings.push(`${kind[0].toUpperCase()+kind.slice(1)} requires repairs`);if(warnings.length){this.aftermathNotice=[this.aftermathNotice,...warnings].filter(Boolean).join(' · ');this.feedbackWarnings??=new Set();for(const e of damaged)this.feedbackWarnings.add(`${completedSiege}:damage:${e.kind}`);}}break;}
       case 'retry':result=api.retry();if(result.ok){this.selectedIds.clear();this.selectedConnectorId=null;this.tool='select';this.save();}break;
       case 'title':if(this.state.phase==='siege'&&!window.confirm('Return to title and leave this siege?'))break;if(this.state.phase==='prep')this.save();this.closeMenu(false);api.returnToTitle();break;
     }
@@ -824,6 +836,7 @@ export class ZombieInterface {
       // A siege's new tools are announced once, as a passing toast; they then sit in their Build categories.
       const unlockText=s.phase==='prep'&&!s.zombie.debug&&this.api.seeUnlocks().shown?this.unlockBriefing():null,aftermath=s.phase==='prep'?this.aftermathNotice:null;
       if(unlockText||aftermath)this.notify([unlockText,aftermath].filter(Boolean).join(' · '),false,unlockText?8000:9000,true);
+      if(s.phase==='siege'&&scentedAssets(s).some(a=>{const tiles=a.pieces?.length?a.pieces:Array.from({length:a.w*a.h},(_,i)=>({x:a.x+i%a.w,y:a.y+Math.floor(i/a.w)}));return tiles.some(p=>s.zombie.fog?.explored[p.y*ZOMBIE_SIZE+p.x]&&scentAt(s,p.x,p.y)>=CONFIG.zombie.scent.levels.high);})){this.warnOnce('exposed','Exposed workplace: recent human activity may attract zombies');}
       this.aftermathNotice=null;
       if(s.phase==='prep'){this.save();this.dataKey='';if(entered||this.framedSiege!==s.siegeIndex){this.framedSiege=s.siegeIndex;this.frameEntries();}}
       this.lastPhase=s.phase;this.syncData(true);this.knownCutStairs??=new Set(this.cutStairs);this.refresh();
@@ -1313,7 +1326,11 @@ export class ZombieInterface {
     const continueLabel=r.campaignComplete?'Continue in Endless Mode':`Continue · prepare for siege ${r.siegeIndex+1}`;
     const delivered=r.salvageDelivered??0,earned=delivered+(r.victorySalvage??0);
     const income=`<div class="result-row"><span>Salvage delivered</span><b>${salvage(delivered)}</b></div><div class="result-row"><span>Rubble cleared</span><b>${r.rubbleCleared??0} tiles</b></div><div class="result-row"><span>Victory reward</span><b>${salvage(r.victorySalvage??0)}</b></div><div class="result-row total"><span>Total earned</span><b>${salvage(earned)}</b></div>`;
-    const outcome=won?`<p>The aftermath shift runs on Continue, before harvest; its salvage and cleared tiles are reported in the next preparation.</p>${income}<div class="result-row sub"><span>Remains cleared · no income</span><b>${(r.recoveryMass??0).toFixed(1)}</b></div><div class="result-row"><span>Zombies eliminated</span><b>${r.killed+r.neutralised}</b></div><div class="result-row"><span>Surviving archers</span><b>${r.archersAlive}${lost?` (${lost} lost)`:''}</b></div><div class="result-row"><span>Defence damage · keep damage</span><b>${Math.round(r.defenceDamage)} · ${Math.round(r.keepDamage)} HP</b></div>${leadership}<div class="result-row total"><span>Salvage after reward</span><b>${this.state.zombie.debug?.unlimitedSalvage?'∞':salvage(r.salvageAfter)}</b></div><button class="primary" data-action="continue">${continueLabel}</button>`:`${economyResults}<p>${r.reason==='refuge_overrun'?'Zombies overran the keep roof.':'The keep was destroyed.'}</p><p>Retry restores your exact preparation before this siege.</p><button class="primary" data-action="retry">Retry Siege ${r.siegeIndex}</button>`;
+    const investigated=(r.investigation??[]).filter(e=>this.exploredInvestigation(e));
+    const facilities=new Map();for(const p of this.state.zombie.structures)if(['farm','house','salvagebuilding'].includes(p.type)){const key=`${p.type}:${p.building}`,group=facilities.get(key)??[];group.push(p);facilities.set(key,group);}
+    const repairs=[...facilities.values()].filter(group=>group.every(p=>this.state.zombie.fog?.explored[p.y*ZOMBIE_SIZE+p.x])&&group.some(p=>p.destroyed||p.hp<p.maxHp||p.type==='farm'&&p.crop<1)).length;
+    const scavenged=investigated.length?`<h2>Scavenged by the horde</h2>${investigated.map(e=>`<div class="result-row"><span>${esc(e.kind[0].toUpperCase()+e.kind.slice(1))} ${esc(e.building)}</span><b>-${Math.round(e.damageFraction*100)}%</b></div>`).join('')}<div class="result-row"><span>Facilities needing repair</span><b>${repairs}</b></div>`:'';
+    const outcome=won?`<p>The aftermath shift runs on Continue, before harvest; its salvage and cleared tiles are reported in the next preparation.</p>${income}<div class="result-row sub"><span>Remains cleared · no income</span><b>${(r.recoveryMass??0).toFixed(1)}</b></div><div class="result-row"><span>Zombies eliminated</span><b>${r.killed+r.neutralised}</b></div><div class="result-row"><span>Surviving archers</span><b>${r.archersAlive}${lost?` (${lost} lost)`:''}</b></div><div class="result-row"><span>Defence damage · keep damage</span><b>${Math.round(r.defenceDamage)} · ${Math.round(r.keepDamage)} HP</b></div>${scavenged}${leadership}<div class="result-row total"><span>Salvage after reward</span><b>${this.state.zombie.debug?.unlimitedSalvage?'∞':salvage(r.salvageAfter)}</b></div><button class="primary" data-action="continue">${continueLabel}</button>`:`${economyResults}<p>${r.reason==='refuge_overrun'?'Zombies overran the keep roof.':'The keep was destroyed.'}</p><p>Retry restores your exact preparation before this siege.</p><button class="primary" data-action="retry">Retry Siege ${r.siegeIndex}</button>`;
     return `<div class="result-card"><div class="eyebrow">${siegeTitle(this.state)}</div><h1>${r.campaignComplete?'Campaign complete':won?'The keep endures':'The refuge has fallen'}</h1>${outcome}<button class="quiet" data-action="title">Return to title</button></div>`;
   }
 }

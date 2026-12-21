@@ -1,6 +1,32 @@
 # Current State
 
 ## Status
+**Military progression, scent and fertile land (2026-12-21).** The user's
+18-section plan, accepted with amendments (DESIGN_DECISIONS same date; SPEC
+§16.35-16.38). Save v12.
+- **Keep levels 1-5** (Siege 1/3/5/7/9; 350/600/900/1300 salvage, prep only):
+  military cap 12/16/20/24/30 for all soldier kinds; HP/door multipliers
+  (current HP rises by the delta, never a repair); taller keep and weapon
+  mounts are visual only. Soldiers no longer use housing (keep civilian
+  housing 8). Archers cost 20 food, no salvage.
+- **Scent** (`src/sim/zombie/scent.js`): 2×2-tile sparse grid from civilian
+  activity, half-life 150 s, prune 0.05, runs in prep/siege/aftermath only.
+- **Investigation** (combat.js): ≤20% of zombies, ≤6 per asset, 8 s dwell /
+  25 s cap, exhausted per zombie, halves scent; per-siege shared damage
+  budgets (farm 40%, house 25%, buildings 15%, scrapyard 10%), floor 10%.
+- **Condition:** damaged houses give half housing; salvage buildings gather
+  slower. **Fertile land** +50% farm yield, shown on explored tiles.
+- Results card "Scavenged by the horde"; inspectors show condition, scent
+  level, investigation damage; once-per-siege warnings.
+- Tests: `npm run test:zombie` 657/657 (plus controller prune fix); `npm test`
+  680/693 (13 known Frontier failures); `npm run e2e` 45/45 on GTX 1080.
+  **Pushed before a visual review at the user's request:** keep level art,
+  fertile tint and new inspector lines have not been screenshot-checked. No
+  UI read-model tests for the new inspector/report lines. Not playtested.
+- Playtest questions: is 12/12 at the start too tight? Do keep upgrade costs
+  compete sensibly with walls? Does investigation damage feel fair, and do
+  players notice it? Are fertile patches (radius 6-9) too generous?
+
 **Preparation fast-forward, roof stairs on rubble, siege evacuation
 (2026-12-21).** The user's three-part plan, accepted with amendments
 (DESIGN_DECISIONS same date; SPEC updated).

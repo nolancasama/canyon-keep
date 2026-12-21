@@ -5,7 +5,7 @@ import { graph, surfaceHeight, isTall, rampThreshold } from '../sim/zombie/graph
 import { dropOrigin, rangeOf } from '../sim/zombie/combat.js';
 import { pressureStatus } from '../sim/zombie/pressure.js';
 import { logistics, buildingAccess } from '../sim/zombie/logistics.js';
-import { rubbleVariant } from '../sim/zombie/terrain.js';
+import { rubbleVariant, isFertile, fertileFootprint } from '../sim/zombie/terrain.js';
 import { visibility, isVisiblePoint, visibleZombies, seenHeapMass, siteDiscovered } from '../sim/zombie/fog.js';
 
 export const TILE = 20;
@@ -235,16 +235,31 @@ export class ZombieRenderer {
   }
 
   cacheTerrain(state) {
-    const z = state.zombie, key = `${z.terrainSeed}:${z.rubbleRevision}`;
+    const z = state.zombie, key = `${z.terrainSeed}:${z.rubbleRevision}:${z.fog?.revision ?? -1}:${!!z.debug?.fogOff}`;
     if (this.terrainState === z && this.terrainKey === key) return;
     this.terrainState = z; this.terrainKey = key;
     const c = this.terrain.getContext('2d'); c.clearRect(0, 0, WORLD, WORLD); c.drawImage(this.ground, 0, 0);
     const rubbleAt = (x, y) => x >= 0 && y >= 0 && x < ZOMBIE_SIZE && y < ZOMBIE_SIZE && z.rubble?.[y * ZOMBIE_SIZE + x];
+    const fertileAt = tile => !!z.fog?.explored[tile] && isFertile(state, tile % ZOMBIE_SIZE, Math.floor(tile / ZOMBIE_SIZE));
+    // Fertile soil is part of the ground, underneath rubble and the fog veil.
+    for (let tile = 0; tile < N; tile++) {
+      if (!fertileAt(tile)) continue;
+      const tx = tile % ZOMBIE_SIZE, ty = Math.floor(tile / ZOMBIE_SIZE), x = tx * TILE, y = ty * TILE;
+      c.fillStyle = '#284b2580'; c.fillRect(x, y, TILE, TILE);
+      if (hash(tx, ty, 31) < .28) {
+        const sx = x + 4 + hash(tx, ty, 32) * 12, sy = y + 6 + hash(tx, ty, 33) * 10;
+        line(c, sx, sy + 2, sx, sy - 2, '#99b975aa');
+        line(c, sx, sy, sx - 2, sy - 2, '#99b975aa');
+        line(c, sx, sy, sx + 2, sy - 3, '#99b975aa');
+      }
+    }
     // Pass 1: dusty broken ground, so ruins read as a different surface from
     // cleared grass at any zoom. Tones vary per tile; nothing rises above units.
     for (let tile = 0; tile < (z.rubble?.length ?? 0); tile++) if (z.rubble[tile]) {
       const x = tile % ZOMBIE_SIZE * TILE, y = Math.floor(tile / ZOMBIE_SIZE) * TILE, tone = hash(tile, 9, 1);
+      c.globalAlpha = fertileAt(tile) ? .62 : 1;
       c.fillStyle = tone < .33 ? '#5b5749' : tone < .66 ? '#615c4d' : '#565345'; c.fillRect(x, y, TILE, TILE);
+      c.globalAlpha = 1;
       for (let i = 0; i < 5; i++) { c.fillStyle = i % 2 ? '#6c6655' : '#4c4a3e'; c.fillRect(x + hash(tile, i, 5) * 17, y + hash(tile, i, 6) * 17, 2 + hash(tile, i, 7) * 2, 2); }
     }
     // Pass 2: a soft shadowed lip where ruins meet cleared ground.
@@ -1719,7 +1734,10 @@ export class ZombieRenderer {
     }
     const bad = ui.previewCells.find(p => !p.ok);
     const build = ui.buildChip?.();
-    if (ui.cursorLabel && ui.hover) this.chip(c, ui, ui.hover.x, ui.hover.y, ui.cursorLabel, bad ? ACCESS.blocked : ACCESS.connected);
+    const fertile = ui.tool === 'farm' && cells.length === footprint * footprint && cells.every(p => p.x >= 0 && p.y >= 0 && p.x < ZOMBIE_SIZE && p.y < ZOMBIE_SIZE && this.state.zombie.fog?.explored[p.y * ZOMBIE_SIZE + p.x]) && fertileFootprint(this.state, cells);
+    const fertileLabel = fertile ? `Fertile land +${Math.round(CONFIG.zombie.fertile.bonus * 100)}%` : '';
+    const cursorLabel = [ui.cursorLabel, fertileLabel].filter(Boolean).join(' · ');
+    if (cursorLabel && ui.hover) this.chip(c, ui, ui.hover.x, ui.hover.y, cursorLabel, bad ? ACCESS.blocked : ACCESS.connected);
     else if (build && ui.hover) this.chip(c, ui, ui.hover.x, ui.hover.y, build, bad ? ACCESS.blocked : ACCESS.connected);
     else if (SPANS.has(ui.tool) && ui.bridgePlan && ui.hover) this.chip(c,ui,ui.hover.x,ui.hover.y,`${ui.bridgePlan.cost} salvage${ui.bridgePlan.landing?' · internal stair included':''}`,ui.bridgePlan.ok?ACCESS.connected:ACCESS.blocked);
     // Deployment and stairs say beside the pointer what will happen, or why not.

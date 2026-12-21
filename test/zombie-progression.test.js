@@ -166,7 +166,7 @@ test('progression: a v3 castle migrated into siege 2 retains early access to exi
   assert.deepEqual(g.z.leadership, { xp: 150, rank: 'Sergeant', rewarded: 1 });
   assert.equal(g.z.seenUnlocks, 1);
   assert.ok(g.z.archers.every(a => a.kind === 'archer'));
-  assert.equal(JSON.parse(g.api.saveZombie()).version, 11);
+  assert.equal(JSON.parse(g.api.saveZombie()).version, 12);
   assert.deepEqual(built(g.z.structures), original.z.structures.map(piece => ({ ...piece, invest: [{ prep: 0, salvage: piece.cost }] })));
 
   assert.equal(g.api.repair(high.x, high.y).ok, true);

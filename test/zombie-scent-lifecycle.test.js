@@ -42,7 +42,7 @@ test('scent lifecycle: v11 saves preserve scent remainder and investigation reco
   g.z.scent={cells:{'0':40,'1023':0.5},accumulator:0.125,revision:27};
   g.z.investigation={siege:1,spent:{'farm:99':0.2},log:[{key:'farm:99',kind:'farm',building:99,amount:0.2,reference:1}]};
   const saved=g.api.saveZombie();
-  assert.equal(JSON.parse(saved).version,11);
+  assert.equal(JSON.parse(saved).version,12);
   const copy=zombieGame(5);ok(copy.api.loadZombie(saved));
   assert.equal(copy.api.saveZombie(),saved);
   assert.deepEqual(copy.z.scent,g.z.scent);

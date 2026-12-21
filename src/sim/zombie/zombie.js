@@ -9,7 +9,7 @@ import { resetFire } from './fire.js';
 import { shotCheck, spawnZombie, stepCombat, pileProgress, startDrawbridge, settleDrawbridges, drawbridgeJammed, detonateCharge, kindOf, sniperModes, investigationResults, investigationStatus } from './combat.js';
 import { resetMorale } from './morale.js';
 import { pillarAt, derivePillars, foundationTiles, supported as walkwayHeld } from './walkways.js';
-import { isRubble, siteAt, generateRubble, generateSites, encodeRubble, decodeRubble, raiseSiteBuildings } from './terrain.js';
+import { isRubble, siteAt, generateRubble, generateSites, encodeRubble, decodeRubble, raiseSiteBuildings, generateFertile, encodeFertile, decodeFertile } from './terrain.js';
 import { previewClearance, designateClearance, cancelClearance, setClearCrew, setSiteTarget, discoverSite, startSiegeEvacuation, startPrepWork, stepWork, aftermathWork, workInfo, validateWork, orderCivilian, civilianInfo } from './work.js';
 import { tickPrepArchers } from './combat.js';
 import { rampHeight, isSalvageBuilding } from './graph.js';
@@ -79,7 +79,7 @@ function prepareEncounter(state) {
 export function createZombieState(seed=CONFIG.seed,{settlementSeed}={}) {
   const keep={...ZOMBIE_MAP.keep,level:1,hp:rules().keepHp,maxHp:rules().keepHp,door:{hp:rules().doorHp,maxHp:rules().doorHp}};
   const state={stageId:'zombie',phase:'prep',siegeIndex:1,salvage:rules().startingSalvage,time:0,tick:0,speed:1,rng:createRng(seed),nextId:1,
-    zombie:{keep,structures:[],archers:[],reserve:[],zombies:[],corpses:new Float32Array(N),rubble:new Uint8Array(N),rubbleRevision:0,structureRevision:0,rampRevision:0,postingRevision:0,
+    zombie:{keep,structures:[],archers:[],reserve:[],zombies:[],corpses:new Float32Array(N),rubble:new Uint8Array(N),fertile:new Uint8Array(Math.ceil(N/8)),rubbleRevision:0,structureRevision:0,rampRevision:0,postingRevision:0,
       survived:0,spawned:0,spawnIndex:0,killed:0,corpseLost:0,archerMass:0,blasts:[],schedule:[],keepReached:false,
       clearance:{},clearCrew:rules().work.clearCrew,sites:[],aftermathWorked:0,prepRemaining:rules().prep.seconds,
       encounterSeed:seed>>>0,seenUnlocks:0,leadership:{xp:0,rank:rankForXp(0),rewarded:0},groups:[],zones:[],alarms:[]}};
@@ -93,6 +93,7 @@ export function createZombieState(seed=CONFIG.seed,{settlementSeed}={}) {
     generateRubble(state,settlementSeed>>>0);
     raiseSiteBuildings(state);
     placeStartingSettlement(state,settlementSeed>>>0);assignHomes(state);
+    generateFertile(state,settlementSeed>>>0);
   }
   initFog(state);
   return state;
@@ -275,8 +276,9 @@ function reserveInvalidPosts(state) {
 
 export function serializeZombie(state) {
   if(state.stageId!=='zombie'||state.phase!=='prep'||state.zombie.debug) return null;
-  return JSON.stringify({version:11,state},function(key,value) {
+  return JSON.stringify({version:12,state},function(key,value) {
     if(this===state.zombie&&key==='rubble') return encodeRubble(state);
+    if(this===state.zombie&&key==='fertile') return encodeFertile(state);
     if(this===state.zombie&&key==='fog') return {explored:encodeFog(state)};
     if(this===state.zombie&&key==='civilians') return savedCivilianRecords(state);
     return isGate(this)&&(key==='motion'||key.startsWith('_gate'))?undefined:value;
@@ -353,8 +355,9 @@ function validateScentSave(state) {
 // JSON's typed-array object representation is accepted only with exactly N cells.
 export function deserializeZombie(text) {
   const saved=JSON.parse(text), state=saved?.state;
-  if(![1,2,3,4,5,6,7,8,9,10,11].includes(saved?.version)||state?.stageId!=='zombie'||state.phase!=='prep'||!state.zombie) throw new Error('Invalid Zombie Siege save');
+  if(![1,2,3,4,5,6,7,8,9,10,11,12].includes(saved?.version)||state?.stageId!=='zombie'||state.phase!=='prep'||!state.zombie) throw new Error('Invalid Zombie Siege save');
   const z=state.zombie,k=ZOMBIE_MAP.keep;
+  z.fertile=saved.version>=12?decodeFertile(z.fertile,N):new Uint8Array(Math.ceil(N/8));
   if(saved.version<11) {
     delete z.scent;ensureScent(state);
     z.investigation={siege:state.siegeIndex,spent:{},log:[]};

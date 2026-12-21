@@ -2,6 +2,7 @@ import { CONFIG } from '../../config.js';
 import { buildings, buildingPieces, standing } from './buildings.js';
 import { logistics, buildingAccess } from './logistics.js';
 import { doorNodes } from './graph.js';
+import { fertileFootprint } from './terrain.js';
 
 const E=()=>CONFIG.zombie.economy;
 export const population=state=>state.zombie.archers.filter(a=>a.hp>0).length+state.zombie.reserve.filter(a=>a.hp>0).length+state.zombie.civilians.filter(c=>c.alive!==false).length;
@@ -49,13 +50,14 @@ export function projectedHarvest(state) {
     const pieces=buildingPieces(state,farm),routes=buildingAccess(state,pieces);
     const workers=state.zombie.civilians.filter(c=>c.alive!==false&&c.job==='farm'&&c.site===farm.building).length;
     const crop=pieces.reduce((sum,s)=>sum+s.crop,0)/pieces.length;
-    const yieldFood=Math.floor(E().baseYield*crop*Math.min(1,workers/E().workersPerFarm)*(routes[0]?.access.factor??0));
+    const fertile=fertileFootprint(state,pieces);
+    const yieldFood=Math.floor(E().baseYield*crop*Math.min(1,workers/E().workersPerFarm)*(routes[0]?.access.factor??0)*(fertile?1+CONFIG.zombie.fertile.bonus:1));
     let left=yieldFood;
     for(const {store} of routes) {
       const entry=stores.find(s=>s.id===store.id),room=entry.capacity-balances.get(store.id),put=Math.min(room,left);
       balances.set(store.id,balances.get(store.id)+put);left-=put;
     }
-    harvest+=yieldFood;waste+=left;farms.push({building:farm.building,harvest:yieldFood,waste:left});
+    harvest+=yieldFood;waste+=left;farms.push({building:farm.building,harvest:yieldFood,waste:left,fertile});
   }
   return {harvest,waste,stored:harvest-waste,farms,stores:[...balances].map(([id,food])=>({id,food}))};
 }

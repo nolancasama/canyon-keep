@@ -147,7 +147,7 @@ test('rubble: v8 round-trip preserves every rubble bit and seed, and rejects mal
   const state=createZombieState(12,{settlementSeed:94});
   clearRubbleTile(state,5,5);setRubbleTile(state,20,20,1);
   const text=serializeZombie(state),saved=JSON.parse(text),loaded=deserializeZombie(text);
-  assert.equal(saved.version,11);assert.equal(typeof saved.state.zombie.rubble,'string');
+  assert.equal(saved.version,12);assert.equal(typeof saved.state.zombie.rubble,'string');
   assert.deepEqual(loaded.zombie.rubble,state.zombie.rubble);
   assert.equal(loaded.zombie.terrainSeed,94);assert.equal(serializeZombie(loaded),text);
   for(const field of [null,[],{},'','x'.repeat(N/4),'0'.repeat(N/4-1),'0'.repeat(N/4+1)]) {

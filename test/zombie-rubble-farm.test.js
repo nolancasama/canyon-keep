@@ -5,11 +5,41 @@ import { buildingPieces } from '../src/sim/zombie/buildings.js';
 import { projectedHarvest } from '../src/sim/zombie/economy.js';
 import { ignitePiece, tickFire } from '../src/sim/zombie/fire.js';
 import { createZombieState } from '../src/sim/zombie/zombie.js';
-import { isRubble } from '../src/sim/zombie/terrain.js';
+import { isRubble, isFertile } from '../src/sim/zombie/terrain.js';
+import { ZOMBIE_MAP } from '../src/data/zombie/map.js';
 import { zombieGame, place, built } from './zombie-helpers.js';
 
 const E=CONFIG.zombie.economy;
 const ok=result=>{assert.equal(result.ok,true,result.reason);return result;};
+
+test('fertile terrain is deterministic, avoids protected footprints, and round-trips without migrating old saves',()=>{
+  const a=createZombieState(1,{settlementSeed:42}),b=createZombieState(1,{settlementSeed:42});
+  assert.deepEqual(a.zombie.fertile,b.zombie.fertile);
+  assert.ok(a.zombie.fertile.some(Boolean));
+  const k=a.zombie.keep;
+  for(let y=k.y;y<k.y+k.h;y++) for(let x=k.x;x<k.x+k.w;x++) assert.equal(isFertile(a,x,y),false);
+  for(const site of a.zombie.sites) for(let y=site.y;y<site.y+site.h;y++) for(let x=site.x;x<site.x+site.w;x++) assert.equal(isFertile(a,x,y),false);
+  for(const entry of ZOMBIE_MAP.entries) assert.equal(isFertile(a,entry.x,entry.y),false);
+  const g=zombieGame(),save=JSON.parse(g.api.saveZombie());
+  save.state.zombie.fertile=Array.from(a.zombie.fertile,byte=>byte.toString(16).padStart(2,'0')).join('');
+  ok(g.api.loadZombie(JSON.stringify(save)));assert.deepEqual(g.z.fertile,a.zombie.fertile);
+  save.version=11;ok(g.api.loadZombie(JSON.stringify(save)));assert.ok(g.z.fertile.every(byte=>byte===0));
+  save.version=12;ok(g.api.loadZombie(JSON.stringify(save)));ok(g.api.debugEnter());
+  assert.ok(g.z.fertile.every(byte=>byte===0));ok(g.api.debugExit());
+  assert.deepEqual(g.z.fertile,a.zombie.fertile);
+});
+
+test('fertile farms apply the bonus at the footprint threshold before rounding',()=>{
+  const g=zombieGame(),farm=place(g,'farm',35,35),pieces=buildingPieces(g.state,farm),width=ZOMBIE_MAP.map[0].length;
+  const set=p=>{const tile=p.y*width+p.x;g.z.fertile[tile>>3]|=1<<(tile&7);};
+  pieces.slice(0,7).forEach(set);
+  assert.equal(projectedHarvest(g.state).farms[0].fertile,false);
+  assert.equal(projectedHarvest(g.state).harvest,30);
+  set(pieces[7]);
+  for(const piece of pieces) piece.crop=0.5;
+  const result=projectedHarvest(g.state);
+  assert.equal(result.farms[0].fertile,true);assert.equal(result.harvest,22);
+});
 
 test('rubble farms: fire spreads between crops at the far edges of a 4x4 footprint',()=>{
   const g=zombieGame(),farm=place(g,'farm',35,35),pieces=buildingPieces(g.state,farm);

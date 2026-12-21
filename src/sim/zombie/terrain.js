@@ -29,6 +29,64 @@ export function isRubble(state, x, y) {
   return Number.isInteger(x) && Number.isInteger(y) && x >= 0 && y >= 0 && x < width && y < height && rubbleAt(state, y * width + x);
 }
 
+// Fertility is immutable campaign terrain, packed eight tiles per byte.
+export function isFertile(state, x, y) {
+  const { width, height } = terrainSize(state);
+  if (!Number.isInteger(x) || !Number.isInteger(y) || x < 0 || y < 0 || x >= width || y >= height) return false;
+  const tile = y * width + x;
+  return !!((branch(state).fertile?.[tile >> 3] ?? 0) & (1 << (tile & 7)));
+}
+
+export function fertileFootprint(state, pieces) {
+  return pieces.length > 0 && pieces.filter(p => isFertile(state, p.x, p.y)).length / pieces.length >= CONFIG.zombie.fertile.shareNeeded;
+}
+
+/** Independent coordinate hashes leave all existing campaign random streams unchanged. */
+export function generateFertile(state, seed) {
+  const z = branch(state), map = terrainMap(state), { width, height } = terrainSize(state);
+  const keep = z.keep ?? ZOMBIE_MAP.keep, entries = ZOMBIE_MAP.entries, r = CONFIG.zombie.fertile;
+  const cx = keep.x + keep.w / 2, cy = keep.y + keep.h / 2, candidates = [];
+  const field = new Uint8Array(Math.ceil(width * height / 8));
+  for (let y = 0; y < height; y++) for (let x = 0; x < width; x++) {
+    const dx = Math.max(keep.x - (x + 0.5), 0, x + 0.5 - (keep.x + keep.w));
+    const dy = Math.max(keep.y - (y + 0.5), 0, y + 0.5 - (keep.y + keep.h));
+    const distance = Math.hypot(dx, dy);
+    if (map[y]?.[x] === '.' && distance >= r.minDistance && distance <= r.maxDistance)
+      candidates.push({ x, y, angle: Math.atan2(y + 0.5 - cy, x + 0.5 - cx), jitter: noise(seed, y * width + x, 0x6ce42b19) });
+  }
+  const phase = noise(seed, 0, 0x9a7845bd) * Math.PI * 2;
+  for (let i = 0; i < r.patches; i++) {
+    const angle = phase + i * Math.PI * 2 / r.patches;
+    const gap = p => Math.abs(Math.atan2(Math.sin(p.angle - angle), Math.cos(p.angle - angle)));
+    candidates.sort((a, b) => (gap(a) + a.jitter * 0.25) - (gap(b) + b.jitter * 0.25) || a.y - b.y || a.x - b.x);
+    const center = candidates[0];
+    if (!center) continue;
+    const radius = r.minRadius + noise(seed, i, 0x44d97861) * (r.maxRadius - r.minRadius);
+    const lobe = noise(seed, i, 0x2d0367ab) * Math.PI * 2;
+    for (let y = 0; y < height; y++) for (let x = 0; x < width; x++) {
+      if (map[y]?.[x] !== '.' || x >= keep.x && x < keep.x + keep.w && y >= keep.y && y < keep.y + keep.h || siteAt(state, x, y) || entries.some(e => e.x === x && e.y === y)) continue;
+      const dx = x - center.x, dy = y - center.y, a = Math.atan2(dy, dx), tile = y * width + x;
+      const edge = radius + 0.8 * Math.sin(3 * a + lobe) + 0.35 * (2 * noise(seed, tile, 0x71235aa1 + i) - 1);
+      if (Math.hypot(dx, dy) <= edge) field[tile >> 3] |= 1 << (tile & 7);
+    }
+  }
+  z.fertile = field;
+  return field;
+}
+
+export function encodeFertile(state) {
+  return Array.from(branch(state).fertile ?? [], byte => byte.toString(16).padStart(2, '0')).join('');
+}
+
+export function decodeFertile(encoded, size = ZOMBIE_SIZE * ZOMBIE_SIZE) {
+  const bytes = Math.ceil(size / 8);
+  if (typeof encoded !== 'string' || encoded.length !== bytes * 2 || !/^[0-9a-f]*$/.test(encoded)) throw new Error('Invalid fertile field');
+  const result = new Uint8Array(bytes);
+  for (let i = 0; i < bytes; i++) result[i] = Number.parseInt(encoded.slice(i * 2, i * 2 + 2), 16);
+  if (size % 8 && result[bytes - 1] >> (size % 8)) throw new Error('Invalid fertile field');
+  return result;
+}
+
 export function siteAt(state, x, y) {
   return branch(state).sites?.find(site => x >= site.x && x < site.x + site.w && y >= site.y && y < site.y + site.h) ?? null;
 }

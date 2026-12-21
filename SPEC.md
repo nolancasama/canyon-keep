@@ -3657,9 +3657,8 @@ Scent runs during active preparation (including Finish Preparation), siege
 and the aftermath shift, and freezes while paused. It never reveals fog.
 Simulation helpers are `scentAt(state,x,y)`, `assetScent(state,asset)` (the
 maximum across footprint cells), and `scentLevel(value)`: null below 10,
-Low at 10, Moderate at 30, High at 60 and Very High at 85. Any future UI
-scent getter must first require an explored tile; this slice exposes no
-scent values to the UI.
+Low at 10, Moderate at 30, High at 60 and Very High at 85. UI scent feedback
+requires explored tiles and omits the level when it is null.
 
 A living, non-neutralised ground zombie that is not climbing and has no
 aggro target may investigate farms, houses, salvage buildings or scrapyards;
@@ -3711,5 +3710,27 @@ Victory results expose `investigation:[{kind,building,damageFraction}]`
 separately from ordinary combat defence damage. The read-only
 `investigationStatus()` API exposes each living zombie's commitment,
 exhausted assets and next evaluation, plus the siege budget ledger, for the
-acceptance harness. Report UI, scent inspectors, warnings and fertile land
-remain deferred.
+acceptance harness. Farm, house, salvage building and scrapyard inspectors
+show condition, productivity, existing repair quotes, qualitative recent
+human activity and any investigative damage this siege in a few short lines.
+The victory report lists investigative damage separately from combat losses
+and counts facilities needing repair. Passive warnings occur at most once per
+kind per siege for a recruit refused at capacity, an explored exposed workplace
+with High or Very High scent at siege start, and investigation-damaged farms
+or factories in the aftermath. Feedback never reveals unexplored tiles.
+
+### 16.38 Fertile land (2026-12-21)
+
+New campaigns generate three irregular fertile patches from the terrain seed
+using a separate deterministic generator. Patch radii are 6–9 tiles and their
+centres are 10–22 tiles from the keep edge. Fertility avoids the keep, salvage
+site footprints and map entries. Bare test layouts, the debug sandbox and
+campaigns loaded from older saves have no fertile land. The compact fertile
+grid is saved with the campaign.
+
+A farm whose footprint is at least half fertile receives a 50% yield bonus,
+applied after crop, workers and access factors and before flooring. Projection
+identifies qualifying farms. Explored fertile ground has a subtle green soil
+tint and sparse sprouts, below rubble and the existing visibility veil; it is
+never shown on unexplored ground. The farm placement ghost identifies the
+bonus only when its qualifying footprint is explored.
