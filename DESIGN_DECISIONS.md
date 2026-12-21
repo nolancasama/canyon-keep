@@ -3741,3 +3741,128 @@ version 12 saves preserve it, while older campaigns and debug sandboxes have
 none. Farms qualify by footprint share, and the bonus is applied before yield
 rounding. Feedback uses explored terrain and the existing investigation ledger;
 passive warnings are limited by siege and kind.
+
+## 2026-12-21 — Continuous gameplay, worker construction, alarm, urban wasteland; ramp oscillation fix
+
+The user's two plans ("Continuous Gameplay, Civilian Construction and Wasteland
+Redesign", 24 sections; "Fix Zombie Corpse Ramp Navigation Oscillation", 12
+sections), reviewed by Claude and **accepted with the amendments below**. This
+deliberately reverses three earlier decisions: preparation/siege/aftermath
+phases (2026-12-03 onward), instant construction (2026-12-16) and mandatory
+siege evacuation (2026-12-21). All numbers are configurable defaults in
+`src/config.js`. Implementation order: R (ramp), A (entrapment), B (continuous
+simulation), C (alarm), D (worker construction), E (urban wasteland), F
+(integration, UI, docs). Each stage lands with its own tests before the next.
+
+### R — Ramp oscillation (diagnose first)
+- Reproduce before fixing; the 2026-12-18 note says an apparent "loop" was once
+  a stream of different zombies. Report which it is, and whether rubble mattered.
+- If confirmed: a zombie that climbs a ramp *in pursuit* keeps its target
+  (pursuit memory) after reaching the top, with acquire < retain hysteresis
+  (retain range = acquire range + 3 tiles, abandon on death, unreachability,
+  route destroyed, distance > retain, or a much closer target).
+- Ramp reversal hysteresis: after completing a ramp transition a zombie may not
+  take the reverse edge of the same ramp for `rampReverseCooldown` (default 6 s)
+  unless its route has no alternative (stranded) — never permanent one-way.
+  N (default 3) same-ramp reversals within 30 s force a fresh target/route
+  evaluation. An active climb whose edge is still valid is never restarted by a
+  graph revision; an invalidated one resolves to the nearest valid node.
+- Ramp thresholds (14/22), rubble +5 contribution, spreading, burning and
+  rubble penalties are unchanged. Pursuit memory is runtime-only (not saved).
+
+### A — Entrapment
+- Placement (and, after stage D, blueprint completion) checks unit occupancy of
+  the footprint. Ground civilians/soldiers on it step to the nearest reachable
+  free adjacent ground tile by walking; while none is reachable, the structure
+  does not become solid (stage A: placement is refused with a message, since
+  construction is still instant). Elevated soldiers on a structure being
+  upgraded keep their elevated position. Navigation is recomputed for units
+  whose paths crossed the new solid tiles. A civilian whose home is unreachable
+  is "Cut off" (status + once-per-cause warning), distinct from being inside
+  solid geometry, which must become impossible. Load-time repair: a unit found
+  inside solid geometry in a save is moved to the nearest reachable ground tile.
+
+### B — Continuous simulation
+- Zombie mode has one running phase, `'live'` (plus title and defeat). The
+  preparation, siege and victory/aftermath phases are removed for this mode, so
+  a leftover `prep`/`siege` check fails visibly in review. Castle Builder and
+  Frontier modes keep their own phases and must not change.
+- Every activity in plan §3 runs in the one tick: work, farming, salvage,
+  clearance, deliveries, construction, recruitment (food + military cap),
+  movement, fog, scent. Pause and speed controls stay.
+- **Major hordes:** `hordes.first` = 300 s (grace), then the countdown restarts
+  `hordes.interval` = 300 s after each horde is defeated; it does not run while
+  a horde is active. Horde content = the existing authored encounters by index.
+  A horde is defeated when every horde-tagged zombie is dead or neutralised;
+  ambient zombies never block it. Defeat applies the existing progression
+  rewards and unlocks exactly once, then writes the checkpoint. Siege number
+  for keep-level gates = horde number defeated + 1 (unchanged meaning).
+- **Ambient threats:** none before 180 s. Wanderers: 1–2 every ~40 s, alive
+  cap 4 + 2×hordesDefeated. Roaming groups: every 150–240 s, size
+  4 + 2×hordesDefeated (cap 20), never within 60 s before a horde. Spawn only at
+  map-edge tiles outside current soldier/civilian vision and ≥ 20 tiles from any
+  structure, using the seeded RNG. Ambient zombies follow scent/investigation
+  and normal steering; they use the plain shambler type unless the horde index
+  is ≥ 4, which allows runners in roaming groups.
+- Keep upgrades: allowed when the era requirement is met and the keep took no
+  damage in the last 10 s. Repairs stay instant at existing costs, blocked for a
+  structure damaged in the last 5 s or with a zombie within 3 tiles.
+- Siege results become a non-modal horde report; the economy never pauses.
+- **Checkpoint** replaces the restart-from-preparation snapshot: written at
+  campaign start and after each horde's rewards; holds the whole state incl.
+  RNG, ambient timers, scent, fog, blueprints, alarm. Restart button text names
+  it ("Restart from Horde 3 cleared"). Defeat offers that restart.
+- Removed: Start Siege, preparation fast-forward, prep countdown, aftermath
+  shift, auto evacuation at siege start.
+
+### C — Alarm and self-preservation
+- As plan §5–6. The keep is the only refuge (house shelters stay as they are
+  now if already implemented; no new shelter building). Alarm sounds once per
+  toggle. HUD: alarm state, sheltered / still evacuating / cut off counts.
+- Self-preservation hysteresis: retreat when a zombie is within 6 tiles and
+  visible; resume only after 8 s with no zombie within 9 tiles of the
+  workplace. Carried loads stay carried (no automatic delivery).
+
+### D — Worker construction
+- Every new placement, upgrade and conversion becomes a **blueprint**; demolition
+  stays instant; repairs stay instant (above). Blueprints are walkable, not
+  solid, give no elevation, firing or blocking, and reserve their footprint.
+- Cost is deducted at placement. Cancelling refunds cost × (1 − 0.25 × progress),
+  which meets the 75% demolition refund at completion. Undo applies only to a
+  blueprint with zero progress (full refund). Completed structures demolish at
+  75%. The old "100% same preparation" rule disappears with preparation.
+- Labour: a **Builders** crew stepper (default 3) in Economy, like Clear Crew.
+  Builders work high-priority blueprints first, then oldest first; with no
+  blueprints they do their fallback job (rubble clearance). Workers per site =
+  min(4, footprint tiles + 1); rate with n workers = n^0.8. Times from plan §7
+  (barricade 2, walkway 3, wall 5, high wall 10, gate 12, high gate 18, house 15,
+  farm 20 s); others get defaults chosen by the implementer and listed in config.
+- A builder within 6 tiles of a zombie retreats (stage C rule). Construction
+  emits scent. Completion waits for footprint clearance (stage A rule).
+- Statuses: Waiting for builders / Building (n) / Interrupted by danger /
+  Waiting for safe access / Waiting for footprint clearance / Complete.
+
+### E — Urban wasteland (new maps only)
+- Generation order as plan §9. A per-tile road layer (asphalt, sidewalk,
+  intersection, crossing, marking orientation) is saved; rubble sits on top and
+  clearing reveals the road surface beneath. Existing saves keep their map and
+  get no road layer.
+- **Rejected:** a separate 65–85% "obstructed street" speed tier. Movement stays
+  binary: rubble 65% (existing), everything else 100%.
+- **Wrecks** (cars, buses, vans, trucks, containers) are rubble tiles with a
+  wreck attribute. Clearing a wreck tile yields its wreck scrap *instead of*
+  the ordinary rubble scrap, never both; it is finite and the wreck disappears.
+- Decorative props (signs, lights, hydrants, benches, bins, dead trees, fences)
+  are render-only, derived deterministically from seed, tile and road layer,
+  have no collision, and vanish with their tile's rubble where they sit on one.
+  Static terrain is drawn into cached offscreen chunks, not per frame.
+
+### F — Integration
+- Save v13 with migration: v12 preparation → live with the horde countdown set
+  to the remaining preparation; v12 siege → live with that horde active;
+  v12 victory → live with rewards applied and countdown = interval.
+- Docs: SPEC §16.39+ and CURRENT_STATE rewritten for the continuous model.
+
+### Rejected or deferred
+- New shelter buildings, recurring food upkeep, a third resource, road speed
+  bonuses and walled-district productivity bonuses (plan already excludes them).
