@@ -3,6 +3,7 @@ import { UNLOCKS } from '../../data/zombie/progression.js';
 import { W, N, fromKeep, nodeOf, isGate, isSpan } from './graph.js';
 import { buildings, buildingPieces, isBuilding, standing } from './buildings.js';
 import { buildingAccess } from './logistics.js';
+import { footprintOccupancy, applyFootprintMoves } from './occupancy.js';
 
 // Material tiers and settlement tools use the names from the economy panel.
 const economyNames = {
@@ -91,6 +92,17 @@ function matchesPiece(current,saved) {
     (isGate(saved)||current.mode===saved.mode);
 }
 
+// A repair does not change a footprint. Other restored structures need the
+// same occupancy check as a new placement, in either history direction.
+const solidTypes = new Set(['wall','highwall','gate','highgate','stairs','highstairs','walkwaystairs',
+  'connector','highconnector','halfwall','ditch','walkway','salvagebuilding']);
+const solidPiece = s => solidTypes.has(s.type)||isBuilding(s);
+function replayFootprint(source,target) {
+  return target.filter(s=>solidPiece(s) && !s.destroyed && !s.rubble && s.hp>0 &&
+    !source.some(old=>old.x===s.x&&old.y===s.y&&old.type===s.type&&
+      !(old.destroyed||old.rubble||old.hp<=0) ));
+}
+
 function checkReplay(state,transaction,direction) {
   if(state.phase!=='prep') return fail('Preparation only');
   const {before,after,keepHp} = transaction, undo = direction==='undo';
@@ -105,6 +117,8 @@ function checkReplay(state,transaction,direction) {
     if(occupied.has(tileOf(s))) return fail(`Tile ${s.x},${s.y} is occupied`);
     if(pieces.has(s.id)) return fail(`${nameOf(s.type)} at ${s.x},${s.y} has changed since ${transaction.label}`);
   }
+  const occupancy = footprintOccupancy(state,replayFootprint(source,target));
+  if(!occupancy.ok) return occupancy;
   if(keepHp&&state.zombie.keep.hp!==(undo?keepHp.after:keepHp.before)) return fail(`Keep health has changed since ${transaction.label}`);
   const salvageDelta = undo?-transaction.salvageDelta:transaction.salvageDelta;
   if(state.salvage+salvageDelta<0) return fail(`Needs ${-salvageDelta} salvage, you have ${state.salvage}`);
@@ -128,6 +142,10 @@ export function replayConstruction(state,direction,changed) {
   if(!check.ok) return {...check,label:transaction.label,salvageDelta:0};
   const undo = direction==='undo', {before,after,keepHp,soldiers} = transaction;
   const source = undo?after:before, target = undo?before:after;
+  const footprint = replayFootprint(source,target);
+  const occupancy = footprintOccupancy(state,footprint);
+  if(!occupancy.ok) return {...occupancy,label:transaction.label,salvageDelta:0};
+  applyFootprintMoves(occupancy);
   const replaced = new Set(source.map(s=>s.id));
   const modes = detachedGateModes.get(transaction)??new Map();
   for(const s of state.zombie.structures) if(replaced.has(s.id)&&isGate(s)) modes.set(s.id,{mode:s.mode,open:s.open});
@@ -158,6 +176,7 @@ export function replayConstruction(state,direction,changed) {
     const a = state.zombie.archers.find(a=>a.id===move.id&&a.hp>0);
     const from = undo?move.after:move.before, to = undo?move.before:move.after;
     if(!a||!samePosition(a,from)) continue;
+    if((to.layer??0)===0&&structures.some(s=>solidPiece(s)&&Math.floor(to.x)===s.x&&Math.floor(to.y)===s.y)) continue;
     Object.assign(a,{x:to.x,y:to.y,layer:to.layer,node:to.node});
     if(to.node===undefined) delete a.node;
     if(!equal(from.post,to.post)&&equal(a.post,from.post)) a.post = structuredClone(to.post);

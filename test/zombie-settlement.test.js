@@ -206,7 +206,8 @@ test('settlement: fire destroys all crop tiles together and preparation replant 
 });
 
 test('settlement: half crop means half harvest, and disconnected farms yield nothing', () => {
-  const g = zombieGame(), farm = place(g, 'farm', 30, 35);
+  const g = zombieGame(); ok(g.api.returnToReserve(g.z.archers.map(a=>a.id)));
+  const farm = place(g, 'farm', 30, 35);
   farmWorkers(g, farm);
   assert.equal(projectedHarvest(g.state).harvest, 30);
   for (const s of pieces(g, farm)) s.crop = .5;
@@ -217,7 +218,8 @@ test('settlement: half crop means half harvest, and disconnected farms yield not
 });
 
 test('settlement: Continue harvests once across save reload, while defeat Retry harvests nothing', () => {
-  const g = zombieGame(), farm = place(g, 'farm', 30, 35);
+  const g = zombieGame(); ok(g.api.returnToReserve(g.z.archers.map(a=>a.id)));
+  const farm = place(g, 'farm', 30, 35);
   farmWorkers(g, farm); win(g);
   const salvage = g.state.salvage, reward = g.api.results().salvagePayout;
   const result = ok(g.api.continue());

@@ -3826,6 +3826,22 @@ simulation), C (alarm), D (worker construction), E (urban wasteland), F
   solid geometry, which must become impossible. Load-time repair: a unit found
   inside solid geometry in a save is moved to the nearest reachable ground tile.
 
+### A implementation notes
+
+Construction previously checked structure overlap but not living occupants;
+the post-construction soldier fallback selected ground by straight-line distance,
+and civilians had no equivalent protection. Placement and construction history
+now preflight affected footprints, refusing zombies or people without a free,
+directly reachable adjacent ground tile before charging. Eligible people step
+aside immediately; elevated defenders retain supported positions. Navigation
+revisions invalidate existing routes. Legacy saves repair occupants within a
+solid footprint through an exit of that same footprint. When the footprint has
+no exit (e.g. a wall line built over someone, the reported bug), the occupant is
+placed on the nearest open ground tile instead (controller amendment: a save must
+never become unloadable because of this bug). Shoved ground soldiers' posts move
+with them. Shelter failures report
+cut-off status and a warning per cause.
+
 ### B — Continuous simulation
 - Zombie mode has one running phase, `'live'` (plus title and defeat). The
   preparation, siege and victory/aftermath phases are removed for this mode, so

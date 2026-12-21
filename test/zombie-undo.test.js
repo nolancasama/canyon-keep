@@ -2,12 +2,27 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { CONFIG } from '../src/config.js';
 import { graph, nodeOf } from '../src/sim/zombie/graph.js';
-import { zombieGame, zombieGameAt, place, line, quietSiege, tile } from './zombie-helpers.js';
+import { zombieGame, zombieGameAt, place, line, quietSiege, tile, zombie } from './zombie-helpers.js';
 
 const R = CONFIG.zombie;
 const ok = result => { assert.equal(result.ok, true, result.reason); return result; };
 const walls = g => structuredClone(g.z.structures);
 const position = a => structuredClone({ x: a.x, y: a.y, node: a.node, layer: a.layer, post: a.post });
+
+test('construction: a civilian steps aside, while an occupant in a farm interior refuses without charge', () => {
+  const g = zombieGame();
+  ok(g.api.returnToReserve(g.z.archers.map(a=>a.id)));
+  const c = g.z.civilians[0];
+  Object.assign(c,{x:30.5,y:35.5,layer:0,sheltered:false});
+  delete c.node;
+  ok(g.api.place('wall',30,35));
+  assert.equal(Math.abs(Math.floor(c.x)-30)+Math.abs(Math.floor(c.y)-35),1);
+  Object.assign(c,{x:36.5,y:36.5,layer:0}); delete c.node;
+  const salvage=g.state.salvage, count=g.z.structures.length;
+  const result=g.api.place('farm',35,35);
+  assert.equal(result.ok,false); assert.match(result.reason,/step aside/i);
+  assert.equal(g.state.salvage,salvage); assert.equal(g.z.structures.length,count);
+});
 
 test('undo: a whole build drag restores navigation, piece identity and salvage in one transaction', () => {
   const g = zombieGame(), initial = g.state.salvage, site = tile(30, 35);
@@ -46,6 +61,27 @@ test('undo: demolition restores each piece with its original ID and derived navi
   assert.equal(ok(g.api.redo()).salvageDelta, result.refund);
   assert.equal(g.z.structures.length, 0);
   assert.equal(graph(g.state).walk[site], 1);
+});
+
+test('redo: a soldier on the restored footprint steps onto adjacent reachable ground', () => {
+  const g = zombieGame(), a = g.z.archers[0];
+  place(g, 'wall', 30, 35);
+  ok(g.api.undo());
+  ok(g.api.post(a.id, 30, 35, 0));
+  ok(g.api.redo());
+  assert.equal(Math.abs(Math.floor(a.x)-30)+Math.abs(Math.floor(a.y)-35), 1);
+  assert.equal(graph(g.state).walk[nodeOf(a)], 1);
+});
+
+test('undo: a zombie on a demolished footprint blocks restoration without charging', () => {
+  const g = zombieGame(), wall = place(g, 'wall', 30, 35);
+  ok(g.api.demolishMany([wall]));
+  zombie(g, 30, 35);
+  const salvage = g.state.salvage, structures = walls(g);
+  assert.match(g.api.history().undo.reason, /standing there/i);
+  assert.match(g.api.undo().reason, /standing there/i);
+  assert.equal(g.state.salvage, salvage);
+  assert.deepEqual(g.z.structures, structures);
 });
 
 test('undo: a building footprint charges once and restores all four pieces together', () => {

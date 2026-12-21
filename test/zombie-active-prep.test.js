@@ -10,6 +10,7 @@ import { graph, route, N, W } from '../src/sim/zombie/graph.js';
 import { setRubbleTile, clearRubbleTile, isRubble } from '../src/sim/zombie/terrain.js';
 import { damageBuilding } from '../src/sim/zombie/buildings.js';
 import { destroyPiece } from '../src/sim/zombie/combat.js';
+import { startPrepWork } from '../src/sim/zombie/work.js';
 import { zombieGame, place, line, tile, built } from './zombie-helpers.js';
 
 const R = CONFIG.zombie;
@@ -332,6 +333,28 @@ test('salvage buildings: saves round-trip exactly and v8 saves gain buildings fr
   assert.deepEqual(built(migrated.zombie.structures).map(s => s.id), built(state.zombie.structures).map(s => s.id));
   const bad = JSON.parse(text); bad.state.zombie.structures.find(s => s.type === 'salvagebuilding').high = 'yes';
   assert.throws(() => deserializeZombie(JSON.stringify(bad)));
+});
+
+test('loading repairs a civilian inside solid geometry but preserves a sheltered civilian', () => {
+  const state = createZombieState(123, { settlementSeed: 42 });
+  startPrepWork(state);
+  const nav = graph(state);
+  const piece = state.zombie.structures.find(s => !nav.walk[s.y * W + s.x] &&
+    [[1, 0], [-1, 0], [0, 1], [0, -1]].some(([dx, dy]) => nav.walk[(s.y + dy) * W + s.x + dx]));
+  assert.ok(piece);
+  const saved = JSON.parse(serializeZombie(state));
+  const [moving, sheltered] = saved.state.zombie.civilians;
+  for (const [record, indoors] of [[moving, false], [sheltered, true]]) {
+    Object.assign(record.scentRuntime, { x: piece.x + .5, y: piece.y + .5, layer: 0, node: piece.y * W + piece.x, sheltered: indoors });
+  }
+  const loaded = deserializeZombie(JSON.stringify(saved));
+  const repaired = loaded.zombie.civilians.find(c => c.id === moving.id);
+  const retained = loaded.zombie.civilians.find(c => c.id === sheltered.id);
+  assert.ok(nav.walk[repaired.node]);
+  assert.equal(repaired.work.path, null);
+  assert.equal(repaired.work.index, 1);
+  assert.equal(repaired.work.revision, '');
+  assert.deepEqual([retained.x, retained.y, retained.node], [piece.x + .5, piece.y + .5, piece.y * W + piece.x]);
 });
 
 test('standalone roof stairs preserve rubble, connect both ways and survive save and collapse', () => {

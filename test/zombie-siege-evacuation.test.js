@@ -56,7 +56,7 @@ for (const start of ['countdown', 'finishPreparation']) test(`siege evacuation: 
   for (const saved of assignments) {
     const c = g.z.civilians.find(person => person.id === saved.id);
     assert.deepEqual({ id: c.id, job: c.job, site: c.site, order: c.order }, saved);
-    assert.ok(['evacuating', 'sheltered', 'blocked'].includes(g.api.civilianInfo(c.id).status));
+    assert.ok(['evacuating', 'sheltered', 'cut off'].includes(g.api.civilianInfo(c.id).status));
   }
   assert.match(g.api.orderCivilian(manual.id, { kind: 'auto' }).reason, /shelter/i);
   assert.deepEqual(manual.order, assignments.find(c => c.id === manual.id).order);
@@ -67,7 +67,7 @@ test('siege evacuation: a locked route holds position until a revision and an au
   ok(g.api.setGateMode(gate.id, 'locked'));
   position(c, 43, 36);
   g.state.phase = 'siege'; startSiegeEvacuation(g.state);
-  assert.equal(g.api.civilianInfo(c.id).status, 'blocked');
+  assert.equal(g.api.civilianInfo(c.id).status, 'cut off');
   const before = { x: c.x, y: c.y, revision: c.work.revision, path: c.work.path };
   tick(g, 3);
   assert.deepEqual({ x: c.x, y: c.y, revision: c.work.revision, path: c.work.path }, before);
@@ -159,7 +159,7 @@ test('siege evacuation: legacy civilian runtime without work is migrated on step
   stepWork(g.state, SIM_DT, { zombies: [] });
   assert.equal(c.work.load, 3);
   assert.equal(Object.hasOwn(c, 'evacuation'), false);
-  assert.ok(['blocked', 'evacuating', 'sheltered'].includes(g.api.civilianInfo(c.id).status));
+  assert.ok(['cut off', 'evacuating', 'sheltered'].includes(g.api.civilianInfo(c.id).status));
 });
 
 test('siege evacuation: invalid jobs and orders fall back after victory', () => {

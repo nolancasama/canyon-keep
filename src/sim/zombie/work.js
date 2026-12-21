@@ -106,7 +106,21 @@ function warnUnreachable(state, c) {
 function setPath(state, c, goals, status, width, size) {
   const w = c.work, path = cachedRoute(state, nodeOf(c, width, size), goals);
   w.path = path; w.index = 1; w.transition = null; w.revision = revision(state); w.state = status; w.goals = goals;
+  if (path && (status === 'retreating' || status === 'evacuating')) delete w.cutOffCause;
   return !!path;
+}
+
+function shelterCutOff(state, c) {
+  const w = c.work, cause = String(c.home);
+  w.state = 'blocked'; w.blockedRevision = revision(state);
+  if (w.cutOffCause === cause) return;
+  w.cutOffCause = cause;
+  const command = state.zombie.command;
+  if (!command) return;
+  const entry = { time: state.time, group: null, kind: 'alarm', text: `Civilian ${c.id} cannot reach shelter` };
+  command.log.push(entry); command.feed.push({ ...entry, count: 1 });
+  if (command.log.length > 200) command.log.splice(0, command.log.length - 200);
+  if (command.feed.length > 20) command.feed.splice(0, command.feed.length - 20);
 }
 
 function deliver(state, c) {
@@ -212,7 +226,7 @@ function chooseJob(state, c, threats, width, height, onlyTile = null) {
 
 function retreat(state, c, width, size) {
   c.sheltered = false; c.work.safeFor = 0;
-  setPath(state, c, shelterTiles(state, c.home), 'retreating', width, size);
+  if (!setPath(state, c, shelterTiles(state, c.home), 'retreating', width, size)) shelterCutOff(state, c);
 }
 
 /**
@@ -263,7 +277,7 @@ export function startSiegeEvacuation(state) {
     c.contactSeconds = 0;
     delete c.evacuation;
     if (c.sheltered) { c.work.state = 'sheltered'; c.work.path = null; }
-    else if (!setPath(state, c, shelterTiles(state, c.home), 'evacuating', width, size)) c.work.state = 'blocked';
+    else if (!setPath(state, c, shelterTiles(state, c.home), 'evacuating', width, size)) shelterCutOff(state, c);
   }
 }
 
@@ -319,11 +333,11 @@ export function stepWork(state, dt, { zombies = state.zombie.zombies, width, hei
     if (state.phase === 'siege') {
       if (c.sheltered) { w.state = 'sheltered'; continue; }
       if (!['evacuating', 'blocked'].includes(w.state) || w.state === 'blocked' && w.revision !== revision(state)) {
-        if (!setPath(state, c, shelterTiles(state, c.home), 'evacuating', width, size)) w.state = 'blocked';
+        if (!setPath(state, c, shelterTiles(state, c.home), 'evacuating', width, size)) shelterCutOff(state, c);
       }
       if (w.state === 'evacuating') {
         if (walk(state, c, dt, width, size)) { c.sheltered = true; w.state = 'sheltered'; }
-        else if (!w.path) w.state = 'blocked';
+        else if (!w.path) shelterCutOff(state, c);
       }
       continue;
     }
@@ -348,6 +362,11 @@ export function stepWork(state, dt, { zombies = state.zombie.zombies, width, hei
     if (w.state !== 'retreating' && (threatened || jobUnsafe(state, c, threats, width))) retreat(state, c, width, size);
     if (w.state === 'retreating') {
       if (walk(state, c, dt, width, size)) { c.sheltered = true; w.state = 'sheltered'; w.safeFor = 0; }
+      else if (!w.path) shelterCutOff(state, c);
+      continue;
+    }
+    if (w.state === 'blocked' && w.cutOffCause) {
+      if (w.blockedRevision !== revision(state) || w.cutOffCause !== String(c.home)) retreat(state, c, width, size);
       continue;
     }
     if (w.state === 'sheltered') {
@@ -466,7 +485,7 @@ export function orderCivilian(state, id, order = {}) {
     Object.assign(c, point(start, width, size)); c.node = start; delete c.evacuation;
     c.work = { state: c.sheltered ? 'sheltered' : 'walking', target: null, load: 0, path: null, index: 1, safeFor: 0, gather: 0, warned: false };
   }
-  const fresh = () => { if (c.work) { c.work.target = null; c.work.path = null; if (c.work.state !== 'retreating' && c.work.state !== 'sheltered') c.work.state = 'walking'; } };
+  const fresh = () => { if (c.work) { c.work.target = null; c.work.path = null; delete c.work.cutOffCause; if (c.work.state !== 'retreating' && c.work.state !== 'sheltered') c.work.state = 'walking'; } };
   switch (order.kind) {
     case 'auto': {
       if (!c.order) return { ok: true, id, kind: 'auto' };
@@ -525,7 +544,7 @@ export function civilianInfo(state, id) {
   const task = c.order ? { move: 'Ordered: move', clear: 'Ordered: clear rubble', salvage: 'Ordered: gather salvage', shelter: 'Ordered: shelter' }[c.order.kind]
     : w?.target?.kind === 'clear' ? 'Clearing rubble' : w?.target?.kind === 'salvage' ? `Gathering at ${site?.variant ?? 'site'}` : c.job === 'farm' ? 'Tending the farm' : c.job === 'idle' ? 'Waiting at home' : 'Looking for work';
   const raw = c.sheltered ? 'sheltered' : w?.state ?? (c.evacuation ? (c.evacuation.blocked ? 'blocked' : 'retreating') : 'idle');
-  const status = state.phase === 'siege' ? (c.sheltered ? 'sheltered' : raw === 'blocked' ? 'blocked' : 'evacuating') : ({ walking: 'moving', commuting: 'moving', moving: 'moving', carrying: 'delivering', working: 'working', farming: 'working', holding: 'holding', idle: 'idle', retreating: 'retreating', sheltered: 'sheltered', blocked: 'blocked' }[raw] ?? raw);
+  const status = !c.sheltered && (w?.state === 'blocked' && w.cutOffCause || c.evacuation?.blocked) ? 'cut off' : state.phase === 'siege' ? (c.sheltered ? 'sheltered' : raw === 'blocked' ? 'blocked' : 'evacuating') : ({ walking: 'moving', commuting: 'moving', moving: 'moving', carrying: 'delivering', working: 'working', farming: 'working', holding: 'holding', idle: 'idle', retreating: 'retreating', sheltered: 'sheltered', blocked: 'blocked' }[raw] ?? raw);
   const destination = w?.path?.length ? tileXY(w.path.at(-1)) : c.order?.kind === 'move' ? tileXY(c.order.node) : w?.target ? tileXY(w.target.spot) : null;
   const exposure = Math.min(1, (c.contactSeconds ?? 0) / CONFIG.zombie.civilians.contactSeconds);
   return { id: c.id, name: `Civilian #${c.id}`, health: 1 - exposure, job: c.job, site: c.site, occupation, task, status, destination,

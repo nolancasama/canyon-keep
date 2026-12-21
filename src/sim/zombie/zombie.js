@@ -22,6 +22,7 @@ import { zoneApi, loadZones, resetZones } from './zones.js';
 import { commandApi, loadCommand } from './command.js';
 import { stepOrders, warnGates, resetOrders, noteManual, soundAlarm, groupFallBack } from './orders.js';
 import { isBuilding, buildings, previewBuilding, placeBuilding, rotateHouseLadder, placeStartingSettlement } from './buildings.js';
+import { footprintOccupancy, applyFootprintMoves } from './occupancy.js';
 import { initializeEconomy, validateEconomy, recruitmentCheck, spendFood, harvest, projectedHarvest, civilianPopulation, housing } from './economy.js';
 import { clearHistory, constructionHistory, forgetSoldierMoves, investment, logisticsPreview, migrateConstruction, refundOf, replayConstruction, selectDemolition, spanPieces, structurePieces, transact, validateInvestments } from './construction.js';
 import { assignWorkers, assignHomes, workerCounts, commuteRoutes, evacuationForecast, resetCivilians, validateCivilians, civilianRecords } from './civilians.js';
@@ -315,7 +316,7 @@ function restoreCivilianRuntime(state,version) {
       if(!object(w)||!['walking','working','farming','idle','commuting','moving','holding','blocked','carrying','evacuating','sheltered','retreating'].includes(w.state)||
         !nonnegative(w.load)||w.load+(runtime.carry??0)>rules().work.load||
         ['safeFor','gather','transition'].some(key=>w[key]!=null&&!nonnegative(w[key]))||
-        w.warned!==undefined&&typeof w.warned!=='boolean'||
+        w.warned!==undefined&&typeof w.warned!=='boolean'||w.cutOffCause!==undefined&&typeof w.cutOffCause!=='string'||
         ['revision','blockedRevision'].some(key=>w[key]!==undefined&&typeof w[key]!=='string')||
         ['path','goals'].some(key=>w[key]!=null&&(!Array.isArray(w[key])||!w[key].every(node)))||
         w.index!==undefined&&(!Number.isSafeInteger(w.index)||w.index<1||w.path&&w.index>w.path.length)) throw new Error('Invalid saved civilian work');
@@ -331,6 +332,60 @@ function restoreCivilianRuntime(state,version) {
     // records the original split, so replace that merge instead of adding it.
     delete c.carry;Object.assign(c,runtime);
   }
+}
+
+// A legacy save can contain someone in a building placed over them. Search
+// only the containing footprint for an exit, never through adjacent walls.
+function repairGroundOccupant(state, unit, nav) {
+  if (unit.layer === 1 || !Number.isFinite(unit.x) || !Number.isFinite(unit.y)) return;
+  const start = Math.floor(unit.y) * W + Math.floor(unit.x);
+  if (nav.walk[start]) return;
+  const piece = at(state, start % W, Math.floor(start / W));
+  if (!piece || !blocksGround(piece)) return;
+  const queue = [start], seen = new Set(queue);
+  for (let i = 0; i < queue.length; i++) {
+    const tile = queue[i], x = tile % W, y = Math.floor(tile / W);
+    for (const [dx, dy] of Object.values(DIRS)) {
+      if (!validTile(x + dx, y + dy)) continue;
+      const next = (y + dy) * W + x + dx;
+      if (seen.has(next)) continue;
+      seen.add(next);
+      if (nav.walk[next]) {
+        Object.assign(unit, centerOf(next)); unit.node = next;
+        if (unit.post) unit.route = null;
+        delete unit.climb;
+        if (unit.post && unit.post.layer === 0 && Math.floor(unit.post.x) === start % W && Math.floor(unit.post.y) === Math.floor(start / W))
+          unit.post = centerOf(next);
+        if (unit.work) { unit.work.path = null; unit.work.index = 1; unit.work.revision = ''; unit.work.transition = null; }
+        return;
+      }
+      const other = at(state, x + dx, y + dy);
+      if (piece.building != null && other?.building === piece.building && blocksGround(other)) queue.push(next);
+    }
+  }
+  // Last resort for a legacy save: a sealed footprint (e.g. a wall line built
+  // over someone) must not make the campaign unloadable. Take the nearest open
+  // ground tile, even across masonry; it only happens once, at load.
+  const wide = [start], visited = new Set(wide);
+  for (let i = 0; i < wide.length; i++) {
+    const tile = wide[i], x = tile % W, y = Math.floor(tile / W);
+    for (const [dx, dy] of Object.values(DIRS)) {
+      if (!validTile(x + dx, y + dy)) continue;
+      const next = (y + dy) * W + x + dx;
+      if (visited.has(next)) continue;
+      visited.add(next);
+      if (nav.walk[next]) {
+        Object.assign(unit, centerOf(next)); unit.node = next; unit.route = null;
+        delete unit.climb;
+        if (unit.post && unit.post.layer === 0 && Math.floor(unit.post.x) === start % W && Math.floor(unit.post.y) === Math.floor(start / W))
+          unit.post = centerOf(next);
+        if (unit.work) { unit.work.path = null; unit.work.index = 1; unit.work.revision = ''; unit.work.transition = null; }
+        return;
+      }
+      wide.push(next);
+    }
+  }
+  throw new Error('Cannot repair a unit trapped inside a structure');
 }
 
 // Preparation saves preserve the fixed-step remainder exactly: loading cannot
@@ -515,6 +570,7 @@ export function deserializeZombie(text) {
   validateInvestments(state,saved.version);
   delete state.snapshot;delete state.results;
   const g=graph(state);
+  for(const a of z.archers) repairGroundOccupant(state,a,g);
   if(z.archers.some(a=>!supported(g,nodeOf(a)))||z.archers.filter(a=>isRoof(state,nodeOf(a))).length>rules().roofCapacity) throw new Error('Invalid archer location');
   for(const house of buildings(state,'house')) if(z.archers.filter(a=>a.layer===1&&at(state,nodeOf(a)%W,Math.floor(nodeOf(a)%N/W))?.building===house.building).length>rules().economy.roofCapacity) throw new Error('Invalid house roof occupancy');
   // Loading preserves saved work allocations (including migrated idle jobs).
@@ -528,6 +584,7 @@ export function deserializeZombie(text) {
   const savedFog=z.fog;
   if(savedFog!==undefined && (!savedFog || typeof savedFog!=='object' || typeof savedFog.explored!=='string')) throw new Error('Invalid fog field');
   restoreCivilianRuntime(state,saved.version);
+  for(const c of z.civilians) if(!c.sheltered) repairGroundOccupant(state,c,g);
   initFog(state,savedFog?.explored,savedFog===undefined);
   return state;
 }
@@ -712,6 +769,11 @@ export function zombieApi(getState,setState,returnToTitle) {
   }
   function placePiece(state,record,type,x,y,options=null) {
       if(isBuilding({type})) {
+        const check=previewBuilding(state,type,x,y,options);if(!check.ok) return check;
+        const size=type==='farm'?rules().economy.farmSize:2, footprint=[];
+        for(let dy=0;dy<size;dy++) for(let dx=0;dx<size;dx++) footprint.push({x:x+dx,y:y+dy});
+        const occupancy=footprintOccupancy(state,footprint);if(!occupancy.ok) return occupancy;
+        applyFootprintMoves(occupancy);
         const result=placeBuilding(state,type,x,y,options);
         if(result.ok) record([],state.zombie.structures.filter(s=>s.building===result.building));
         return result;
@@ -719,6 +781,10 @@ export function zombieApi(getState,setState,returnToTitle) {
       const check=previewPiece(state,type,x,y,options);if(!check.ok) return check;
       const z=state.zombie;
       const old=check.replaces?z.structures.find(s=>s.id===check.replaces):null;
+      if(type!=='charge') {
+        const occupancy=footprintOccupancy(state,[{x,y}],options instanceof Set?options:null);if(!occupancy.ok) return occupancy;
+        applyFootprintMoves(occupancy);
+      }
       if(check.conversion) {
         const s=old,fraction=s.hp/s.maxHp,oldMaxHp=s.maxHp;
         record([s],[s]);
@@ -778,6 +844,8 @@ export function zombieApi(getState,setState,returnToTitle) {
       if(!prep(state)) return fail('Preparation only');
       const s=at(state,x,y);
       if(!s||!isStairPiece(s)||!carriesDeck(s)) return fail('Choose an intact stair');
+      const occupancy=footprintOccupancy(state,[s]);if(!occupancy.ok) return occupancy;
+      applyFootprintMoves(occupancy);
       const type={highstairs:'highwall',walkwaystairs:'walkway'}[s.type]??'wall',premium=api.price(s.type)-api.price(type);
       const refund=premium*s.hp/s.maxHp;
       record([s],[s]);
@@ -841,6 +909,9 @@ export function zombieApi(getState,setState,returnToTitle) {
       const offer=repairOffer(state,x,y);if(!offer.ok) return offer;
       if(state.salvage<cost) return fail('Not enough salvage');
       if(!pieces.some(p=>p.hp!==p.maxHp||p.destroyed||p.rubble||p.fuse!==undefined||p.type==='farm'&&p.crop<1)) return {ok:true,cost,action:offer.action,label:offer.label};
+      const occupancy=footprintOccupancy(state,pieces.filter(p=>p.destroyed||p.rubble||p.hp<=0));
+      if(!occupancy.ok) return occupancy;
+      applyFootprintMoves(occupancy);
       record(pieces,pieces);
       state.salvage-=cost;
       restorePieces(state,pieces,prices);
@@ -881,6 +952,9 @@ export function zombieApi(getState,setState,returnToTitle) {
       if(!chosen.length) return {...fail('Not enough salvage'),count:0,total:plan.length};
       if(cost>state.salvage+1e-9) return fail('Not enough salvage');
       const pieces=chosen.flatMap(item=>item.pieces??[]);
+      const occupancy=footprintOccupancy(state,pieces.filter(p=>p.destroyed||p.rubble||p.hp<=0));
+      if(!occupancy.ok) return occupancy;
+      applyFootprintMoves(occupancy);
       if(pieces.length) record(pieces,pieces);
       for(const item of chosen) {
         if(item.keep) {const keep=state.zombie.keep;keep.hp=item.hp>=keep.maxHp-keep.hp?keep.maxHp:keep.hp+item.hp;}
@@ -1259,7 +1333,7 @@ export function zombieApi(getState,setState,returnToTitle) {
     while(x!==x1) {x+=Math.sign(x1-x);coords.push({x,y});}
     while(y!==y1) {y+=Math.sign(y1-y);coords.push({x,y});}
     let budget=state.salvage;
-    const planned=isGate({type})?new Set(coords.map(({x,y})=>y*W+x)):null;
+    const planned=new Set(coords.map(({x,y})=>y*W+x));
     const tiles=coords.map(({x,y})=>{let check=previewPiece(state,type,x,y,planned);
       if(check.ok&&budget<check.cost) check={...check,...fail('Not enough salvage')};
       if(check.ok) {

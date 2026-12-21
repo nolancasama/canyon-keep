@@ -114,7 +114,8 @@ test('rubble: walkway to steel wall preserves identity, health and ledger, and s
 });
 
 test('rubble: a 4x4 farm keeps its price, worker capacity, full harvest, mean repair price and undo footprint',()=>{
-  const g=zombieGameAt(1),before=g.state.salvage,farm=place(g,'farm',30,35),pieces=buildingPieces(g.state,farm);
+  const g=zombieGameAt(1);ok(g.api.returnToReserve(g.z.archers.map(a=>a.id)));
+  const before=g.state.salvage,farm=place(g,'farm',30,35),pieces=buildingPieces(g.state,farm);
   assert.equal(pieces.length,16);assert.equal(before-g.state.salvage,40);
   ok(g.api.assignWorkers('farm',2,farm.building));
   assert.equal(g.z.civilians.filter(c=>c.site===farm.building&&c.job==='farm').length,2);

@@ -222,7 +222,7 @@ export function warnBlocked(state, count) {
 export function evacuate(state, c, start, home) {
   const path = groundRoute(state, start, shelterTiles(state, home));
   Object.assign(c, centerOf(start), { sheltered: false });
-  c.evacuation = { path, index: 1, home, blocked: !path, rubbleRevision: state.zombie.rubbleRevision ?? 0 };
+  c.evacuation = { path, index: 1, home, blocked: !path, rubbleRevision: state.zombie.rubbleRevision ?? 0, structureRevision: state.zombie.structureRevision };
   if (path?.length === 1) c.sheltered = true;
   return !path;
 }
@@ -293,9 +293,9 @@ export function stepCivilians(state, dt) {
     if (civilianContact(c, threats, dt)) { result.lost++; continue; }
     const e = c.evacuation;
     const rubbleRevision = state.zombie.rubbleRevision ?? 0;
-    if (e.rubbleRevision !== rubbleRevision) {
+    if (e.rubbleRevision !== rubbleRevision || e.structureRevision !== state.zombie.structureRevision) {
       e.path = groundRoute(state, Math.floor(c.y) * W + Math.floor(c.x), shelterTiles(state, e.home));
-      e.index = 1; e.blocked = !e.path; e.rubbleRevision = rubbleRevision;
+      e.index = 1; e.blocked = !e.path; e.rubbleRevision = rubbleRevision; e.structureRevision = state.zombie.structureRevision;
       if (!e.path) result.blocked++;
     }
     let seconds = dt;
