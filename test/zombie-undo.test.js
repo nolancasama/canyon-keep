@@ -336,7 +336,7 @@ test('undo: history keeps the 100 most recent transactions', () => {
   assert.equal(g.api.history().undo, null);
 });
 
-test('undo: history is session-only and cleared on Start Siege, Continue, Retry, load and sandbox enter/reset/restart', () => {
+test('undo: history is session-only and cleared on horde arrival and defeat, checkpoint restart, load and sandbox enter/reset/restart', () => {
   const empty = { undo: null, redo: null };
   const g = zombieGame(), copy = zombieGame();
   place(g, 'wall', 30, 35);
@@ -345,7 +345,7 @@ test('undo: history is session-only and cleared on Start Siege, Continue, Retry,
   assert.deepEqual(copy.api.history(), empty);
   quietSiege(g);
   assert.deepEqual(g.api.history(), empty);
-  assert.match(g.api.undo().reason, /preparation/i);
+  assert.match(g.api.undo().reason, /nothing to undo/i);
   g.api.step(1 / 60);
   ok(g.api.continue());
   assert.deepEqual(g.api.history(), empty);

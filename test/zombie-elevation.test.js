@@ -2,14 +2,13 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { CONFIG } from '../src/config.js';
 import { graph, route, invalidate, surfaceHeight } from '../src/sim/zombie/graph.js';
-import { zombieGame, zombieGameAt, place, line, quietSiege, zombie, tile, node, until, built } from './zombie-helpers.js';
+import { zombieGame, zombieGameAt, place, line, quietSiege, zombie, tile, node, until, built, legacySave as oldSave } from './zombie-helpers.js';
 
 const R = CONFIG.zombie;
 const edge = (g, from, to) => graph(g.state).adj[from].find(e => e.node === to);
 const roster = g => g.z.archers.map(({ id, x, y, layer, hp, maxHp, post }) => ({ id, x, y, layer, hp, maxHp, post }));
 function legacySave(g) {
-  const saved = JSON.parse(g.api.saveZombie());
-  saved.version = 1;
+  const saved = oldSave(g, 1);
   saved.state.gold = saved.state.salvage; delete saved.state.salvage;
   for (const s of saved.state.zombie.structures) {
     delete s.invest;
@@ -175,7 +174,7 @@ test('zombie elevation migration: v1 stairs prefer a side with a ground route to
   assert.deepEqual(roster(copy), expectedRoster);
   assert.deepEqual(built(copy.z.structures).map(s => ({ id: s.id, type: s.type, x: s.x, y: s.y, hp: s.hp })), expectedPieces);
   assert.equal(copy.z.structures.find(s => s.type === 'stairs').dir, 'e');
-  assert.equal(JSON.parse(copy.api.saveZombie()).version, 12);
+  assert.equal(JSON.parse(copy.api.saveZombie()).version, 13);
 });
 
 test('zombie elevation migration: v1 stairs use an isolated walkable side, or revert and refund 5 salvage when fully enclosed', () => {

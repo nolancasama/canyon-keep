@@ -625,7 +625,7 @@ function tickDrawbridges(state, dt) {
   }
   for (const [spanId, count] of wear) {
     const span = z.structures.filter(p => p.type === 'drawbridge' && p.span === spanId && !p.destroyed);
-    for (const p of span) p.hp = Math.max(0, p.hp - rules().drawbridgeWear * count * dt / span.length);
+    for (const p of span) { p.damagedAt = state.time; p.hp = Math.max(0, p.hp - rules().drawbridgeWear * count * dt / span.length); }
     if (span.some(p => p.hp <= 1e-9)) {
       // Worn through: the deck it still carried (its HP is already zero).
       const fallen = span.filter(p => !p.raised && p.motion?.to !== 'lowered').map(p => p.y * W + p.x);
@@ -670,6 +670,7 @@ function tickWalkways(state, dt) {
     const piece = nav.decks[tile];
     if (!piece || piece.destroyed) continue;
     piece.hp = Math.max(0, piece.hp - rate * dt);
+    piece.damagedAt = state.time;
     if (piece.hp <= 1e-9) destroyWall(state, piece);
   }
 }
@@ -686,6 +687,7 @@ function tickHalfWalls(state, dt) {
   }
   for (const [wall, count] of wear) {
     wall.hp = Math.max(0, wall.hp - rules().halfWallWear * count * dt);
+    wall.damagedAt = state.time;
     if (wall.hp <= 1e-9) destroyWall(state, wall);
   }
 }
@@ -782,6 +784,7 @@ export function detonateCharge(state, charge) {
       continue;
     }
     s.hp = Math.max(0, s.hp - c.structureDamage * f * resistance);
+    s.damagedAt = state.time;
     if (s.hp > 1e-9) continue;
     if (isSpan(s)) fallenSpans.add(s);
     else destroyWall(state, s);
@@ -997,6 +1000,7 @@ export function tickPrepArchers(state, dt) {
 }
 
 function bash(state, wall, damage) {
+  if(damage>0) wall.damagedAt = state.time;
   if (wall.building != null) damageBuilding(state, wall, damage);
   else wall.hp = Math.max(0, wall.hp - damage);
   if (wall.hp <= 1e-9) {
@@ -1205,7 +1209,7 @@ function investigativeDamage(state, asset, dt) {
   } else if (asset.kind === 'scrapyard') asset.site.reserve = Math.max(reference * r.minCondition, asset.site.reserve - damage);
   else {
     const hp = Math.max(reference * r.minCondition, asset.pieces[0].hp - damage);
-    for (const p of asset.pieces) p.hp = hp;
+    for (const p of asset.pieces) { if(hp<p.hp) p.damagedAt = state.time; p.hp = hp; }
   }
   const ledger = state.zombie.investigation ??= { siege: state.siegeIndex, spent: {}, log: [] };
   ledger.spent[asset.key] = (ledger.spent[asset.key] ?? 0) + damage;

@@ -9,7 +9,7 @@ import { graph, route, flow, doorNodes, keepRoofNodes, nodeOf } from '../src/sim
 import { shotCheck, canShoot, stepCombat } from '../src/sim/zombie/combat.js';
 import { courageOf, findRefuge } from '../src/sim/zombie/morale.js';
 import { COVER } from '../src/sim/zombie/zombie.js';
-import { zombieGame, zombieGameAt, place, line, quietSiege, zombie, tile, node, at, position, until, postRoof, built } from './zombie-helpers.js';
+import { zombieGame, zombieGameAt, place, line, quietSiege, zombie, tile, node, at, position, until, postRoof, built, legacySave } from './zombie-helpers.js';
 
 const R = CONFIG.zombie;
 const onRoof = (g, a) => a.layer === 1 && keepRoofNodes(g.state).includes(nodeOf(a));
@@ -25,7 +25,7 @@ function assertWalkable(g, path) {
 test('keep door: a new siege has a permanent doorway and stair; six archers reach the roof with nothing built', () => {
   const g = zombieGame(), d = doorNodes();
   assert.deepEqual(g.z.keep.door, { hp: R.doorHp, maxHp: R.doorHp });
-  assert.equal(g.z.structures.length, 0);
+  assert.equal(built(g.z.structures).length, 0);
   const stair = graph(g.state).adj[d.ground].find(e => e.node === d.roof);
   assert.ok(stair?.stair, 'the doorway tile has the internal stair edge');
   assert.ok(route(g.state, node(31, 40), [node(31, 31, 1)]), 'outside ground → entrance → stair → roof');
@@ -103,9 +103,14 @@ test('keep door: the breached keep stays defensible and its door is rehung betwe
   g.api.step(30);
   assert.ok(g.z.killed >= 8, `roof archers kill the zombies coming up the stair (${g.z.killed})`);
   assert.ok(g.z.zombies.filter(z => z.hp > 0 && z.layer === 1).length < R.roofOverrun);
-  assert.ok(['siege', 'victory'].includes(g.state.phase));
+  assert.equal(g.state.phase, 'live');
+  const index=g.state.siegeIndex;
   g.z.zombies.forEach(z => { z.hp = 0; });
-  g.api.step(1 / 60); assert.equal(g.state.phase, 'victory');
+  g.api.step(1 / 60); assert.equal(g.state.phase, 'live');
+  assert.equal(g.state.siegeIndex,index+1);
+  assert.equal(g.z.horde.active,false);
+  assert.equal(g.state.results.result,'victory');
+  assert.equal(g.z.keep.door.hp, R.doorHp, 'door rehung immediately when the horde clears');
   assert.equal(g.api.continue().ok, true);
   assert.equal(g.z.keep.door.hp, R.doorHp);
 });
@@ -115,7 +120,7 @@ test('keep door: saves keep the door state; old saves gain a door and refund a p
   const text = g.api.saveZombie(), copy = createGame({ stage: 'zombie' });
   assert.equal(copy.api.zombie.loadZombie(text).ok, true);
   assert.equal(copy.state.zombie.keep.door.hp, 120);
-  const old = JSON.parse(text); old.version = 1; delete old.state.zombie.keep.door;
+  const old = legacySave(g,1); delete old.state.zombie.keep.door;
   old.state.gold = 500; delete old.state.salvage;
   old.state.zombie.structures.push({ id: old.state.nextId++, type: 'wall', x: R.keepDoor.x, y: R.keepDoor.y, hp: 75, maxHp: 150, cost: 10, destroyed: false, rubble: false });
   const legacy = createGame({ stage: 'zombie' });
@@ -277,7 +282,7 @@ test('morale: a cornered archer stands and fights instead of running through zom
   assert.equal(a.moraleState, 'routing'); assert.equal(a.lastStand, true); assert.equal(a.route, null);
 });
 
-test('stance and rally: Hold Ground resists panic better than Keep Distance; Rally restores nerve on a cooldown and is battle-only', () => {
+test('stance and rally: Hold Ground resists panic better than Keep Distance; Rally restores nerve on a cooldown throughout live play', () => {
   // A wall with no stairs: neither archer can go anywhere, so only nerve differs.
   const run = stance => {
     const g = zombieGame(); line(g, 'wall', 20, 20, 30, 20);
@@ -291,7 +296,9 @@ test('stance and rally: Hold Ground resists panic better than Keep Distance; Ral
   assert.ok(steady.morale > scared.a.morale, `hold ${steady.morale} vs ${scared.a.morale}`);
   assert.equal(scared.a.withdrawKind, 'cornered', 'Keep Distance with nowhere to go stands');
   const { g, a } = scared;
-  assert.equal(createGame({ stage: 'zombie' }).api.zombie.rally([1]).ok, false, 'not in preparation');
+  const calm=zombieGame();calm.z.archers[0].morale=10;
+  assert.equal(calm.api.rally([calm.z.archers[0].id]).ok, true, 'rally is available between hordes');
+  assert.equal(calm.z.archers[0].morale,45);
   a.morale = 10; a.moraleState = 'routing';
   const r = g.api.rally([a.id]); assert.equal(r.ok, true); assert.deepEqual(r.rallied, [a.id]);
   assert.equal(a.morale, 45);
@@ -356,10 +363,10 @@ test('scenario A: six roof archers alone shoot the horde; the door is attacked, 
   until(g, () => {
     stair ||= g.z.zombies.some(z => z.hp > 0 && z.climb?.stair);
     roofZombie ||= g.z.zombies.some(z => z.hp > 0 && z.layer === 1);
-    return g.state.phase !== 'siege';
+    return !g.z.horde.active || g.state.phase === 'defeat';
   }, 240, .25);
   assert.ok(g.z.killed > 30, `rooftop archers kill (${g.z.killed})`);
   assert.equal(g.z.keep.door.hp, 0, 'the entrance was breached');
   assert.ok(stair && roofZombie, 'zombies climbed the stair to the roof');
-  assert.ok(g.state.phase !== 'siege');
+  assert.ok(!g.z.horde.active || g.state.phase === 'defeat');
 });

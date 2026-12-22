@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { CONFIG } from '../src/config.js';
 import { graph } from '../src/sim/zombie/graph.js';
-import { zombieGameAt } from './zombie-helpers.js';
+import { zombieGameAt, quietSiege } from './zombie-helpers.js';
 
 test('keep upgrades gate recruitment and preserve existing damage', () => {
   const g = zombieGameAt(1), keep = g.z.keep;
@@ -55,13 +55,16 @@ test('keep upgrades leave the navigation graph unchanged at every level', () => 
   }
 });
 
-test('keep level and paid salvage survive siege snapshot retry', () => {
+test('keep level and paid salvage survive a cleared-horde checkpoint restart', () => {
   const g = zombieGameAt(5);
   assert.equal(g.api.upgradeKeep().ok, true);
   assert.equal(g.api.upgradeKeep().ok, true);
+  quietSiege(g);
+  g.api.step(1 / 60);
+  assert.equal(g.z.horde.active, false);
   const before = { level: g.z.keep.level, salvage: g.state.salvage };
   assert.equal(g.api.startSiege().ok, true);
-  assert.deepEqual({ level: g.state.snapshot.zombie.keep.level, salvage: g.state.snapshot.salvage }, before);
+  assert.deepEqual({ level: g.state.checkpoint.state.zombie.keep.level, salvage: g.state.checkpoint.state.salvage }, before);
   g.z.keep.hp = 0;
   g.api.step(1 / 60);
   assert.equal(g.state.phase, 'defeat');

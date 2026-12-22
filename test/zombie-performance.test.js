@@ -14,7 +14,8 @@ test('zombie: 600 live zombies run 3600 fixed ticks in under twenty seconds',()=
   g.api.step(60);
   const elapsed=performance.now()-started;
   assert.equal(g.state.tick,3600);
-  assert.equal(g.state.phase,'siege');
+  assert.equal(g.state.phase,'live');
+  assert.equal(g.z.horde.active,true);
   assert.equal(g.z.zombies.filter(z=>z.hp>0&&!z.neutralised).length,600);
   assert.ok(elapsed<20_000,`3600 ticks with 600 live zombies took ${(elapsed/1000).toFixed(2)} s`);
   assert.ok(3600/(elapsed/1000)>180,'minimum simulation tick budget');

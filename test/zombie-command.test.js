@@ -62,7 +62,9 @@ function commandFixture(siege, x = 20, y = 20) {
 function finish(g) {
   for (const unit of g.z.zombies) unit.hp = 0;
   g.api.step(R.dt);
-  assert.equal(g.state.phase, 'victory');
+  assert.equal(g.state.phase, 'live');
+  assert.equal(g.z.horde.active, false);
+  assert.equal(g.state.results.result, 'victory');
   return g.api.results();
 }
 

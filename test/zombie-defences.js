@@ -94,7 +94,7 @@ export function measure(kind, { seconds = 120, count = 180, seed = 777, commande
   const start = flow(g.state).dist, startDist = new Map(), closest = new Map(), reachedInner = new Set();
   let underFire = 0, killsBeforeKeep = null, maxPile = 0;
   const dt = .25;
-  while (g.state.phase === 'siege' && g.state.time < seconds) {
+  for (let i = 0; i < Math.ceil(seconds / dt) && g.state.phase === 'live' && g.z.horde.active; i++) {
     g.api.step(dt);
     if (commander) command(g, orders);
     const field = flow(g.state).dist, archers = g.z.archers.filter(a => a.hp > 0);

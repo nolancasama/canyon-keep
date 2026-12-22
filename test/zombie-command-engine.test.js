@@ -8,7 +8,7 @@ import { CONFIG } from '../src/config.js';
 import { createGame } from '../src/sim/campaign.js';
 import { invalidate, nodeOf } from '../src/sim/zombie/graph.js';
 import { stepOrders } from '../src/sim/zombie/orders.js';
-import { line, place, quietSiege, zombie, zombieGameAt, node } from './zombie-helpers.js';
+import { line, place, quietSiege, zombie, zombieGameAt, node, legacySave } from './zombie-helpers.js';
 
 const R = CONFIG.zombie, C = R.command, dt = R.dt;
 const ok = r => { assert.equal(r.ok, true, r.reason); return r; };
@@ -259,7 +259,7 @@ test('groups, fallback plans, zones, alarms and orders survive a save; older sav
   assert.deepEqual(copy.api.zombie.zones().map(z => z.name).at(-1), 'Gate Mouth');
   assert.ok(copy.api.zombie.alarms().some(x => x.name === 'Gatehouse'));
   assert.ok(copy.state.zombie.archers.filter(u => [a.id, b.id].includes(u.id)).every(u => u.priorityKind === 'brute'));
-  const legacy = JSON.parse(g.api.saveZombie());
+  const legacy = legacySave(g, 3);
   legacy.version = 3; delete legacy.state.zombie.groups; delete legacy.state.zombie.zones; delete legacy.state.zombie.alarms;
   legacy.state.gold = legacy.state.salvage; delete legacy.state.salvage;
   delete legacy.state.zombie.leadership; delete legacy.state.zombie.seenUnlocks; delete legacy.state.zombie.encounterSeed;
@@ -271,7 +271,7 @@ test('groups, fallback plans, zones, alarms and orders survive a save; older sav
   assert.equal(createGame({ stage: 'zombie' }).api.zombie.loadZombie(JSON.stringify(bad)).ok, false);
 });
 
-test('victory XP counts completed orders once each, at most three', () => {
+test('horde defeat XP counts completed orders once each, at most three', () => {
   const { g, a, id } = solo(3);
   order(g, id, zoneIn('north'), { type: 'stance', stance: 'distance' });
   order(g, id, zoneIn('north'), { type: 'soundAlarm', alarm: 'north' });
@@ -279,7 +279,9 @@ test('victory XP counts completed orders once each, at most three', () => {
   g.api.step(1);
   threat.hp = 0; for (const z of g.z.zombies) z.hp = 0;
   g.api.step(dt);
-  assert.equal(g.state.phase, 'victory');
+  assert.equal(g.state.phase, 'live');
+  assert.equal(g.z.horde.active, false);
+  assert.equal(g.state.results.result, 'victory');
   assert.equal(g.api.results().ordersCompleted, 2);
 });
 

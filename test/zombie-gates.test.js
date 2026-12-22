@@ -6,7 +6,7 @@ import { fallbackFlight, fallbackStatus } from '../src/sim/zombie/stance.js';
 import { findRefuge, updateMorale } from '../src/sim/zombie/morale.js';
 import { destroyPiece } from '../src/sim/zombie/combat.js';
 import { ignite } from '../src/sim/zombie/fire.js';
-import { zombieGame, zombieGameAt, place, line, quietSiege, zombie, tile, node, position, until } from './zombie-helpers.js';
+import { zombieGame, zombieGameAt, place, line, quietSiege, zombie, tile, node, position, until, legacySave } from './zombie-helpers.js';
 
 const R = CONFIG.zombie, dt = R.dt;
 const ok = result => { assert.equal(result.ok, true, result.reason); return result; };
@@ -156,14 +156,17 @@ test('zombie hunters take a physical detour instead of planning a friendly autom
   assert.equal(gate.open, false);
 });
 
-for (const mode of ['auto', 'locked']) test(`siege-start settlement clears a preparation post from a ${mode} passage before it closes`, () => {
+for (const mode of ['auto', 'locked']) test(`horde arrival preserves a soldier in a ${mode} passage and closure waits until it clears`, () => {
   const { g, gate, a } = yard();
   ok(g.api.setGateMode(gate.id, 'open')); ok(g.api.post(a.id, 31, 38));
   ok(g.api.setGateMode(gate.id, mode)); assert.equal(gate.open, true);
   battle(g, [a]);
-  assert.equal(gate.open, false); assert.equal(gate.motion ?? null, null);
-  assert.notEqual(nodeOf(a), gateNode);
+  assert.equal(gate.open, true); assert.equal(gate.motion ?? null, null);
+  assert.equal(nodeOf(a), gateNode, 'horde arrival does not relocate the soldier');
   assert.equal(graph(g.state).walk[nodeOf(a)], 1);
+  ok(g.api.move([a.id], 31, 36));
+  assert.ok(until(g, () => !a.route && nodeOf(a) === node(31, 36), 5));
+  assert.ok(until(g, () => !gate.open && !gate.motion, R.gateHoldSeconds + R.gateCloseSeconds + .2));
 });
 
 // SPEC §16.33: running preparation uses battle gate timing, so a blocked
@@ -292,7 +295,9 @@ test('high gate 5-7: ground passage follows all three modes and automatic battle
   const { g, gate, a } = yard('highgate'); ok(g.api.post(a.id, 31, 37));
   ok(g.api.setGateMode(gate.id, 'locked')); assert.equal(route(g.state, node(31, 37), [node(31, 40)]), null);
   ok(g.api.setGateMode(gate.id, 'open')); assert.equal(graph(g.state).walk[gateNode], 1);
-  ok(g.api.setGateMode(gate.id, 'auto')); assert.equal(graph(g.state).walk[gateNode], 0);
+  ok(g.api.setGateMode(gate.id, 'auto'));
+  assert.ok(until(g, () => !gate.open && !gate.motion, R.gateHoldSeconds + R.gateCloseSeconds + .2));
+  assert.equal(graph(g.state).walk[gateNode], 0);
   battle(g, [a]); ok(g.api.move([a.id], 31, 40));
   assert.ok(walk(g, [a], () => !a.route && nodeOf(a) === node(31, 40), 10, gate).waited > 0);
 });
@@ -346,7 +351,7 @@ test('gate saves migrate old open/closed modes, round-trip high gates and reject
   const copy = zombieGame(); ok(copy.api.loadZombie(JSON.stringify(saved)));
   assert.deepEqual(copy.z.structures, g.z.structures); assert.equal(copy.state.siegeIndex, g.state.siegeIndex);
   for (const oldOpen of [false, true]) {
-    const legacy = structuredClone(saved), s = legacy.state.zombie.structures.find(s => s.id === gate2.id);
+    const legacy = legacySave(g), s = legacy.state.zombie.structures.find(s => s.id === gate2.id);
     delete s.mode; s.open = oldOpen; const loaded = zombieGame(); ok(loaded.api.loadZombie(JSON.stringify(legacy)));
     assert.equal(loaded.z.structures.find(s => s.id === gate2.id).mode, oldOpen ? 'open' : 'auto');
   }

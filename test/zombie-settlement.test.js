@@ -7,7 +7,7 @@ import { buildingAccess, logistics } from '../src/sim/zombie/logistics.js';
 import { graph, route, canStand, nodeOf } from '../src/sim/zombie/graph.js';
 import { destroyPiece } from '../src/sim/zombie/combat.js';
 import { ignitePiece } from '../src/sim/zombie/fire.js';
-import { zombieGame, zombieGameAt, place, line, quietSiege, zombie, tile, node, built } from './zombie-helpers.js';
+import { zombieGame, zombieGameAt, place, line, quietSiege, zombie, tile, node, built, legacySave, settle } from './zombie-helpers.js';
 
 const R = CONFIG.zombie, E = R.economy;
 const ok = result => { assert.equal(result.ok, true, result.reason); return result; };
@@ -18,11 +18,11 @@ function farmWorkers(g, farm) {
 function win(g) {
   quietSiege(g);
   g.api.step(1 / 60);
-  assert.equal(g.state.phase, 'victory');
+  assert.equal(g.state.phase, 'live');
+  assert.equal(g.z.horde.active, false);
 }
 function v4Fixture(g) {
-  const saved = JSON.parse(g.api.saveZombie());
-  saved.version = 4;
+  const saved = legacySave(g, 4);
   saved.state.gold = saved.state.salvage;
   delete saved.state.salvage;
   delete saved.state.zombie.keep.food;
@@ -148,7 +148,7 @@ test('settlement: harvest fills the nearest store then reachable overflow, and r
   win(g);
   assert.deepEqual([g.api.results().harvest, g.api.results().waste], [30, 15]);
   const result = ok(g.api.continue());
-  assert.deepEqual([result.harvest, result.waste], [30, 15]);
+  assert.equal(result.ok, true);
   assert.equal(granary.food, E.granaryCapacity); assert.equal(g.z.keep.food, E.keepCapacity);
 });
 
@@ -217,13 +217,16 @@ test('settlement: half crop means half harvest, and disconnected farms yield not
   assert.equal(projectedHarvest(g.state).harvest, 0);
 });
 
-test('settlement: Continue harvests once across save reload, while defeat Retry harvests nothing', () => {
+test('settlement: horde defeat harvests once across report dismissal and save reload, while defeat restart harvests nothing', () => {
   const g = zombieGame(); ok(g.api.returnToReserve(g.z.archers.map(a=>a.id)));
   const farm = place(g, 'farm', 30, 35);
-  farmWorkers(g, farm); win(g);
-  const salvage = g.state.salvage, reward = g.api.results().salvagePayout;
+  farmWorkers(g, farm);
+  const salvage = g.state.salvage;
+  win(g);
+  const reward = g.api.results().salvagePayout;
+  assert.deepEqual([g.api.results().harvest, g.api.results().waste], [30, 10]);
   const result = ok(g.api.continue());
-  assert.deepEqual([result.harvest, result.waste], [30, 10]);
+  assert.equal(result.ok, true);
   assert.equal(g.z.harvested, 1); assert.equal(g.z.keep.food, 60);
   assert.equal(g.state.salvage, salvage + reward);
   const copy = zombieGame(); ok(copy.api.loadZombie(g.api.saveZombie()));
@@ -250,8 +253,10 @@ test('settlement: gate mode changes real walking access tiers and housing despit
   assert.notEqual(logistics(g.state), cached);
   assert.ok(buildingAccess(g.state, pieces(g, farm))[0].distance > 16);
   ok(g.api.setGateMode(gate.id, 'auto'));
+  settle(g);
   assert.equal(buildingAccess(g.state, pieces(g, house))[0].distance, 4);
   ok(g.api.setGateMode(gate.id, 'open'));
+  settle(g);
   assert.equal(buildingAccess(g.state, pieces(g, house))[0].distance, 4);
 });
 

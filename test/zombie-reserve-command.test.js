@@ -1,5 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { destroyPiece } from '../src/sim/zombie/combat.js';
+import { canStand, graph, nodeOf } from '../src/sim/zombie/graph.js';
 import { line, place, quietSiege, zombie, zombieGameAt } from './zombie-helpers.js';
 
 const ok = result => { assert.equal(result.ok, true, result.reason); return result; };
@@ -20,20 +22,19 @@ test('reserve group members survive alarms and conditional orders without acting
   assert.deepEqual(g.api.groups().find(a => a.id === group).members, [field.id, held.id]);
 });
 
-test('a destroyed wall post moves its soldier to reserve after victory', () => {
+test('a destroyed wall post leaves its surviving soldier deployed on valid terrain after horde defeat', () => {
   const g = zombieGameAt(1), [soldier] = g.z.archers;
   place(g, 'stairs', 25, 24);
   line(g, 'wall', 26, 24, 30, 24);
   ok(g.api.post(soldier.id, 28, 24, 1));
   quietSiege(g);
   const wall = g.z.structures.find(s => s.x === 28 && s.y === 24 && !s.destroyed);
-  wall.hp = 0; wall.destroyed = true; g.z.structureRevision++;
+  destroyPiece(g.state, wall);
   g.api.step(.1);
-  assert.equal(g.state.phase, 'victory');
+  assert.equal(g.state.phase, 'live');
+  assert.equal(g.z.horde.active, false);
   ok(g.api.continue());
-  assert.equal(g.z.archers.some(a => a.id === soldier.id), false);
-  const held = g.z.reserve.find(a => a.id === soldier.id);
-  assert.ok(held);
-  for (const key of ['x', 'y', 'node', 'layer', 'post', 'route', 'fallback', 'climb', '_moveTo'])
-    assert.equal(Object.hasOwn(held, key), false, key);
+  assert.equal(g.z.archers.some(a => a.id === soldier.id), true);
+  assert.equal(g.z.reserve.some(a => a.id === soldier.id), false);
+  assert.equal(canStand(graph(g.state), nodeOf(soldier)), true);
 });

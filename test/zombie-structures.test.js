@@ -6,7 +6,7 @@ import { createGame } from '../src/sim/campaign.js';
 import { graph, route, flow, nodeOf } from '../src/sim/zombie/graph.js';
 import { addCorpse, aggroTarget } from '../src/sim/zombie/combat.js';
 import { measure, releaseHorde } from './zombie-defences.js';
-import { zombieGame, zombieGameAt, place, line, quietSiege, zombie, tile, node, position, until } from './zombie-helpers.js';
+import { zombieGame, zombieGameAt, place, line, quietSiege, zombie, tile, node, position, until, legacySave } from './zombie-helpers.js';
 
 const R = CONFIG.zombie;
 // A square ring of walls; `gaps` holds "x,y" keys left open.
@@ -206,7 +206,7 @@ test('zombie corpses: a defended wall grows a visible pile into a climbable ramp
   archers.forEach((a, i) => assert.equal(g.api.post(a.id, 28 + i, 18, 1).ok, true));
   releaseHorde(g, 180, [{ id: 'north', x: 31, y: 0, name: 'North', edge: 'north' }]);
   const stages = new Set(), climbers = new Set(); let ramp = null, climbed = null;
-  for (let t = 0; t < 1800 && g.state.phase === 'siege' && !climbed; t++) {
+  for (let t = 0; t < 1800 && g.state.phase === 'live' && g.z.horde.active && !climbed; t++) {
     g.api.step(.1);
     const progress = Math.max(...Array.from({ length: 14 }, (_, i) => g.api.pileAt(24 + i, 18).progress));
     stages.add(Math.min(4, Math.floor(progress * 4)));
@@ -270,8 +270,7 @@ test('zombie bridges: losing an anchor collapses the whole span, drops its occup
   assert.equal(archer.layer, 0); assert.equal(archer.x, 23.5);
   assert.equal(archer.hp, R.archerHp - R.fallDamage, 'fall damage');
   for (let x = 21; x <= 24; x++) assert.equal(graph(g.state).walk[tile(x, 12)], 1, 'the corridor stays open');
-  // Between sieges: rebuild the anchor first, then the span as one repair.
-  g.state.phase = 'prep';
+  // Safe live repairs rebuild the anchor first, then the span as one repair.
   assert.match(g.api.repair(22, 12).reason, /anchors/);
   assert.equal(g.api.repair(20, 12).ok, true);
   const cost = g.api.repairPrice(22, 12);
@@ -290,8 +289,8 @@ test('zombie saves: gates and bridges round-trip, and an old-format save keeps i
   assert.deepEqual(copy.state.zombie.structures, g.z.structures);
   assert.equal(copy.state.zombie.structures.find(s => s.type === 'gate').open, true);
   // A save from before this revision: 1000 salvage start, walls only.
-  const old = JSON.parse(text);
-  old.version = 1; old.state.gold = 640; delete old.state.salvage;
+  const old = legacySave(g, 1);
+  old.state.gold = 640; delete old.state.salvage;
   old.state.zombie.structures = old.state.zombie.structures.filter(s => s.type === 'wall');
   const legacy = createGame({ stage: 'zombie' });
   assert.equal(legacy.api.zombie.loadZombie(JSON.stringify(old)).ok, true);

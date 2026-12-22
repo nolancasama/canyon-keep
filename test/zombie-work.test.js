@@ -1,16 +1,15 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { performance } from 'node:perf_hooks';
 import { CONFIG, SIM_DT } from '../src/config.js';
 import { ZOMBIE_MAP } from '../src/data/zombie/map.js';
 import { createZombieState, serializeZombie, deserializeZombie } from '../src/sim/zombie/zombie.js';
 import { autoAssignWorkers, workerCounts } from '../src/sim/zombie/civilians.js';
 import { doorNodes, route } from '../src/sim/zombie/graph.js';
 import { clearRubbleTile, isRubble, setRubbleTile } from '../src/sim/zombie/terrain.js';
-import { startWork, stepWork, aftermathWork, workInfo } from '../src/sim/zombie/work.js';
+import { startWork, stepWork, workInfo } from '../src/sim/zombie/work.js';
 import { stepCombat } from '../src/sim/zombie/combat.js';
 import { tickGates } from '../src/sim/zombie/gates.js';
-import { zombieGame, place, line, quietSiege, zombie, tile, node, built } from './zombie-helpers.js';
+import { zombieGame, place, line, quietSiege, zombie, tile, node, built, legacySave } from './zombie-helpers.js';
 
 const R = CONFIG.zombie;
 const ok = result => { assert.equal(result.ok, true, result.reason); return result; };
@@ -39,8 +38,7 @@ function clearJob(g, x = 38, y = 35, count = 1) {
 }
 
 function begin(g) {
-  // Exercise productive work in preparation; the siege now suspends it.
-  g.state.phase = 'prep';
+  g.state.phase = 'live';
   g.z.command ??= { log: [], feed: [] };
   startWork(g.state);
 }
@@ -78,7 +76,7 @@ test('work: tile, wall-rule line and rectangle designations only select rubble a
   assert.equal(g.z.clearance[tile(20, 20)], 0, 'cancelled progress is discarded');
 });
 
-test('work: designation and crew controls are preparation-only and outside construction undo', () => {
+test('work: designation and crew controls remain available during a horde and outside construction undo', () => {
   const g = fixture(3), s = site(g);
   place(g, 'wall', 20, 20);
   clearJob(g, 40, 30);
@@ -89,13 +87,14 @@ test('work: designation and crew controls are preparation-only and outside const
   assert.equal(g.api.setClearCrew(4).ok, false);
   assert.equal(g.api.setSiteTarget(s.id, R.sites.slots + 1).ok, false);
   begin(g);
-  g.state.phase = 'siege';
-  const before = structuredClone(g.z.clearance);
-  assert.equal(g.api.designateClearance(designation(41, 30)).ok, false);
-  assert.equal(g.api.cancelClearance(designation(40, 30)).ok, false);
-  assert.equal(g.api.setClearCrew(0).ok, false);
-  assert.equal(g.api.setSiteTarget(s.id, 1).ok, false);
-  assert.deepEqual(g.z.clearance, before);
+  ok(g.api.callHordeNow());
+  setRubbleTile(g.state, 41, 30, true);
+  ok(g.api.designateClearance(designation(41, 30)));
+  ok(g.api.cancelClearance(designation(40, 30)));
+  ok(g.api.setClearCrew(0));
+  ok(g.api.setSiteTarget(s.id, 1));
+  assert.equal(Object.hasOwn(g.z.clearance, tile(40, 30)), false);
+  assert.equal(Object.hasOwn(g.z.clearance, tile(41, 30)), true);
 });
 
 test('work: farms retain priority, clearance precedes discovered sites and valid jobs retain people', () => {
@@ -121,13 +120,15 @@ test('work: farms retain priority, clearance precedes discovered sites and valid
   assert.equal(s.discovered, true);
 });
 
-test('work: preparation never advances physical labour or salvage', () => {
+test('work: live labour clears designated rubble and delivers salvage without starting a horde', () => {
   const g = fixture(), c = clearJob(g), before = g.state.salvage;
   assert.equal(c.job, 'clear');
-  advance(g, 60);
-  assert.equal(g.z.clearance[tile(38, 35)], 0);
-  assert.equal(g.state.salvage, before);
-  assert.equal(isRubble(g.state, 38, 35), true);
+  begin(g);
+  until(g, () => g.state.salvage > before);
+  assert.equal(Object.hasOwn(g.z.clearance, tile(38, 35)), false);
+  assert.equal(g.state.salvage, before + R.rubbleSalvage);
+  assert.equal(isRubble(g.state, 38, 35), false);
+  assert.equal(g.z.horde.active, false);
 });
 
 test('work: clearance physically walks, works only adjacent, restores buildable ground and pays each tile once', () => {
@@ -148,7 +149,6 @@ test('work: clearance physically walks, works only adjacent, restores buildable 
   assert.equal(g.state.salvage - before, R.rubbleSalvage);
   advance(g, 30);
   assert.equal(g.state.salvage - before, R.rubbleSalvage);
-  g.state.phase = 'prep';
   assert.deepEqual(g.api.designateClearance(designation(38, 35)).tiles, []);
   assert.equal(g.api.preview('wall', 38, 35).ok, true);
   place(g, 'wall', 38, 35);
@@ -276,18 +276,16 @@ test('work: contact deaths lose cargo without delivering salvage', () => {
   assert.equal(g.state.salvage, before);
 });
 
-test('work: aftermath shares real walking and work time, so distant jobs produce less', () => {
+test('work: continuous labour shares real walking and work time, so distant jobs produce less', () => {
   const production = x => {
     const g = fixture(2), s = site(g, x, 35, 1000);
     clearJob(g, x, 31, 1);
     ok(g.api.setSiteTarget(s.id, 1));
-    g.state.phase = 'victory';
+    begin(g);
     const before = g.state.salvage;
-    aftermathWork(g.state);
+    advance(g, 60);
     const delivered = g.state.salvage - before;
     const cleared = !isRubble(g.state, x, 31);
-    aftermathWork(g.state);
-    assert.equal(g.state.salvage - before, delivered, 'shift guard prevents a second run');
     return { delivered, cleared };
   };
   const near = production(35), far = production(53);
@@ -296,48 +294,50 @@ test('work: aftermath shares real walking and work time, so distant jobs produce
   assert.ok(far.delivered >= 0);
 });
 
-test('work: Continue runs aftermath once before harvest and saving/reloading cannot repeat it', () => {
+test('work: horde report dismissal and saving/reloading do not run an extra work shift', () => {
   const g = fixture(2), s = site(g, 35, 35, 1000);
   clearJob(g, 35, 31);
   ok(g.api.setSiteTarget(s.id, 1));
   const before = g.state.salvage;
   quietSiege(g); g.api.step(SIM_DT);
-  assert.equal(g.state.phase, 'victory');
+  assert.equal(g.state.phase, 'live');
+  assert.equal(g.z.horde.active, false);
   const result = g.api.results();
   for (const key of ['salvageDelivered', 'rubbleCleared', 'aftermathSalvage', 'aftermathCleared']) assert.equal(typeof result[key], 'number', key);
   ok(g.api.continue());
-  assert.ok(g.state.salvage > before + R.victorySalvage);
-  assert.equal(isRubble(g.state, 35, 31), false);
+  assert.equal(g.state.salvage, before + R.victorySalvage);
+  assert.equal(isRubble(g.state, 35, 31), true, 'no automatic aftermath clearance');
   const saved = g.api.saveZombie(), copy = fixture();
   ok(copy.api.loadZombie(saved));
   const salvage = copy.state.salvage, reserve = copy.z.sites[0].reserve;
   assert.equal(copy.api.continue().ok, false);
-  aftermathWork(copy.state);
   assert.equal(copy.state.salvage, salvage);
   assert.equal(copy.z.sites[0].reserve, reserve);
 });
 
-test('work: defeat retry restores rubble, progress and site reserves after evacuation', () => {
+test('work: defeat restart restores checkpoint rubble, progress and site reserves after live work', () => {
   const g = fixture(2), s = site(g, 35, 35, 100);
   clearJob(g, 35, 31);
   g.z.clearance[tile(35, 31)] = .4;
   ok(g.api.setSiteTarget(s.id, 1));
-  const before = { salvage: g.state.salvage, clearance: structuredClone(g.z.clearance), sites: structuredClone(g.z.sites) };
+  const checkpoint = structuredClone(g.state.checkpoint.state);
+  const before = g.state.salvage;
+  begin(g);
   ok(g.api.startSiege());
-  advance(g, 45);
-  assert.equal(g.state.salvage, before.salvage, 'siege evacuation does not produce salvage');
-  assert.deepEqual(g.z.clearance, before.clearance);
-  assert.deepEqual(g.z.sites, before.sites);
+  until(g, () => g.state.salvage > before && !Object.hasOwn(g.z.clearance, tile(35, 31)) && s.reserve < 100);
+  assert.ok(g.state.salvage > before, 'workers keep producing during the horde');
+  assert.equal(Object.hasOwn(g.z.clearance, tile(35, 31)), false);
+  assert.ok(s.reserve < 100);
   g.z.keep.hp = 0; g.api.step(SIM_DT);
   assert.equal(g.state.phase, 'defeat');
   ok(g.api.retry());
-  assert.equal(g.state.salvage, before.salvage);
-  assert.deepEqual(g.z.clearance, before.clearance);
-  assert.deepEqual(g.z.sites, before.sites);
-  assert.ok(g.z.civilians.every(c => !Object.hasOwn(c, 'work')));
+  assert.equal(g.state.salvage, checkpoint.salvage);
+  assert.deepEqual(g.z.clearance, checkpoint.zombie.clearance);
+  assert.deepEqual(g.z.sites, checkpoint.zombie.sites);
+  assert.deepEqual(g.z.civilians, checkpoint.zombie.civilians);
 });
 
-test('work: saves round-trip designations, progress, crews, complete site fields and job identities without runtime', () => {
+test('work: saves round-trip designations, progress, crews, site fields, job identities and civilian runtime', () => {
   const g = fixture(3), s = site(g, 44, 35, 453);
   clearJob(g, 38, 35, 2);
   g.z.clearance[tile(38, 35)] = .375;
@@ -347,13 +347,14 @@ test('work: saves round-trip designations, progress, crews, complete site fields
   assert.deepEqual(loaded.zombie.clearance, g.z.clearance);
   assert.equal(loaded.zombie.clearCrew, 2);
   assert.deepEqual(loaded.zombie.sites, g.z.sites);
-  assert.deepEqual(loaded.zombie.civilians, jobs);
+  assert.deepEqual(loaded.zombie.civilians.map(({ id, job, site, home }) => ({ id, job, site, home })), jobs);
   assert.equal(serializeZombie(loaded), text);
-  begin(g); advance(g, 4); g.state.phase = 'prep';
+  begin(g); advance(g, 4);
   const runtimeSave = JSON.parse(serializeZombie(g.state));
-  for (const c of runtimeSave.state.zombie.civilians) {
-    for (const key of ['x', 'y', 'layer', 'node', 'work', 'evacuation', 'contactSeconds']) assert.equal(Object.hasOwn(c, key), false, key);
-  }
+  assert.ok(runtimeSave.state.zombie.civilians.every(c => c.scentRuntime?.work));
+  const resumed = deserializeZombie(JSON.stringify(runtimeSave));
+  assert.deepEqual(resumed.zombie.civilians.map(c => [c.x, c.y, c.layer, c.work.load, c.work.state]),
+    g.z.civilians.map(c => [c.x, c.y, c.layer, c.work.load, c.work.state]));
 });
 
 test('work: seeded sites are deterministic, spread in the prescribed annuli and never overlap features or structures', () => {
@@ -380,8 +381,7 @@ test('work: seeded sites are deterministic, spread in the prescribed annuli and 
 });
 
 test('work: legacy saves gain default crews, empty designations and deterministic seeded sites', () => {
-  const state = createZombieState(123, { settlementSeed: 42 }), saved = JSON.parse(serializeZombie(state));
-  saved.version = 7;
+  const state = createZombieState(123, { settlementSeed: 42 }), saved = legacySave({ state }, 7);
   for (const key of ['clearance', 'clearCrew', 'sites', 'rubble', 'rubbleRevision']) delete saved.state.zombie[key];
   const loaded = deserializeZombie(JSON.stringify(saved));
   assert.deepEqual(loaded.zombie.clearance, {});
@@ -418,29 +418,6 @@ test('work: zombie kills still grant zero salvage', () => {
   for (let i = 0; i < 120 && enemy.hp > 0; i++) stepCombat(g.state, SIM_DT);
   assert.ok(enemy.hp <= 0);
   assert.equal(g.state.salvage, before);
-});
-
-test('work: the aftermath shift with twelve workers and one hundred designations stays below 100 ms', t => {
-  const prepared = () => {
-    const g = fixture(12);
-    for (let y = 35; y < 45; y++) for (let x = 33; x < 43; x++) setRubbleTile(g.state, x, y, true);
-    g.api.designateClearance(designation(33, 35, 'rect', { x: 42, y: 44 }));
-    ok(g.api.setClearCrew(12));
-    g.state.phase = 'victory';
-    return g;
-  };
-  aftermathWork(prepared().state);
-  // Best of three: the suite runs four files at once, so one sample measures load.
-  let g, elapsed = Infinity;
-  for (let run = 0; run < 3; run++) {
-    const candidate = prepared(), start = performance.now();
-    aftermathWork(candidate.state);
-    const time = performance.now() - start;
-    if (time < elapsed) { elapsed = time; g = candidate; }
-  }
-  t.diagnostic(`${CONFIG.zombie.work.aftermathSeconds} second shift: ${elapsed.toFixed(1)} ms, ${g.z.workTotals.rubbleCleared} tiles cleared`);
-  assert.ok(elapsed < 100, `aftermath took ${elapsed.toFixed(1)} ms`);
-  assert.ok(Object.keys(g.z.clearance).length < 100, 'profile performs real clearance');
 });
 
 test('work: automatic gates open physically for workers and locked work resumes after navigation changes', () => {

@@ -38,7 +38,7 @@ test('personnel: dismissing deployed soldiers clears groups and keeps the rest p
   assert.equal(g.api.groupOf(ids[0]), null);
 });
 
-test('personnel: refused outside preparation, for unknown, dead or repeated ids', () => {
+test('personnel: refuses unknown, dead or repeated ids, and permits personnel changes during a horde', () => {
   const g = zombieGame(), [a, b] = g.z.archers.map(s => s.id);
   assert.equal(g.api.dismiss([]).ok, false);
   assert.equal(g.api.dismiss([a, a]).ok, false);
@@ -48,9 +48,11 @@ test('personnel: refused outside preparation, for unknown, dead or repeated ids'
   ok(g.api.dismiss([a]));
   assert.equal(g.api.dismiss([a]).ok, false, 'already gone');
   ok(g.api.startSiege());
-  const live = g.z.archers.find(s => s.hp > 0).id;
-  assert.match(g.api.dismiss([live]).reason, /Preparation/);
-  assert.match(g.api.convertToCivilian([live]).reason, /Preparation/);
+  const [live, other] = g.z.archers.filter(s => s.hp > 0).map(s=>s.id);
+  ok(g.api.dismiss([live]));
+  ok(g.api.convertToCivilian([other]));
+  assert.equal(allIds(g).includes(live), false);
+  assert.equal(allIds(g).includes(other), false);
 });
 
 test('personnel: conversion keeps population, adds idle civilians once and they can be assigned to farms', () => {

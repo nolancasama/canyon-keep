@@ -8,7 +8,7 @@ import { graph, N, W } from '../src/sim/zombie/graph.js';
 import { buildingPieces } from '../src/sim/zombie/buildings.js';
 import { projectedHarvest } from '../src/sim/zombie/economy.js';
 import { buildingAccess } from '../src/sim/zombie/logistics.js';
-import { zombieGameAt, place, line, quietSiege, tile, built } from './zombie-helpers.js';
+import { zombieGameAt, place, line, quietSiege, tile, built, legacySave } from './zombie-helpers.js';
 
 const R=CONFIG.zombie;
 const ok=result=>{assert.equal(result.ok,true,result.reason);return result;};
@@ -132,25 +132,30 @@ test('rubble: a 4x4 farm keeps its price, worker capacity, full harvest, mean re
   ok(g.api.repair(30,35));assert.ok(g.z.structures.every(p=>p.crop===1&&!p.destroyed));
 });
 
-test('rubble: corpse recovery pays nothing and victory pays exactly 300 once',()=>{
+test('rubble: corpse recovery pays nothing and horde defeat pays exactly 300 once',()=>{
   const g=zombieGameAt(1),before=g.state.salvage;
   quietSiege(g);g.z.corpses[tile(20,20)]=25;g.z.corpseLost=3;
   g.api.step(1/60);
-  assert.equal(g.state.phase,'victory');
+  assert.equal(g.state.phase,'live');assert.equal(g.z.horde.active,false);assert.equal(g.state.siegeIndex,2);
   const results=g.api.results();
   assert.equal(results.recoveryMass,25);assert.equal(results.corpseLost,3);
   assert.equal(results.recoverySalvage,0);assert.equal(results.victorySalvage,300);assert.equal(results.salvagePayout,300);
-  ok(g.api.continue());assert.equal(g.state.salvage,before+300);assert.equal(g.z.corpses.reduce((a,b)=>a+b,0),0);
-  assert.equal(g.api.continue().ok,false);assert.equal(g.state.salvage,before+300);
+  assert.equal(g.state.salvage,before+300,'payout is immediate');
+  ok(g.api.dismissReport());assert.equal(g.state.salvage,before+300);assert.equal(g.z.corpses.reduce((a,b)=>a+b,0),0);
+  assert.equal(g.api.dismissReport().ok,false);g.api.step(1/60);assert.equal(g.state.salvage,before+300);
 });
 
-test('rubble: v8 round-trip preserves every rubble bit and seed, and rejects malformed fields',()=>{
+test('rubble: v13 round-trip preserves every rubble bit and seed, and rejects malformed fields',()=>{
   const state=createZombieState(12,{settlementSeed:94});
   clearRubbleTile(state,5,5);setRubbleTile(state,20,20,1);
   const text=serializeZombie(state),saved=JSON.parse(text),loaded=deserializeZombie(text);
-  assert.equal(saved.version,12);assert.equal(typeof saved.state.zombie.rubble,'string');
+  assert.equal(saved.version,13);assert.equal(typeof saved.state.zombie.rubble,'string');
   assert.deepEqual(loaded.zombie.rubble,state.zombie.rubble);
   assert.equal(loaded.zombie.terrainSeed,94);assert.equal(serializeZombie(loaded),text);
+  const old=legacySave({state},8),migrated=deserializeZombie(JSON.stringify(old));
+  assert.deepEqual(migrated.zombie.rubble,state.zombie.rubble,'v8 rubble survives migration');
+  assert.equal(migrated.zombie.terrainSeed,94);
+  assert.equal(JSON.parse(serializeZombie(migrated)).version,13);
   for(const field of [null,[],{},'','x'.repeat(N/4),'0'.repeat(N/4-1),'0'.repeat(N/4+1)]) {
     const invalid=structuredClone(saved);invalid.state.zombie.rubble=field;
     assert.throws(()=>deserializeZombie(JSON.stringify(invalid)),/rubble/i);
@@ -163,7 +168,7 @@ test('rubble: legacy v7 protects all existing structures and neighbours, retains
   g.z.structures=g.z.structures.filter(s=>s.building!==farm.building||s.x<22&&s.y<22);
   for(const p of g.z.structures) {p.cost=10;p.invest=[{prep:7,salvage:10}];}
   place(g,'wall',44,40);
-  const saved=JSON.parse(serializeZombie(g.state));saved.version=7;
+  const saved=legacySave(g,7);
   delete saved.state.zombie.rubble;delete saved.state.zombie.rubbleRevision;
   saved.state.zombie.settlementSeed=70;
   const loaded=deserializeZombie(JSON.stringify(saved));
@@ -175,8 +180,7 @@ test('rubble: legacy v7 protects all existing structures and neighbours, retains
 });
 
 test('rubble: original v7 free settlements migrate even though their terrain seed was never persisted',()=>{
-  const state=createZombieState(123,{settlementSeed:42}),saved=JSON.parse(serializeZombie(state));
-  saved.version=7;
+  const state=createZombieState(123,{settlementSeed:42}),saved=legacySave({state},7);
   for(const key of ['rubble','rubbleRevision','terrainSeed','settlementSeed','terrainWidth','terrainHeight']) delete saved.state.zombie[key];
   const loaded=deserializeZombie(JSON.stringify(saved));
   assert.equal(loaded.zombie.terrainSeed,123,'use the saved encounter seed for original campaign saves');

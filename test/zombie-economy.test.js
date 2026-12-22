@@ -3,10 +3,10 @@ import assert from 'node:assert/strict';
 import { CONFIG } from '../src/config.js';
 import { damageZombie } from '../src/sim/zombie/combat.js';
 import { recoverableMass } from '../src/sim/zombie/zombie.js';
-import { zombieGame, zombieGameAt, place, quietSiege, zombie, tile } from './zombie-helpers.js';
+import { zombieGame, zombieGameAt, place, quietSiege, zombie, tile, legacySave } from './zombie-helpers.js';
 
 const R = CONFIG.zombie;
-const win = g => { g.api.step(1 / 60); assert.equal(g.state.phase, 'victory'); return g.api.results(); };
+const win = g => { g.api.step(1 / 60); assert.equal(g.state.phase, 'live'); assert.equal(g.z.horde.active, false); return g.api.results(); };
 
 test('economy: kills pay nothing during the siege; the kill count stays separate from corpse mass', () => {
   const g = zombieGame(), salvage = g.state.salvage;
@@ -25,7 +25,7 @@ test('economy: kills pay nothing during the siege; the kill count stays separate
   assert.equal(r.salvagePayout, R.victorySalvage);
 });
 
-test('economy: recovery is fractional mass plus neutralised zombies, minus buried archers, paid exactly once on Continue', () => {
+test('economy: recovery is fractional mass plus neutralised zombies, minus buried archers, paid exactly once at horde defeat', () => {
   const g = zombieGame(), salvage = g.state.salvage;
   quietSiege(g);
   g.z.corpses[tile(20, 20)] = 3.4; g.z.corpses[tile(40, 41)] = 0.85; g.z.corpses[tile(50, 9)] = 10.5;
@@ -37,16 +37,16 @@ test('economy: recovery is fractional mass plus neutralised zombies, minus burie
   const r = win(g);
   assert.ok(Math.abs(r.recoveryMass - 13.75) < 1e-5); assert.equal(r.recoverySalvage, 0);
   assert.equal(r.victorySalvage, 300); assert.equal(r.salvagePayout, 300); assert.equal(r.salvageAfter, salvage + 300);
-  assert.equal(g.state.salvage, salvage, 'nothing paid before Continue');
+  assert.equal(g.state.salvage, salvage + 300, 'paid immediately at horde defeat');
   assert.equal(g.api.continue().ok, true); assert.equal(g.state.salvage, salvage + 300);
   assert.equal(g.api.continue().ok, false); assert.equal(g.state.salvage, salvage + 300, 'once');
   assert.equal(g.z.corpses.reduce((s, m) => s + m, 0), 0, 'remains burned'); assert.equal(g.z.corpseLost, 0);
 });
 
-test('economy: a defeat pays no recovery, and Retry restores the exact pre-siege treasury', () => {
+test('economy: a defeat pays no recovery, and restart restores the checkpoint treasury and structures', () => {
   const g = zombieGameAt(6);
   place(g, 'charge', 50, 50);
-  const salvage = g.state.salvage;
+  const checkpoint = structuredClone(g.state.checkpoint.state);
   assert.equal(g.api.startSiege().ok, true);
   g.z.corpses[tile(20, 20)] = 40;
   g.z.keep.hp = 0; g.api.step(1 / 60);
@@ -54,9 +54,9 @@ test('economy: a defeat pays no recovery, and Retry restores the exact pre-siege
   const r = g.api.results();
   assert.deepEqual([r.recoverySalvage, r.victorySalvage, r.salvagePayout], [0, 0, 0]);
   assert.equal(g.api.retry().ok, true);
-  assert.equal(g.state.salvage, salvage); assert.equal(g.state.phase, 'prep');
+  assert.equal(g.state.salvage, checkpoint.salvage); assert.equal(g.state.phase, 'live');
   assert.equal(g.z.corpses.reduce((s, m) => s + m, 0), 0);
-  assert.equal(g.z.structures.filter(s => s.type === 'charge').length, 1, 'the spent charge is back for the retry');
+  assert.deepEqual(g.z.structures, checkpoint.zombie.structures, 'construction after the checkpoint is rolled back');
 });
 
 test('economy: results report blast losses, defence damage and archer losses', () => {
@@ -74,7 +74,7 @@ test('saves: charges keep their settings; corpses are Float32; old versions stil
   const charge = place(g, 'charge', 50, 50);
   assert.equal(g.api.configureCharge(charge.id, { mode: 'manual', threshold: 20 }).ok, true);
   const text = g.api.saveZombie();
-  assert.equal(JSON.parse(text).version, 12);
+  assert.equal(JSON.parse(text).version, 13);
   const copy = zombieGame(9);
   assert.equal(copy.api.loadZombie(text).ok, true);
   assert.equal(copy.api.saveZombie(), text, 'round trip is exact');
@@ -83,7 +83,7 @@ test('saves: charges keep their settings; corpses are Float32; old versions stil
   assert.ok(copy.z.corpses instanceof Float32Array);
   const bad = JSON.parse(text); bad.state.zombie.structures.find(s => s.type === 'charge').threshold = 99;
   assert.equal(copy.api.loadZombie(JSON.stringify(bad)).ok, false, 'an invalid threshold is refused');
-  const old = JSON.parse(text); old.version = 2;
+  const old = legacySave(g, 2);
   old.state.gold = old.state.salvage; delete old.state.salvage;
   old.state.zombie.structures = old.state.zombie.structures.filter(s => s.type !== 'charge');
   old.state.zombie.bountyGold = 12; delete old.state.zombie.corpseLost; delete old.state.zombie.archerMass; delete old.state.zombie.blasts;

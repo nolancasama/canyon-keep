@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { CONFIG } from '../src/config.js';
 import { graph } from '../src/sim/zombie/graph.js';
-import { zombieGame, zombieGameAt, place, line, quietSiege, tile, built } from './zombie-helpers.js';
+import { zombieGame, zombieGameAt, place, line, quietSiege, tile, built, legacySave } from './zombie-helpers.js';
 
 const R = CONFIG.zombie;
 const ok = result => { assert.equal(result.ok, true, result.reason); return result; };
@@ -26,7 +26,9 @@ test('construction: preview validates placement and salvage, and one wall builds
   assert.equal(graph(g.state).walk[tile(30, 35)], 0);
   assert.match(g.api.place('wall', 30, 35).reason, /occupied/i);
   quietSiege(g);
-  assert.match(g.api.place('wall', 31, 35).reason, /preparation/i);
+  g.state.salvage = price;
+  place(g, 'wall', 31, 35);
+  assert.equal(g.state.salvage, 0, 'live construction remains priced during a horde');
 });
 
 test('construction: an L drag builds valid affordable tiles in drag order', () => {
@@ -215,10 +217,10 @@ test('construction: logistics preview reads the live gate mode without changing 
   assert.ok(entry(auto.after).steps < entry(auto.before).steps);
 });
 
-test('construction saves: v5 and v6 refund only approved unfinished tiles before saving as v7', () => {
+test('construction saves: v5 and v6 refund only approved unfinished tiles before saving as v13', () => {
   const g = zombieGame(), wall = place(g, 'wall', 30, 35);
   ok(g.api.returnToReserve([g.z.archers[0].id]));
-  const legacy = JSON.parse(g.api.saveZombie());
+  const legacy = legacySave(g);
   const { state } = legacy;
   const z = state.zombie;
   delete z.structures[0].invest;
@@ -251,7 +253,7 @@ test('construction saves: v5 and v6 refund only approved unfinished tiles before
     assert.equal(Object.hasOwn(copy.z, 'projects'), false);
     assert.equal(Object.hasOwn(copy.z, 'labour'), false);
     const canonical = copy.api.saveZombie();
-    assert.equal(JSON.parse(canonical).version, 12);
+    assert.equal(JSON.parse(canonical).version, 13);
     ok(copy.api.loadZombie(canonical));
     assert.equal(copy.api.saveZombie(), canonical);
   }
@@ -264,7 +266,7 @@ test('construction saves: v7 rejects missing and invalid ledgers and future or f
   for (const invest of [undefined, [{ prep: 1, salvage: -1 }], [{ prep: 1, salvage: '10' }],
     [{ prep: 1, salvage: null }], [{ prep: -1, salvage: 10 }], [{ prep: 2, salvage: 10 }],
     [{ prep: .5, salvage: 10 }]]) {
-    const invalid = JSON.parse(text);
+    const invalid = legacySave(g, 7);
     invalid.state.zombie.structures[0].invest = invest;
     assert.equal(g.api.loadZombie(JSON.stringify(invalid)).ok, false, JSON.stringify(invest));
     assert.equal(g.api.saveZombie(), text);

@@ -194,7 +194,7 @@ test('ramp memory: avoidance fields follow base-flow invalidation', () => {
   assert.notEqual(rampAvoidanceFlow(g.state, top, ground), original);
 });
 
-test('ramp memory: pursuit and reversal state stay out of saves without a version change', () => {
+test('ramp memory: pursuit and reversal state stay out of live saves', () => {
   const { climber } = ascendedFixture();
   assert.ok(climber._pursuit);
   assert.ok(climber._rampMemory);
@@ -204,7 +204,7 @@ test('ramp memory: pursuit and reversal state stay out of saves without a versio
   assert.equal(Object.hasOwn(unitJson, '_pursuit'), false);
   assert.equal(Object.hasOwn(unitJson, '_rampMemory'), false);
   const prep = zombieGame(), saved = prep.api.saveZombie();
-  assert.equal(JSON.parse(saved).version, 12);
+  assert.equal(JSON.parse(saved).version, 13);
   const loaded = deserializeZombie(saved);
   assert.equal(loaded.stageId, 'zombie');
   assert.equal(loaded.zombie.archers.length, prep.z.archers.length);

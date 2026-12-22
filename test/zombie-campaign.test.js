@@ -34,21 +34,24 @@ test('campaign: ten sieges on one castle, rewards once, unlocks on time, then en
     const total = g.z.totalZombies;
     assert.equal(total, R.encounters[siege - 1].waves.reduce((n, w) => n + w.size, 0));
     g.api.step(20);
-    assert.equal(g.state.phase, 'siege', `siege ${siege} still running`);
+    assert.equal(g.state.phase, 'live');
+    assert.equal(g.z.horde.active, true, `horde ${siege} still running`);
     assert.ok(g.z.spawned > 0);
     // The garrison prevails: let the schedule finish, then clear the field.
     g.z.schedule.splice(0); g.z.totalZombies = g.z.spawned;
     for (const z of g.z.zombies) z.hp = 0;
+    const before = g.state.salvage;
     g.api.step(R.dt);
-    assert.equal(g.state.phase, 'victory');
+    assert.equal(g.state.phase, 'live');
+    assert.equal(g.z.horde.active, false);
     const r = g.api.results();
     assert.equal(r.campaignComplete, siege === 10);
     assert.ok(r.xpEarned >= R.leadership.victoryXp);
-    const before = g.state.salvage;
+    assert.equal(g.state.salvage, before + r.salvagePayout, 'paid at horde defeat');
     ok(g.api.continue());
     xp += r.xpEarned;
     assert.equal(g.z.leadership.xp, xp);
-    assert.equal(g.state.salvage, before + r.salvagePayout, 'paid exactly once');
+    assert.equal(g.state.salvage, before + r.salvagePayout, 'dismissing the report does not pay again');
     assert.equal(g.api.continue().ok, false, 'Continue cannot pay twice');
     // The castle, the group and its plan persist; damage is kept until repaired.
     assert.ok(wallIds.every(id => g.z.structures.some(s => s.id === id)));

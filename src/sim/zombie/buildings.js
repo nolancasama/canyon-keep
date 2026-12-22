@@ -125,7 +125,10 @@ export function placeStartingSettlement(state,seed) {
 }
 export function damageBuilding(state,s,damage) {
   const hp=Math.max(0,s.hp-damage);
-  for(const p of buildingPieces(state,s)) p.hp=hp;
+  for(const p of buildingPieces(state,s)) {
+    if(hp<p.hp) p.damagedAt=state.time;
+    p.hp=hp;
+  }
   return hp;
 }
 export function collapseBuilding(state,s) {

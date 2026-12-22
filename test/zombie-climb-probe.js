@@ -104,14 +104,13 @@ export function runScenario(name, options={}) {
   const perFrame=name.endsWith('2x')?2:name.endsWith('4x')?4:1;
   const step=name.endsWith('1/20')?3*tick:tick;
   let terminal=null;
-  for(let i=0;g.state.time<seconds-1e-8;i++) {
+  for(let i=0;i<Math.ceil(seconds/step)&&g.state.time<seconds-1e-8;i++) {
     g.api.step(step); tracker.sample(g.state);
     // Continue observing after roof overrun; finish() only records results,
-    // and re-entering siege leaves combat and navigation unchanged.
-    if(g.state.phase!=='siege') {
+    // and re-entering live leaves combat and navigation unchanged.
+    if(g.state.phase!=='live') {
       terminal ??= {phase:g.state.phase, reason:g.state.results?.reason, time:g.state.time};
-      if(g.state.phase==='victory') break;
-      g.state.phase='siege';
+      g.state.phase='live';
     }
     if(base==='H'&&!changed && g.z.zombies.some(z=>z.climb)) {
       const a=g.z.archers[0]; changeResult={ move:g.api.move([a.id],29,32,0), gate:g.api.setGateMode?.(g.z.structures.find(s=>s.type==='gate').id,'open') };

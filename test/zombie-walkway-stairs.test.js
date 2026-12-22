@@ -6,7 +6,7 @@ import { accessReport } from '../src/sim/zombie/access.js';
 import { destroyPiece } from '../src/sim/zombie/combat.js';
 import { foundationTiles } from '../src/sim/zombie/walkways.js';
 import { serializeZombie, deserializeZombie } from '../src/sim/zombie/zombie.js';
-import { zombieGame, zombieGameAt, place, line, quietSiege, zombie, node } from './zombie-helpers.js';
+import { zombieGame, zombieGameAt, place, line, quietSiege, zombie, node, legacySave } from './zombie-helpers.js';
 
 // Walkway stairs (SPEC §16.25): the Stairs tool converts a walkway tile into a
 // solid timber stair with one ground entrance.
@@ -161,6 +161,7 @@ test('walkway stairs: saves keep them; older saves still load', () => {
   const text = serializeZombie(g.state), loaded = deserializeZombie(text);
   const shape = z => z.structures.filter(s => s.type.startsWith('walkway')).map(s => [s.type, s.x, s.y, s.dir, s.hp]);
   assert.deepEqual(shape(loaded.zombie), shape(g.z));
+  assert.deepEqual(shape(deserializeZombie(JSON.stringify(legacySave(g, 12))).zombie), shape(g.z), 'legacy preparation saves preserve walkway stairs');
   const broken = JSON.parse(text);
   delete broken.state.zombie.structures.find(s => s.type === 'walkwaystairs').dir;
   assert.throws(() => deserializeZombie(JSON.stringify(broken)));

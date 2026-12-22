@@ -67,7 +67,7 @@ test('keep distance: zombies below an intact wall are no threat; a corpse ramp u
   void below;
 });
 
-test('stances: every recruit defaults to distance; explicit stances survive save, continue, retry and sandbox restart', () => {
+test('stances: every recruit defaults to distance; explicit stances survive save, horde report, checkpoint and sandbox restart', () => {
   const g = zombieGameAt(8); g.state.salvage = 1e4;
   assert.equal(g.api.upgradeKeep().ok, true);
   g.z.keep.food = R.economy.keepCapacity;
@@ -85,7 +85,9 @@ test('stances: every recruit defaults to distance; explicit stances survive save
   const check = state => assert.deepEqual(expected.map(([id]) => [id, state.zombie.archers.find(a => a.id === id).stance]), expected);
   const copy = createGame({ stage: 'zombie' });
   assert.equal(copy.api.zombie.loadZombie(g.api.saveZombie()).ok, true); check(copy.state);
-  quietSiege(g); g.api.step(R.dt); assert.equal(g.state.phase, 'victory');
+  quietSiege(g); g.api.step(R.dt); assert.equal(g.state.phase, 'live');
+  assert.equal(g.z.horde.active, false);
+  assert.equal(g.state.results.result, 'victory');
   assert.equal(g.api.continue().ok, true); check(g.state);
   quietSiege(g); g.z.keep.hp = 0; g.api.step(R.dt); assert.equal(g.state.phase, 'defeat');
   assert.equal(g.api.retry().ok, true); check(g.state);

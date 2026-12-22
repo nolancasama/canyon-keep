@@ -11,7 +11,7 @@ import { setRubbleTile, clearRubbleTile, isRubble } from '../src/sim/zombie/terr
 import { damageBuilding } from '../src/sim/zombie/buildings.js';
 import { destroyPiece } from '../src/sim/zombie/combat.js';
 import { startPrepWork } from '../src/sim/zombie/work.js';
-import { zombieGame, place, line, tile, built } from './zombie-helpers.js';
+import { zombieGame, place, line, tile, built, legacySave } from './zombie-helpers.js';
 
 const R = CONFIG.zombie;
 const ok = r => assert.equal(r?.ok, true, r?.reason);
@@ -25,88 +25,50 @@ function campaign(seed = 123, settlementSeed = 42, { instant = false } = {}) {
 }
 const explored = g => g.z.fog.explored.reduce((n, v) => n + v, 0);
 
-test('active prep: a visible countdown runs only in running time and starts the siege at zero', () => {
+test('live countdown: running time starts the horde at zero', () => {
   const g = zombieGame();
-  assert.equal(g.z.horde.countdown, R.prep.seconds);
-  ok(g.api.step(1));
-  assert.ok(Math.abs(g.z.horde.countdown - (R.prep.seconds - 1)) < 1e-6);
+  assert.equal(g.z.horde.countdown, R.hordes.first);
+  ok(g.api.tick(1));
+  assert.ok(Math.abs(g.z.horde.countdown - (R.hordes.first - 1)) < 1e-6);
   assert.equal(g.state.phase, 'live');
-  const result = g.api.step(R.prep.seconds);
-  assert.equal(result.started, true);
+  const result = g.api.tick(R.hordes.first);
+  assert.equal(result.hordeStarted, true);
+  assert.equal(g.z.horde.active, true);
   assert.equal(g.state.phase, 'live', 'the siege starts by itself');
 });
 
-test('active prep: speed multiplies running time and early Start Siege still works', () => {
+test('live countdown: speed multiplies running time and the horde debug hook works', () => {
   const g = zombieGame();
   assert.equal(g.api.setSpeed(0), false, 'speed 0 is not a preparation pause');
   assert.equal(g.api.setSpeed(4), true);
-  ok(g.api.step(1));
-  assert.ok(Math.abs(g.z.horde.countdown - (R.prep.seconds - 4)) < 1e-6);
+  ok(g.api.tick(1));
+  assert.ok(Math.abs(g.z.horde.countdown - (R.hordes.first - 4)) < 1e-6);
   ok(g.api.callHordeNow());
   assert.equal(g.state.phase, 'live');
 });
 
-test('finish preparation: chunked fast-forward matches the natural countdown on a campaign map', () => {
-  const natural = campaign(), fast = campaign();
-  for (const g of [natural, fast]) {
-    const a = g.z.archers[0];
-    ok(g.api.post(a.id, 31, 44, 0));
-    const k = g.z.keep;
-    setRubbleTile(g.state, k.x - 2, k.y + 1, true);
-    g.z.fog.explored[(k.y + 1) * W + k.x - 2] = 1;
-    ok(g.api.designateClearance({ mode: 'tile', from: { x: k.x - 2, y: k.y + 1 }, to: { x: k.x - 2, y: k.y + 1 } }));
-  }
-  const total = Math.round(natural.z.horde.countdown / SIM_DT);
-  const first = fast.api.finishPreparation({ maxTicks: 7 });
-  assert.equal(first.ok, true); assert.equal(first.done, false);
-  assert.equal(first.ran, 7); assert.equal(first.remainingTicks, total - 7);
-  assert.equal(fast.api.finishPreparation({ maxTicks: 7 }).ran, 0, 'a repeated request cannot advance the active operation');
-  const held = fast.z.horde.countdown;
-  assert.equal(fast.api.step(1).ran, 0, 'natural countdown cannot run during a chunked finish');
-  assert.equal(fast.z.horde.countdown, held);
-  let result = first, ran = first.ran;
-  while (!result.done) { result = fast.api.finishPreparation({ maxTicks: 137, continuation: result.continuation }); ran += result.ran; }
-  assert.equal(ran, total); assert.equal(result.started, true);
-  assert.equal(result.remainingTicks, 0); assert.equal(result.phase, 'live');
-  assert.ok(result.summary);
-  const countdown = natural.api.step(R.prep.seconds);
-  assert.equal(countdown.started, true);
-  assert.deepEqual(fast.state, natural.state, 'all simulation and siege-start state agrees');
-  assert.equal(fast.api.finishPreparation({ maxTicks: 1 }).started, false, 'the siege cannot start twice');
-});
-
-test('finish preparation: readiness refusal simulates nothing', () => {
+test('live countdown: a sealed keep holds the arriving horde until a route opens', () => {
   const g = zombieGame();
   for (const [x0, y0, x1, y1] of [[27, 27, 35, 27], [35, 28, 35, 35], [34, 35, 27, 35], [27, 34, 27, 28]]) line(g, 'wall', x0, y0, x1, y1);
   assert.equal(g.api.readiness().ok, false);
-  const before = structuredClone(g.state);
-  const result = g.api.finishPreparation({ maxTicks: 100 });
-  assert.equal(result.ok, false); assert.equal(result.ran, 0);
-  assert.deepEqual(g.state, before);
-});
-
-test('finish preparation: ignores manual and automatic pauses and does not multiply speed', () => {
-  const g = zombieGame();
-  g.api.pause(); g.api.setAutoPause(['menu', 'dialog']); g.api.setSpeed(4);
-  const before = g.z.horde.countdown;
-  const first = g.api.finishPreparation({ maxTicks: 5 });
-  assert.equal(first.ran, 5);
-  assert.ok(Math.abs(g.z.horde.countdown - (before - 5 * SIM_DT)) < 1e-6);
-  assert.equal(g.api.pauseState().manual, true, 'the saved preference stays intact during preparation');
-  let result = first;
-  while (!result.done) result = g.api.finishPreparation({ maxTicks: 500, continuation: result.continuation });
-  assert.equal(result.started, true); assert.equal(g.state.phase, 'live');
-  assert.equal(g.api.pauseState().paused, false, 'normal siege start clears pause reasons');
+  g.z.horde.countdown = SIM_DT;
+  ok(g.api.tick(SIM_DT));
+  assert.equal(g.z.horde.countdown, 0);
+  assert.equal(g.z.horde.active, false);
+  assert.equal(g.state.phase, 'live');
+  ok(g.api.demolish(31, 27));
+  ok(g.api.tick(SIM_DT));
+  assert.equal(g.z.horde.active, true);
 });
 
 test('tactical pause: any reason holds everything, reasons are independent, and paused time is never caught up', () => {
   const g = zombieGame();
-  ok(g.api.step(1));
+  ok(g.api.tick(1));
   const before = structuredClone({ civilians: g.z.civilians.map(c => [c.x, c.y]), remaining: g.z.horde.countdown, clearance: g.z.workTotals });
   g.api.setAutoPause(['menu']);
   assert.equal(g.api.pauseState().paused, true);
   assert.equal(g.api.pauseState().label, 'Menu open');
-  const held = g.api.step(30);
+  const held = g.api.tick(30);
   assert.equal(held.ran, 0);
   assert.deepEqual(g.z.civilians.map(c => [c.x, c.y]), before.civilians, 'nobody moves while paused');
   assert.equal(g.z.horde.countdown, before.remaining, 'the countdown is held');
@@ -120,7 +82,7 @@ test('tactical pause: any reason holds everything, reasons are independent, and 
   assert.equal(g.api.pauseState().manual, false);
   g.api.setAutoPause([]);
   assert.equal(g.api.pauseState().paused, false);
-  ok(g.api.step(SIM_DT));
+  ok(g.api.tick(SIM_DT));
   assert.ok(Math.abs(g.z.horde.countdown - (before.remaining - SIM_DT)) < 1e-6, 'one tick, no burst after a long pause');
 });
 
@@ -129,10 +91,10 @@ test('tactical pause: commands still work while paused and take effect on resume
   g.api.pause();
   const a = g.z.archers[0], from = { x: a.x, y: a.y };
   ok(g.api.post(a.id, 31, 37, 0));
-  g.api.step(5);
+  g.api.tick(5);
   assert.deepEqual({ x: a.x, y: a.y }, from, 'the order waits for the clock');
   g.api.pause();
-  for (let i = 0; i < 60 && (Math.floor(a.x) !== 31 || Math.floor(a.y) !== 37); i++) g.api.step(.5);
+  for (let i = 0; i < 60 && (Math.floor(a.x) !== 31 || Math.floor(a.y) !== 37); i++) g.api.tick(.5);
   assert.deepEqual([Math.floor(a.x), Math.floor(a.y)], [31, 37], 'the soldier walked there once time ran');
 });
 
@@ -143,7 +105,7 @@ test('deployment: soldiers walk to posts through the friendly graph and never te
   assert.deepEqual({ x: a.x, y: a.y }, start, 'no instant move');
   assert.ok(a.route?.length > 0, 'a walking route is planned');
   let last = { x: a.x, y: a.y }, maxStep = 0;
-  for (let i = 0; i < 400 && a.route; i++) { g.api.step(SIM_DT); maxStep = Math.max(maxStep, Math.hypot(a.x - last.x, a.y - last.y)); last = { x: a.x, y: a.y }; }
+  for (let i = 0; i < 400 && a.route; i++) { g.api.tick(SIM_DT); maxStep = Math.max(maxStep, Math.hypot(a.x - last.x, a.y - last.y)); last = { x: a.x, y: a.y }; }
   assert.deepEqual([Math.floor(a.x), Math.floor(a.y)], [31, 38]);
   assert.ok(maxStep < .2, `continuous movement (largest step ${maxStep})`);
   // A disconnected deck is refused rather than reached.
@@ -160,12 +122,12 @@ test('fog: orders, construction and demolition never reveal; running time does',
   const wall = g.api.place('wall', 36, 36);
   if (wall.ok) ok(g.api.demolish(36, 36));
   assert.equal(explored(g), before, 'build and demolish reveal nothing');
-  for (let i = 0; i < 40; i++) g.api.step(.5);
+  for (let i = 0; i < 40; i++) g.api.tick(.5);
   assert.ok(explored(g) > before, 'walking in running time explores');
   const seen = explored(g);
   g.api.pause();
   ok(g.api.post(a.id, 31, 50, 0));
-  g.api.step(10);
+  g.api.tick(10);
   assert.equal(explored(g), seen, 'nothing is explored while paused');
   // A load restores exploration exactly; it never reveals around new positions.
   const text = g.api.saveZombie(), copy = createGame({ stage: 'zombie', seed: 123 });
@@ -194,15 +156,15 @@ test('clearance: preparation workers clear designated rubble and deliver its sal
   const k = g.z.keep;
   setRubbleTile(g.state, k.x - 2, k.y + 1, true); g.z.fog.explored[(k.y + 1) * W + k.x - 2] = 1;
   ok(g.api.designateClearance({ mode: 'tile', from: { x: k.x - 2, y: k.y + 1 }, to: { x: k.x - 2, y: k.y + 1 } }));
-  for (let i = 0; i < 120 && isRubble(g.state, k.x - 2, k.y + 1); i++) g.api.step(1);
+  for (let i = 0; i < 120 && isRubble(g.state, k.x - 2, k.y + 1); i++) g.api.tick(1);
   assert.equal(isRubble(g.state, k.x - 2, k.y + 1), false, 'cleared during preparation');
-  for (let i = 0; i < 60 && g.state.salvage < before + R.rubbleSalvage; i++) g.api.step(1);
+  for (let i = 0; i < 60 && g.state.salvage < before + R.rubbleSalvage; i++) g.api.tick(1);
   assert.ok(g.state.salvage >= before + R.rubbleSalvage, 'its salvage was delivered');
 });
 
 test('civilians: info is complete and manual orders move, pin and release a civilian', () => {
   const g = campaign();
-  g.api.step(SIM_DT);
+  g.api.tick(SIM_DT);
   const people = g.api.civilians();
   assert.equal(people.length, living(g).length);
   const info = people[0];
@@ -211,9 +173,9 @@ test('civilians: info is complete and manual orders move, pin and release a civi
   ok(g.api.orderCivilian(info.id, { kind: 'move', ...target, layer: 0 }));
   assert.equal(g.api.civilianInfo(info.id).manual, true);
   const c = g.z.civilians.find(p => p.id === info.id);
-  for (let i = 0; i < 80 && (Math.floor(c.x) !== target.x || Math.floor(c.y) !== target.y); i++) g.api.step(.5);
+  for (let i = 0; i < 80 && (Math.floor(c.x) !== target.x || Math.floor(c.y) !== target.y); i++) g.api.tick(.5);
   assert.deepEqual([Math.floor(c.x), Math.floor(c.y)], [target.x, target.y], 'walked to the ordered tile');
-  g.api.step(5);
+  g.api.tick(5);
   assert.deepEqual([Math.floor(c.x), Math.floor(c.y)], [target.x, target.y], 'holds there');
   ok(g.api.orderCivilian(info.id, { kind: 'auto' }));
   assert.equal(g.api.civilianInfo(info.id).manual, false);
@@ -222,7 +184,7 @@ test('civilians: info is complete and manual orders move, pin and release a civi
 
 test('civilians: redirecting a carrier keeps its load, and orders survive a save', () => {
   const g = campaign();
-  g.api.step(SIM_DT);
+  g.api.tick(SIM_DT);
   const c = living(g).find(p => p.work);
   c.work.load = 4;
   const total = g.state.salvage;
@@ -241,7 +203,7 @@ test('civilians: redirecting a carrier keeps its load, and orders survive a save
 
 test('civilians: an undiscovered site cannot be ordered or staffed', () => {
   const g = campaign();
-  g.api.step(SIM_DT);
+  g.api.tick(SIM_DT);
   const hidden = g.z.sites.find(s => !s.discovered);
   assert.ok(hidden, 'fixture has an undiscovered site');
   assert.equal(g.api.orderCivilian(living(g)[0].id, { kind: 'salvage', site: hidden.id }).ok, false);
@@ -323,10 +285,10 @@ test('salvage buildings: saves round-trip exactly and v8 saves gain buildings fr
   const state = createZombieState(123, { settlementSeed: 42 }), text = serializeZombie(state);
   assert.equal(JSON.parse(text).version, 13);
   assert.equal(serializeZombie(deserializeZombie(text)), text);
-  const old = JSON.parse(text); old.version = 8;
+  const old = legacySave({ state }, 8);
   old.state.zombie.structures = old.state.zombie.structures.filter(s => s.type !== 'salvagebuilding');
   for (const site of old.state.zombie.sites) delete site.building;
-  delete old.state.zombie.horde.countdown;
+  delete old.state.zombie.prepRemaining;
   const migrated = deserializeZombie(JSON.stringify(old));
   assert.equal(migrated.zombie.horde.countdown, R.prep.seconds);
   assert.equal(migrated.zombie.structures.filter(s => s.type === 'salvagebuilding').length, state.zombie.structures.filter(s => s.type === 'salvagebuilding').length);

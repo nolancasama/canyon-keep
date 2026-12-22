@@ -7,7 +7,7 @@ import { ignitePiece, tickFire } from '../src/sim/zombie/fire.js';
 import { createZombieState } from '../src/sim/zombie/zombie.js';
 import { isRubble, isFertile } from '../src/sim/zombie/terrain.js';
 import { ZOMBIE_MAP } from '../src/data/zombie/map.js';
-import { zombieGame, place, built } from './zombie-helpers.js';
+import { zombieGame, place, built, legacySave } from './zombie-helpers.js';
 
 const E=CONFIG.zombie.economy;
 const ok=result=>{assert.equal(result.ok,true,result.reason);return result;};
@@ -23,8 +23,8 @@ test('fertile terrain is deterministic, avoids protected footprints, and round-t
   const g=zombieGame(),save=JSON.parse(g.api.saveZombie());
   save.state.zombie.fertile=Array.from(a.zombie.fertile,byte=>byte.toString(16).padStart(2,'0')).join('');
   ok(g.api.loadZombie(JSON.stringify(save)));assert.deepEqual(g.z.fertile,a.zombie.fertile);
-  save.version=11;ok(g.api.loadZombie(JSON.stringify(save)));assert.ok(g.z.fertile.every(byte=>byte===0));
-  save.version=12;ok(g.api.loadZombie(JSON.stringify(save)));ok(g.api.debugEnter());
+  const legacy=legacySave(g,11);ok(g.api.loadZombie(JSON.stringify(legacy)));assert.ok(g.z.fertile.every(byte=>byte===0));
+  ok(g.api.loadZombie(JSON.stringify(save)));ok(g.api.debugEnter());
   assert.ok(g.z.fertile.every(byte=>byte===0));ok(g.api.debugExit());
   assert.deepEqual(g.z.fertile,a.zombie.fertile);
 });
@@ -95,8 +95,7 @@ test('rubble farms: repair charges mean missing crop independently of footprint 
 });
 
 test('rubble farms: a saved legacy 2x2 farm remains valid with its old mean-crop harvest and repair',()=>{
-  const g=zombieGame(),farm=place(g,'farm',35,35),save=JSON.parse(g.api.saveZombie());
-  save.version=7;
+  const g=zombieGame(),farm=place(g,'farm',35,35),save=legacySave(g,7);
   save.state.zombie.structures=save.state.zombie.structures.filter(p=>p.x<37&&p.y<37);
   for(const p of save.state.zombie.structures) {p.cost=10;p.invest=[{prep:1,salvage:10}];p.crop=0.5;}
   const copy=zombieGame();ok(copy.api.loadZombie(JSON.stringify(save)));

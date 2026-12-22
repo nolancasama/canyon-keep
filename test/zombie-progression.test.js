@@ -11,7 +11,7 @@ import { updateMorale } from '../src/sim/zombie/morale.js';
 import { campaignStage, commandSlots, rankForXp, unlocked, unlocksAt } from '../src/sim/zombie/progression.js';
 import { graph } from '../src/sim/zombie/graph.js';
 import { recoverableMass } from '../src/sim/zombie/zombie.js';
-import { place, position, quietSiege, tile, zombieGame, zombieGameAt, built } from './zombie-helpers.js';
+import { place, position, quietSiege, tile, zombieGame, zombieGameAt, built, legacySave as legacyFixture, settle } from './zombie-helpers.js';
 
 const R = CONFIG.zombie;
 const near = (actual, expected) => assert.ok(Math.abs(actual - expected) < 1e-6, `${actual} ≈ ${expected}`);
@@ -104,7 +104,7 @@ test('progression: all later pieces refuse early previews and construction witho
 });
 
 function legacySave(g, siegeIndex) {
-  const save = JSON.parse(g.api.saveZombie());
+  const save = legacyFixture(g, 3);
   save.version = 3;
   save.state.gold = save.state.salvage; delete save.state.salvage;
   save.state.siegeIndex = siegeIndex;
@@ -166,7 +166,7 @@ test('progression: a v3 castle migrated into siege 2 retains early access to exi
   assert.deepEqual(g.z.leadership, { xp: 150, rank: 'Sergeant', rewarded: 1 });
   assert.equal(g.z.seenUnlocks, 1);
   assert.ok(g.z.archers.every(a => a.kind === 'archer'));
-  assert.equal(JSON.parse(g.api.saveZombie()).version, 12);
+  assert.equal(JSON.parse(g.api.saveZombie()).version, 13);
   assert.deepEqual(built(g.z.structures), original.z.structures.map(piece => ({ ...piece, invest: [{ prep: 0, salvage: piece.cost }] })));
 
   assert.equal(g.api.repair(high.x, high.y).ok, true);
@@ -174,6 +174,8 @@ test('progression: a v3 castle migrated into siege 2 retains early access to exi
   assert.equal(g.api.repair(22, 20).cost, R.prices.bridge * 2);
   assert.equal(graph(g.state).deckHeight[tile(22, 20)], R.wallHeight);
   assert.equal(g.api.operateDrawbridge(drawbridge.id, true).ok, true);
+  settle(g, R.drawbridgeSeconds + .1);
+  assert.equal(g.z.structures.find(p => p.id === drawbridge.id).raised, true);
   const loadedDrawbridge = g.z.structures.find(p => p.id === drawbridge.id);
   loadedDrawbridge.hp /= 2;
   assert.equal(g.api.repair(loadedDrawbridge.x, loadedDrawbridge.y).ok, true);
@@ -192,11 +194,12 @@ test('progression: a v3 castle migrated into siege 2 retains early access to exi
 
 function win(g) {
   g.api.step(R.dt);
-  assert.equal(g.state.phase, 'victory');
+  assert.equal(g.state.phase, 'live');
+  assert.equal(g.z.horde.active, false);
   return g.api.results();
 }
 
-test('leadership: victory shows XP and promotion, Continue pays once, and a reloaded retry restores leadership', () => {
+test('leadership: horde defeat pays XP once, the report shows promotion, and checkpoint restart restores leadership', () => {
   const g = zombieGame();
   quietSiege(g);
   g.z.archers.slice(7).forEach(a => { a.hp = 0; });
@@ -206,7 +209,7 @@ test('leadership: victory shows XP and promotion, Continue pays once, and a relo
   assert.equal(r.rank, 'Sergeant');
   assert.equal(r.promoted, true);
   assert.equal(r.ordersCompleted, 0);
-  assert.deepEqual(g.z.leadership, { xp: 0, rank: 'Recruit', rewarded: 0 });
+  assert.deepEqual(g.z.leadership, { xp: 165, rank: 'Sergeant', rewarded: 1 });
   assert.equal(g.api.continue().ok, true);
   assert.deepEqual(g.z.leadership, { xp: 165, rank: 'Sergeant', rewarded: 1 });
   assert.equal(g.api.continue().ok, false);
@@ -218,9 +221,11 @@ test('leadership: victory shows XP and promotion, Continue pays once, and a relo
   copy.api.step(R.dt);
   assert.equal(copy.api.results().xpEarned, 0);
   assert.equal(copy.api.continue().ok, false);
+  const expectedCheckpoint = structuredClone(copy.state.checkpoint.state);
   assert.equal(copy.api.retry().ok, true);
   assert.deepEqual(copy.z.leadership, g.z.leadership);
-  assert.equal(copy.api.saveZombie(), saved);
+  const { checkpoint, ...restored } = copy.state;
+  assert.deepEqual(restored, expectedCheckpoint);
 
   quietSiege(copy);
   copy.z.archers[0].hp = 0;

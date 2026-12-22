@@ -208,6 +208,7 @@ function zombieNear(state,tiles,radius) {
   return false;
 }
 function repairDanger(state,pieces) {
+  if(pieces.some(p=>Number.isFinite(p.damagedAt)&&state.time-p.damagedAt<rules().safety.repairSeconds-1e-9)) return 'Recently damaged';
   return zombieNear(state,pieces,rules().safety.repairRadius)?'Zombies are attacking it':null;
 }
 function keepTiles(state) {
@@ -702,7 +703,7 @@ export function stepZombie(state,dt=rules().dt) {
   stepAmbient(state,dt);
   const keepHp=z.keep.hp;
   stepCombat(state,dt);
-  if(z.keep.hp<keepHp-1e-9) hidden(z,'keepHitAt',state.time);
+  if(z.keep.hp<keepHp-1e-9) z.keepHitAt=state.time;
   if(stepWork(state,dt)) assignHomes(state);
   stepScent(state,dt);
   tickFog(state,dt);

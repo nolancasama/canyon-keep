@@ -78,8 +78,7 @@ test('investigation: unreachable assets are exhausted once and never retried aft
   assert.equal(u.investigationExhausted.filter(k=>k===key).length,1);
 });
 function placeDuringFixture(g,x,y) {
-  const phase=g.state.phase;g.state.phase='prep';
-  place(g,'wall',x,y);g.state.phase=phase;
+  place(g,'wall',x,y);
 }
 
 test('investigation: lifetime condition floor survives fresh siege budgets and ordinary repairs restore farms',()=>{

@@ -4,7 +4,7 @@ import { CONFIG } from '../src/config.js';
 import { graph, route, invalidate } from '../src/sim/zombie/graph.js';
 import { destroyPiece } from '../src/sim/zombie/combat.js';
 import { serializeZombie, deserializeZombie } from '../src/sim/zombie/zombie.js';
-import { zombieGame, zombieGameAt, place, line, quietSiege, zombie, tile, node } from './zombie-helpers.js';
+import { zombieGame, zombieGameAt, place, line, quietSiege, zombie, tile, node, settle } from './zombie-helpers.js';
 
 // Walkway connectors (SPEC §16.27): flying bridges and drawbridges anchor on
 // walkways, the scuttle connector tool converts a walkway tile, and stairs
@@ -73,8 +73,10 @@ test('walkway connectors: a drawbridge between walkways raises and lowers the ro
   assert.ok(friendly(g, node(17, 20, 1), node(26, 20, 1)));
   assert.ok(joined(g, node(17, 20, 1), node(26, 20, 1)));
   ok(g.api.operateDrawbridge(draw.id, true));
+  settle(g, R.drawbridgeSeconds + .1);
   assert.equal(joined(g, node(17, 20, 1), node(26, 20, 1)), false, "raised: cut");
   ok(g.api.operateDrawbridge(draw.id, false));
+  settle(g, R.drawbridgeSeconds + .1);
   assert.ok(joined(g, node(17, 20, 1), node(26, 20, 1)), "lowered: open");
 });
 

@@ -6,7 +6,7 @@ import { accessReport } from '../src/sim/zombie/access.js';
 import { destroyPiece } from '../src/sim/zombie/combat.js';
 import { foundationTiles } from '../src/sim/zombie/walkways.js';
 import { serializeZombie, deserializeZombie } from '../src/sim/zombie/zombie.js';
-import { zombieGameAt, place, line, quietSiege, zombie, tile, node } from './zombie-helpers.js';
+import { zombieGameAt, place, line, quietSiege, zombie, tile, node, legacySave } from './zombie-helpers.js';
 
 const R = CONFIG.zombie;
 const walkways = g => g.z.structures.filter(s => s.type === 'walkway');
@@ -136,7 +136,7 @@ test('walkway: saves keep walkways and pillars; old pieces derive them', () => {
   const text = serializeZombie(g.state), loaded = deserializeZombie(text);
   const shape = z => z.structures.filter(s => s.type === 'walkway').map(s => [s.x, s.y, s.pillar, s.hp]);
   assert.deepEqual(shape(loaded.zombie), shape(g.z));
-  const legacy = JSON.parse(text);
+  const legacy = legacySave(g, 12);
   for (const s of legacy.state.zombie.structures) delete s.pillar;
   assert.deepEqual(shape(deserializeZombie(JSON.stringify(legacy)).zombie), shape(g.z));
 });

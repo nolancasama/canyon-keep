@@ -16,6 +16,8 @@ function barrier({ type = 'gate', width = 1, due = true } = {}) {
   line(g, type, 30, 20, 29 + width, 20);
   const gates = g.z.structures.filter(s => s.type === type);
   g.z.archers = []; quietSiege(g); g.z.keep.hp = g.z.keep.maxHp = 1e9;
+  // Only the prescribed crowd contributes to pressure and stalemate timing.
+  g.z.ambient = { wandererCountdown: 1e9, groupCountdown: 1e9, nextGroup: 1 };
   if (due) g.z.schedule = [{ t: 1e9 }];
   return { g, gates, gate: gates[0] };
 }
@@ -25,7 +27,7 @@ const crowd = (g, count, options = {}) => Array.from({ length: count }, (_, i) =
 function breach(setup, count, { limit = 45, ...options } = {}) {
   const { g, gates } = barrier(setup); crowd(g, count, options);
   let contact = null;
-  while (g.state.time < limit + 15) {
+  for (let i = 0; i < Math.ceil((limit + 15) / .1) && g.state.phase === 'live'; i++) {
     g.api.step(.1);
     if (contact === null && g.z.zombies.some(z => z._act === 'push')) contact = g.state.time;
     if (gates.some(s => s.destroyed)) return g.state.time - contact;
@@ -55,7 +57,7 @@ test('gate pressure: a wider gatehouse is no stronger, and locking adds nothing'
   for (const width of [2, 3]) assert.ok(Math.abs(breach({ width }, 25) - one) < 3, `${width} wide`);
   const { g, gate } = barrier(); assert.equal(g.api.setGateMode(gate.id, 'locked').ok, true);
   crowd(g, 25); let contact = null;
-  while (!gate.destroyed && g.state.time < 60) { g.api.step(.1); if (contact === null && g.z.zombies.some(z => z._act === 'push')) contact = g.state.time; }
+  for (let i = 0; i < 600 && !gate.destroyed && g.state.phase === 'live'; i++) { g.api.step(.1); if (contact === null && g.z.zombies.some(z => z._act === 'push')) contact = g.state.time; }
   assert.ok(Math.abs(g.state.time - contact - one) < .5, 'locked falls exactly as fast');
 });
 
@@ -124,11 +126,13 @@ test('gate pressure: one battle warning per crisis, with its location', () => {
 function cell(kind, count, type = 'wall') {
   const g = zombieGameAt(8, 5); g.state.salvage = 1e6; g.z.archers = [];
   for (const [x, y] of [[19, 19], [20, 19], [21, 19], [19, 20], [21, 20], [19, 21], [20, 21], [21, 21]]) place(g, type, x, y);
-  g.z.phase = 'siege'; g.state.phase = 'siege'; g.state.snapshot = structuredClone(g.state); g.z.schedule = [{ t: 1e9 }]; g.z.totalZombies = 1e6;
+  quietSiege(g); g.z.schedule = [{ t: 1e9 }]; g.z.totalZombies = 1e6;
+  // Ambient reinforcements would change the deliberately isolated cell's DPS.
+  g.z.ambient = { wandererCountdown: 1e9, groupCountdown: 1e9, nextGroup: 1 };
   for (let i = 0; i < count; i++) zombie(g, 20, 20, { kind });
   return g;
 }
-const firstLoss = (g, limit) => { while (g.state.time < limit) { g.api.step(.5); if (g.z.structures.some(s => s.destroyed)) return g.state.time; } return null; };
+const firstLoss = (g, limit) => { for (let i = 0; i < Math.ceil(limit / .5) && g.state.phase === 'live'; i++) { g.api.step(.5); if (g.z.structures.some(s => s.destroyed)) return g.state.time; } return null; };
 
 test('masonry: ordinary zombies barely mark stone; a brute needs a minute, and longer on a high wall', () => {
   assert.equal(firstLoss(cell('shambler', 1), 200), null);
@@ -153,7 +157,7 @@ test('stalemate: the last survivors under a held gate end the siege; waves still
 });
 
 test('routing: open ways round beat gates, gates beat masonry, high walls come last', () => {
-  const crosses = (g, from) => { const f = flow(g.state); const hit = []; for (let n = from; n >= 0 && f.dist[n] > 0; n = f.next[n]) if (graph(g.state).walls[n % N] && n < N) hit.push(graph(g.state).walls[n].type); return hit; };
+  const crosses = (g, from) => { const f = flow(g.state); const hit = []; let n = from; for (let i = 0; i < f.next.length && n >= 0 && f.dist[n] > 0; i++, n = f.next[n]) if (graph(g.state).walls[n % N] && n < N) hit.push(graph(g.state).walls[n].type); assert.ok(n < 0 || f.dist[n] <= 0, 'flow reaches its goal without cycling'); return hit; };
   const g = zombieGameAt(8, 5); g.state.salvage = 1e6;
   line(g, 'wall', 0, 20, 63, 20); line(g, 'gate', 8, 20, 8, 20);
   assert.deepEqual(crosses(g, tile(30, 10)), ['gate'], 'a gate 22 tiles away beats the wall in front');
@@ -172,7 +176,7 @@ test('routing: a crowd too small for its gate leaves for another and does not fl
   // Eight at each: neither gate would ever fall to its own crowd.
   for (let i = 0; i < 8; i++) { zombie(g, 23 + i % 3, 16 - Math.floor(i / 3)); zombie(g, 37 + i % 3, 16 - Math.floor(i / 3)); }
   let last = null, changes = 0;
-  while (g.state.time < 180 && !gates.some(s => s.destroyed)) {
+  for (let i = 0; i < 360 && !gates.some(s => s.destroyed) && g.state.phase === 'live'; i++) {
     g.api.step(.5);
     const aim = gates.map(s => s._gateAvoid != null).join();
     if (last !== null && aim !== last) changes++;

@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { ZombieRenderer } from '../src/render/zombie-renderer.js';
-import { zombieGame, zombieGameAt, line } from './zombie-helpers.js';
+import { zombieGame, zombieGameAt, line, legacySave } from './zombie-helpers.js';
 
 // Regression: a gate built through construction left the wall it replaced on
 // the same tile; the renderer's gate strain marks then passed that wall to
@@ -28,7 +28,7 @@ test('gate overlap: a save already holding the leftover wall loads with the gate
   ok(g.api.place('gate',31,36));
   // Recreate the bad save the old completion path wrote: wall first, gate after.
   g.z.structures.unshift({id:g.state.nextId++,type:'wall',x:31,y:36,hp:wallHp(g),maxHp:wallHp(g),cost:10,destroyed:false,rubble:false});
-  const legacy=JSON.parse(g.api.saveZombie()); legacy.version=5; delete legacy.state.zombie.reserve;
+  const legacy=legacySave(g,5); delete legacy.state.zombie.reserve;
   const copy=zombieGame(9);ok(copy.api.loadZombie(JSON.stringify(legacy)));
   assert.deepEqual(atTile(copy,31,36).map(s=>s.type),['gate']);
 });

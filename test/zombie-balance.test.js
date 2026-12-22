@@ -38,10 +38,10 @@ function defence(kind) {
 
 test('zombie: a salient kills more than an equal-salvage plain ring before the keep is touched',()=>{
   const run=kind=>{
-    const g=defence(kind),hp=g.z.keep.hp;
-    while(g.state.phase==='siege'&&g.z.keep.hp===hp&&g.state.time<90) g.api.step(.25);
-    assert.ok(g.z.keep.hp<hp||g.state.phase==='victory',`${kind} reaches a meaningful stopping point`);
-    return {salvage:g.state.salvage,killed:g.z.killed,time:g.state.time};
+    const g=defence(kind),hp=g.z.keep.hp,salvage=g.state.salvage;
+    for(let ticks=0;ticks<360&&g.z.horde.active&&g.z.keep.hp===hp;ticks++) g.api.step(.25);
+    assert.ok(g.z.keep.hp<hp||!g.z.horde.active,`${kind} reaches a meaningful stopping point`);
+    return {salvage,killed:g.z.killed,time:g.state.time};
   };
   const ring=run('ring'),salient=run('salient');
   assert.equal(salient.salvage,ring.salvage,'identical construction spend');

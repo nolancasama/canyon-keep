@@ -21,9 +21,17 @@ export function compassLocation(keep, target) {
   return directions[(Math.round(Math.atan2(dy, dx) / (Math.PI / 4)) + 8) % 8];
 }
 
+// Pieces standing when the current horde arrived; only their loss is news.
+// The horde baseline holds [id, hp]; debug restarts still carry a snapshot.
+function standingAtHordeStart(state) {
+  const baseline = state.zombie.horde?.active ? state.zombie.horde.baseline?.structures : null;
+  if (baseline) return new Set(baseline.filter(([, hp]) => hp > 0).map(([id]) => id));
+  return new Set(state.snapshot?.zombie.structures.filter(standing).map(piece => piece.id));
+}
+
 function structureAlerts(state, add) {
   const { structures, keep } = state.zombie;
-  const intactAtStart = new Set(state.snapshot?.zombie.structures.filter(standing).map(piece => piece.id));
+  const intactAtStart = standingAtHordeStart(state);
   for (const piece of structures) {
     if (isBuilding(piece)) continue;
     const target = { x: piece.x, y: piece.y };
@@ -66,7 +74,7 @@ function economyAlerts(state, horde, add) {
     if (!groups.has(key)) groups.set(key, []);
     groups.get(key).push(piece);
   }
-  const started = new Set(state.snapshot?.zombie.structures.filter(standing).map(piece => piece.id));
+  const started = standingAtHordeStart(state);
   for (const [id, pieces] of groups) {
     const piece = pieces[0], target = { x: Math.min(...pieces.map(p => p.x)), y: Math.min(...pieces.map(p => p.y)), w: Math.max(...pieces.map(p => p.x))-Math.min(...pieces.map(p => p.x))+1, h: Math.max(...pieces.map(p => p.y))-Math.min(...pieces.map(p => p.y))+1 };
     const location = compassLocation(keep, target), selection = { structureId: piece.id };

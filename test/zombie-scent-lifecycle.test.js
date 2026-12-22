@@ -1,8 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { CONFIG } from '../src/config.js';
-import { deserializeZombie, stepZombie } from '../src/sim/zombie/zombie.js';
-import { zombieGame, place, quietSiege } from './zombie-helpers.js';
+import { deserializeZombie } from '../src/sim/zombie/zombie.js';
+import { zombieGame, place, quietSiege, legacySave } from './zombie-helpers.js';
 
 const ok=result=>assert.equal(result?.ok,true,result?.reason);
 const emptyInvestigation=siege=>({siege,spent:{},log:[]});
@@ -24,17 +24,17 @@ test('scent lifecycle: running preparation advances fixed steps and pauses hold 
   assert.equal(g.z.scent.revision,2);
 });
 
-test('scent lifecycle: finishPreparation includes the same scent as the countdown',()=>{
-  const natural=zombieGame(),fast=zombieGame();
-  for(const g of [natural,fast]) {
-    g.z.prepRemaining=1;
+test('scent lifecycle: natural horde arrival preserves continuous scent steps',()=>{
+  const natural=zombieGame(),early=zombieGame();
+  for(const g of [natural,early]) {
+    g.z.horde.countdown=1;
     g.z.scent.cells={'7':70};
   }
-  assert.equal(natural.api.prepTick(1).started,true);
-  assert.equal(fast.api.finishPreparation().started,true);
-  assert.deepEqual(fast.z.scent,natural.z.scent);
-  assert.deepEqual(fast.state.snapshot.zombie.scent,natural.state.snapshot.zombie.scent);
-  assert.equal(fast.z.scent.revision,2);
+  assert.equal(natural.api.tick(1).hordeStarted,true);
+  ok(early.api.callHordeNow());
+  early.api.step(1);
+  assert.deepEqual(early.z.scent,natural.z.scent);
+  assert.equal(early.z.scent.revision,2);
 });
 
 test('scent lifecycle: v11 saves preserve scent remainder and investigation records exactly',()=>{
@@ -42,12 +42,12 @@ test('scent lifecycle: v11 saves preserve scent remainder and investigation reco
   g.z.scent={cells:{'0':40,'1023':0.5},accumulator:0.125,revision:27};
   g.z.investigation={siege:1,spent:{'farm:99':0.2},log:[{key:'farm:99',kind:'farm',building:99,amount:0.2,reference:1}]};
   const saved=g.api.saveZombie();
-  assert.equal(JSON.parse(saved).version,12);
+  assert.equal(JSON.parse(saved).version,13);
   const copy=zombieGame(5);ok(copy.api.loadZombie(saved));
   assert.equal(copy.api.saveZombie(),saved);
   assert.deepEqual(copy.z.scent,g.z.scent);
   assert.deepEqual(copy.z.investigation,g.z.investigation);
-  const legacy=JSON.parse(saved);legacy.version=10;
+  const legacy=legacySave(g,10);
   const migrated=deserializeZombie(JSON.stringify(legacy));
   assert.deepEqual(migrated.zombie.scent,{cells:{},accumulator:0,revision:0});
   assert.deepEqual(migrated.zombie.investigation,emptyInvestigation(1));
@@ -97,15 +97,15 @@ test('scent lifecycle: malformed v11 grids and budgets are rejected atomically',
   }
 });
 
-test('scent lifecycle: siege resets budgets, pause freezes scent and Retry restores its preparation snapshot',()=>{
+test('scent lifecycle: horde resets budgets, pause freezes scent and restart restores checkpoint scent',()=>{
   const g=zombieGame();
+  const checkpointScent=structuredClone(g.state.checkpoint.state.zombie.scent);
   g.z.scent={cells:{'0':70},accumulator:0.125,revision:6};
   g.z.investigation={siege:1,spent:{'farm:99':0.2},log:[{key:'farm:99',kind:'farm',building:99,amount:0.2,reference:1}]};
-  const before=g.api.saveZombie();
   ok(g.api.startSiege());
   assert.deepEqual(g.z.investigation,emptyInvestigation(1));
   const scent=structuredClone(g.z.scent);
-  g.api.pause();stepZombie(g.state,1);g.api.step(1);
+  g.api.pause();g.api.tick(1);
   assert.deepEqual(g.z.scent,scent);
   assert.equal(g.state.time,0);
   g.api.pause();g.api.step(0.5);
@@ -114,7 +114,7 @@ test('scent lifecycle: siege resets budgets, pause freezes scent and Retry resto
   g.z.keep.hp=0;g.api.step(1/60);
   assert.equal(g.state.phase,'defeat');
   ok(g.api.retry());
-  assert.equal(g.api.saveZombie(),before);
+  assert.deepEqual(g.z.scent,checkpointScent);
 });
 
 test('scent lifecycle: victory reports investigative damage separately and exposes read-only state',()=>{
@@ -128,7 +128,8 @@ test('scent lifecycle: victory reports investigative damage separately and expos
   status.spent[key]=999;
   assert.equal(g.z.investigation.spent[key],10);
   g.api.step(1/60);
-  assert.equal(g.state.phase,'victory');
+  assert.equal(g.state.phase,'live');
+  assert.equal(g.z.horde.active,false);
   const results=g.api.results();
   assert.equal(results.defenceDamage,5*pieces.length);
   assert.deepEqual(results.investigation,[{kind:'house',building:house.building,damageFraction:10/house.maxHp}]);

@@ -20,7 +20,7 @@ function castle(g, type = 'drawbridge') {
   return g.z.structures.filter(s => s.type === type);
 }
 
-test('drawbridge: built like a flying bridge but dearer and shorter, lowered when built, saved with its state', () => {
+test('drawbridge: built like a flying bridge but dearer and shorter, lowered when built, saved after its timed motion', () => {
   const g = zombieGameAt(7), salvage = g.state.salvage, span = castle(g);
   assert.equal(span.length, 3); assert.equal(span.reduce((sum, s) => sum + s.cost, 0), 3 * R.prices.drawbridge); assert.ok(salvage > g.state.salvage);
   assert.ok(R.prices.drawbridge > R.prices.bridge);
@@ -32,7 +32,8 @@ test('drawbridge: built like a flying bridge but dearer and shorter, lowered whe
   assert.equal(g.api.previewLine('bridge', 30, 20, 36, 20).ok, true, 'a flying bridge spans it');
   assert.equal(g.api.place('drawbridge', 40, 40).ok, false);
   assert.equal(g.api.operateDrawbridge(span[0].id, true).ok, true);
-  assert.ok(span.every(s => s.raised), 'the whole span moves together, instantly in preparation');
+  assert.ok(span.every(s => !s.raised && s.motion?.to === 'raised'), 'the whole span starts a timed raise');
+  assert.ok(until(g, () => span.every(s => s.raised && !s.motion), R.drawbridgeSeconds + .1));
   const copy = createGame({ stage: 'zombie' });
   assert.equal(copy.api.zombie.loadZombie(g.api.saveZombie()).ok, true);
   assert.ok(copy.state.zombie.structures.filter(s => s.type === 'drawbridge').every(s => s.raised === true));
@@ -47,14 +48,20 @@ test('drawbridge: lowered it joins the walls for both sides; raised it parts the
   const under = () => route(g.state, node(24, 12), [node(24, 16)]);
   assert.ok(across()?.includes(node(24, 14, 1)) && deckOnly() && under());
   assert.equal(g.api.operateDrawbridge(s.id, true).ok, true);
+  assert.ok(until(g, () => s.raised && !s.motion, R.drawbridgeSeconds + .1));
   assert.equal(deckOnly(), false, 'separate walkways');
   assert.ok(!across()?.some(n => SPAN.map(x => node(x, 14, 1)).includes(n)), 'no route over the gap');
   assert.ok(under(), 'the ground passage is unaffected');
   assert.equal(route(g.state, node(20, 14, 1), [node(27, 14, 1)], { hostile: true })?.includes(node(24, 14, 1)) ?? false, false);
-  // Posted archers block a preparation raise.
+  // A posted archer is ordered off a rising span in the live campaign.
   assert.equal(g.api.operateDrawbridge(s.id, false).ok, true);
-  assert.equal(g.api.post(g.z.archers[0].id, 24, 14, 1).ok, true);
-  assert.match(g.api.operateDrawbridge(s.id, true).reason, /posted on this drawbridge/);
+  assert.ok(until(g, () => !s.raised && !s.motion, R.drawbridgeSeconds + .1));
+  const a = g.z.archers[0];
+  assert.equal(g.api.post(a.id, 24, 14, 1).ok, true);
+  assert.equal(g.api.operateDrawbridge(s.id, true).ok, true);
+  assert.ok(a.route?.length, 'the posted archer heads off the rising span');
+  assert.ok(until(g, () => s.raised && !s.motion, R.drawbridgeSeconds + .1));
+  assert.ok(!onSpan(a) && a.layer === 1, 'the posted archer reaches a supported end');
 });
 
 test('drawbridge: in battle it takes seconds; a rising span can be left but not entered; whoever stays on it falls', () => {

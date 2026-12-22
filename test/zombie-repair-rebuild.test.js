@@ -83,7 +83,9 @@ test('repair all: scuttled standard and high connectors come back whole and can 
   g.api.step(R.fuseSeconds + .2);
   assert.ok(low.rubble && high.rubble);
   g.z.zombies.forEach(z => { z.hp = 0; }); g.api.step(1 / 60);
-  assert.equal(g.state.phase, 'victory'); ok(g.api.continue());
+  assert.equal(g.state.phase, 'live');
+  assert.equal(g.z.horde.active, false); ok(g.api.continue());
+  g.api.step(R.safety.repairSeconds);
   g.state.salvage = 1e5;
   const off = g.api.repairAllQuote({ categories: { scuttled: false } });
   assert.equal(off.structures.some(s => s.category === 'scuttled'), false);

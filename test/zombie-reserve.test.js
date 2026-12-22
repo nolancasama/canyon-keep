@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { createGame } from '../src/sim/campaign.js';
 import { CONFIG } from '../src/config.js';
 import { population, militaryPopulation } from '../src/sim/zombie/economy.js';
-import { place, line, zombie } from './zombie-helpers.js';
+import { place, line, zombie, legacySave } from './zombie-helpers.js';
 
 const fresh = () => {
   const game = createGame({stage:'zombie', seed:123});
@@ -11,7 +11,7 @@ const fresh = () => {
 };
 const ok = r => { assert.equal(r.ok,true,r.reason); return r; };
 const ids = g => g.z.reserve.map(a=>a.id);
-const win = g => { g.z.schedule=[]; g.z.spawnIndex=0; g.z.totalZombies=g.z.spawned; for(const u of g.z.zombies) u.hp=0; g.api.step(.1); assert.equal(g.state.phase,'victory'); };
+const win = g => { g.z.schedule=[]; g.z.spawnIndex=0; g.z.totalZombies=g.z.spawned; for(const u of g.z.zombies) u.hp=0; g.api.step(.1); assert.equal(g.state.phase,'live'); assert.equal(g.z.horde.active,false); };
 
 test('reserve: campaign and fresh sandbox start with twelve unlocated soldiers', () => {
   const g=fresh();
@@ -56,27 +56,30 @@ test('reserve: wall drag spreads, skips occupied cells and deploys a partial fit
   assert.ok(result.remaining.every(id=>g.z.reserve.some(a=>a.id===id)));
 });
 
-test('reserve: siege forbids transfers, leaves reserves inert and counts deployed soldiers in results', () => {
+test('reserve: active hordes permit transfers, leave reserves inert and count deployed soldiers in reports', () => {
   const g=fresh(), selected=ids(g), deployed=selected[0]; ok(g.api.deploy([deployed],31,33));
-  const reserve=structuredClone(g.z.reserve); ok(g.api.startSiege());
-  assert.equal(g.api.deploy([selected[1]],31,33).reason,'Preparation only');
-  assert.equal(g.api.returnToReserve([deployed]).reason,'Preparation only');
+  ok(g.api.startSiege());
+  ok(g.api.deploy([selected[1]],32,33));
+  ok(g.api.returnToReserve([selected[1]]));
+  const reserve=structuredClone(g.z.reserve);
   const enemy=zombie(g,30,33,{speed:0,hp:1e9,maxHp:1e9}); g.api.step(1); enemy.hp=0;
   assert.deepEqual(g.z.reserve,reserve); win(g);
   const result=g.api.results(); assert.equal(result.archersAlive,1); assert.equal(result.reserveCount,11);
-  assert.equal(g.api.returnToReserve([deployed]).reason,'Preparation only');
   ok(g.api.continue()); assert.equal(g.z.archers[0].id,deployed); assert.deepEqual(g.z.reserve,reserve);
+  ok(g.api.returnToReserve([deployed]));
+  assert.equal(g.z.reserve.some(a=>a.id===deployed),true);
 });
 
-test('reserve: retry restores both rosters; v6 and v7 retain reserves and v5 keeps soldiers deployed', () => {
+test('reserve: checkpoint restart restores both rosters; v6 and v7 retain reserves and v5 keeps soldiers deployed', () => {
   const g=fresh(); ok(g.api.deploy(ids(g).slice(0,2),31,33));
   const before=structuredClone({archers:g.z.archers,reserve:g.z.reserve});
-  const text=g.api.saveZombie(), copy=fresh(); assert.equal(JSON.parse(text).version,12); ok(copy.api.loadZombie(text));
+  const checkpoint=structuredClone(g.state.checkpoint.state.zombie);
+  const text=g.api.saveZombie(), copy=fresh(); assert.equal(JSON.parse(text).version,13); ok(copy.api.loadZombie(text));
   // A walking soldier's path is replanned from its saved post after a load.
   assert.deepEqual(copy.z.archers,before.archers.map(a=>({...a,route:null}))); assert.deepEqual(copy.z.reserve,before.reserve);
   ok(g.api.startSiege()); g.z.keep.hp=0; g.api.step(.1); assert.equal(g.state.phase,'defeat'); ok(g.api.retry());
-  assert.deepEqual(g.z.archers,before.archers); assert.deepEqual(g.z.reserve,before.reserve);
-  const old=JSON.parse(text); old.version=6;
+  assert.deepEqual(g.z.archers,checkpoint.archers); assert.deepEqual(g.z.reserve,checkpoint.reserve);
+  const old=legacySave(copy,6);
   ok(copy.api.loadZombie(JSON.stringify(old))); assert.deepEqual(copy.z.reserve,before.reserve);
   old.version=5; delete old.state.zombie.reserve;
   ok(copy.api.loadZombie(JSON.stringify(old))); assert.equal(copy.z.reserve.length,0);

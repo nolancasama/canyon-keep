@@ -164,12 +164,16 @@ test('zombie: scuttle fuse isolates a component and rubble blocks ground AND bat
   assert.ok(!graph(g.state).ramps.some(r=>r.wall===tile(26,25)),'rubble never becomes a ramp');
 });
 
-test('zombie: a disconnected, archer-free component neutralises after fifteen seconds and wins',()=>{
+test('zombie: a disconnected, archer-free component neutralises after fifteen seconds and clears the horde',()=>{
   const g=zombieGame();place(g,'wall',25,25);quietSiege(g);g.z.archers=[];
   const trapped=zombie(g,25,25,{layer:1});
   stepCombat(g.state,14.9);assert.equal(trapped.neutralised,false);
   stepCombat(g.state,.11);assert.equal(trapped.neutralised,true);
-  g.api.step(1/60);assert.equal(g.state.phase,'victory');
+  const index=g.state.siegeIndex;
+  g.api.step(1/60);assert.equal(g.state.phase,'live');
+  assert.equal(g.state.siegeIndex,index+1);
+  assert.equal(g.z.horde.active,false);
+  assert.equal(g.state.results.result,'victory');
   assert.equal(g.z.zombies.filter(z=>z.hp>0&&!z.neutralised).length,0);
 });
 

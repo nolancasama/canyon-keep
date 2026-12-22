@@ -29,7 +29,7 @@ function gathering(condition = null) {
   const site = { id: 1, reserve: 100, discovered: true, building: condition === null ? null : 2 };
   const civilian = { id: 3, alive: true, job: 'salvage', site: 1, home: 'keep', layer: 0, sheltered: false,
     work: { state: 'working', target: { kind: 'salvage', site }, gather: 0, load: 0 } };
-  return { phase: 'prep', zombie: { sites: [site], civilians: [civilian], zombies: [], clearance: {},
+  return { phase: 'live', zombie: { sites: [site], civilians: [civilian], zombies: [], clearance: {},
     structures: condition === null ? [] : [{ type: 'salvagebuilding', building: 2, hp: condition * 100, maxHp: 100, destroyed: condition === 0 }] } };
 }
 

@@ -7,10 +7,10 @@ import { N, flow, graph, nodeOf, breachCostOf } from '../src/sim/zombie/graph.js
 import { chasePath } from '../src/sim/zombie/combat.js';
 import { UNLOCKS } from '../src/data/zombie/progression.js';
 import { unlocked } from '../src/sim/zombie/progression.js';
-import { zombieGame, line, place, position, quietSiege, zombie } from './zombie-helpers.js';
+import { zombieGame, line, place, position, quietSiege, zombie, beatHorde } from './zombie-helpers.js';
 
 const sandbox = seed => { const g = zombieGame(seed); assert.equal(g.api.debugEnter().ok, true); return g; };
-const win = g => { g.z.schedule = []; g.z.spawnIndex = 0; g.z.spawned = g.z.totalZombies; g.z.zombies = []; g.api.step(.1); assert.equal(g.state.phase, 'victory'); };
+const win = g => beatHorde(g);
 
 test('debug: Siege 1 has every unlock, five order slots and room for specialists, but Siege 1 zombies', () => {
   const plain = zombieGame(), g = sandbox();
@@ -74,12 +74,12 @@ test('debug: the campaign is set aside untouched, and a sandbox can never be sav
   for (const call of ['debugExit', 'debugRestart', 'debugReset', 'debugSeed']) assert.equal(g.api[call]().ok, false);
 });
 
-test('debug: opened mid-battle it copies the preparation, and exit resumes that battle', () => {
+test('debug: opened mid-battle it copies the checkpoint, and exit resumes that battle', () => {
   const g = zombieGame(); g.api.startSiege(); g.api.step(3);
   const battle = g.state, tick = battle.tick;
-  g.api.debugEnter(); assert.equal(g.state.phase, 'prep'); assert.equal(g.z.zombies.length, 0);
+  g.api.debugEnter(); assert.equal(g.state.phase, 'live'); assert.equal(g.z.zombies.length, 0);
   g.api.startSiege(); g.api.step(2);
-  g.api.debugExit(); assert.equal(g.state, battle); assert.equal(battle.tick, tick); assert.equal(battle.phase, 'siege');
+  g.api.debugExit(); assert.equal(g.state, battle); assert.equal(battle.tick, tick); assert.equal(battle.phase, 'live');
 });
 
 test('debug: opens from the title without a campaign and returns there; other modes cannot open it', () => {
@@ -99,11 +99,11 @@ test('debug: choosing a siege changes only the encounter, endless sieges include
     assert.equal(g.z.structures.length, pieces);
   }
   g.api.startSiege(); g.api.step(1);
-  g.api.debugSiege(5); assert.equal(g.state.phase, 'prep'); assert.equal(g.z.zombies.length, 0); assert.equal(g.state.siegeIndex, 5);
+  g.api.debugSiege(5); assert.equal(g.state.phase, 'live'); assert.equal(g.z.zombies.length, 0); assert.equal(g.state.siegeIndex, 5);
   for (const bad of [0, 1.5, NaN, '3']) assert.equal(g.api.debugSiege(bad).ok, false);
 });
 
-test('debug: one seed always gives the same battle; restart and reset return to preparation', () => {
+test('debug: one seed always gives the same battle; restart and reset return to live calm', () => {
   const g = sandbox(), run = () => { g.api.startSiege(); g.api.step(4); return JSON.stringify(g.z.zombies.map(u => [u.kind, u.x, u.y, u.speed])); };
   g.api.debugSiege(6); g.api.debugSeed(4242); line(g, 'highwall', 10, 20, 14, 20);
   const first = run();
@@ -112,7 +112,7 @@ test('debug: one seed always gives the same battle; restart and reset return to 
   win(g); g.api.continue(); g.api.debugSiege(6); g.api.debugSeed(4242); g.z.archers.length = 0;
   assert.equal(g.api.debugStatus().seed, 4242);
   g.api.debugReset();
-  assert.deepEqual([g.state.phase, g.state.siegeIndex, g.z.structures.length, g.z.archers.length, g.z.reserve.length, g.state.rng.seed], ['prep', 6, 0, 0, 12, 4242]);
+  assert.deepEqual([g.state.phase, g.state.siegeIndex, g.z.structures.length, g.z.archers.length, g.z.reserve.length, g.state.rng.seed], ['live', 6, 0, 0, 12, 4242]);
   assert.equal(g.api.debugStatus().unlockAll, true);
   for (const bad of [-1, 1.5, NaN, 2 ** 32]) assert.equal(g.api.debugSeed(bad).ok, false);
 });
@@ -220,13 +220,14 @@ test('keep repair: a short treasury is refused the full price but can be spent o
   assert.equal(g.api.keepRepair().budget.affordable, false);
 });
 
-test('keep repair: preparation only; damage and repairs carry through saves and into the next siege', () => {
+test('keep repair: safe repairs work during and after a horde and damage carries through saves', () => {
   const g = zombieGame(), { keep } = g.z; line(g, 'wall', 10, 10, 11, 10); g.z.structures[0].hp = 50;
   keep.hp = 1000; keep.door.hp = 100; g.api.repairKeep(200);
   assert.deepEqual([keep.hp, keep.door.hp, g.z.structures[0].hp], [1200, 100, 50], 'only the keep itself');
   const loaded = zombieGame(); assert.equal(loaded.api.loadZombie(g.api.saveZombie()).ok, true); assert.equal(loaded.z.keep.hp, 1200);
   g.api.startSiege(); const salvage = g.state.salvage;
-  assert.equal(g.api.repairKeep(100).reason, 'Preparation only'); assert.equal(g.api.keepRepair().available, false); assert.deepEqual([g.state.salvage, keep.hp], [salvage, 1200]);
-  win(g); assert.equal(g.api.repairKeep(100).ok, false);
-  g.api.continue(); assert.equal(g.z.keep.hp, 1200, 'victory repairs nothing'); assert.equal(g.z.keep.door.hp, g.z.keep.door.maxHp);
+  assert.equal(g.api.repairKeep(100).ok, true); assert.equal(g.api.keepRepair().available, true); assert.deepEqual([g.state.salvage, keep.hp], [salvage - 20, 1300]);
+  win(g); assert.equal(g.z.keep.hp, 1300, 'horde rewards repair nothing');
+  assert.equal(g.api.repairKeep(100).ok, true);
+  g.api.continue(); assert.equal(g.z.keep.hp, 1400); assert.equal(g.z.keep.door.hp, g.z.keep.door.maxHp);
 });

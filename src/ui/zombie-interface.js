@@ -1177,10 +1177,13 @@ export class ZombieInterface {
   keepInfo(){
     const z=this.state.zombie,q=this.api.keepUpgradeQuote(),n=q.next,count=[...z.archers,...z.reserve].filter(a=>a.hp>0).length;
     const upgrade=`<p>Keep level ${q.level} · Soldiers ${count} / ${garrisonCap(this.state)}</p>${n?`<p>Level ${n.level}: ${n.cost} salvage · Requires Siege ${n.siege}</p><p>Soldiers ${n.military} · Keep HP ×${n.hpMult} · Door HP ×${n.doorMult} · Mounts ${n.mounts}</p>`:''}<button data-action="upgradeKeep" ${q.ok?'':'disabled'} title="${esc(q.reason||'Upgrade keep')}">Upgrade keep</button>${q.reason?`<p class="zombie-hint">${esc(q.reason)}</p>`:''}<p class="zombie-hint">Keep upgrades cannot be undone and clear construction undo history.</p>`;
-    const r=this.api.keepRepair(),head=`<h2>Keep · Centre</h2><div class="zombie-inspection-hp">${health(r.hp,r.maxHp)}</div>${this.state.phase==='live'?`<p>Civilian housing ${z.civilians.filter(c=>c.alive!==false).length}/${this.economy.housing} · Food held ${z.keep.food}/${CONFIG.zombie.economy.keepCapacity}</p>${upgrade}`:this.doorLine()}`;
+    let r=this.api.keepRepair(),head=`<h2>Keep · Centre</h2><div class="zombie-inspection-hp">${health(r.hp,r.maxHp)}</div>${this.state.phase==='live'?`<p>Civilian housing ${z.civilians.filter(c=>c.alive!==false).length}/${this.economy.housing} · Food held ${z.keep.food}/${CONFIG.zombie.economy.keepCapacity}</p>${upgrade}`:this.doorLine()}`;
     const threats=[...(this.alertMemory?.active.values()??[])].filter(({alert})=>alert.keep);
-    if(!r.available)return head+(threats.length?`<ul class="zombie-keep-threats" aria-label="Active keep threats">${threats.map(({alert})=>`<li>${esc(alert.text)}</li>`).join('')}</ul>`:'');
-    if(!(r.missing>0))return head;
+    // Threats show whether or not a repair is on offer: a safe repair can be
+    // available mid-horde in the continuous campaign.
+    const threatList=threats.length?`<ul class="zombie-keep-threats" aria-label="Active keep threats">${threats.map(({alert})=>`<li>${esc(alert.text)}</li>`).join('')}</ul>`:'';
+    if(!r.available||!(r.missing>0))return head+threatList;
+    head+=threatList;
     const button=(value,label,offer)=>`<button data-action="repairKeep" data-value="${value}" ${offer.affordable?'':'disabled'}>${label} · ${salvage(offer.cost)}</button>`;
     const {step}=CONFIG.zombie.keepRepair;
     return head+`<p>Missing ${Math.ceil(r.missing)} HP · full repair <b class="${r.full.affordable?'':'short'}">${salvage(r.full.cost)}</b></p>`+

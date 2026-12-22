@@ -4,8 +4,8 @@ import { CONFIG, SIM_DT } from '../src/config.js';
 import { doorNodes } from '../src/sim/zombie/graph.js';
 import { tickGates } from '../src/sim/zombie/gates.js';
 import { setRubbleTile } from '../src/sim/zombie/terrain.js';
-import { startPrepWork, startSiegeEvacuation, stepWork, aftermathWork } from '../src/sim/zombie/work.js';
-import { zombieGame, place, tile, quietSiege } from './zombie-helpers.js';
+import { startPrepWork, stepWork } from '../src/sim/zombie/work.js';
+import { zombieGame, place, tile } from './zombie-helpers.js';
 
 const ok = result => { assert.equal(result.ok, true, result.reason); return result; };
 const position = (c, x, y) => Object.assign(c, { x: x + .5, y: y + .5, layer: 0, node: tile(x, y), sheltered: false });
@@ -32,8 +32,9 @@ function enclosed(g) {
   return place(g, 'gate', 42, 36);
 }
 
-for (const start of ['countdown', 'finishPreparation']) test(`siege evacuation: all occupations and manual orders use ${start}`, () => {
+test('alarm: all occupations and manual orders evacuate only when requested', () => {
   const g = zombieGame(), farm = place(g, 'farm', 38, 35);
+  ok(g.api.assignWorkers('farm', 2, farm.building));
   g.z.fog?.explored.fill(1);
   setRubbleTile(g.state, 40, 30, true);
   ok(g.api.designateClearance({ mode: 'tile', from: { x: 40, y: 30 } }));
@@ -50,9 +51,11 @@ for (const start of ['countdown', 'finishPreparation']) test(`siege evacuation: 
   startPrepWork(g.state);
   for (const c of g.z.civilians) position(c, 36, 34);
   const assignments = g.z.civilians.map(({ id, job, site, order }) => ({ id, job, site, order: structuredClone(order) }));
-  g.z.prepRemaining = 0;
-  ok(start === 'countdown' ? g.api.prepTick(SIM_DT) : g.api.finishPreparation());
-  assert.equal(g.state.phase, 'siege');
+  ok(g.api.callHordeNow());
+  assert.equal(g.state.phase, 'live');
+  assert.equal(g.z.alarm?.active ?? false, false, 'horde arrival never sounds the alarm');
+  assert.ok(g.z.civilians.every(c => !c.sheltered));
+  ok(g.api.soundEvacuation());
   for (const saved of assignments) {
     const c = g.z.civilians.find(person => person.id === saved.id);
     assert.deepEqual({ id: c.id, job: c.job, site: c.site, order: c.order }, saved);
@@ -62,11 +65,11 @@ for (const start of ['countdown', 'finishPreparation']) test(`siege evacuation: 
   assert.deepEqual(manual.order, assignments.find(c => c.id === manual.id).order);
 });
 
-test('siege evacuation: a locked route holds position until a revision and an automatic gate opens', () => {
+test('alarm: a locked route holds position until a revision and an automatic gate opens', () => {
   const g = isolated(), gate = enclosed(g), c = g.z.civilians[0];
   ok(g.api.setGateMode(gate.id, 'locked'));
   position(c, 43, 36);
-  g.state.phase = 'siege'; startSiegeEvacuation(g.state);
+  ok(g.api.soundEvacuation());
   assert.equal(g.api.civilianInfo(c.id).status, 'cut off');
   const before = { x: c.x, y: c.y, revision: c.work.revision, path: c.work.path };
   tick(g, 3);
@@ -79,28 +82,28 @@ test('siege evacuation: a locked route holds position until a revision and an au
   assert.equal(c.node, doorNodes().ground);
 });
 
-test('siege evacuation: exposed civilians can die and lose their carried load', () => {
+test('alarm: exposed civilians can die and lose their carried load', () => {
   const g = isolated(), c = g.z.civilians[0], before = g.state.salvage;
   position(c, 38, 35); c.work.load = 7;
-  g.state.phase = 'siege'; startSiegeEvacuation(g.state);
+  ok(g.api.soundEvacuation());
   const threat = { hp: 1, layer: 0, x: c.x, y: c.y };
   for (let i = 0; i < Math.ceil(CONFIG.zombie.civilians.contactSeconds / SIM_DT) + 1 && c.alive !== false; i++) {
     threat.x = c.x; threat.y = c.y; tick(g, SIM_DT, [threat]);
   }
   assert.equal(c.alive, false);
   assert.equal(c.work.load, 0);
-  g.state.phase = 'victory'; aftermathWork(g.state);
+  ok(g.api.allClear()); tick(g, 60);
   assert.equal(g.state.salvage, before);
   assert.equal(c.alive, false);
 });
 
-test('siege evacuation: work, cargo and clearance progress are held until aftermath', () => {
+test('alarm: work, cargo and clearance are held until all-clear', () => {
   const g = isolated(), c = g.z.civilians[0], rubble = tile(38, 35), before = g.state.salvage;
   setRubbleTile(g.state, 38, 35, true);
   g.z.clearance[rubble] = .4;
   c.job = 'clear'; c.site = null; c.order = { kind: 'clear', tile: rubble };
   position(c, 36, 35); c.work.load = 7;
-  g.state.phase = 'siege'; startSiegeEvacuation(g.state);
+  ok(g.api.soundEvacuation());
   tick(g, 20);
   assert.equal(g.z.clearance[rubble], .4);
   assert.equal(c.work.load, 7);
@@ -111,58 +114,58 @@ test('siege evacuation: work, cargo and clearance progress are held until afterm
   assert.equal(c.sheltered, true);
   assert.deepEqual({ x: c.x, y: c.y }, shelter);
   assert.deepEqual(c.order, { kind: 'clear', tile: rubble });
-  g.state.phase = 'victory'; aftermathWork(g.state);
+  ok(g.api.allClear()); tick(g, 60);
   assert.equal(g.state.salvage - before + c.work.load, 7 + (g.z.workTotals.rubbleCleared * CONFIG.zombie.rubbleSalvage));
   assert.ok(g.z.clearance[rubble] > .4 || !Object.hasOwn(g.z.clearance, rubble));
 });
 
-test('siege evacuation: aftermath begins at the current position and walks carried salvage home', () => {
+test('alarm: all-clear starts at the current position and walks carried salvage home', () => {
   const g = isolated(), c = g.z.civilians[0], before = g.state.salvage;
   position(c, 55, 35); c.work.load = 7;
-  g.state.phase = 'siege'; startSiegeEvacuation(g.state);
+  ok(g.api.soundEvacuation());
   tick(g, SIM_DT);
   const from = { x: c.x, y: c.y };
-  g.state.phase = 'victory'; stepWork(g.state, 0, { zombies: [] });
+  ok(g.api.allClear()); stepWork(g.state, 0, { zombies: [] });
   assert.deepEqual({ x: c.x, y: c.y }, from);
   assert.equal(c.work.load, 7);
   assert.equal(g.state.salvage, before);
-  aftermathWork(g.state);
+  tick(g, 90);
   assert.equal(g.state.salvage - before + c.work.load, 7);
 });
 
-test('siege evacuation: salvage assignment and site reserve remain intact until aftermath', () => {
+test('alarm: salvage assignment and site reserve remain intact until all-clear', () => {
   const g = isolated(), c = g.z.civilians[0];
   const site = { id: 900, variant: 'scrapyard', x: 38, y: 35, w: 3, h: 3, slots: CONFIG.zombie.sites.slots, reserve: 100, discovered: true, target: 1 };
   g.z.sites.push(site);
   c.job = 'salvage'; c.site = site.id; c.order = { kind: 'salvage', site: site.id };
   position(c, 37, 35);
   const before = g.state.salvage;
-  g.state.phase = 'siege'; startSiegeEvacuation(g.state);
+  ok(g.api.soundEvacuation());
   tick(g, 30);
   assert.equal(site.reserve, 100);
   assert.equal(g.state.salvage, before);
   assert.equal(c.sheltered, true);
   assert.deepEqual(c.order, { kind: 'salvage', site: site.id });
-  g.state.phase = 'victory'; aftermathWork(g.state);
+  ok(g.api.allClear()); tick(g, 60);
   assert.equal(c.job, 'salvage');
   assert.equal(c.site, site.id);
   assert.deepEqual(c.order, { kind: 'salvage', site: site.id });
   assert.ok(site.reserve < 100, 'the preserved assignment resumes work');
 });
 
-test('siege evacuation: legacy civilian runtime without work is migrated on stepping', () => {
+test('alarm: legacy civilian runtime without work is migrated on stepping', () => {
   const g = isolated(), c = g.z.civilians[0];
   position(c, 36, 35); delete c.work;
   c.carry = 3;
   c.evacuation = { path: null, index: 1, home: 'keep', blocked: true };
-  g.state.phase = 'siege';
+  ok(g.api.soundEvacuation());
   stepWork(g.state, SIM_DT, { zombies: [] });
   assert.equal(c.work.load, 3);
   assert.equal(Object.hasOwn(c, 'evacuation'), false);
   assert.ok(['cut off', 'evacuating', 'sheltered'].includes(g.api.civilianInfo(c.id).status));
 });
 
-test('siege evacuation: invalid jobs and orders fall back after victory', () => {
+test('alarm: invalid jobs and orders fall back on the live work tick', () => {
   const g = zombieGame(), farm = place(g, 'farm', 38, 35);
   g.z.civilians = g.z.civilians.slice(0, 4);
   startPrepWork(g.state);
@@ -174,25 +177,10 @@ test('siege evacuation: invalid jobs and orders fall back after victory', () => 
   Object.assign(clearer, { job: 'clear', site: null, order: { kind: 'clear', tile: tile(40, 30) } });
   Object.assign(manual, { job: 'idle', site: null, order: { kind: 'move', node: tile(36, 34) } });
   for (const piece of g.z.structures.filter(s => s.building === farm.building)) piece.hp = 0;
-  g.state.phase = 'siege'; startSiegeEvacuation(g.state);
-  g.state.phase = 'victory'; stepWork(g.state, 0, { zombies: [] });
+  ok(g.api.soundEvacuation());
+  ok(g.api.allClear()); stepWork(g.state, 0, { zombies: [] });
   for (const c of [farmer, salvager, clearer]) {
     assert.equal(c.job, 'idle'); assert.equal(c.site, null); assert.equal(c.order, undefined);
   }
   assert.deepEqual(manual.order, { kind: 'move', node: tile(36, 34) });
-});
-
-test('siege evacuation: an undeliverable load and position survive Continue', () => {
-  const g = isolated(), c = g.z.civilians[0];
-  position(c, 38, 35); c.work.load = 7; g.z.dropOffPoints = [];
-  quietSiege(g); g.api.step(SIM_DT);
-  assert.equal(g.state.phase, 'victory');
-  const before = g.state.salvage;
-  ok(g.api.continue());
-  assert.equal(g.state.salvage, before + CONFIG.zombie.victorySalvage);
-  assert.equal(c.work.load, 7);
-  const positionAfterShift = { x: c.x, y: c.y };
-  startPrepWork(g.state);
-  assert.deepEqual({ x: c.x, y: c.y }, positionAfterShift);
-  assert.equal(c.work.load, 7);
 });

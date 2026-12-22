@@ -97,15 +97,14 @@ test('civilians: blocked evacuation warns once and separated zombie contact accu
   assert.ok(g.z.civilians.every(c => !Object.hasOwn(c,'evacuation')));
 });
 
-test('civilians: locking a gate blocks a siege evacuation without moving through it', () => {
+test('civilians: locking a gate blocks an alarm evacuation without moving through it', () => {
   const g = zombieGame(), farm = place(g, 'farm', 44, 35);
   for(let y=34;y<=39;y++) for(let x=43;x<=48;x++) if((x===43||x===48||y===34||y===39)&&!(x===43&&y===35)) place(g,'wall',x,y);
   const gate = place(g, 'gate', 43, 35);
   ok(assignWorkers(g.state, 'farm', 2, farm.building));
   const c = g.z.civilians.find(p => p.job === 'farm');
   Object.assign(c, { x: 44.5, y: 35.5, layer: 0, node: 35 * 64 + 44, sheltered: false });
-  g.state.phase = 'siege';
-  startSiegeEvacuation(g.state);
+  ok(g.api.soundEvacuation());
   assert.equal(c.work.path[1], 35 * 64 + 43);
   ok(g.api.setGateMode(gate.id, 'locked'));
   stepWork(g.state, .1, { zombies: [] });
@@ -135,10 +134,10 @@ test('civilians: collapse releases sheltered residents onto ground and re-evacua
   assert.equal(resident.evacuation.path.at(-1), doorNodes().ground);
 });
 
-test('civilians: defeat retry restores snapshot roster, jobs and homes', () => {
+test('civilians: defeat restart restores checkpoint roster, jobs and homes', () => {
   const g = zombieGame(), farm = place(g, 'farm', 38, 35);
   ok(assignWorkers(g.state, 'farm', 2, farm.building));
-  const before = civilianRecords(g.state);
+  const before = civilianRecords(g.state.checkpoint.state);
   ok(g.api.startSiege());
   g.z.civilians[0].alive = false;
   g.z.keep.hp = 0;
@@ -149,13 +148,14 @@ test('civilians: defeat retry restores snapshot roster, jobs and homes', () => {
   assert.ok(g.z.civilians.every(c => !Object.hasOwn(c,'evacuation')));
 });
 
-test('civilians: Continue removes losses and saves preserve assignments without evacuation runtime', () => {
+test('civilians: horde defeat removes losses and saves preserve assignments without evacuation runtime', () => {
   const g = zombieGame(), farm = place(g, 'farm', 38, 35);
   ok(assignWorkers(g.state, 'farm', 2, farm.building));
   quietSiege(g);
   g.z.civilians[0].alive = false;
   g.api.step(1/60);
   assert.equal(g.api.results().civiliansLost, 1);
+  assert.equal(g.z.civilians.length, 5, 'losses are applied before report dismissal');
   ok(g.api.continue());
   assert.equal(g.z.civilians.length, 5);
   const saved = g.api.saveZombie(), copy = zombieGame();

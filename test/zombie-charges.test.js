@@ -7,7 +7,7 @@ import { zombieGameAt, place, line, quietSiege, zombie, tile, position } from '.
 const C = CONFIG.zombie.charge;
 const near = (a, b, eps = 1e-3) => Math.abs(a - b) <= eps;
 const charges = g => g.z.structures.filter(s => s.type === 'charge');
-const massTotal = g => g.z.corpses.reduce((sum, m) => sum + m, 0);
+const massTotal = g => Object.values(g.z.corpses).reduce((sum, m) => sum + m, 0);
 // A stationary, very tough zombie: it measures damage without dying.
 const dummy = (g, x, y, extra = {}) => zombie(g, x, y, { speed: 0, hp: 1e6, maxHp: 1e6, ...extra });
 // Holds the siege open: a distant, invulnerable zombie with nowhere to go.
@@ -19,7 +19,7 @@ function armed(g, x, y, config = {}) {
   return charge;
 }
 
-test('charges: placement is preparation-only on open ground, costs 70 salvage and blocks nothing', () => {
+test('charges: live placement on open ground costs 70 salvage and blocks nothing, even during a horde', () => {
   const g = zombieGameAt(6), salvage = g.state.salvage;
   const charge = armed(g, 50, 50);
   assert.equal(g.state.salvage, salvage - 70);
@@ -34,7 +34,7 @@ test('charges: placement is preparation-only on open ground, costs 70 salvage an
   assert.equal(g.api.repairPrice(50, 50), null, 'nothing to repair');
   assert.equal(g.api.demolish(50, 50).refund, 70, 'full refund in preparation');
   quietSiege(g);
-  assert.equal(g.api.place('charge', 50, 50).ok, false, 'preparation only');
+  assert.equal(g.api.place('charge', 50, 50).ok, true, 'construction remains available during a horde');
 });
 
 test('charges: proximity fires only after the threshold holds for the confirmation interval', () => {
@@ -72,14 +72,16 @@ test('charges: manual mode never fires itself; manual detonation also overrides 
   assert.equal(g.z.blasts.length, 2);
 });
 
-test('charges: configuration is validated, allowed while armed in battle, and resets a pending trigger', () => {
+test('charges: configuration is validated in live play, calm detonation works, and configuration resets a pending trigger', () => {
   const g = zombieGameAt(6), charge = armed(g, 50, 50);
   assert.equal(g.api.configureCharge(charge.id, { threshold: 4 }).ok, false);
   assert.equal(g.api.configureCharge(charge.id, { threshold: 31 }).ok, false);
   assert.equal(g.api.configureCharge(charge.id, { threshold: 7.5 }).ok, false);
   assert.equal(g.api.configureCharge(charge.id, { mode: 'remote' }).ok, false);
   assert.deepEqual(g.api.configureCharge(charge.id, { mode: 'manual', threshold: 30 }), { ok: true, mode: 'manual', threshold: 30 });
-  assert.equal(g.api.detonateCharge(charge.id).ok, false, 'detonation is battle-only');
+  const calm = armed(g, 20, 50, { mode: 'manual' });
+  assert.equal(g.api.detonateCharge(calm.id).ok, true, 'detonation is available between hordes');
+  assert.equal(calm.state, 'detonated');
   assert.equal(g.api.configureCharge(charge.id, { mode: 'proximity', threshold: 5 }).ok, true);
   quietSiege(g); keepAlive(g);
   for (let i = 0; i < 6; i++) dummy(g, 50, 48 + i % 4);

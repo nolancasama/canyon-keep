@@ -112,6 +112,8 @@ test('starting settlement: demolition refunds nothing, while damage and repair w
   assert.equal(buildings(state, 'farm').length, 0);
   damageBuilding(state, housePieces[0], 80); z.structureRevision++;
   const salvage = state.salvage;
+  assert.equal(api.zombie.repair(housePieces[0].x, housePieces[0].y).ok, false, 'recent damage blocks repairs');
+  api.zombie.step(R.safety.repairSeconds);
   ok(api.zombie.repair(housePieces[0].x, housePieces[0].y));
   const paid = salvage - state.salvage;
   assert.ok(paid > 0, 'repairs are charged');

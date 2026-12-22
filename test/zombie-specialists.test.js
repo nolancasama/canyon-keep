@@ -186,7 +186,7 @@ test('a Keep Distance flamer fires at the wall foot when zombies have no route u
 
 test('flamethrower friendly fire: one friend in the cone is burned, two make it hold fire', () => {
   const { g, unit } = squad(8, 'flamer');
-  g.state.salvage = 1e4; g.state.phase = 'prep';
+  g.state.salvage = 1e4;
   const ids = fieldRecruit(g, 2, 'archer').ids, [a, b] = ids.map(id => g.z.archers.find(u => u.id === id));
   ok(g.api.post(a.id, 21, 20, 0)); ok(g.api.post(b.id, 22, 20, 0));
   g.z.archers = [unit, a, b];

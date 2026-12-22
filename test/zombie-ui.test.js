@@ -8,8 +8,9 @@ import { preparationEconomyKey } from '../src/ui/zombie-economy-panel.js';
 import { salvageSiteStatus, workCommute } from '../src/ui/zombie-work-status.js';
 import { ZombieRenderer, VIEW, TILE } from '../src/render/zombie-renderer.js';
 import { graph } from '../src/sim/zombie/graph.js';
+import { setInstantDeployment } from '../src/sim/zombie/zombie.js';
 import { place, zombieGameAt } from './zombie-helpers.js';
-function startSiege(ui){ui.action('start');while(ui.finishingPreparation)ui.advancePreparationFinish();}
+function startSiege(ui){assert.equal(ui.api.callHordeNow().ok,true);ui.update(0);ui.refresh();}
 
 test('zombie economy preparation key ignores civilian movement but tracks assignments',()=>{
   const state=createGame({stage:'zombie',seed:42}).state,civilian=state.zombie.civilians[0];
@@ -228,11 +229,11 @@ test('zombie UI: locked tools collapse by category, and each siege announces its
   startSiege(ui);
   const z=game.state.zombie;
   z.schedule=[];z.spawned=z.totalZombies;
-  api.step(.1);ui.update(0);
+  api.step(.1);ui.update(0);ui.refresh();
   assert.match(ui.el.modal.innerHTML,/\+190 XP/);
   assert.match(ui.el.modal.innerHTML,/Promoted to<\/span><b>Sergeant/);
   ui.action('continue');ui.update(0);
-  assert.match(ui.toast?.text??'',/^Siege 2 .* · New: .*Half Wall/);
+  assert.match(ui.toast?.text??'',/^Horde 1 beaten .* · .*New: .*Half Wall/);
   assert.match(halfWallButton(),/low stone obstacles/);
   ui.select('halfwall');
   assert.equal(ui.tool,'halfwall');
@@ -243,34 +244,32 @@ test('zombie UI: campaign completion opens Endless Mode and labels the saved run
   startSiege(ui);
   const z=game.state.zombie;
   z.schedule=[];z.spawned=z.totalZombies;
-  api.step(.1);ui.update(0);
+  api.step(.1);ui.update(0);ui.refresh();
   assert.match(ui.el.modal.innerHTML,/Campaign complete/);
-  assert.match(ui.el.modal.innerHTML,/Continue in Endless Mode/);
+  assert.match(ui.el.modal.innerHTML,/Close · Endless Mode begins/);
+  assert.equal(game.state.phase,'live');
+  assert.equal(game.state.siegeIndex,11,'Endless begins before the report is dismissed');
   ui.action('continue');ui.update(0);
   assert.match(ui.el.resources.innerHTML,/Endless — Siege 11/);
   assert.equal(zombieSave.continueLabel(),'Continue · Endless — Siege 11');
 });
 
-test('zombie UI: HUD action slot and rail switch phases without moving the camera',t=>{
-  const {ui}=interfaceFixture(t);
+test('zombie UI: live HUD preserves a build in progress, camera, alarm and pause controls when a horde arrives',t=>{
+  const {game,ui}=interfaceFixture(t);
   const slot=ui.el['phase-actions'],camera={...ui.camera};
   assert.equal(ui.el.palette.hidden,false);
-  assert.match(slot.innerHTML,/Start Siege 1/);
-  assert.match(slot.innerHTML,/All entries have an open ground route/);
-  // Active preparation (SPEC §16.31): a countdown and its own Pause control.
-  assert.match(slot.innerHTML,/Siege in<\/span><strong data-prep-clock>2:00<\/strong>/);
+  assert.doesNotMatch(slot.innerHTML,/Start Siege|data-action="start"/);
+  assert.match(slot.innerHTML,/Horde 1 in<\/span><strong data-prep-clock>5:00<\/strong>/);
   assert.match(slot.innerHTML,/data-action="pause" aria-pressed="false">Pause \[P\]/);
-  const ready=ui.readiness;
-  ui.readiness={ok:false,reason:'North entry is blocked'};
-  ui.refresh();
-  assert.match(slot.innerHTML,/data-action="start"[^>]*disabled/);
-  assert.match(slot.innerHTML,/North entry is blocked/);
-  ui.readiness=ready;
-
+  assert.match(slot.innerHTML,/data-action="alarm"/);
+  ui.select('wall');
   startSiege(ui);ui.update(0);
-  assert.equal(ui.el.palette.hidden,true);
+  assert.equal(game.state.phase,'live');
+  assert.equal(game.state.zombie.horde.active,true);
+  assert.equal(ui.tool,'wall');
+  assert.equal(ui.el.palette.hidden,false);
   assert.deepEqual(ui.camera,camera);
-  assert.doesNotMatch(slot.innerHTML,/Start Siege/);
+  assert.match(slot.innerHTML,/Horde 1<\/span>/);
   assert.match(slot.innerHTML,/Pause \[P\]/);
   assert.match(slot.innerHTML,/class="speed active" data-action="speed" data-value="1" aria-pressed="true"/);
   ui.action('speed','4');
@@ -293,21 +292,26 @@ test('zombie UI: Move, Fall Back and stance keep selection, and Escape clears pe
 
   startSiege(ui);
   const [soldier]=game.state.zombie.archers;
+  setInstantDeployment(game.state,false);
   ui.action('archer',soldier.id);
   key('e');
   assert.equal(banner.textContent,'Move · click a destination · Esc cancels');
   key('Escape');
-  assert.equal(banner.hidden,true);
-  assert.equal(banner.textContent,'');
+  assert.equal(ui.movePending,false);
+  assert.equal(banner.hidden,false);
+  assert.equal(banner.textContent,'Post soldiers · click a position or drag along a walkway · Esc cancels');
   assert.deepEqual([...ui.selectedIds],[soldier.id]);
 
-  let moves=0,retreats=0;
-  const move=api.move,fallBack=api.fallBack;
-  api.move=(...args)=>{moves++;return move(...args);};
+  let retreats=0;
+  const fallBack=api.fallBack;
   api.fallBack=(...args)=>{retreats++;return fallBack(...args);};
+  const from={x:soldier.x,y:soldier.y,layer:soldier.layer};
   key('e');ui.pointerDown(event(30,37));ui.pointerUp(event(30,37));
-  assert.equal(moves,1);
-  assert.equal(banner.hidden,true);
+  assert.deepEqual({x:soldier.x,y:soldier.y,layer:soldier.layer},from,'issuing the order never teleports');
+  assert.ok(soldier.route?.length,'the order plans a walking route');
+  assert.equal(soldier.route.at(-1),37*64+30,'the route reaches the clicked ground destination');
+  assert.equal(ui.movePending,false);
+  assert.equal(banner.textContent,'Post soldiers · click a position or drag along a walkway · Esc cancels');
   assert.deepEqual([...ui.selectedIds],[soldier.id]);
   key('b');
   assert.equal(retreats,1);
@@ -385,7 +389,7 @@ test('zombie UI: conditional cards show enabled priority and the editor changes 
 
   startSiege(ui);ui.action('pause');
   commandClick(panel.el.command,'editOrder',String(hold.id));
-  assert.equal(game.state.speed,0);
+  assert.equal(api.pauseState().manual,true);
   assert.equal(panel.el.editor.hidden,false);
   assert.match(panel.el['condition-fields'].innerHTML,/cond.zone.*cond.count/s);
   assert.doesNotMatch(panel.el['condition-fields'].innerHTML,/pickAnchor|cond.kind/);
@@ -571,13 +575,13 @@ test('zombie UI: elevated posts, shift selection, refused battle orders, detonat
   assert.equal(archer.layer,1);assert.equal(archer.x,28.5);
   assert.equal(ui.selectedIds.size,1,'a successful post keeps the selection');ui.action('archer',archer.id);
   ui.inspect(point(27.5,31.5));assert.equal(archer.x,27.5,'a selected archer can post onto a connector');
-  startSiege(ui);assert.equal(game.state.phase,'siege');
+  startSiege(ui);assert.equal(game.state.phase,'live');
   ui.action('archer',archer.id);
   const other=game.state.zombie.archers[1];
   const p=point(other.x,other.y);p.y-=2*ui.camera.zoom;ui.inspect(p,true);
   assert.equal(ui.selectedIds.size,2);
   ui.action('move');ui.inspect(point(20.5,20.5));
-  assert.match(ui.toast.text,/No route|Cannot reach/);assert.equal(ui.selectedIds.size,2);
+  assert.match(ui.toast.text,/No route|Cannot reach|No staircase/);assert.equal(ui.selectedIds.size,2);
   assert.equal(archer.route,null,'a refused atomic order leaves existing routes alone');
   ui.movePending=false;ui.selectedIds.clear();
   ui.inspect(point(27.5,31.5));
@@ -587,7 +591,7 @@ test('zombie UI: elevated posts, shift selection, refused battle orders, detonat
   assert.equal(ui.selectedConnectorId,game.state.zombie.structures.find(s=>s.type==='connector').id);
   ui.action('detonate');const connector=game.state.zombie.structures.find(s=>s.type==='connector');
   assert.equal(connector.fuse,1);api.step(1.1);assert.equal(connector.rubble,true);
-  ui.action('pause');assert.equal(game.state.speed,0);ui.action('speed','4');assert.equal(game.state.speed,4);
+  ui.action('pause');assert.equal(api.pauseState().manual,true);ui.action('speed','4');assert.equal(game.state.speed,4);
 });
 
 test('zombie UI: a free wall top beside a posted archer takes the next one, with its route previewed',t=>{
@@ -650,7 +654,8 @@ test('zombie UI: box selection spans heights; a drag deploys a group; a battle c
   ui.pointerUp(event(26,20));
   assert.ok([a,b,c,d].every(u=>u.layer===1&&u.y===20.5));assert.equal(new Set([a,b,c,d].map(u=>u.x)).size,4);
   // Battle: box-select the four, then Move to the ground below; they spread out and walk.
-  startSiege(ui);assert.equal(game.state.phase,'siege');
+  startSiege(ui);assert.equal(game.state.phase,'live');
+  setInstantDeployment(game.state,false);
   // A distant, motionless zombie keeps the siege running.
   game.state.zombie.zombies.push({id:9999,x:1.5,y:1.5,layer:0,hp:1e9,maxHp:1e9,speed:0,neutralised:false,noRouteSeconds:0,idleSeconds:0,climb:null});
   game.state.zombie.totalZombies=game.state.zombie.spawned=game.state.zombie.zombies.length;game.state.zombie.schedule=[];
@@ -754,10 +759,12 @@ test('zombie UI: Set Fallback keeps the selection; posting keeps its Shift behav
   ui.selectedIds.clear();ui.select('demolish');const lost=Math.floor(a.fallback.x);
   ui.pointerDown(event(lost,20));ui.pointerUp(event(lost,20));
   assert.match(ui.toast.text,/fallback position.* lost or cut off/);
-  // A plain click selects the drawbridge; G raises it (instantly in preparation).
+  // A plain click selects the drawbridge; G begins its timed live raising.
   ui.select('select');ui.pointerDown(event(25,26));ui.pointerUp(event(25,26));
   assert.equal(z().structures.find(s=>s.id===ui.selectedStructureId)?.type,'drawbridge');
-  key('g');assert.ok(z().structures.filter(s=>s.type==='drawbridge').every(s=>s.raised));
+  key('g');
+  for(let i=0;i<100&&!z().structures.filter(s=>s.type==='drawbridge').every(s=>s.raised);i++)api.step(.1);
+  assert.ok(z().structures.filter(s=>s.type==='drawbridge').every(s=>s.raised));
 });
 
 // These probes inspect drawing commands and read-only geometry, not native
@@ -896,12 +903,12 @@ test('zombie renderer: gate leaf geometry follows motion and mode marks differ',
 test('zombie renderer: entry arrows merge, omit visible entries, and clear finished threats',()=>{
   const {renderer,context,calls}=zombieRenderProbe();
   const entries=[{id:'north-west',x:30,y:0},{id:'north-east',x:31,y:0},{id:'south-east',x:31,y:31}];
-  const state={phase:'prep',zombie:{entries,zombies:[],schedule:[],spawnIndex:0}};
+  const state={phase:'live',zombie:{entries,zombies:[],schedule:[],spawnIndex:0,horde:{active:false}}};
   const ui={camera:{x:200,y:300,zoom:1.5}};
   const labels=()=>calls.filter(c=>c.method==='fillText').map(c=>c.args[0]);
   renderer.entryArrows(context,state,ui);
   assert.deepEqual(labels(),['NW/NE'],'two nearby off-screen entries merge; the visible entry has no arrow');
-  state.phase='siege';state.zombie.schedule=[{id:'north-west'},{id:'north-east'}];state.zombie.spawnIndex=1;
+  state.zombie.horde.active=true;state.zombie.schedule=[{id:'north-west'},{id:'north-east'}];state.zombie.spawnIndex=1;
   state.zombie.zombies=[{hp:0,neutralised:false}];calls.length=0;
   renderer.entryArrows(context,state,ui);assert.deepEqual(labels(),['NE'],'future spawns remain a threat');
   state.zombie.spawnIndex=2;state.zombie.zombies.push({hp:10,neutralised:false});calls.length=0;

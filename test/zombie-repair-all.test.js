@@ -125,9 +125,11 @@ test('repair all: short of salvage it refuses, and Repair What I Can follows pri
   assert.equal(g.api.repairAll({ partial: true }).ok, false);
 });
 
-test('repair all: preparation only', () => {
+test('repair all: safe repairs remain available during a horde', () => {
   const g = castle();
   damage(g, 30, 35, .5);
   ok(g.api.startSiege());
-  assert.match(g.api.repairAll().reason, /Preparation/);
+  assert.equal(g.z.horde.active, true);
+  ok(g.api.repairAll());
+  assert.equal(pieceAt(g, 30, 35).hp, pieceAt(g, 30, 35).maxHp);
 });

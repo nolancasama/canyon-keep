@@ -132,12 +132,13 @@ test('prep gates: a locked gate stays shut and refuses civilian routes', () => {
   assert.match(g.api.gateStatus(gate.id).message, /Soldiers and civilians cannot use it/);
 });
 
-test('prep gates: Hold Open and Locked behave as in battle during running preparation', () => {
+test('live gates: Hold Open stays open and Locked closes with normal timing', () => {
   const { g, gate } = yard();
   ok(g.api.setGateMode(gate.id, 'open')); assert.equal(gate.open, true);
   run(g, gate, 3); assert.equal(gate.open, true, 'held open without users');
   ok(g.api.setGateMode(gate.id, 'locked'));
-  assert.equal(gate.open, false, 'locking an empty passage in preparation closes it at once');
+  assert.equal(gate.open, true, 'locking requests a timed closure');
+  assert.equal(gate.motion?.to, 'closed');
   run(g, gate, 3); assert.equal(gate.open, false, 'and it stays shut');
 });
 
@@ -160,7 +161,7 @@ test('manual pause: freezes the countdown, gate animation, civilians and resourc
   run(g, gate, 30, () => !!gate.motion);
   assert.ok(gate.motion, 'caught the gate mid-animation');
   ok({ ok: g.api.pause() });
-  const snap = () => JSON.stringify({ m: gate.motion, open: gate.open, c: [c.x, c.y], r: g.z.prepRemaining, s: g.state.salvage, f: g.z.fog.explored.reduce((n, v) => n + v, 0) });
+  const snap = () => JSON.stringify({ m: gate.motion, open: gate.open, c: [c.x, c.y], r: g.z.horde.countdown, s: g.state.salvage, f: g.z.fog.explored.reduce((n, v) => n + v, 0) });
   const frozen = snap();
   assert.equal(g.api.prepTick(20).ran, 0);
   assert.equal(snap(), frozen, 'nothing advanced while paused');
@@ -171,9 +172,9 @@ test('manual pause: freezes the countdown, gate animation, civilians and resourc
   g.api.setAutoPause(['menu']); g.api.setAutoPause([]);
   assert.equal(g.api.pauseState().paused, true, 'closing a menu never resumes');
   ok({ ok: g.api.pause() });
-  const r = g.z.prepRemaining;
+  const r = g.z.horde.countdown;
   g.api.prepTick(SIM_DT);
-  assert.ok(Math.abs(g.z.prepRemaining - (r - SIM_DT)) < 1e-6, 'one tick after resume, no catch-up');
+  assert.ok(Math.abs(g.z.horde.countdown - (r - SIM_DT)) < 1e-6, 'one tick after resume, no catch-up');
 });
 
 test('preparation pause: building, ordering, selection and panels are no longer pause reasons', () => {
@@ -186,6 +187,6 @@ test('preparation pause: building, ordering, selection and panels are no longer 
   g.api.setAutoPause(['dialog']);
   assert.equal(g.api.pauseState().label, 'Decision pending', 'a blocking dialog still holds the clock');
   g.api.setAutoPause([]);
-  const r = g.z.prepRemaining; g.api.prepTick(1);
-  assert.ok(g.z.prepRemaining < r, 'the countdown runs');
+  const r = g.z.horde.countdown; g.api.prepTick(1);
+  assert.ok(g.z.horde.countdown < r, 'the countdown runs');
 });

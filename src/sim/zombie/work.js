@@ -274,6 +274,9 @@ export function startSiegeEvacuation(state) {
     }
     c.work ??= { load: 0, warned: false };
     c.work.load = (c.work.load ?? 0) + takeCarry(c);
+    // A farmer at its workplace caches the navigation revision here too.
+    // That pre-alarm cache must not hold a sheltered worker after all-clear.
+    delete c.work.blockedRevision;
     c.work.target = null; c.work.safeFor = 0; c.work.gather ??= 0;
     c.contactSeconds = 0;
     delete c.evacuation;

@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { CONFIG } from '../src/config.js';
 import { graph, route, flow, keepReach, nodeOf } from '../src/sim/zombie/graph.js';
 import { halfWallShape, halfWallMask, TILE } from '../src/render/zombie-renderer.js';
-import { zombieGame, zombieGameAt, place, line, quietSiege, zombie, node, position, until } from './zombie-helpers.js';
+import { zombieGame, zombieGameAt, place, line, quietSiege, zombie, node, position, until, legacySave, settle } from './zombie-helpers.js';
 
 const R = CONFIG.zombie, DIRS = { n: [0, -1], e: [1, 0], s: [0, 1], w: [-1, 0] }, OPPOSITE = { n: 's', s: 'n', e: 'w', w: 'e' };
 const edge = (g, a, b) => graph(g.state).adj[a].find(e => e.node === b);
@@ -130,7 +130,7 @@ test('stair status: walkable is not connected; rotation, gates and destruction u
   g.api.setStairDir(id, 'n'); assert.equal(status().message, 'Stair entrance: North — connected to keep');
   g.api.setStairDir(id, 's'); g.api.setGate(piece(g, 31, 38).id, true); assert.equal(status().status, 'connected', 'through the open gate');
   g.api.setGate(piece(g, 31, 38).id, false); assert.equal(status().status, 'connected', 'closed automatic gates connect friendly areas');
-  g.api.setGateMode(piece(g, 31, 38).id, 'locked'); assert.equal(status().status, 'isolated');
+  g.api.setGateMode(piece(g, 31, 38).id, 'locked'); settle(g, R.gateCloseSeconds + .1); assert.equal(status().status, 'isolated');
   break_(g, 34, 38); assert.equal(status().status, 'connected', 'through a breach');
   place(g, 'wall', 28, 39); assert.equal(status().status, 'blocked');
 });
@@ -196,15 +196,16 @@ test('deployment: gatehouse, connector, spans and roof accept archers; raised, r
   const [a, b] = g.z.archers, can = (x, y) => g.api.post(a.id, x, y, 1);
   for (const x of [20, 21, 22, 25, 28, 30, 33]) assert.equal(can(x, 20).ok, true, `x ${x}: ${can(x, 20).reason}`);
   assert.equal(can(31, 31).ok, true, 'keep roof');
-  const bridge = g.z.structures.find(s => s.type === 'drawbridge'); g.api.operateDrawbridge(bridge.id, true);
+  const bridge = g.z.structures.find(s => s.type === 'drawbridge');
+  assert.equal(g.api.operateDrawbridge(bridge.id, true).ok, true); settle(g, R.drawbridgeSeconds + .1);
   assert.match(can(25, 20).reason, /Drawbridge is raised/); assert.match(can(33, 20).reason, /Drawbridge is raised/);
-  g.api.operateDrawbridge(bridge.id, false); assert.equal(can(33, 20).ok, true);
+  assert.equal(g.api.operateDrawbridge(bridge.id, false).ok, true); settle(g, R.drawbridgeSeconds + .1); assert.equal(can(33, 20).ok, true);
   assert.equal(can(31, 31).ok, true); break_(g, 21, 20); assert.match(g.api.post(b.id, 21, 20, 1).reason, /Destroyed/);
 });
 
 test('deployment E: legacy stairs are migrated to a connected side and take archers', () => {
   const g = ring(); place(g, 'stairs', 28, 38, { dir: 's' });
-  const saved = JSON.parse(g.api.saveZombie()); saved.version = 1; for (const s of saved.state.zombie.structures) delete s.dir;
+  const saved = legacySave(g, 1); for (const s of saved.state.zombie.structures) delete s.dir;
   saved.state.gold = saved.state.salvage; delete saved.state.salvage;
   const copy = zombieGame(); assert.equal(copy.api.loadZombie(JSON.stringify(saved)).ok, true);
   const s = piece(copy, 28, 38); assert.equal(s.dir, 'n', 'inside the sealed yard'); assert.equal(copy.api.stairAccess(s.id).status, 'connected');
