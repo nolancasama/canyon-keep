@@ -3982,3 +3982,32 @@ cut-off status and a warning per cause.
   blueprint with status, progress, ETA, Priority and Cancel showing the
   refund). On the map, each blueprint is a dashed footprint (amber when
   stalled, bright when high priority) with a progress bar.
+
+### E implementation notes (2026-12-22)
+- `src/sim/zombie/urban.js`. New campaigns (any `settlementSeed`) default to
+  `mapStyle: 'urban'`; `createZombieState(..., { mapStyle: 'classic' })` keeps
+  the old generator, which is unchanged and byte-identical per seed
+  (fingerprints in test/zombie-urban.test.js).
+- Street grid: every `urban.streetSpacing` (12) tiles at a seeded offset,
+  4 wide: sidewalk, two asphalt lanes, sidewalk. Junctions, plus crosswalks
+  where a street meets the other street's sidewalk line. Road codes are
+  0 none, 1 sidewalk, 2 east-west lane, 3 north-south lane, 4 junction,
+  5/6 crosswalks.
+- Rubble: blocks are 80% rubble except seeded open lots (30% of blocks, which
+  become farmable ground). Roads carry 7% debris. The keep lobe, door, entry
+  margins and map features stay clear, using the same rules as the classic map.
+  Salvage sites take their tiles off the street.
+- Wrecks lie along straight lanes: car (1 tile, 5 scrap), van (1, 6),
+  truck (2, 7), bus (3, 8), container (2, 9). Each tile is a rubble tile
+  whose wreck byte packs kind, direction and part. Clearing a tile pays its
+  wreck scrap instead of rubble scrap (in labour, the preview yield and debug
+  instant clear) and removes the wreck. Movement is unchanged.
+- Saves stay v13. `mapStyle`, `roads` (one hex digit per tile) and `wrecks`
+  (a sparse list) are strictly validated. A wreck must sit on rubble. Saves
+  from before v13 never carry them, and classic saves get none.
+- Rendering: roads, wrecks and props are drawn into the existing whole-map
+  terrain cache, which is rebuilt only when the rubble revision or the fog
+  changes. Per-frame cost is unchanged. Props (street lights, hydrants,
+  signs, benches, bins on sidewalks; dead trees and fences on lots) come
+  from tile and seed only, and never draw on rubble. Per-chunk caching was
+  not needed at 64×64 and is deferred.

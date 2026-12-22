@@ -10,6 +10,7 @@ import { shotCheck, spawnZombie, stepCombat, pileProgress, startDrawbridge, sett
 import { resetMorale } from './morale.js';
 import { pillarAt, derivePillars, foundationTiles, supported as walkwayHeld } from './walkways.js';
 import { isRubble, siteAt, generateRubble, generateSites, encodeRubble, decodeRubble, raiseSiteBuildings, generateFertile, encodeFertile, decodeFertile } from './terrain.js';
+import { generateUrban, encodeRoads, decodeRoads, encodeWrecks, decodeWrecks } from './urban.js';
 import { previewClearance, designateClearance, cancelClearance, setClearCrew, setBuilderCrew, setSiteTarget, discoverSite, startPrepWork, startSiegeEvacuation, stepWork, workInfo, validateWork, orderCivilian, civilianInfo } from './work.js';
 import { stepAmbient, ambientStatus } from './ambient.js';
 import { rampHeight, isSalvageBuilding } from './graph.js';
@@ -84,7 +85,7 @@ function prepareEncounter(state) {
 // 2026-12-19). The title screen's New passes a fresh one every game, while
 // the siege seed stays fixed. Without it the field is bare, as mechanics
 // fixtures and the debug sandbox expect.
-export function createZombieState(seed=CONFIG.seed,{settlementSeed}={}) {
+export function createZombieState(seed=CONFIG.seed,{settlementSeed,mapStyle="urban"}={}) {
   const keep={...ZOMBIE_MAP.keep,level:1,hp:rules().keepHp,maxHp:rules().keepHp,door:{hp:rules().doorHp,maxHp:rules().doorHp}};
   const state={stageId:'zombie',phase:'live',siegeIndex:1,salvage:rules().startingSalvage,time:0,tick:0,speed:1,rng:createRng(seed),nextId:1,
     zombie:{keep,structures:[],archers:[],reserve:[],zombies:[],corpses:new Float32Array(N),rubble:new Uint8Array(N),fertile:new Uint8Array(Math.ceil(N/8)),rubbleRevision:0,structureRevision:0,rampRevision:0,postingRevision:0,
@@ -98,7 +99,7 @@ export function createZombieState(seed=CONFIG.seed,{settlementSeed}={}) {
   state.zombie.investigation={siege:state.siegeIndex,spent:{},log:[]};
   if(Number.isInteger(settlementSeed)) {
     state.zombie.settlementSeed=settlementSeed>>>0;
-    generateRubble(state,settlementSeed>>>0);
+    if(mapStyle==="urban") generateUrban(state,settlementSeed>>>0); else generateRubble(state,settlementSeed>>>0);
     raiseSiteBuildings(state);
     placeStartingSettlement(state,settlementSeed>>>0);assignHomes(state);
     generateFertile(state,settlementSeed>>>0);
@@ -344,6 +345,8 @@ export function serializeZombie(state) {
     if(this===state.zombie&&(key==='schedule'||key==='command'||key==='fire'||key==='blasts')) return undefined;
     if(this===state.zombie&&key==='rubble') return encodeRubble(state);
     if(this===state.zombie&&key==='fertile') return encodeFertile(state);
+    if(this===state.zombie&&key==='roads') return encodeRoads(value);
+    if(this===state.zombie&&key==='wrecks') return encodeWrecks(value);
     if(this===state.zombie&&key==='fog') return {explored:encodeFog(state)};
     if(this===state.zombie&&key==='civilians') return savedCivilianRecords(state);
     return isGate(this)&&(key==='motion'||key.startsWith('_gate'))?undefined:value;
@@ -517,6 +520,14 @@ export function deserializeZombie(text) {
     const terrainSeed=z.terrainSeed??z.settlementSeed??(saved.version<7||hadSettlement?(z.encounterSeed??state.rng?.seed):undefined);
     if(terrainSeed!==undefined) generateRubble(state,terrainSeed);
   }
+  // Urban maps (stage E) carry a road layer and wrecks; every other save
+  // keeps its map exactly and has neither.
+  // A save from before v13 never had one; its map is the classic terrain.
+  if(saved.version<13) {delete z.mapStyle;delete z.roads;delete z.wrecks;}
+  if(z.mapStyle!==undefined) {
+    if(z.mapStyle!=='urban') throw new Error('Invalid map style');
+    z.roads=decodeRoads(z.roads,N);z.wrecks=decodeWrecks(z.wrecks,N,z.rubble);
+  } else if(z.roads!==undefined||z.wrecks!==undefined) throw new Error('Invalid map style');
   if(saved.version<6) z.reserve=[];
   if(!Array.isArray(z.reserve)) throw new Error('Invalid reserve');
   if(saved.version<5) {state.salvage=state.gold;delete state.gold;}

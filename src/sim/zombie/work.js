@@ -5,6 +5,7 @@ import { terrainSize, rubbleAt, rubbleSpeedAt, clearRubbleTile, siteAt, SITE_VAR
 import { assignHomes, shelterTiles, civilianContact, standingHouseIds, nearestGround } from './civilians.js';
 import { stepScent } from './scent.js';
 import { pruneBlueprintHistory } from './construction.js';
+import { clearPayout } from './urban.js';
 
 const rules = () => CONFIG.zombie.work;
 const living = c => c.alive !== false;
@@ -43,7 +44,7 @@ export function previewClearance(state, { mode, from, to = from } = {}, dimensio
   const explored = tile => !state.zombie.fog || state.zombie.debug?.fogOff || state.zombie.fog.explored[tile];
   const tiles = candidates.filter(p => rubbleAt(state, p.y * width + p.x) && !siteAt(state, p.x, p.y) && !state.zombie.structures.some(s => s.x === p.x && s.y === p.y && (s.type === 'stairs' || s.type === 'highstairs')) && explored(p.y * width + p.x)).map(p => p.y * width + p.x);
   const fresh = tiles.filter(tile => !Object.hasOwn(state.zombie.clearance, tile)).length;
-  return { ok: true, tiles, skipped: candidates.length - tiles.length, fresh, yield: tiles.length * CONFIG.zombie.rubbleSalvage };
+  return { ok: true, tiles, skipped: candidates.length - tiles.length, fresh, yield: tiles.reduce((sum, t) => sum + clearPayout(state, typeof t === 'number' ? t : t.y * width + t.x), 0) };
 }
 
 export function designateClearance(state, input) {
@@ -494,11 +495,13 @@ export function stepWork(state, dt, { zombies = state.zombie.zombies, width, hei
       buildCounts.set(w.target.blueprint, (buildCounts.get(w.target.blueprint) ?? 0) + 1);
     } else if (w.target.kind === 'clear') {
       const tile = w.target.tile;
-      // Leave room for the indivisible per-tile rubble payment.
-      if (w.load + CONFIG.zombie.rubbleSalvage > r.load) { w.target = null; setPath(state, c, dropOffPoints(state), 'carrying', width, size); continue; }
+      // Leave room for the indivisible per-tile payment: rubble scrap, or a
+      // wreck's scrap instead (never both).
+      const payout = clearPayout(state, tile);
+      if (w.load > 0 && w.load + payout > r.load) { w.target = null; setPath(state, c, dropOffPoints(state), 'carrying', width, size); continue; }
       z.clearance[tile] = Math.min(1, z.clearance[tile] + dt / r.clearSeconds);
       if (z.clearance[tile] >= 1 - 1e-9) {
-        if (clearRubbleTile(state, tile % width, Math.floor(tile / width))) { w.load += CONFIG.zombie.rubbleSalvage; z.workTotals.rubbleCleared++; }
+        if (clearRubbleTile(state, tile % width, Math.floor(tile / width))) { w.load += payout; z.workTotals.rubbleCleared++; }
         delete z.clearance[tile]; clearanceCount--; w.target = null; w.path = null; w.state = 'walking';
       }
     } else {
@@ -615,13 +618,14 @@ export function civilianInfo(state, id) {
 }
 
 export function instantClearDesignated(state) {
-  const { width } = terrainSize(state); let cleared = 0;
+  const { width } = terrainSize(state); let cleared = 0, salvage = 0;
   for (const key of Object.keys(state.zombie.clearance)) {
     const tile = Number(key);
-    if (clearRubbleTile(state, tile % width, Math.floor(tile / width))) cleared++;
+    const payout = clearPayout(state, tile);
+    if (clearRubbleTile(state, tile % width, Math.floor(tile / width))) { cleared++; salvage += payout; }
     delete state.zombie.clearance[tile];
   }
-  const salvage = cleared * CONFIG.zombie.rubbleSalvage;
+
   if (state.zombie.debug?.unlimitedSalvage) state.zombie.debug.salvage += salvage;
   else state.salvage += salvage;
   if (state.phase === 'live') assignHomes(state);

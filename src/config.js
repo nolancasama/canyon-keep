@@ -299,6 +299,12 @@ CONFIG.zombie = {
   terrain: { rubbleSpeed: 0.65, startRadius: 12, startNoise: 1.5, startCoherence: 0.5, entryMargin: 2, clearPatchShare: 0.1, clearPatchSize: 3 },
   fertile: { patches: 3, minRadius: 6, maxRadius: 9, minDistance: 10, maxDistance: 22, bonus: 0.5, shareNeeded: 0.5 },
   rubbleSalvage: 2,
+  // Urban wasteland (DESIGN_DECISIONS 2026-12-21, E): new campaigns only.
+  // Streets every `streetSpacing` tiles: sidewalk, two asphalt lanes, sidewalk.
+  urban: { streetSpacing: 12, lotShare: 0.3, blockRubble: 0.8, roadDebris: 0.07, wreckDensity: 0.05,
+    wrecks: { car: { share: 0.5, length: 1, scrap: 5 }, van: { share: 0.2, length: 1, scrap: 6 }, truck: { share: 0.12, length: 2, scrap: 7 },
+      bus: { share: 0.1, length: 3, scrap: 8 }, container: { share: 0.08, length: 2, scrap: 9 } },
+    propDensity: 0.22 },
   // Self-preservation (DESIGN_DECISIONS 2026-12-21): retreat within 6 tiles,
   // resume only after 8 s with no zombie within 9 tiles of the work.
   work: { clearSeconds: 6, gatherSeconds: 1, load: 15, threatRadius: 6, dangerRadius: 9, resumeSeconds: 8, clearCrew: 2 },

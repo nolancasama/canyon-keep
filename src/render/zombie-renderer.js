@@ -254,9 +254,11 @@ export class ZombieRenderer {
         line(c, sx, sy, sx + 2, sy - 3, '#99b975aa');
       }
     }
+    // Urban maps (stage E): the street grid sits under everything else.
+    if (z.roads) this.drawRoads(c, z);
     // Pass 1: dusty broken ground, so ruins read as a different surface from
     // cleared grass at any zoom. Tones vary per tile; nothing rises above units.
-    for (let tile = 0; tile < (z.rubble?.length ?? 0); tile++) if (z.rubble[tile]) {
+    for (let tile = 0; tile < (z.rubble?.length ?? 0); tile++) if (z.rubble[tile] && !z.wrecks?.[tile]) {
       const x = tile % ZOMBIE_SIZE * TILE, y = Math.floor(tile / ZOMBIE_SIZE) * TILE, tone = hash(tile, 9, 1);
       c.globalAlpha = fertileAt(tile) ? .62 : 1;
       c.fillStyle = tone < .33 ? '#5b5749' : tone < .66 ? '#615c4d' : '#565345'; c.fillRect(x, y, TILE, TILE);
@@ -264,7 +266,7 @@ export class ZombieRenderer {
       for (let i = 0; i < 5; i++) { c.fillStyle = i % 2 ? '#6c6655' : '#4c4a3e'; c.fillRect(x + hash(tile, i, 5) * 17, y + hash(tile, i, 6) * 17, 2 + hash(tile, i, 7) * 2, 2); }
     }
     // Pass 2: a soft shadowed lip where ruins meet cleared ground.
-    for (let tile = 0; tile < (z.rubble?.length ?? 0); tile++) if (z.rubble[tile]) {
+    for (let tile = 0; tile < (z.rubble?.length ?? 0); tile++) if (z.rubble[tile] && !z.wrecks?.[tile]) {
       const tx = tile % ZOMBIE_SIZE, ty = Math.floor(tile / ZOMBIE_SIZE), x = tx * TILE, y = ty * TILE;
       c.fillStyle = '#2f2e2655';
       if (!rubbleAt(tx, ty - 1) && ty > 0) c.fillRect(x, y, TILE, 2);
@@ -273,7 +275,7 @@ export class ZombieRenderer {
       if (!rubbleAt(tx + 1, ty) && tx < ZOMBIE_SIZE - 1) c.fillRect(x + TILE - 2, y, 2, TILE);
     }
     // Pass 3: debris (brick piles, slabs, wall stubs, girders) over the dust.
-    for (let tile = 0; tile < (z.rubble?.length ?? 0); tile++) if (z.rubble[tile]) {
+    for (let tile = 0; tile < (z.rubble?.length ?? 0); tile++) if (z.rubble[tile] && !z.wrecks?.[tile]) {
       // About a third of the ruins are bare dust, which breaks up the tiling.
       if (hash(tile, 3, 11) < .32) continue;
       const x = tile % ZOMBIE_SIZE * TILE, y = Math.floor(tile / ZOMBIE_SIZE) * TILE, variant = rubbleVariant(state, tile);
@@ -289,6 +291,84 @@ export class ZombieRenderer {
       } else {
         line(c, x + 2, y + 6, x + 17, y + 14, '#8f8b77', 2); line(c, x + 4, y + 14, x + 15, y + 5, '#3e4038', 2);
         c.fillStyle = '#9b7f5f'; c.fillRect(x + 6, y + 9, 6, 4); c.fillStyle = '#33362f'; c.fillRect(x + 14, y + 14, 3, 2);
+      }
+    }
+    if (z.roads) { this.drawWrecks(c, z); this.drawProps(c, z); }
+  }
+
+  // Road layer codes from src/sim/zombie/urban.js: 1 sidewalk, 2 east-west
+  // lane, 3 north-south lane, 4 junction, 5/6 crosswalks.
+  drawRoads(c, z) {
+    const road = (x, y) => x < 0 || y < 0 || x >= ZOMBIE_SIZE || y >= ZOMBIE_SIZE ? 0 : z.roads[y * ZOMBIE_SIZE + x];
+    for (let tile = 0; tile < N; tile++) {
+      const code = z.roads[tile];
+      if (!code) continue;
+      const tx = tile % ZOMBIE_SIZE, ty = Math.floor(tile / ZOMBIE_SIZE), x = tx * TILE, y = ty * TILE, tone = hash(tx, ty, 41);
+      if (code === 1) {
+        c.fillStyle = tone < .5 ? '#5d5f58' : '#595b54'; c.fillRect(x, y, TILE, TILE);
+        c.fillStyle = '#4a4c4670'; c.fillRect(x + 9, y, 1, TILE); c.fillRect(x, y + 9, TILE, 1);
+        // The kerb: a pale edge where the sidewalk meets the carriageway.
+        c.fillStyle = '#7a7b72';
+        if (road(tx, ty - 1) > 1) c.fillRect(x, y, TILE, 2);
+        if (road(tx, ty + 1) > 1) c.fillRect(x, y + TILE - 2, TILE, 2);
+        if (road(tx - 1, ty) > 1) c.fillRect(x, y, 2, TILE);
+        if (road(tx + 1, ty) > 1) c.fillRect(x + TILE - 2, y, 2, TILE);
+        continue;
+      }
+      c.fillStyle = tone < .33 ? '#36393a' : tone < .66 ? '#393c3c' : '#333637'; c.fillRect(x, y, TILE, TILE);
+      if (hash(tx, ty, 42) < .35) { const cx = x + 3 + hash(tx, ty, 43) * 12, cy = y + 3 + hash(tx, ty, 44) * 12; line(c, cx, cy, cx + 5, cy + 3, '#26292a', 1); line(c, cx + 5, cy + 3, cx + 7, cy + 8, '#26292a', 1); }
+      if (code === 2 && road(tx, ty + 1) === 2 && tx % 2 === 0) { c.fillStyle = '#c8b46a99'; c.fillRect(x + 3, y + TILE - 1, 12, 2); }
+      if (code === 3 && road(tx + 1, ty) === 3 && ty % 2 === 0) { c.fillStyle = '#c8b46a99'; c.fillRect(x + TILE - 1, y + 3, 2, 12); }
+      if (code === 5) for (let i = 0; i < 4; i++) { c.fillStyle = '#b9b8ad80'; c.fillRect(x + 1 + i * 5, y + 3, 3, 14); }
+      if (code === 6) for (let i = 0; i < 4; i++) { c.fillStyle = '#b9b8ad80'; c.fillRect(x + 3, y + 1 + i * 5, 14, 3); }
+    }
+  }
+
+  // Wrecks: each tile draws its own part, so a half-cleared bus reads as one.
+  drawWrecks(c, z) {
+    const colors = { car: ['#6e4535', '#4d3027'], van: ['#666a6c', '#474b4d'], truck: ['#56603f', '#3c4430'], bus: ['#86733a', '#5d5129'], container: ['#4a5c6b', '#36444f'] };
+    const lengths = { car: 1, van: 1, truck: 2, bus: 3, container: 2 };
+    for (let tile = 0; tile < N; tile++) {
+      const value = z.wrecks[tile];
+      if (!value || !z.rubble[tile]) continue;
+      const kind = ['car', 'van', 'truck', 'bus', 'container'][(value & 7) - 1], dir = value >> 3 & 1, part = value >> 4, last = part === lengths[kind] - 1;
+      const tx = tile % ZOMBIE_SIZE, ty = Math.floor(tile / ZOMBIE_SIZE), [body, shade] = colors[kind];
+      c.save(); c.translate(tx * TILE + TILE / 2, ty * TILE + TILE / 2); if (dir) c.rotate(Math.PI / 2);
+      c.rotate((hash(tx - part * (1 - dir), ty - part * dir, 45) - .5) * .12);
+      const head = part === 0 ? 2 : 0, tail = last ? 2 : 0, w = kind === 'car' ? 9 : 12;
+      c.fillStyle = '#1f211f66'; c.fillRect(-10 + head, -w / 2 + 1.5, 20 - head - tail + 1, w);
+      c.fillStyle = shade; c.fillRect(-10 + head, -w / 2, 20 - head - tail, w);
+      c.fillStyle = body; c.fillRect(-10 + head + 1, -w / 2 + 1, 18 - head - tail, w - 3);
+      if (kind === 'container') for (let i = -8; i < 9; i += 3) line(c, i, -w / 2 + 1, i, w / 2 - 2, shade, 1);
+      else if (kind === 'bus') for (let i = -7; i < 8; i += 4) { c.fillStyle = '#1e2326'; c.fillRect(i, -w / 2 + 1, 2.5, 2); c.fillRect(i, w / 2 - 3, 2.5, 2); }
+      else if (part === 0) { c.fillStyle = '#1e2326'; c.fillRect(-6, -w / 2 + 1.5, 4, w - 4); c.fillRect(3, -w / 2 + 1.5, 3, w - 4); }
+      // Rust and scorch: no two wrecks alike.
+      c.fillStyle = '#2a201b80'; c.beginPath(); c.ellipse(-3 + hash(tx, ty, 46) * 6, 0, 3 + hash(tx, ty, 47) * 3, w / 3, 0, 0, TAU); c.fill();
+      c.restore();
+    }
+  }
+
+  // Props are render-only (DESIGN_DECISIONS 2026-12-21, E): derived from
+  // tile and seed, never saved, no collision, hidden under rubble.
+  drawProps(c, z) {
+    const density = CONFIG.zombie.urban.propDensity, seed = z.terrainSeed ?? 0;
+    for (let tile = 0; tile < N; tile++) {
+      if (z.rubble[tile]) continue;
+      const code = z.roads[tile], tx = tile % ZOMBIE_SIZE, ty = Math.floor(tile / ZOMBIE_SIZE), x = tx * TILE, y = ty * TILE;
+      const roll = hash(tx + seed % 997, ty, 51);
+      if (code === 1 && roll < density) {
+        const pick = hash(tx, ty + seed % 991, 52);
+        if (pick < .3) { line(c, x + 4, y + 16, x + 4, y + 3, '#2c2f2f', 2); line(c, x + 4, y + 3, x + 9, y + 3, '#2c2f2f', 2); c.fillStyle = '#8c8a6a'; c.fillRect(x + 8, y + 2, 3, 2); }
+        else if (pick < .48) { c.fillStyle = '#7b3b31'; c.fillRect(x + 7, y + 8, 5, 6); c.fillStyle = '#5a2a23'; c.fillRect(x + 6, y + 9, 7, 2); }
+        else if (pick < .66) { line(c, x + 10, y + 16, x + 10, y + 6, '#3b3e3c', 1.5); c.fillStyle = '#6f7a6c'; c.fillRect(x + 6, y + 3, 9, 5); }
+        else if (pick < .84) { c.fillStyle = '#5c4b3a'; c.fillRect(x + 3, y + 9, 13, 3); c.fillStyle = '#3d342a'; c.fillRect(x + 4, y + 12, 2, 3); c.fillRect(x + 13, y + 12, 2, 3); }
+        else { c.fillStyle = '#3f4743'; c.fillRect(x + 7, y + 7, 6, 8); c.fillStyle = '#2d3330'; c.fillRect(x + 6, y + 6, 8, 2); }
+      } else if (!code && roll < density * .6) {
+        if (hash(tx, ty, 53) < .55) {
+          // A dead tree: bare branches over the lot.
+          line(c, x + 10, y + 17, x + 10, y + 7, '#3a3026', 2); line(c, x + 10, y + 10, x + 5, y + 5, '#3a3026', 1.5);
+          line(c, x + 10, y + 9, x + 15, y + 4, '#3a3026', 1.5); line(c, x + 7, y + 7, x + 6, y + 3, '#3a3026', 1);
+        } else { for (let i = 0; i < 3; i++) line(c, x + 2 + i * 7, y + 6, x + 2 + i * 7, y + 15, '#4b4339', 1.5); line(c, x + 1, y + 8, x + 19, y + 8, '#4b4339', 1); line(c, x + 1, y + 12, x + 19, y + 12, '#4b4339', 1); }
       }
     }
   }

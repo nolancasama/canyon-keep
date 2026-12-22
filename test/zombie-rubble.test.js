@@ -19,7 +19,7 @@ test('rubble: walkway is buildable at Siege 1',()=>{
 });
 
 test('rubble: seeded generation is deterministic without consuming battle RNG and protects the starting area',()=>{
-  const a=createZombieState(123,{settlementSeed:42}),b=createZombieState(123,{settlementSeed:42}),bare=createZombieState(123);
+  const a=createZombieState(123,{settlementSeed:42,mapStyle:'classic'}),b=createZombieState(123,{settlementSeed:42,mapStyle:'classic'}),bare=createZombieState(123);
   assert.deepEqual(a.zombie.rubble,b.zombie.rubble);
   assert.equal(a.rng.seed,bare.rng.seed);
   assert.equal(bare.zombie.rubble.reduce((n,v)=>n+v,0),0);
