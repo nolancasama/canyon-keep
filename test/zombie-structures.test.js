@@ -117,7 +117,7 @@ test('zombie bridges: straight, anchored, open-ground spans with prices, reasons
   assert.match(g.api.previewBridge(20, 12, 25, 12).reason, /open ground/);
   assert.match(g.api.demolish(20, 12).reason, /Anchors a flying bridge/);
   const refund = g.api.demolish(22, 12);
-  assert.equal(refund.ok, true); assert.equal(refund.refund, 80, 'the whole span comes down');
+  assert.equal(refund.ok, true); assert.equal(refund.refund, 60, 'the whole span comes down at 75%');
   assert.equal(g.z.structures.filter(s => s.type === 'bridge').length, 0);
 });
 

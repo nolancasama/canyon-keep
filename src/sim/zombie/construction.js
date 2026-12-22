@@ -125,21 +125,69 @@ function checkReplay(state,transaction,direction) {
   return {ok:true};
 }
 
+// Blueprint history (DESIGN_DECISIONS 2026-12-21, D): placements, upgrades
+// and conversions are undoable only while every blueprint of the
+// transaction is still waiting with zero progress. Demolition and repairs
+// keep the ordinary before/after history below.
+export function recordBlueprintTransaction(state,kind,blueprints,label) {
+  const history = historyBySiege.get(state.zombie)??{undo:[],redo:[]};
+  history.undo.push({kind,label:label??labelFor(kind,blueprints.flatMap(bp=>bp.pieces)),blueprints:blueprints.map(bp=>structuredClone(bp))});
+  if(history.undo.length>historyLimit) history.undo.shift();
+  history.redo.length = 0;
+  historyBySiege.set(state.zombie,history);
+}
+const untouched = (state,bp) => (state.zombie.blueprints??[]).some(b=>b.id===bp.id&&!(b.progress>0));
+export function pruneBlueprintHistory(state) {
+  const history = historyBySiege.get(state.zombie);
+  if(!history) return;
+  history.undo = history.undo.filter(t=>!t.blueprints||t.blueprints.every(bp=>untouched(state,bp)));
+}
+function checkBlueprintReplay(state,transaction,direction) {
+  if(state.phase!=='live') return fail('Live campaign only');
+  if(direction==='undo') return transaction.blueprints.every(bp=>untouched(state,bp))?{ok:true}:fail('Construction has started');
+  const reserved = new Set(state.zombie.blueprints.flatMap(bp=>bp.tiles.map(tileOf)));
+  const ids = new Set(state.zombie.structures.map(s=>s.id));
+  for(const bp of transaction.blueprints) {
+    if(bp.replaces.some(id=>!ids.has(id))) return fail(`${nameOf(bp.type)} at ${bp.tiles[0].x},${bp.tiles[0].y} has changed since ${transaction.label}`);
+    for(const p of bp.tiles) {
+      if(reserved.has(tileOf(p))) return fail(`Tile ${p.x},${p.y} is reserved by a blueprint`);
+      const s = state.zombie.structures.find(s=>s.x===p.x&&s.y===p.y);
+      if(s&&!bp.replaces.includes(s.id)) return fail(`Tile ${p.x},${p.y} is occupied`);
+    }
+  }
+  const cost = transaction.blueprints.reduce((sum,bp)=>sum+bp.cost,0);
+  if(state.salvage<cost) return fail(`Needs ${cost} salvage, you have ${state.salvage}`);
+  return {ok:true};
+}
+function replayBlueprints(state,history,transaction,direction) {
+  const undo = direction==='undo', ids = new Set(transaction.blueprints.map(bp=>bp.id));
+  const salvageDelta = transaction.blueprints.reduce((sum,bp)=>sum+bp.cost,0)*(undo?1:-1);
+  if(undo) state.zombie.blueprints = state.zombie.blueprints.filter(bp=>!ids.has(bp.id));
+  else state.zombie.blueprints.push(...transaction.blueprints.map(bp=>structuredClone(bp)));
+  state.salvage += salvageDelta;
+  history[direction].pop();
+  history[undo?'redo':'undo'].push(transaction);
+  return {ok:true,label:transaction.label,salvageDelta};
+}
+
 export function constructionHistory(state) {
+  pruneBlueprintHistory(state);
   const history = historyBySiege.get(state.zombie);
   const peek = direction => {
     const transaction = history?.[direction].at(-1);
-    return transaction?{label:transaction.label,...checkReplay(state,transaction,direction)}:null;
+    return transaction?{label:transaction.label,...(transaction.blueprints?checkBlueprintReplay:checkReplay)(state,transaction,direction)}:null;
   };
   return {undo:peek('undo'),redo:peek('redo')};
 }
 
 export function replayConstruction(state,direction,changed) {
+  pruneBlueprintHistory(state);
   const history = historyBySiege.get(state.zombie), transaction = history?.[direction].at(-1);
   if(state.phase!=='live') return {...fail('Live campaign only'),label:transaction?.label??null,salvageDelta:0};
   if(!transaction) return {...fail(direction==='undo'?'Nothing to undo':'Nothing to redo'),label:null,salvageDelta:0};
-  const check = checkReplay(state,transaction,direction);
+  const check = (transaction.blueprints?checkBlueprintReplay:checkReplay)(state,transaction,direction);
   if(!check.ok) return {...check,label:transaction.label,salvageDelta:0};
+  if(transaction.blueprints) return replayBlueprints(state,history,transaction,direction);
   const undo = direction==='undo', {before,after,keepHp,soldiers} = transaction;
   const source = undo?after:before, target = undo?before:after;
   const footprint = replayFootprint(source,target);
@@ -190,11 +238,11 @@ export function replayConstruction(state,direction,changed) {
 
 function pieceRefund(state,piece) {
   if(piece.destroyed||piece.rubble||piece.type!=='ditch'&&piece.hp<=0) return 0;
-  const {current,earlier} = CONFIG.zombie.refunds;
-  const invested = piece.invest.reduce((sum,{prep,salvage})=>sum+salvage*(prep===state.siegeIndex?current:earlier),0);
-  const repair = piece.repair?.prep===state.siegeIndex?piece.repair:null;
-  const health = piece.type==='ditch'?1:(piece.hp-(repair?.hp??0))/piece.maxHp;
-  return Math.max(0,invested*health+(repair?.salvage??0));
+  // Completed structures demolish at 75% (DESIGN_DECISIONS 2026-12-21, D):
+  // the old 100% same-preparation rule went with preparation.
+  const invested = piece.invest.reduce((sum,{salvage})=>sum+salvage,0);
+  const health = piece.type==='ditch'?1:piece.hp/piece.maxHp;
+  return Math.max(0,invested*health*CONFIG.zombie.refunds.earlier);
 }
 
 function totalRefund(state,pieces) {

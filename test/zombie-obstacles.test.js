@@ -121,6 +121,6 @@ test('ditches: preparation demolition refunds full price and forbidden occupied 
   assert.equal(g.api.place('ditch', R.keepDoor.x, R.keepDoor.y).ok, false);
   place(g, 'wall', 25, 19); assert.equal(g.api.place('ditch', 25, 19).ok, false);
   const salvage = g.state.salvage; place(g, 'ditch', 25, 20);
-  assert.equal(g.api.demolish(25, 20).refund, R.prices.ditch);
-  assert.equal(g.state.salvage, salvage);
+  assert.equal(g.api.demolish(25, 20).refund, Math.floor(R.prices.ditch * R.refunds.earlier));
+  assert.equal(g.state.salvage, salvage - R.prices.ditch + Math.floor(R.prices.ditch * R.refunds.earlier));
 });

@@ -501,7 +501,7 @@ test('demolition drag follows turns, previews refund and cancels on right click'
   await page.mouse.down();
   await page.mouse.move(b.x, b.y);
   await page.mouse.move(c.x, c.y);
-  await expect.poll(() => ui(page, () => window.__zombieUi.cursorLabel)).toMatch(/5 pieces.*\+50 salvage/);
+  await expect.poll(() => ui(page, () => window.__zombieUi.cursorLabel)).toMatch(/5 pieces.*\+35 salvage/);
   expect(await ui(page, () => window.__zombieUi.previewCells.filter(p => p.ok).length)).toBe(5);
   await page.mouse.click(c.x, c.y, { button: 'right' });
   await page.mouse.up();
@@ -513,7 +513,7 @@ test('demolition drag follows turns, previews refund and cancels on right click'
   await page.mouse.move(c.x, c.y);
   await page.mouse.up();
   await expect.poll(async () => (await structures(page)).length).toBe(0);
-  expect(await ui(page, () => window.__game.state.salvage)).toBe(salvage + 50);
+  expect(await ui(page, () => window.__game.state.salvage)).toBe(salvage + 35);
 });
 
 test('an unaffordable build preview is distinct and does not spend salvage', async ({ page }) => {

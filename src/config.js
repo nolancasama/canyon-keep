@@ -302,6 +302,12 @@ CONFIG.zombie = {
   // Self-preservation (DESIGN_DECISIONS 2026-12-21): retreat within 6 tiles,
   // resume only after 8 s with no zombie within 9 tiles of the work.
   work: { clearSeconds: 6, gatherSeconds: 1, load: 15, threatRadius: 6, dangerRadius: 9, resumeSeconds: 8, clearCrew: 2 },
+  construction: {
+    builderCrew: 3, maxWorkersPerSite: 4, extraWorker: 1, workerExponent: 0.8, cancelPenalty: 0.25, defaultSeconds: 5,
+    buildSeconds: { halfwall: 2, walkway: 3, wall: 5, highwall: 10, gate: 12, highgate: 18,
+      house: 15, farm: 20, granary: 18, stairs: 7, highstairs: 12, walkwaystairs: 5,
+      connector: 10, highconnector: 15, bridge: 12, drawbridge: 18, charge: 5, ditch: 6 },
+  },
   sites: { count: 6, slots: 4, nearReserve: 400, farReserve: 800, nearMin: 13, nearMax: 16, farMin: 20, farMax: 28, margin: 1, angleJitter: 0.2, nearTarget: 2,
     // Elevated salvage buildings (DESIGN_DECISIONS 2026-12-20 "Active
     // preparation"). The scrapyard stays an open yard. HP is shared by the

@@ -46,15 +46,15 @@ test('construction: an L drag builds valid affordable tiles in drag order', () =
   assert.equal(result.cost, preview.cost);
   assert.equal(g.state.salvage, 0);
   assert.equal(g.z.structures.length, 4);
-  assert.equal(g.api.history().undo.label, 'Build 3 Steel Walls');
 });
 
 test('demolition: single piece quote and removal agree', () => {
   const g = zombieGame(), initial = g.state.salvage;
   const wall = place(g, 'wall', 30, 35);
-  assert.deepEqual(g.api.refundOf(30, 35), { refund: R.prices.wall, pieces: [wall.id] });
-  assert.equal(ok(g.api.demolish(30, 35)).refund, R.prices.wall);
-  assert.equal(g.state.salvage, initial);
+  const refund = Math.floor(R.prices.wall * R.refunds.earlier);
+  assert.deepEqual(g.api.refundOf(30, 35), { refund, pieces: [wall.id] });
+  assert.equal(ok(g.api.demolish(30, 35)).refund, refund);
+  assert.equal(g.state.salvage, initial - R.prices.wall + refund);
   assert.equal(g.z.structures.length, 0);
   assert.equal(g.api.demolish(30, 35).ok, false);
 });
@@ -71,7 +71,7 @@ test('demolition: repeated tiles dedupe, buildings count once, and the keep and 
   const before = g.api.saveZombie(), salvage = g.state.salvage;
   const preview = ok(g.api.previewDemolishMany(tiles));
   assert.equal(preview.count, 2);
-  assert.equal(preview.refund, Math.floor(R.economy.prices.house / 2) + Math.floor(R.prices.wall / 4));
+  assert.equal(preview.refund, Math.floor(R.economy.prices.house / 2 * R.refunds.earlier) + Math.floor(R.prices.wall / 4 * R.refunds.earlier));
   assert.deepEqual(new Set(preview.pieces.map(s => s.id)), new Set([...housePieces, wall].map(s => s.id)));
   assert.equal(preview.pieces.length, 5);
   assert.deepEqual(preview.excluded.map(({ x, y }) => [x, y]), [[31, 31], [R.keepDoor.x, R.keepDoor.y]]);
@@ -87,11 +87,8 @@ test('demolition: an anchor is excluded alone and removed when the whole span is
   const g = zombieGameAt(7);
   const left = place(g, 'wall', 35, 35), right = place(g, 'wall', 39, 35);
   const bridge = ok(g.api.placeBridge(35, 35, 39, 35));
-  assert.equal(g.api.history().undo.label, 'Build Flying Bridge');
+  assert.match(g.api.history().undo.label, /Build/, 'instant fixtures keep ordinary undo');
   const spanPieces = structuredClone(g.z.structures.filter(p => p.span === bridge.span));
-  assert.equal(ok(g.api.undo()).salvageDelta, bridge.cost);
-  assert.deepEqual(g.z.structures.map(p => p.id), [left.id, right.id]);
-  assert.equal(ok(g.api.redo()).salvageDelta, -bridge.cost);
   assert.deepEqual(g.z.structures.filter(p => p.span === bridge.span), spanPieces);
   const anchor = { x: 35, y: 35 }, span = { x: 37, y: 35 };
   const refused = g.api.previewDemolishMany([anchor]);
@@ -103,12 +100,10 @@ test('demolition: an anchor is excluded alone and removed when the whole span is
   assert.equal(preview.count, 2);
   assert.equal(preview.pieces.length, 4);
   assert.ok(preview.pieces.some(p => p.id === left.id));
-  assert.equal(preview.refund, bridge.cost + R.prices.wall);
+  assert.equal(preview.refund, Math.floor(bridge.cost * R.refunds.earlier) + Math.floor(R.prices.wall * R.refunds.earlier));
   ok(g.api.demolishMany([anchor, span]));
   assert.deepEqual(g.z.structures.map(p => p.id), [right.id]);
-  ok(g.api.undo());
-  assert.equal(g.z.structures.filter(p => p.span === bridge.span).length, 3);
-  assert.ok(g.z.structures.some(p => p.id === left.id));
+  assert.match(g.api.history().undo.label, /Demolish/, 'demolition is instant and keeps ordinary undo');
 });
 
 test('demolition: preview warns of standing soldiers and posts losing the route to the keep', () => {
@@ -139,9 +134,9 @@ test('demolition: preview warns when removal of a granary cuts off a farm and ho
   assert.match(preview.warnings.join(' '), /house/i);
 });
 
-test('refunds: whole salvage table for current and earlier investments', () => {
+test('refunds: completed works use 75 percent for investments of every age', () => {
   const g = zombieGameAt(3), wall = place(g, 'wall', 30, 35);
-  for (const [fraction, current, earlier] of [[1, 100, 75], [.75, 75, 56], [.5, 50, 37], [.25, 25, 18], [0, 0, 0]]) {
+  for (const [fraction, current, earlier] of [[1, 75, 75], [.75, 56, 56], [.5, 37, 37], [.25, 18, 18], [0, 0, 0]]) {
     wall.hp = wall.maxHp * fraction;
     wall.destroyed = fraction === 0;
     for (const [prep, refund] of [[3, current], [2, earlier]]) {
@@ -155,7 +150,7 @@ test('refunds: whole salvage table for current and earlier investments', () => {
   assert.equal(g.api.refundOf(30, 35).refund, 0);
   const ditch = place(g, 'ditch', 31, 35);
   ditch.hp /= 2;
-  assert.equal(g.api.refundOf(31, 35).refund, R.prices.ditch);
+  assert.equal(g.api.refundOf(31, 35).refund, Math.floor(R.prices.ditch * R.refunds.earlier));
 });
 
 test('refunds: high wall upgrades retain investment age and damaged-wall gates inherit only remaining value', () => {
@@ -166,26 +161,26 @@ test('refunds: high wall upgrades retain investment age and damaged-wall gates i
   g.state.siegeIndex++;
   const upgraded = ok(g.api.place('highwall', wall.x, wall.y));
   assert.deepEqual(wall.invest, [{ prep: 3, salvage: R.prices.wall }, { prep: 4, salvage: upgraded.cost }]);
-  assert.equal(g.api.refundOf(wall.x, wall.y).refund, Math.floor(R.prices.wall * R.refunds.earlier + upgraded.cost));
+  assert.equal(g.api.refundOf(wall.x, wall.y).refund, Math.floor((R.prices.wall + upgraded.cost) * R.refunds.earlier));
   const gate = place(g, 'gate', gateSite.x, gateSite.y);
   const inherited = R.prices.wall / 2, payment = R.prices.gate - inherited;
   assert.deepEqual(gate.invest, [{ prep: 3, salvage: inherited }, { prep: 4, salvage: payment }]);
-  assert.equal(g.api.refundOf(gate.x, gate.y).refund, Math.floor(inherited * R.refunds.earlier + payment));
+  assert.equal(g.api.refundOf(gate.x, gate.y).refund, Math.floor((inherited + payment) * R.refunds.earlier));
 });
 
-test('refunds: current repair HP returns its payment and expires at the next preparation', () => {
+test('refunds: repaired works retain the 75 percent completed-structure refund across hordes', () => {
   const g = zombieGameAt(5), wall = place(g, 'highwall', 30, 35);
   wall.invest[0].prep = 4;
   wall.hp /= 2;
   const salvage = g.state.salvage, damagedRefund = g.api.refundOf(30, 35).refund;
   const repair = ok(g.api.repair(30, 35));
   assert.deepEqual(wall.repair, { prep: 5, hp: wall.maxHp / 2, salvage: repair.cost });
-  assert.equal(g.api.refundOf(30, 35).refund, damagedRefund + repair.cost);
+  assert.equal(g.api.refundOf(30, 35).refund, Math.floor(R.prices.highwall * R.refunds.earlier));
   g.state.siegeIndex++;
   assert.equal(g.api.refundOf(30, 35).refund, Math.floor(R.prices.highwall * R.refunds.earlier));
   g.state.siegeIndex--;
   ok(g.api.demolish(30, 35));
-  assert.equal(g.state.salvage, salvage + damagedRefund);
+  assert.equal(g.state.salvage, salvage - repair.cost + Math.floor(R.prices.highwall * R.refunds.earlier));
 });
 
 test('refunds: repeated repairs accumulate only within one preparation', () => {

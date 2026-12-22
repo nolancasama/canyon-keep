@@ -186,7 +186,7 @@ test('progression: a v3 castle migrated into siege 2 retains early access to exi
   for (const key of ['bridge', 'drawbridge']) assertLocked(g.api.placeBridge(21, 20, 24, 20, key), key);
 
   const half = R.prices.highwall / 2;
-  assert.equal(g.api.demolish(high.x, high.y).refund, Math.floor(half * (R.refunds.earlier + R.repairRate)));
+  assert.equal(g.api.demolish(high.x, high.y).refund, Math.floor(R.prices.highwall * R.refunds.earlier), 'repaired to full, refunded at 75%');
   assert.equal(g.api.startSiege().ok, true);
   assert.equal(g.api.detonateCharge(charge.id).ok, true);
   assert.equal(g.api.detonate(connector.id).ok, true);

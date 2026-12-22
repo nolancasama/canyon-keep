@@ -23,6 +23,9 @@ export async function startZombie(page, { siegeIndex = 1, pieces = [], posts = [
     const game = window.__game;
     if (!game.api.selectStage('zombie')) return 'selectStage did not start Zombie Siege';
     const state = game.state;
+    // Construction tests here predate worker construction (stage D); the
+    // blueprint flow has its own headless tests.
+    (await import('/src/sim/zombie/zombie.js')).setInstantConstruction(state);
     const z = state.zombie;
     if (siegeIndex !== 1) {
       const { entries, count, announcement } = encounterAt(siegeIndex, z.encounterSeed);

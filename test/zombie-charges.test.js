@@ -32,7 +32,7 @@ test('charges: live placement on open ground costs 70 salvage and blocks nothing
   place(g, 'ditch', 54, 50);
   assert.equal(g.api.place('charge', 54, 50).ok, false, 'one piece per tile: not in a ditch');
   assert.equal(g.api.repairPrice(50, 50), null, 'nothing to repair');
-  assert.equal(g.api.demolish(50, 50).refund, 70, 'full refund in preparation');
+  assert.equal(g.api.demolish(50, 50).refund, Math.floor(70 * CONFIG.zombie.refunds.earlier), 'completed structures refund 75%');
   quietSiege(g);
   assert.equal(g.api.place('charge', 50, 50).ok, true, 'construction remains available during a horde');
 });

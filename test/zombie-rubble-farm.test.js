@@ -73,7 +73,7 @@ test('rubble farms: a new 4x4 footprint keeps the farm price, yield, workers and
   assert.equal(pieces.reduce((sum,p)=>sum+p.cost,0),40);
   assert.equal(g.z.civilians.filter(c=>c.job==='farm'&&c.site===farm.building).length,2);
   assert.equal(projectedHarvest(g.state).harvest,30);
-  assert.equal(ok(g.api.previewDemolishMany([farm])).refund,40);
+  assert.equal(ok(g.api.previewDemolishMany([farm])).refund,30);
   ok(g.api.undo());assert.equal(g.z.structures.length,0);assert.equal(g.state.salvage,salvage);
   ok(g.api.redo());assert.deepEqual(buildingPieces(g.state,farm),saved);
   ok(g.api.demolish(38,38));assert.equal(g.z.structures.length,0);

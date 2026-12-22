@@ -10,7 +10,7 @@ import { shotCheck, spawnZombie, stepCombat, pileProgress, startDrawbridge, sett
 import { resetMorale } from './morale.js';
 import { pillarAt, derivePillars, foundationTiles, supported as walkwayHeld } from './walkways.js';
 import { isRubble, siteAt, generateRubble, generateSites, encodeRubble, decodeRubble, raiseSiteBuildings, generateFertile, encodeFertile, decodeFertile } from './terrain.js';
-import { previewClearance, designateClearance, cancelClearance, setClearCrew, setSiteTarget, discoverSite, startPrepWork, startSiegeEvacuation, stepWork, workInfo, validateWork, orderCivilian, civilianInfo } from './work.js';
+import { previewClearance, designateClearance, cancelClearance, setClearCrew, setBuilderCrew, setSiteTarget, discoverSite, startPrepWork, startSiegeEvacuation, stepWork, workInfo, validateWork, orderCivilian, civilianInfo } from './work.js';
 import { stepAmbient, ambientStatus } from './ambient.js';
 import { rampHeight, isSalvageBuilding } from './graph.js';
 import { STANCES, fallbackStatus } from './stance.js';
@@ -25,6 +25,7 @@ import { isBuilding, buildings, previewBuilding, placeBuilding, rotateHouseLadde
 import { footprintOccupancy, applyFootprintMoves } from './occupancy.js';
 import { initializeEconomy, validateEconomy, recruitmentCheck, spendFood, harvest, projectedHarvest, civilianPopulation, housing } from './economy.js';
 import { clearHistory, constructionHistory, forgetSoldierMoves, investment, logisticsPreview, migrateConstruction, refundOf, replayConstruction, selectDemolition, spanPieces, structurePieces, transact, validateInvestments } from './construction.js';
+import { planConstruction, reservedBlueprint, blueprintModels, setBlueprintPriority, cancelBlueprint, completeBlueprint, completeBlueprints, validateBlueprints } from './blueprints.js';
 import { assignWorkers, assignHomes, workerCounts, commuteRoutes, evacuationForecast, resetCivilians, validateCivilians, civilianRecords } from './civilians.js';
 import { initFog, recomputeFog, tickFog, encodeFog, visibility, isVisiblePoint, zombieVisible, visibleZombies, seenHeapMass, siteDiscovered } from './fog.js';
 import { ensureScent, stepScent, validateScent } from './scent.js';
@@ -40,7 +41,13 @@ const hpOf = type => rules().economy.hp[type] ?? rules().pieceHp[type] ?? rules(
 const hpOfPiece = s => isSalvageBuilding(s) ? rules().sites.buildings[s.variant]?.hp : hpOf(s.type);
 // Headless fixtures may place soldiers on their posts at once. The game never
 // sets this: in a real preparation soldiers walk (SPEC §16.31).
-export function setInstantDeployment(state,on=true) {Object.defineProperty(state.zombie,'instantDeployment',{value:!!on,writable:true,configurable:true});}
+export function setInstantDeployment(state,on=true) {
+  Object.defineProperty(state.zombie,'instantDeployment',{value:!!on,writable:true,configurable:true});
+  if(on) completeBlueprints(state,changed);
+}
+// Browser fixtures build at once without also skipping soldiers' walks.
+// Never saved, never set by the game.
+export function setInstantConstruction(state,on=true) {Object.defineProperty(state.zombie,'instantConstruction',{value:!!on,writable:true,configurable:true});}
 const instant = state => !!state.zombie.instantDeployment;
 // The high connector shares the Scuttle Connector unlock.
 const unlockKey = type => type==='highconnector'?'connector':type;
@@ -82,7 +89,7 @@ export function createZombieState(seed=CONFIG.seed,{settlementSeed}={}) {
   const state={stageId:'zombie',phase:'live',siegeIndex:1,salvage:rules().startingSalvage,time:0,tick:0,speed:1,rng:createRng(seed),nextId:1,
     zombie:{keep,structures:[],archers:[],reserve:[],zombies:[],corpses:new Float32Array(N),rubble:new Uint8Array(N),fertile:new Uint8Array(Math.ceil(N/8)),rubbleRevision:0,structureRevision:0,rampRevision:0,postingRevision:0,
       survived:0,spawned:0,spawnIndex:0,killed:0,corpseLost:0,archerMass:0,blasts:[],schedule:[],keepReached:false,
-      clearance:{},clearCrew:rules().work.clearCrew,sites:[],aftermathWorked:0,horde:{countdown:rules().hordes.first,active:false},
+      clearance:{},clearCrew:rules().work.clearCrew,builderCrew:rules().construction.builderCrew,blueprints:[],sites:[],aftermathWorked:0,horde:{countdown:rules().hordes.first,active:false},
       encounterSeed:seed>>>0,seenUnlocks:0,leadership:{xp:0,rank:rankForXp(0),rewarded:0},groups:[],zones:[],alarms:[]}};
   prepareEncounter(state);
   for(let i=0;i<rules().startingArchers;i++) state.zombie.reserve.push(newArcher(state));
@@ -379,8 +386,9 @@ function restoreCivilianRuntime(state,version) {
         w.index!==undefined&&(!Number.isSafeInteger(w.index)||w.index<1||w.path&&w.index>w.path.length)) throw new Error('Invalid saved civilian work');
       const target=w.target;
       if(target!=null) {
-        if(!object(target)||!['clear','salvage'].includes(target.kind)||!Number.isInteger(target.spot)||target.spot<0||target.spot>=N||
+        if(!object(target)||!['clear','salvage','build'].includes(target.kind)||!Number.isInteger(target.spot)||target.spot<0||target.spot>=N||
           target.kind==='clear'&&(!Number.isInteger(target.tile)||target.tile<0||target.tile>=N)||
+          target.kind==='build'&&!state.zombie.blueprints.some(bp=>bp.id===target.blueprint&&bp.status!=='Complete')||
           target.kind==='salvage'&&!state.zombie.sites.some(site=>site.id===target.site)) throw new Error('Invalid saved civilian work target');
         if(target.kind==='salvage') target.site=state.zombie.sites.find(site=>site.id===target.site);
       }
@@ -479,6 +487,8 @@ export function deserializeZombie(text) {
   } else validateScentSave(state);
   if(z.clearance===undefined) z.clearance={};
   if(z.clearCrew===undefined) z.clearCrew=rules().work.clearCrew;
+  if(z.builderCrew===undefined) z.builderCrew=rules().construction.builderCrew;
+  if(z.blueprints===undefined) z.blueprints=[];
   if(z.aftermathWorked===undefined) z.aftermathWorked=z.survived;
   if(saved.version<13) {
     // Saves from before active preparation start a full countdown (SPEC §16.31).
@@ -610,6 +620,7 @@ export function deserializeZombie(text) {
   }
   // Command groups, zones and custom alarms (SPEC §16.11); older saves have none.
   loadZones(state,z.zones!==undefined,ids);loadCommand(state,ids);
+  validateBlueprints(state,ids);
   if([...ids].some(id=>id>=state.nextId)) throw new Error('Invalid saved identifier');
   if(saved.version<5) {
     initializeEconomy(state,{legacy:true});
@@ -665,11 +676,13 @@ export function deserializeZombie(text) {
   for(const house of buildings(state,'house')) if(z.archers.filter(a=>a.layer===1&&at(state,nodeOf(a)%W,Math.floor(nodeOf(a)%N/W))?.building===house.building).length>rules().economy.roofCapacity) throw new Error('Invalid house roof occupancy');
   // Loading preserves saved work allocations (including migrated idle jobs).
   // Targets fill vacancies on the next ordinary assignment event, not reload.
-  const crewTarget=z.clearCrew,siteTargets=z.sites.map(site=>({site,target:site.target}));
+  const crewTarget=z.clearCrew,builderTarget=z.builderCrew,siteTargets=z.sites.map(site=>({site,target:site.target}));
   z.clearCrew=z.civilians.filter(c=>c.job==='clear').length;
+  z.builderCrew=z.civilians.filter(c=>c.job==='builder').length;
   for(const {site} of siteTargets) site.target=z.civilians.filter(c=>c.job==='salvage'&&c.site===site.id).length;
   assignHomes(state);
   z.clearCrew=crewTarget;
+  z.builderCrew=builderTarget;
   for(const {site,target} of siteTargets) site.target=target;
   const savedFog=z.fog;
   if(savedFog!==undefined && (!savedFog || typeof savedFog!=='object' || typeof savedFog.explored!=='string')) throw new Error('Invalid fog field');
@@ -705,6 +718,7 @@ export function stepZombie(state,dt=rules().dt) {
   stepCombat(state,dt);
   if(z.keep.hp<keepHp-1e-9) z.keepHitAt=state.time;
   if(stepWork(state,dt)) assignHomes(state);
+  if(!z.alarm?.active) for(const blueprint of z.blueprints) if(blueprint.progress>=1&&blueprint.status!=='Complete') completeBlueprint(state,blueprint,changed);
   stepScent(state,dt);
   tickFog(state,dt);
   warnGates(state);
@@ -863,9 +877,15 @@ export function zombieApi(getState,setState,returnToTitle) {
     keepPurseFull(state);const result=fn(state,...args);const after=current();if(after) keepPurseFull(after);return result;};
   const prep=state=>state.phase==='live';
   const settleConstruction=state=>{changed(state);keepPurseFull(state);};
-  const construct=(kind,fn)=>run((state,...args)=>transact(state,kind,settleConstruction,record=>fn(state,record,...args)));
+  const construct=(kind,fn)=>run((state,...args)=>{
+    // The debug sandbox and headless fixtures build at once, with ordinary undo.
+    if(kind!=='build'&&kind!=='upgrade'||instant(state)||state.zombie.instantConstruction||state.zombie.debug) return transact(state,kind,settleConstruction,record=>fn(state,record,...args));
+    return planConstruction(state,kind,settleConstruction,(draft,record)=>fn(draft,record,...args));
+  });
   // The line's candidate tiles let a two-tile gate share one stroke.
   function previewPiece(state,type,x,y,options=null) {
+      const size=isBuilding({type})?(type==='farm'?rules().economy.farmSize:2):1;
+      for(let dy=0;dy<size;dy++) for(let dx=0;dx<size;dx++) if(reservedBlueprint(state,x+dx,y+dy)) return fail('Tile reserved by a blueprint');
       if(isBuilding({type})) return previewBuilding(state,type,x,y,options);
       const planned=options instanceof Set?options:null;
       let cost=api.price(type);
@@ -948,10 +968,10 @@ export function zombieApi(getState,setState,returnToTitle) {
   }
   function placePiece(state,record,type,x,y,options=null) {
       if(isBuilding({type})) {
-        const check=previewBuilding(state,type,x,y,options);if(!check.ok) return check;
+        const check=previewPiece(state,type,x,y,options);if(!check.ok) return check;
         const size=type==='farm'?rules().economy.farmSize:2, footprint=[];
         for(let dy=0;dy<size;dy++) for(let dx=0;dx<size;dx++) footprint.push({x:x+dx,y:y+dy});
-        const occupancy=footprintOccupancy(state,footprint);if(!occupancy.ok) return occupancy;
+        const occupancy=state.zombie.blueprintPlanning&&!instant(state)?{ok:true,moves:[]}:footprintOccupancy(state,footprint);if(!occupancy.ok) return occupancy;
         applyFootprintMoves(occupancy);
         const result=placeBuilding(state,type,x,y,options);
         if(result.ok) record([],state.zombie.structures.filter(s=>s.building===result.building));
@@ -961,7 +981,7 @@ export function zombieApi(getState,setState,returnToTitle) {
       const z=state.zombie;
       const old=check.replaces?z.structures.find(s=>s.id===check.replaces):null;
       if(type!=='charge') {
-        const occupancy=footprintOccupancy(state,[{x,y}],options instanceof Set?options:null);if(!occupancy.ok) return occupancy;
+        const occupancy=state.zombie.blueprintPlanning&&!instant(state)?{ok:true,moves:[]}:footprintOccupancy(state,[{x,y}],options instanceof Set?options:null);if(!occupancy.ok) return occupancy;
         applyFootprintMoves(occupancy);
       }
       if(check.conversion) {
@@ -1023,7 +1043,8 @@ export function zombieApi(getState,setState,returnToTitle) {
       if(!prep(state)) return fail('Live campaign only');
       const s=at(state,x,y);
       if(!s||!isStairPiece(s)||!carriesDeck(s)) return fail('Choose an intact stair');
-      const occupancy=footprintOccupancy(state,[s]);if(!occupancy.ok) return occupancy;
+      if(reservedBlueprint(state,x,y)) return fail('Tile reserved by a blueprint');
+      const occupancy=state.zombie.blueprintPlanning&&!instant(state)?{ok:true,moves:[]}:footprintOccupancy(state,[s]);if(!occupancy.ok) return occupancy;
       applyFootprintMoves(occupancy);
       const type={highstairs:'highwall',walkwaystairs:'walkway'}[s.type]??'wall',premium=api.price(s.type)-api.price(type);
       const refund=premium*s.hp/s.maxHp;
@@ -1438,7 +1459,9 @@ export function zombieApi(getState,setState,returnToTitle) {
   api.addCivilians=api.debugAddCivilians;
   Object.assign(api,{
     previewClearance:read(previewClearance),designateClearance:run(designateClearance),cancelClearance:run(cancelClearance),
-    setClearCrew:run(setClearCrew),setSiteTarget:run(setSiteTarget),discoverSite:run(discoverSite),workInfo:read(workInfo),
+    setClearCrew:run(setClearCrew),setBuilderCrew:run(setBuilderCrew),setSiteTarget:run(setSiteTarget),discoverSite:run(discoverSite),workInfo:read(workInfo),
+    blueprints:read(blueprintModels),setBlueprintPriority:run(setBlueprintPriority),cancelBlueprint:run(cancelBlueprint),
+    completeBlueprints:run(state=>completeBlueprints(state,settleConstruction)),
     logisticsPreview:read((state,candidate)=>logisticsPreview(state,candidate,(view,option)=>option.mode!==undefined?
       setGateMode(view,option.id,option.mode):placePiece(view,()=>{},option.type,option.x,option.y,option))),
     assignWorkers:run((state,job,count,site=null)=>{const result=assignWorkers(state,job,count,site);if(result.ok) changed(state);return result;}),
@@ -1492,6 +1515,7 @@ export function zombieApi(getState,setState,returnToTitle) {
         if(!validTile(x,y)||ZOMBIE_MAP.map[y][x]!=='.') reason='Unbuildable ground';
         else if(x>=k.x&&x<k.x+k.w&&y>=k.y&&y<k.y+k.h) reason='The keep is permanent';
         else if(isDoorTile(x,y)) reason='Keep the keep entrance clear';
+        else if(reservedBlueprint(state,x,y)) reason='Tile reserved by a blueprint';
         else if(at(state,x,y)) reason='Bridges span open ground only';
         return {x,y,ok:!reason,cost:price,...(reason?{reason}:{})};
       });

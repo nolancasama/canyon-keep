@@ -49,7 +49,8 @@ test('farm restoration prices, history, refund and Repair All',()=>{
   assert.equal(g.api.repairAllQuote().structures[0].type,'farm');
   g.state.salvage=E.replantCost;
   assert.equal(ok(g.api.repairAll({partial:true})).cost,E.replantCost);
-  assert.ok(ok(g.api.demolish(f.x,f.y)).refund<=E.replantCost);
+  const paid=g.z.structures.filter(s=>s.building===f.building).reduce((sum,s)=>sum+s.invest.reduce((a,i)=>a+i.salvage,0),0);
+  assert.ok(ok(g.api.demolish(f.x,f.y)).refund<=Math.floor(paid*CONFIG.zombie.refunds.earlier));
 });
 
 test('recruit quotes match costs and new civilians fill vacancies',()=>{

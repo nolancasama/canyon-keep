@@ -393,3 +393,10 @@
 /* Continuous campaign (DESIGN_DECISIONS 2026-12-21): the horde report sits in a corner and never blocks the map; the evacuation alarm is always in reach. */
 .zombie-app .results.report{background:none;pointer-events:none;justify-content:flex-end;align-items:flex-start;padding:12px}.zombie-app .results.report .result-card{pointer-events:auto;width:340px;max-height:calc(100% - 24px);padding:16px 20px}.zombie-app .results.report .result-card h1{font-size:22px}
 .zombie-alarm{border-color:#a0614f;color:#f0b9a5}.zombie-alarm.sounding{background:#8f3b2c;border-color:#e58d76;color:#fff;animation:alarm-pulse 1.2s infinite}.zombie-alarm-status{font-size:11px;color:var(--muted)}.zombie-alarm-status.warn{color:var(--red)}@keyframes alarm-pulse{50%{box-shadow:0 0 12px #e58d7680}}
+
+/* Builders blueprint list (stage D): one compact row per blueprint. */
+.economy-blueprints { list-style: none; margin: 6px 0 0; padding: 0; display: grid; gap: 4px; }
+.economy-blueprints li { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; font-size: 12px; }
+.economy-blueprints li > span { flex: 1 1 100%; }
+.economy-blueprints li > button { flex: 1 1 0; width: auto; min-height: 0; padding: 3px 6px; font-size: 12px; }
+.economy-blueprints li > button[aria-pressed="true"] { border-color: #9fe3ff; color: #9fe3ff; }

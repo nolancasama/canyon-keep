@@ -120,6 +120,7 @@ test('fog: orders, construction and demolition never reveal; running time does',
   ok(g.api.post(a.id, 31, 44, 0));
   assert.equal(explored(g), before, 'an order reveals nothing');
   const wall = g.api.place('wall', 36, 36);
+  g.api.completeBlueprints();
   if (wall.ok) ok(g.api.demolish(36, 36));
   assert.equal(explored(g), before, 'build and demolish reveal nothing');
   for (let i = 0; i < 40; i++) g.api.tick(.5);
@@ -267,6 +268,7 @@ test('salvage buildings: roofs connect to matching walls, cannot be demolished a
   // A wall against the west side joins the roof at the same height.
   for (let y = site.y; y < site.y + 3; y++) for (const x of [site.x - 1]) { clearRubbleTile(g.state, x, y); }
   const wall = g.api.place('wall', site.x - 1, site.y + 1);
+  g.api.completeBlueprints();
   ok(wall);
   const nav = graph(g.state), from = N + (site.y + 1) * W + site.x - 1, to = N + (site.y + 1) * W + site.x;
   assert.ok(route(g.state, from, [to]), 'wall top walks onto the roof');
@@ -344,6 +346,7 @@ test('standalone roof stairs preserve rubble, connect both ways and survive save
     assert.equal(g.api.preview(high?'stairs':'highstairs',x,y,{dir}).ok,false);
     assert.equal(g.api.preview(type,x,y,{dir:dir==='n'?'s':'n'}).ok,false);
     const placed=g.api.place(type,x,y,{dir}); ok(placed);
+    g.api.completeBlueprints();
     assert.equal(placed.cost,preview.cost);
     assert.ok(isRubble(g.state,x,y));
     assert.equal(g.z.clearance[tile(x,y)],undefined);

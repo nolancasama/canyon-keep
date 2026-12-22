@@ -52,8 +52,8 @@ test('zombie: preview, drag lines, proportional demolition refunds and safe live
   const damaged=g.z.structures.find(s=>s.x===26&&s.y===24);
   damaged.hp=damaged.maxHp/2;
   const refund=g.api.demolish(26,24);
-  assert.equal(refund.ok,true);assert.equal(refund.refund,5);
-  assert.equal(g.state.salvage,salvage-50-2.5+5);
+  assert.equal(refund.ok,true);assert.equal(refund.refund,3);
+  assert.equal(g.state.salvage,salvage-50-2.5+3);
   const ruin=g.z.structures.find(s=>s.x===24&&s.y===24);
   ruin.hp=0;ruin.destroyed=true;g.z.structureRevision++;
   assert.equal(g.api.repairPrice(24,24),10);
@@ -66,7 +66,7 @@ test('zombie: preview, drag lines, proportional demolition refunds and safe live
   wall.hp=wall.maxHp/2;
   assert.equal(g.api.repair(25,24).ok,true);
   assert.equal(wall.hp,wall.maxHp);
-  assert.equal(g.state.salvage,before-10+10-2.5,'safe live construction, refunds and repairs charge normally');
+  assert.equal(g.state.salvage,before-10+7-2.5,'safe live construction, 75% refunds and repairs charge normally');
 });
 
 test('zombie: horde hook refuses a sealed ring but accepts every entry through an opening',()=>{

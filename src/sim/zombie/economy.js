@@ -107,7 +107,7 @@ export function validateEconomy(state,ids) {
   if(!z.farmTargets||typeof z.farmTargets!=='object'||Object.getPrototypeOf(z.farmTargets)!==Object.prototype||Object.entries(z.farmTargets).some(([key,value])=>
     !/^[1-9]\d*$/.test(key)||String(Number(key))!==key||groups.get(Number(key))?.[0].type!=='farm'||!Number.isSafeInteger(value)||value<0||value>E().workersPerFarm)) throw new Error('Invalid farm targets');
   for(const c of z.civilians) {
-    if(!integer(c.id)||c.id===0||ids.has(c.id)||!['farm','idle','clear','salvage'].includes(c.job)||
+    if(!integer(c.id)||c.id===0||ids.has(c.id)||!['farm','idle','clear','salvage','builder'].includes(c.job)||
       !(c.home==='keep'||groups.get(c.home)?.[0].type==='house')||
       !(c.job==='farm'?groups.get(c.site)?.[0].type==='farm':c.job==='salvage'?(z.sites??[]).some(s=>s.id===c.site):c.site===null)||c.alive!==undefined&&typeof c.alive!=='boolean') throw new Error('Invalid civilian');
     ids.add(c.id);

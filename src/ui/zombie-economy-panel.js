@@ -19,7 +19,7 @@ const storeName=id=>id==='keep'?'Keep':label('granary',id);
 
 export function preparationEconomyKey(s){
   const z=s.zombie;
-  return JSON.stringify([s.phase,s.siegeIndex,s.salvage,z.structureRevision,z.rubbleRevision,z.rampRevision,z.clearCrew,z.clearance,z.sites,z.farmTargets,z.keep.food,z.structures.filter(p=>p.building||p.mode).map(p=>[p.id,p.hp,p.food,p.crop,p.mode,p.burning]),z.civilians.map(c=>[c.id,c.job,c.site,c.home,c.alive]),z.archers.filter(a=>a.hp>0).length,z.reserve.filter(a=>a.hp>0).length]);
+  return JSON.stringify([s.phase,s.siegeIndex,s.salvage,z.structureRevision,z.rubbleRevision,z.rampRevision,z.clearCrew,z.builderCrew,(z.blueprints??[]).map(b=>[b.id,b.status,Math.round(b.progress*20),b.priority]),z.clearance,z.sites,z.farmTargets,z.keep.food,z.structures.filter(p=>p.building||p.mode).map(p=>[p.id,p.hp,p.food,p.crop,p.mode,p.burning]),z.civilians.map(c=>[c.id,c.job,c.site,c.home,c.alive]),z.archers.filter(a=>a.hp>0).length,z.reserve.filter(a=>a.hp>0).length]);
 }
 
 // All expensive read models are keyed by economic inputs. No forecast or route
@@ -33,7 +33,7 @@ export class EconomyPanel {
   sync(){
     const s=this.state,z=s.zombie;
     const prep=s.phase==='live';
-    const key=prep?preparationEconomyKey(s):JSON.stringify([s.phase,z.structureRevision,z.rubbleRevision,z.rampRevision,z.clearCrew,z.sites,z.keep.food,z.structures.filter(p=>p.type==='granary'&&p.food!==undefined).map(p=>[p.building,p.hp,p.food]),z.civilians.map(c=>[c.id,c.job,c.site,c.home,c.alive,c.sheltered,c.work?.state])]);
+    const key=prep?preparationEconomyKey(s):JSON.stringify([s.phase,z.structureRevision,z.rubbleRevision,z.rampRevision,z.clearCrew,z.builderCrew,(z.blueprints??[]).map(b=>[b.id,b.status,Math.round(b.progress*20),b.priority]),z.sites,z.keep.food,z.structures.filter(p=>p.type==='granary'&&p.food!==undefined).map(p=>[p.building,p.hp,p.food]),z.civilians.map(c=>[c.id,c.job,c.site,c.home,c.alive,c.sheltered,c.work?.state])]);
     if(this.stateRef===s&&this.key===key)return;
     this.stateRef=s;this.key=key;this.previewKey=null;
     this.workers=this.ui.api.workerCounts();
@@ -65,6 +65,9 @@ export class EconomyPanel {
       case 'workers':{const [job,site,count]=value.split(':');r=api.assignWorkers(job,Number(count),site==='keep'?'keep':Number(site));break;}
       case 'clearCrew':{const count=Number(value),reason=this.clearIncreaseReason();r=count>this.state.zombie.clearCrew&&reason?{ok:false,reason}:api.setClearCrew(count);break;}
       case 'siteTarget':{const [id,count]=value.split(':').map(Number),site=this.state.zombie.sites.find(s=>s.id===id),reason=site&&this.siteIncreaseReason(site);r=!site?{ok:false,reason:'Choose a discovered site'}:count>site.target&&reason?{ok:false,reason}:api.setSiteTarget(id,count);break;}
+      case 'builderCrew':r=api.setBuilderCrew(Number(value));break;
+      case 'blueprintPriority':{const bp=(this.state.zombie.blueprints??[]).find(b=>b.id===Number(value));r=api.setBlueprintPriority(Number(value),!bp?.priority);break;}
+      case 'cancelBlueprint':r=api.cancelBlueprint(Number(value));break;
       case 'survivor':r=api.takeInSurvivor();break;
       default:return false;
     }
@@ -118,6 +121,19 @@ export class EconomyPanel {
     const z=this.state.zombie,target=z.clearCrew,count=this.workers.clear,prep=this.state.phase==='live';
     return `<section class="economy-work-row" aria-label="Clearance crew"><h3>Clearance crew</h3><p>${count} current / ${target} target · ${Object.keys(z.clearance).length} designated tiles</p>${prep?this.workStepper('clearCrew',target,null,'clearance crew',this.clearIncreaseReason()):''}</section>`;
   }
+  // Worker construction (DESIGN_DECISIONS 2026-12-21, D): the builders crew
+  // and every waiting blueprint, with priority and cancel.
+  builderInfo(){
+    const z=this.state.zombie,target=z.builderCrew??0,count=this.workers.builders??0,prep=this.state.phase==='live';
+    const total=z.civilians.filter(c=>c.alive!==false).length,reason=target>=total?'No civilians available':'';
+    const sites=this.ui.api.blueprints?.()??[];
+    const rows=sites.map(b=>{
+      const refund=Math.floor(b.cost*(1-CONFIG.zombie.construction.cancelPenalty*b.progress));
+      const eta=b.secondsRemaining==null?'':` · ${Math.ceil(b.secondsRemaining)} s`;
+      return `<li data-blueprint-id="${b.id}"><span>${esc(names[b.type]??b.type)} · ${Math.floor(b.progress*100)}% · <b>${esc(b.status)}</b>${eta}</span> ${button('blueprintPriority',b.priority?'★ Priority':'☆ Priority',b.id,`aria-pressed="${b.priority}"`)} ${button('cancelBlueprint',`Cancel · +${refund}`,b.id)}</li>`;
+    }).join('');
+    return `<section class="economy-work-row" aria-label="Builders"><h3>Builders</h3><p>${count} current / ${target} target · ${sites.length} blueprint${sites.length===1?'':'s'}</p>${prep?this.workStepper('builderCrew',target,null,'builders',reason):''}${rows?`<ul class="economy-blueprints">${rows}</ul>`:'<p class="zombie-hint">With no blueprints, builders clear designated rubble.</p>'}</section>`;
+  }
   siteInfo(site){
     const count=this.workers.sites.find(s=>s.site===site.id)?.count??0,status=this.siteStatuses.get(site.id)??'Idle';
     // Elevated salvage buildings (SPEC §16.32): the roof is a free deck.
@@ -138,7 +154,7 @@ export class EconomyPanel {
     let body='';
     if(view==='build')body='';
     if(view==='economy')body=prep?`<h2>Jobs · ${this.workers.idle} idle</h2>${buildings(this.state,'farm').filter(standing).map(f=>`<p>${label("farm",f.building)} · Workers ${this.workers.farms.find(w=>w.site===f.building)?.count??0}/${CONFIG.zombie.economy.workersPerFarm}</p>`).join('')}<p>Civilian housing ${this.workers.total}/${this.housing} · Food ${this.food}/${this.stores.reduce((n,s)=>n+s.capacity,0)}</p>${this.stores.map(t=>`<p>${storeName(t.id)}: ${t.holder.food}/${t.capacity} food</p>`).join('')}<p>Harvest forecast: ${this.harvest.harvest} food · Projected waste: ${this.harvest.waste}</p>${button('economyOverlay','Logistics [L]','logistics',`aria-pressed="${this.logisticsVisible}"`)}`:`<p>Civilians: ${this.civilianStatus.sheltered} sheltered · ${this.civilianStatus.atRisk} at risk · ${this.civilianStatus.lost} lost</p>${this.stores.map(t=>`<p>${storeName(t.id)}: ${t.holder.food}/${t.capacity} food</p>`).join('')}${button('economyOverlay','Logistics [L]','logistics',`aria-pressed="${this.logisticsVisible}"`)}`;
-    body+=`${this.crewInfo()}${this.state.zombie.sites.filter(site=>site.discovered).map(site=>this.siteInfo(site)).join('')}`;
+    body+=`${this.crewInfo()}${this.builderInfo()}${this.state.zombie.sites.filter(site=>site.discovered).map(site=>this.siteInfo(site)).join('')}`;
     set(this.el,`<div class="economy-view" data-side-view="${view}">${body}</div>`);this.renderPopover();
   }
   buildingInfo(s){

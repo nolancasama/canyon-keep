@@ -67,6 +67,7 @@ test('personnel: conversion keeps population, adds idle civilians once and they 
   assert.equal(g.api.convertToCivilian(ids).ok, false, 'no repeat conversion');
   assert.equal(g.z.civilians.length, civilians + 2);
   ok(g.api.place('farm', 35, 35));
+  g.api.completeBlueprints();
   const farm = g.z.structures.find(s => s.type === 'farm').building;
   // Only the converted pair remain available, so the farm must draw on them.
   for (const c of g.z.civilians) if (!r.civilians.includes(c.id)) c.alive = false;

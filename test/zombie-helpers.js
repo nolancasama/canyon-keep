@@ -7,8 +7,13 @@ import { CONFIG } from '../src/config.js';
 
 // Mechanics fixtures place soldiers on their posts at once; physical
 // deployment has its own tests (zombie-active-prep.test.js).
-export function zombieGame(seed=123,{instant=true}={}) {
-  const game=createGame({stage:'zombie',seed});
+// Builders (stage D) default to none here so job-count fixtures keep their
+// meaning; blueprint tests opt in with { builders: n } or api.setBuilderCrew.
+export function zombieGame(seed=123,{instant=true,builders=0}={}) {
+  const crew=CONFIG.zombie.construction.builderCrew;
+  CONFIG.zombie.construction.builderCrew=builders;
+  let game;
+  try { game=createGame({stage:'zombie',seed}); } finally { CONFIG.zombie.construction.builderCrew=crew; }
   if(instant) setInstantDeployment(game.state);
   const api=game.api.zombie, reserve=game.state.zombie.reserve;
   if(reserve?.length) {
@@ -35,10 +40,12 @@ export function place(g,type,x,y,options) {
   if(['stairs','highstairs'].includes(type)&&!g.z.structures.some(s=>s.x===x&&s.y===y)) {
     const wall=g.api.place(type==='highstairs'?'highwall':'wall',x,y);
     assert.equal(wall.ok,true,wall.reason);
+    g.api.completeBlueprints();
   }
   if(['stairs','highstairs'].includes(type)&&options===undefined) options={dir:['s','n','e','w'].find(dir=>g.api.preview(type,x,y,{dir}).ok)??'n'};
   const result=g.api.place(type,x,y,options);
   assert.equal(result.ok,true,`${type} (${x},${y}): ${result.reason??''}`);
+  g.api.completeBlueprints();
   return g.z.structures.find(s=>s.x===x&&s.y===y&&!s.destroyed);
 }
 
@@ -50,6 +57,7 @@ export function postRoof(g,archers) {
 export function line(g,type,x0,y0,x1,y1) {
   const result=g.api.placeLine(type,x0,y0,x1,y1);
   assert.equal(result.ok,true,`${type} line: ${result.reason??''}`);
+  g.api.completeBlueprints();
   return result;
 }
 

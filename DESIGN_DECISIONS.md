@@ -3950,3 +3950,35 @@ cut-off status and a warning per cause.
   the theater in every state, so the map does not jump when a horde arrives.
 - Alarm: `soundEvacuation` / `allClear`, A key and HUD button, with a siren and
   all-clear chime. While it sounds, civilians cannot be ordered.
+
+### D implementation notes (2026-12-22)
+- `src/sim/zombie/blueprints.js`. A placement, upgrade or conversion runs the
+  ordinary placement code against a draft state that has copied structures and
+  clearance. The added or changed pieces become blueprints, one per structure
+  (building, span or single piece), with the salvage paid at once. On
+  completion, the pieces join the world (an in-place upgrade keeps its object
+  identity and its current damage fraction). Completion waits until stage A
+  occupancy lets everyone step aside. If the structure being upgraded is
+  demolished first, the blueprint is void and is refunded in full.
+- API: `blueprints()`, `setBlueprintPriority(id, high)`, `cancelBlueprint(id)`,
+  `setBuilderCrew(n)`, `completeBlueprints()` (sandbox and fixtures).
+- Build times: `CONFIG.zombie.construction.buildSeconds`. The plan §7 values
+  plus granary 18, stairs 7, high stairs 12, walkway stair 5, connector 10,
+  high connector 15, bridge 12, drawbridge 18, charge 5, trench 6, and a
+  default of 5. Cancel penalty 0.25.
+- Save stays v13. `blueprints` and `builderCrew` are optional and strictly
+  validated, and older saves load with no blueprints and the default crew.
+- Undo: only blueprint transactions with zero progress can be undone. Repairs
+  and demolition keep ordinary before/after undo. The plan did not ask for
+  them to change, so Codex's removal of that undo was reverted.
+- Instant paths: the debug sandbox, `setInstantDeployment` fixtures and the
+  new non-saved `setInstantConstruction` (Playwright helper) place structures
+  at once, with ordinary undo. Headless fixtures default to a builder crew of
+  0 (`zombieGame({ builders })`) so job-count tests keep their meaning.
+- Refunds: every completed structure refunds 75% × its health fraction,
+  repairs included. The same-preparation 100% rate and the repair refund are
+  gone.
+- UI (D2): a Builders row in Economy (crew stepper; one compact row per
+  blueprint with status, progress, ETA, Priority and Cancel showing the
+  refund). On the map, each blueprint is a dashed footprint (amber when
+  stalled, bright when high priority) with a progress bar.

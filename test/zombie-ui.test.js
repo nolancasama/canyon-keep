@@ -75,7 +75,7 @@ function storageFixture(t){
 
 test('zombie UI: Continue accepts only saves accepted by the frozen loader, without replacing the live title',t=>{
   const values=storageFixture(t),game=createGame({stage:'zombie',seed:72});
-  game.api.zombie.place('wall',29,31);game.api.zombie.place('stairs',29,31);
+  game.api.zombie.place('wall',29,31);game.api.zombie.completeBlueprints();game.api.zombie.place('stairs',29,31);game.api.zombie.completeBlueprints();
   const saved=game.api.zombie.saveZombie();
   game.api.zombie.returnToTitle();
   const title=game.state;
@@ -203,7 +203,7 @@ test('zombie UI: Economy jobs, logistics overlay and instant buildings use the p
   ui.action('economyOverlay','logistics');assert.equal(ui.economy.logisticsVisible,true);
   ui.action('sideTab','economy');ui.select('house');ui.pointerDown(event(35,31));ui.pointerUp(event(35,31));
   assert.equal(game.state.zombie.structures.filter(s=>s.type==='house').length,4);
-  assert.doesNotMatch(ui.economy.el.innerHTML,/approve|blueprint|construction:keep/i);
+  assert.doesNotMatch(ui.economy.el.innerHTML,/approve|construction:keep/i);
 });
 
 test('zombie UI: locked tools collapse by category, and each siege announces its unlocks once',t=>{
@@ -558,8 +558,8 @@ test('zombie UI: drag previews, partial invalid tiles, refunds and autosave use 
   const saved=createGame({stage:'zombie'});assert.equal(saved.api.zombie.loadZombie(zombieSave.load()).ok,true);
   assert.equal(saved.state.zombie.structures.length,6);
   ui.hover={x:20,y:22};ui.preview();assert.equal(ui.previewCells[0].ok,false);
-  ui.select('demolish');ui.preview();assert.match(ui.statusText(),/refund 10 salvage/);
-  ui.pointerDown(event(20,22));ui.pointerUp(event(20,22));assert.equal(game.state.salvage,1450);
+  ui.select('demolish');ui.preview();assert.match(ui.statusText(),/refund 7 salvage/);
+  ui.pointerDown(event(20,22));ui.pointerUp(event(20,22));assert.equal(game.state.salvage,1447);
   let coverageCalls=0;const coverage=api.coverage;api.coverage=()=>{coverageCalls++;return coverage();};
   ui.syncData(true);const cached=ui.coverageData;
   for(let i=0;i<30;i++)ui.update(1/60);

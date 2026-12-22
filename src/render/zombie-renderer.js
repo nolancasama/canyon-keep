@@ -167,6 +167,7 @@ export class ZombieRenderer {
     this.door(c, z.keep, state.phase);
     this.economyOverlays(c, state, ui);
     this.clearance(c, state, ui);
+    this.blueprints(c, state);
     const garrisonOverlay = ui.sideTab === 'garrison' || ui.coverageVisible;
     if (garrisonOverlay && state.phase === 'live' && ui.selectedIds?.size) this.roofSlots(c, z);
     this.drawPiles(c, state, ui);
@@ -349,6 +350,28 @@ export class ZombieRenderer {
       c.fillStyle = '#18271ee8'; c.fillRect(x - w / 2, y - 10, w, 14); this.label(c, text, x, y, status === 'Unsafe' || status === 'Unreachable' ? '#efbb86' : '#dddbb4', '600 9px system-ui');
       if (ui.selectedSiteId === site.id) { c.strokeStyle = '#ffce70'; c.lineWidth = 2; c.strokeRect(site.x * TILE, site.y * TILE, site.w * TILE, site.h * TILE); }
     }
+  }
+
+  // Planned construction (DESIGN_DECISIONS 2026-12-21, D): a dashed blue
+  // footprint, amber while waiting on danger or clearance, with a progress
+  // bar under its first tile. Blueprints are walkable and draw nothing solid.
+  blueprints(c, state) {
+    const list = state.zombie.blueprints ?? [];
+    if (!list.length) return;
+    c.save();
+    for (const bp of list) {
+      const stalled = /Interrupted|Waiting for (safe|footprint)/.test(bp.status);
+      const stroke = stalled ? '#f0b45a' : bp.priority ? '#9fe3ff' : '#7fb6e8';
+      for (const p of bp.tiles) {
+        const x = p.x * TILE, y = p.y * TILE;
+        c.fillStyle = stalled ? '#f0b45a1c' : '#7fb6e822'; c.fillRect(x + 1, y + 1, 18, 18);
+        c.strokeStyle = stroke; c.lineWidth = bp.priority ? 1.8 : 1.2; c.setLineDash([4, 3]); c.strokeRect(x + 1.5, y + 1.5, 17, 17); c.setLineDash([]);
+      }
+      const { x, y } = bp.tiles[0], px = x * TILE, py = y * TILE;
+      c.fillStyle = '#1d2a33'; c.fillRect(px + 3, py + 15, 14, 3);
+      c.fillStyle = stroke; c.fillRect(px + 3, py + 15, 14 * bp.progress, 3);
+    }
+    c.restore();
   }
 
   clearance(c, state, ui) {

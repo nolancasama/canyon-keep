@@ -146,7 +146,7 @@ test('bridge landings: exact prices cover affordability, weighted repair, rebuil
   assert.equal(pieces.reduce((sum, p) => sum + p.cost, 0), total);
   assert.equal(end.cost, R.prices.bridge + R.bridgeLandingCost);
   end.hp = end.maxHp / 2;
-  assert.equal(g.api.refundOf(22, 20).refund, total - end.cost / 2);
+  assert.equal(g.api.refundOf(22, 20).refund, Math.floor((total - end.cost / 2) * R.refunds.earlier));
   const repair = end.cost * R.repairRate / 2, before = g.state.salvage;
   assert.equal(g.api.repairPrice(22, 20), repair); assert.equal(g.api.repair(22, 20).cost, repair);
   assert.equal(before - g.state.salvage, repair);
@@ -154,7 +154,7 @@ test('bridge landings: exact prices cover affordability, weighted repair, rebuil
   destroyPiece(g.state, pieces[0]);
   assert.equal(g.api.repairPrice(22, 20), total); assert.equal(g.api.repair(22, 20).cost, total);
   assert.equal(graph(g.state).landings.length, 1);
-  assert.equal(g.api.demolish(22, 20).refund, total, 'a rebuilt span refunds that preparation’s repair payment');
+  assert.equal(g.api.demolish(22, 20).refund, Math.floor(total * R.refunds.earlier), 'a rebuilt span refunds 75% of what it cost');
   assert.equal(graph(g.state).landings.length, 0);
 });
 
@@ -181,7 +181,7 @@ test('bridge landings: save/load preserves deck height, price and derived edges'
   assert.deepEqual(copy.z.structures, g.z.structures);
   assert.deepEqual(graph(copy.state).landings, graph(g.state).landings);
   assert.equal(edge(copy, from, to).transition, 'landing');
-  assert.equal(copy.api.demolish(22, 20).refund, 3 * R.prices.bridge + R.bridgeLandingCost);
+  assert.equal(copy.api.demolish(22, 20).refund, Math.floor((3 * R.prices.bridge + R.bridgeLandingCost) * R.refunds.earlier));
 });
 
 test('bridge landings: an unrelated high wall alongside the span never acquires an edge', () => {

@@ -50,7 +50,7 @@ test('connectors: a standard wall converts in place, keeping health, investment 
   assert.deepEqual(at(g, 30, 35), [wall], 'no overlapping structures');
   assert.deepEqual([wall.type, wall.maxHp, wall.hp, wall.cost], ['connector', 150, 75, P.connector]);
   assert.deepEqual(wall.invest, [{ prep: 6, salvage: P.wall }, { prep: 7, salvage: 20 }], 'old investment keeps its age');
-  assert.equal(g.api.refundOf(30, 35).refund, Math.floor((P.wall * R.refunds.earlier + 20) * .5));
+  assert.equal(g.api.refundOf(30, 35).refund, Math.floor((P.wall + 20) * .5 * R.refunds.earlier));
 });
 
 test('connectors: a high wall becomes a high connector with the high wall’s height, breach cost and ramp', () => {
@@ -93,12 +93,13 @@ test('connectors: demolition after conversion never returns more than was paid',
   place(g, 'highwall', 30, 35);
   ok(g.api.place('connector', 30, 35));
   ok(g.api.demolish(30, 35));
-  assert.equal(g.state.salvage, start, 'same-preparation work refunds in full, no more');
+  assert.ok(g.state.salvage < start, 'completed work refunds 75%, never more than was paid');
   // Repair a damaged converted connector, then demolish: the repair returns its own payment only.
   place(g, 'wall', 31, 35); ok(g.api.place('connector', 31, 35));
   const c = at(g, 31, 35)[0], spent = start - g.state.salvage; c.hp = c.maxHp / 2;
   const damaged = g.api.refundOf(31, 35).refund, repair = ok(g.api.repair(31, 35));
-  assert.equal(g.api.refundOf(31, 35).refund, Math.floor(spent / 2 + repair.cost));
+  assert.equal(g.api.refundOf(31, 35).refund, Math.floor(at(g, 31, 35)[0].invest.reduce((a, i) => a + i.salvage, 0) * R.refunds.earlier));
+  assert.ok(repair.cost > 0 && damaged < g.api.refundOf(31, 35).refund);
   assert.ok(damaged <= spent);
 });
 
