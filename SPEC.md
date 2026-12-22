@@ -3734,3 +3734,84 @@ identifies qualifying farms. Explored fertile ground has a subtle green soil
 tint and sparse sprouts, below rubble and the existing visibility veil; it is
 never shown on unexplored ground. The farm placement ghost identifies the
 bonus only when its qualifying footprint is explored.
+
+### 16.39 Continuous campaign (2026-12-22)
+
+Zombie Siege no longer alternates preparation, siege and aftermath. It runs
+one live phase (plus title and defeat), and every activity runs in one tick:
+work, farming, salvage, clearance, deliveries, construction, recruitment,
+movement, fog and scent. Pause and speed stay.
+
+- **Major hordes.** The first horde comes 300 s into the campaign. After each
+  horde is defeated, the countdown restarts at 300 s. It does not run while a
+  horde is active, and it holds at 0 ("Held", with the reason) while ground
+  readiness blocks a horde. Horde content is
+  the authored encounter list by index. A horde is defeated when every
+  horde-tagged zombie is dead or neutralised; ambient zombies never block it.
+  Defeat applies rewards and unlocks once, pays the harvest, clears corpses,
+  rehangs keep doors, re-arms charges, resupplies ammunition and writes the
+  checkpoint. The siege number used by keep-level gates is the number of hordes
+  defeated plus 1.
+- **Ambient threats.** None before 180 s. Wanderers come 1–2 at a time about
+  every 40 s, with at most 4 + 2 × hordes defeated alive. Roaming groups come
+  every 150–240 s, with 4 + 2 × hordes defeated zombies (at most 20), never
+  within 60 s of a horde. They spawn at map-edge tiles outside current vision
+  and at least 20 tiles from any structure. From horde index 4, roaming groups
+  may include runners.
+- **Repairs and upgrades.** Repairs are instant, but they are blocked for a
+  structure damaged in the last 5 s or with a zombie within 3 tiles. A keep
+  upgrade is blocked if the keep took damage in the last 10 s.
+- **Alarm.** The A key or the HUD button sounds the evacuation; civilians head
+  to the keep, the only refuge. While it sounds, civilians cannot be ordered.
+  The HUD counts sheltered, still evacuating and cut-off civilians. Self-
+  preservation: a worker retreats when a visible zombie is within 6 tiles, and
+  resumes after 8 s with no zombie within 9 tiles of the workplace.
+- **Reports and checkpoints.** The horde report is a non-modal card. The
+  checkpoint holds the whole state and is written at campaign start and after
+  each horde. Defeat offers only "Restart from checkpoint", and the button
+  names the checkpoint. Saves are skipped while a horde is active.
+- Save v13. Older saves (always saved in preparation) load live, with the
+  horde countdown set to the remaining preparation time.
+
+### 16.40 Worker construction (2026-12-22)
+
+Every new placement, upgrade and conversion becomes a **blueprint**.
+Demolition and repairs stay instant. A blueprint is walkable and not solid. It
+gives no elevation, firing position or blocking, and it reserves its footprint.
+
+- Salvage is paid at placement. Cancelling refunds cost × (1 − 0.25 × progress).
+  Undo applies only to a blueprint with no progress, for a full refund.
+  Completed structures refund 75% × their health fraction when demolished.
+- The **Builders** crew (Economy stepper, default 3) works high-priority
+  blueprints first, then the oldest. With no blueprints, builders clear rubble.
+  Workers per site: min(4, footprint tiles + 1). With n workers the build rate
+  is n^0.8. Build times are in `CONFIG.zombie.construction.buildSeconds`.
+- Builders retreat from zombies like other workers. Completion waits until
+  everyone has left the footprint. An upgrade whose original structure is
+  demolished first is void and refunded in full.
+- Statuses: Waiting for builders, Building (n), Interrupted by danger, Waiting
+  for safe access, Waiting for footprint clearance, Complete. On the map a
+  blueprint is a dashed footprint with a progress bar: amber when stalled,
+  bright when high priority.
+- The debug sandbox and test fixtures can place structures instantly.
+
+### 16.41 Urban wasteland (2026-12-22)
+
+New campaigns generate a ruined city (`mapStyle: 'urban'`). Older saves and
+`mapStyle: 'classic'` keep the classic rubble field, which is byte-identical.
+
+- Streets run every 12 tiles at a seeded offset and are 4 tiles wide: a
+  sidewalk, two lanes and a sidewalk, with junctions and crosswalks. City
+  blocks are 80% rubble, except seeded open lots (30% of blocks) that can be
+  farmed. Roads carry 7% debris. The keep, entries and salvage sites stay
+  clear. Clearing rubble reveals the road beneath.
+- Movement stays binary: rubble is slow (65%), and everything else is full
+  speed. There is no separate obstructed-street tier.
+- **Wrecks** lie along lanes: car (1 tile, 5 scrap), van (1, 6), truck (2, 7),
+  bus (3, 8) and container (2, 9) scrap per tile. A wreck tile is a rubble
+  tile. Clearing it pays the wreck scrap instead of rubble scrap and removes
+  the wreck.
+- Decorative props (street lights, hydrants, signs and similar) are render
+  only. They come from the seed, have no collision and disappear with their
+  rubble. Roads, wrecks and props are drawn into the cached terrain layer.
+- The road layer and wrecks are saved in v13 and strictly validated.

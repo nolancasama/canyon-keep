@@ -1,6 +1,30 @@
 # Current State
 
 ## Status
+**Continuous campaign, worker construction, urban wasteland (2026-12-22).**
+The user's continuous-gameplay plan, accepted with amendments (DESIGN_DECISIONS
+2026-12-21/22; SPEC §16.39-16.41). Save v13. **Entries below that mention
+preparation, sieges, Start Siege, fast-forward or aftermath describe the old
+phase model. That model is gone in Zombie Siege, though some internal names
+remain as aliases.**
+- **Live phase only:** horde countdown (300 s, restarts after each defeat),
+  ambient wanderers and roaming groups, alarm (A key) with self-preservation,
+  non-modal horde report, checkpoint restart, saves skipped mid-horde.
+- **Blueprints** (`src/sim/zombie/blueprints.js`): placements, upgrades and
+  conversions are built by the Builders crew (default 3). Cancel refund
+  cost×(1−0.25×progress); completed structures refund 75% × health. Fixtures
+  use instant construction (`setInstantConstruction`, `zombieGame({instant})`).
+- **Urban maps** (`src/sim/zombie/urban.js`) for new campaigns: street grid,
+  open lots, wrecks that pay scrap, render-only props. `mapStyle: 'classic'`
+  keeps the old byte-identical generator.
+- Tests: `npm run test:zombie` 688/688; `npm test` 680/693 (13 known
+  Frontier failures); `npm run e2e` 44/45. **"tabs retain selection and exit
+  build tools" fails 3 of 3 runs**, also on the stage D commit. It passed
+  earlier, so it may be flaky or environmental. Open.
+- **Not playtested.** Balance is untested: horde interval, ambient density,
+  build times, builder crew size and wreck scrap. The urban map was checked
+  only from screenshots.
+
 **Military progression, scent and fertile land (2026-12-21).** The user's
 18-section plan, accepted with amendments (DESIGN_DECISIONS same date; SPEC
 §16.35-16.38). Save v12.
@@ -1126,6 +1150,14 @@ No browser suites, controller acceptance checks or screenshots were run/produced
 UI layout at 1366×768 and final aesthetics remain for controller/Claude review.
 
 ## Known Issues / Next Steps
+- **Continuous campaign (2026-12-22) needs a playtest first.** Is a 300 s
+  horde interval right with live income? Is ambient pressure readable, or just
+  attrition? Do players find the Builders crew and blueprint priority, and are
+  build times too slow early on? Does the urban map's road grid make
+  horde routes obvious? Do wrecks pay too much? Fix or explain the e2e test
+  "tabs retain selection" (fails at zombie-ui.spec.js:265, Garrison tab
+  aria-pressed). Older notes below that assume preparation or siege phases
+  are stale wherever they conflict.
 - **2026-12-21 changes need a playtest.** Evacuation removes all siege-time
   income (intentional; no compensation added): is the economy still viable
   from Siege 2 on? Do players notice the Start Siege fast-forward summary?
