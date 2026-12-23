@@ -47,18 +47,14 @@ test('live countdown: speed multiplies running time and the horde debug hook wor
   assert.equal(g.state.phase, 'live');
 });
 
-test('live countdown: a sealed keep holds the arriving horde until a route opens', () => {
+test('live countdown: a sealed keep no longer holds the arriving horde', () => {
   const g = zombieGame();
   for (const [x0, y0, x1, y1] of [[27, 27, 35, 27], [35, 28, 35, 35], [34, 35, 27, 35], [27, 34, 27, 28]]) line(g, 'wall', x0, y0, x1, y1);
-  assert.equal(g.api.readiness().ok, false);
+  assert.equal(g.api.readiness().ok, false, 'readiness still reports the sealed ring (advisory)');
   g.z.horde.countdown = SIM_DT;
   ok(g.api.tick(SIM_DT));
-  assert.equal(g.z.horde.countdown, 0);
-  assert.equal(g.z.horde.active, false);
-  assert.equal(g.state.phase, 'live');
-  ok(g.api.demolish(31, 27));
-  ok(g.api.tick(SIM_DT));
-  assert.equal(g.z.horde.active, true);
+  assert.equal(g.z.horde.active, true, 'the horde arrives on time');
+  assert.equal(g.z.hordeBlocked, undefined);
 });
 
 test('tactical pause: any reason holds everything, reasons are independent, and paused time is never caught up', () => {

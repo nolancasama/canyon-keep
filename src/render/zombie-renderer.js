@@ -1540,7 +1540,7 @@ export class ZombieRenderer {
       this.label(c, danger ? '!' : '▼', x, y + 4, danger ? '#ffd3b4' : '#ffe6ac', 'bold 12px system-ui');
       const lx = Math.max(77, Math.min(WORLD - 77, x)), ly = e.edge === 'south' ? y - 22 : y + 30;
       c.fillStyle = '#1b2b23ed'; c.fillRect(lx - 73, ly - 11, 146, 17);
-      this.label(c, danger ? 'BLOCKED · OPEN A ROUTE' : e.name.toUpperCase(), lx, ly + 1, danger ? '#ffad89' : '#e7c78e', '600 9px system-ui');
+      this.label(c, danger ? 'SEALED · HORDE WILL BREACH' : e.name.toUpperCase(), lx, ly + 1, danger ? '#ffad89' : '#e7c78e', '600 9px system-ui');
     }
   }
 

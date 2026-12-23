@@ -750,10 +750,10 @@ function stepHorde(state,dt) {
   }
   h.countdown=Math.max(0,h.countdown-dt);
   if(h.countdown>1e-9) return;
-  // A keep sealed from every entry holds the horde at the gate of the map
-  // (the old "siege route blocked"); the rest of the world keeps running.
-  const check=groundReadiness(state,z.entries);
-  if(!check.ok) {hidden(z,'hordeBlocked',check.reason);return;}
+  // A horde arrives when its countdown ends, however completely the keep is
+  // walled in (DESIGN_DECISIONS 2026-12-23). Walls and closed gates are
+  // breachable: the flow field crosses them at a breach cost, so the horde
+  // assaults the barriers. groundReadiness() is advisory only now.
   delete z.hordeBlocked;
   startHorde(state);
 }
@@ -1380,7 +1380,6 @@ export function zombieApi(getState,setState,returnToTitle) {
     callHordeNow:run(state=>{
       if(state.phase!=='live') return fail('Live campaign only');
       if(state.zombie.horde.active) return fail('A horde is already here');
-      const check=api.readiness();if(!check.ok) return check;
       return startHorde(state);
     }),
     startSiege:(...args)=>api.callHordeNow(...args),

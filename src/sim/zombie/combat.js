@@ -443,10 +443,19 @@ export function spotOf(unit, node) {
 function spawnTile(state, entry, id) {
   const sideways = entry.edge === 'east' || entry.edge === 'west' ? [0, 1] : [1, 0];
   const nav = graph(state), field = flow(state), candidates = new Map();
-  for (const offset of [0, -1, 1, -2, 2]) {
-    const x = entry.x + sideways[0] * offset, y = entry.y + sideways[1] * offset, tile = y * W + x;
-    if (x < 0 || y < 0 || x >= W || y >= W || offset && !(nav.walk[tile] && Number.isFinite(field.dist[tile]))) continue;
-    candidates.set(tile, Math.abs(offset) * .3 + hashUnit(id, tile) * .5);
+  // A player-built piece can stand on the entry tile itself. Never spawn
+  // inside it: widen along the edge, then step inward (DESIGN_DECISIONS
+  // 2026-12-23, horde spawning). Only if nothing is walkable does the entry
+  // tile remain, where the ordinary unstick rules apply.
+  const inward = entry.edge === 'east' ? [-1, 0] : entry.edge === 'west' ? [1, 0] : entry.edge === 'south' ? [0, -1] : [0, 1];
+  const usable = tile => nav.walk[tile] && Number.isFinite(field.dist[tile]);
+  for (const depth of [0, 1, 2, 3]) {
+    for (const offset of depth ? [0, -1, 1, -2, 2, -3, 3, -4, 4] : [0, -1, 1, -2, 2]) {
+      const x = entry.x + sideways[0] * offset + inward[0] * depth, y = entry.y + sideways[1] * offset + inward[1] * depth, tile = y * W + x;
+      if (x < 0 || y < 0 || x >= W || y >= W || (offset || depth || !nav.walk[tile]) && !usable(tile)) continue;
+      candidates.set(tile, depth * 2 + Math.abs(offset) * .3 + hashUnit(id, tile) * .5);
+    }
+    if (candidates.size) break;
   }
   // Counted directly (not the per-tick danger cache), so bodies spawned
   // earlier in the same tick are seen.
