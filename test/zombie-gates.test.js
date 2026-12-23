@@ -261,7 +261,7 @@ test('friendly gate edges retain ditch transitions and half-wall vault rules', (
 });
 
 test('high gate 1-2: locked before Siege 4 and available with the frozen balance at Siege 4', () => {
-  const early = zombieGameAt(3); assert.match(early.api.preview('highgate', 20, 20).reason, /Siege 4/);
+  const early = zombieGameAt(3, 123, { keepLevel: 1 }); assert.match(early.api.preview('highgate', 20, 20).reason, /Keep Level 2/);
   const g = zombieGameAt(4); place(g, 'highwall', 19, 20); place(g, 'highwall', 21, 20);
   const gate = place(g, 'highgate', 20, 20);
   assert.equal(gate.maxHp, 200); assert.equal(gate.mode, 'auto'); assert.equal(gate.open, false);

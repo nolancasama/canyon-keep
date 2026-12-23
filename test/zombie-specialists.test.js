@@ -95,7 +95,7 @@ test('sniper priorities: brutes by default, then the chosen mode; clean kills le
   ok(g.api.setTargetMode([unit.id], 'nearest'));
   g.api.step(R.sniper.seconds);
   assert.equal(unit.lastTargetId, near.id);
-  assert.equal(zombieGameAt(4).api.setTargetMode([1], 'nearest').locked, true);
+  assert.notEqual(zombieGameAt(1).api.setTargetMode([1], 'nearest').locked, true, 'target priority is a basic command');
   near.hp = 1; brute.hp = 1e4; g.api.step(R.sniper.seconds);
   assert.equal(near.hp, 0);
   assert.ok(Math.abs(mass(g) - 1) < 1e-6, 'a clean rifle kill leaves a whole body');

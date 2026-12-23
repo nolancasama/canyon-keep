@@ -16,7 +16,7 @@ import { stepAmbient, ambientStatus } from './ambient.js';
 import { rampHeight, isSalvageBuilding } from './graph.js';
 import { STANCES, fallbackStatus } from './stance.js';
 import { encounterAt, spawnSchedule } from './encounters.js';
-import { campaignComplete, garrisonCap, lockedTool, rankForXp, unlocksAt, victoryXp } from './progression.js';
+import { campaignComplete, garrisonCap, lockedTool, rankForXp, unlocksAtLevel, victoryXp } from './progression.js';
 import { debugApi, keepPurseFull, restorePreparation } from './debug.js';
 import { inspectZombie, navigationOverlay } from './diagnostics.js';
 import { zoneApi, loadZones, resetZones } from './zones.js';
@@ -26,7 +26,7 @@ import { isBuilding, buildings, previewBuilding, placeBuilding, rotateHouseLadde
 import { footprintOccupancy, applyFootprintMoves } from './occupancy.js';
 import { initializeEconomy, validateEconomy, recruitmentCheck, spendFood, harvest, projectedHarvest, civilianPopulation, housing } from './economy.js';
 import { clearHistory, constructionHistory, forgetSoldierMoves, investment, logisticsPreview, migrateConstruction, refundOf, replayConstruction, selectDemolition, spanPieces, structurePieces, transact, validateInvestments } from './construction.js';
-import { planConstruction, reservedBlueprint, blueprintModels, setBlueprintPriority, cancelBlueprint, completeBlueprint, completeBlueprints, validateBlueprints } from './blueprints.js';
+import { planConstruction, reservedBlueprint, blueprintModels, setBlueprintPriority, cancelBlueprint, completeBlueprint, completeBlueprints, validateBlueprints, keepBlueprint, startKeepUpgrade, applyKeepLevel } from './blueprints.js';
 import { assignWorkers, assignHomes, workerCounts, commuteRoutes, evacuationForecast, resetCivilians, validateCivilians, civilianRecords } from './civilians.js';
 import { initFog, recomputeFog, tickFog, encodeFog, visibility, isVisiblePoint, zombieVisible, visibleZombies, seenHeapMass, siteDiscovered } from './fog.js';
 import { ensureScent, stepScent, validateScent } from './scent.js';
@@ -1180,21 +1180,31 @@ export function zombieApi(getState,setState,returnToTitle) {
         byCategory:{damaged:list('damaged'),destroyed:list('destroyed'),scuttled:list('scuttled')},
         skipped:skipped.map(({keep,type,x,y,category,reason})=>keep?{keep:true,category,reason}:{type,x,y,category,reason})};
     }),
+    // Keep upgrades (DESIGN_DECISIONS 2026-12-23): surviving hordes makes the
+    // next level available; builders complete it over simulation time and
+    // only then do its benefits and technologies arrive.
     keepUpgradeQuote:run(state=>{
-      const level=state.zombie.keep.level, spec=rules().keepLevels[level];
-      const next=spec?{level:level+1,cost:spec.cost,siege:spec.siege,military:spec.military,hpMult:spec.hpMult,doorMult:spec.doorMult,mounts:spec.mounts}:null;
-      const reason=!prep(state)?'Live campaign only':!next?'Maximum level':keepDanger(state,rules().safety.keepUpgradeSeconds)?'The keep is under attack':state.siegeIndex<next.siege?`Requires Siege ${next.siege}`:state.salvage<next.cost?'Not enough salvage':null;
-      return {level,next,ok:!reason,reason};
+      const level=state.zombie.keep.level, spec=rules().keepLevels[level], project=keepBlueprint(state);
+      const next=spec?{level:level+1,cost:spec.cost,siege:spec.siege,military:spec.military,hpMult:spec.hpMult,doorMult:spec.doorMult,mounts:spec.mounts,
+        seconds:spec.buildSeconds,unlocks:unlocksAtLevel(level+1).filter(key=>CAMPAIGN_UNLOCK_KEYS.has(key)).map(key=>UNLOCKS[key].name)}:null;
+      const reason=!prep(state)?'Live campaign only':!next?'Maximum level':project?'Keep upgrade under construction':
+        keepDanger(state,rules().safety.keepUpgradeSeconds)?'The keep is under attack':state.siegeIndex<next.siege?`Requires Siege ${next.siege}`:state.salvage<next.cost?'Not enough salvage':null;
+      const progress=project?{id:project.id,level:project.level,progress:project.progress,status:project.status,workers:project.workers,
+        secondsRemaining:project.workers>0?(1-project.progress)*project.seconds/project.workers**rules().construction.workerExponent:null,
+        refund:Math.floor(project.cost*(1-rules().construction.cancelPenalty*project.progress))}:null;
+      return {level,next,ok:!reason,reason,eligible:!!next&&state.siegeIndex>=next.siege,project:progress,military:garrisonCap(state)};
     }),
     upgradeKeep:run(state=>{
       const quote=api.keepUpgradeQuote();if(!quote.ok) return quote;
-      const keep=state.zombie.keep,next=quote.next;
-      const maxHp=Math.round(rules().keepHp*next.hpMult),doorMaxHp=Math.round(rules().doorHp*next.doorMult);
-      state.salvage-=next.cost;keep.level=next.level;
-      keep.hp+=maxHp-keep.maxHp;keep.maxHp=maxHp;
-      keep.door.hp+=doorMaxHp-keep.door.maxHp;keep.door.maxHp=doorMaxHp;
-      clearHistory(state);
-      return {ok:true,level:keep.level,cost:next.cost};
+      const next=quote.next;
+      // The debug sandbox and instant fixtures finish at once.
+      if(instant(state)||state.zombie.instantConstruction||state.zombie.debug) {
+        state.salvage-=next.cost;applyKeepLevel(state,next.level);
+        return {ok:true,level:state.zombie.keep.level,cost:next.cost,instant:true};
+      }
+      const bp=startKeepUpgrade(state,next.level,next.cost);
+      changed(state);keepPurseFull(state);
+      return {ok:true,level:state.zombie.keep.level,target:next.level,cost:next.cost,blueprint:bp.id};
     }),
     // Keep repair (SPEC §16.15). The quote: full price, the fixed step, and
     // what the treasury's whole salvage buys when that is less than a full repair.
@@ -1303,7 +1313,8 @@ export function zombieApi(getState,setState,returnToTitle) {
       const locked=kind==='survivor'?null:lockedTool(state,UNIT_KEY[kind]);
       const check=recruitmentCheck(state,1,kind,salvage,garrisonCap(state));
       return {kind,salvage,food,housing:1,unlocked:!locked,unlockSiege:kind==='survivor'?null:UNLOCKS[UNIT_KEY[kind]]?.siege??null,
-        ok:!locked&&check.ok,reason:locked?'Not yet unlocked':check.reason==='Housing capacity reached'?'Housing full':check.reason??null};
+        unlockKeep:kind==='survivor'?null:UNLOCKS[UNIT_KEY[kind]]?.keep??null,
+        ok:!locked&&check.ok,reason:locked?locked.reason:check.reason==='Housing capacity reached'?'Housing full':check.reason??null};
     }),
     recruit:run((state,count=1,kind='archer')=>{
       if(!prep(state)) return fail('Live campaign only');
@@ -1358,9 +1369,12 @@ export function zombieApi(getState,setState,returnToTitle) {
     seeUnlocks:run(state=>{
       if(!prep(state)) return fail('Live campaign only');
       const z=state.zombie;
-      const shown=state.siegeIndex>z.seenUnlocks&&unlocksAt(state.siegeIndex).some(key=>CAMPAIGN_UNLOCK_KEYS.has(key));
-      if(shown) z.seenUnlocks=state.siegeIndex;
-      return {ok:true,shown};
+      // Surviving hordes makes a keep upgrade available; it unlocks nothing
+      // by itself (DESIGN_DECISIONS 2026-12-23).
+      const level=rules().keepLevels.findIndex(l=>l.siege===state.siegeIndex)+1;
+      const shown=state.siegeIndex>z.seenUnlocks&&level>1&&z.keep.level<level;
+      if(state.siegeIndex>z.seenUnlocks) z.seenUnlocks=state.siegeIndex;
+      return {ok:true,shown,...(shown?{eligibleLevel:level}:{})};
     }),
     coverage:run((state,archerId=null)=>coverage(state,archerId)),
     // The full reason one archer can or cannot hit a ground tile: the same

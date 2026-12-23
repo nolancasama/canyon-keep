@@ -5,7 +5,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { CONFIG } from '../src/config.js';
 import { createGame } from '../src/sim/campaign.js';
-import { commandSlots, unlocksAt } from '../src/sim/zombie/progression.js';
+import { commandSlots } from '../src/sim/zombie/progression.js';
 import { line, place, zombieGame } from './zombie-helpers.js';
 
 const R = CONFIG.zombie;
@@ -22,11 +22,11 @@ test('campaign: ten sieges on one castle, rewards once, unlocks on time, then en
   let xp = 0;
   for (let siege = 1; siege <= 10; siege++) {
     assert.equal(g.state.siegeIndex, siege);
-    if (siege === 3) ok(g.api.upgradeKeep());
+    // Specialists follow the completed keep level, never the siege alone.
+    if (g.z.keep.level < 3) assert.equal(g.api.recruit(1, 'sniper').locked, true, `sniper at keep ${g.z.keep.level}`);
+    if (g.z.keep.level < 4) assert.equal(g.api.recruit(1, 'flamer').locked, true, `flamer at keep ${g.z.keep.level}`);
+    if ([3, 5, 7, 9].includes(siege)) { g.state.salvage += R.keepLevels[g.z.keep.level].cost; ok(g.api.upgradeKeep()); }
     assert.equal(g.api.commandSlots(), commandSlots(g.state));
-    // New tools arrive at the start of their siege's preparation, never earlier.
-    for (const key of unlocksAt(siege + 1)) if (key === 'sniper' || key === 'flamethrower')
-      assert.equal(g.api.recruit(1, key === 'sniper' ? 'sniper' : 'flamer').locked, true, `${key} before ${siege + 1}`);
     if (siege === 2) ok(g.api.addOrder(group, { cond: { type: 'zoneEntered', zone: 'north', count: 1 }, action: { type: 'stance', stance: 'distance' } }));
     if (siege === 5) { g.state.salvage += 500; ok(g.api.recruit(1, 'sniper')); }
     if (siege === 8) { g.state.salvage += 500; ok(g.api.recruit(1, 'flamer')); }

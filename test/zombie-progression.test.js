@@ -8,47 +8,58 @@ import { SIEGES } from '../src/data/zombie/sieges.js';
 import { damageZombie, spawnZombie, stepCombat } from '../src/sim/zombie/combat.js';
 import { encounterAt } from '../src/sim/zombie/encounters.js';
 import { updateMorale } from '../src/sim/zombie/morale.js';
-import { campaignStage, commandSlots, rankForXp, unlocked, unlocksAt } from '../src/sim/zombie/progression.js';
+import { campaignStage, commandSlots, rankForXp, unlocked, unlocksAtLevel } from '../src/sim/zombie/progression.js';
 import { graph } from '../src/sim/zombie/graph.js';
 import { recoverableMass } from '../src/sim/zombie/zombie.js';
+import { applyKeepLevel } from '../src/sim/zombie/blueprints.js';
 import { place, position, quietSiege, tile, zombieGame, zombieGameAt, built, legacySave as legacyFixture, settle } from './zombie-helpers.js';
 
 const R = CONFIG.zombie;
 const near = (actual, expected) => assert.ok(Math.abs(actual - expected) < 1e-6, `${actual} ≈ ${expected}`);
 
-test('progression: registry and command slots follow all ten campaign sieges and endless', () => {
+test('progression: technology follows the completed keep level; command slots follow the sieges', () => {
   const expected = [
-    ['wall', 'gate', 'stairs', 'archer', 'stances', 'basicFallback', 'corpseRecovery', 'walkway'],
-    ['halfwall', 'orders'],
-    ['ditch', 'alarms', 'zoneCounts'],
-    ['highwall', 'highstairs', 'highgate', 'multiFallback', 'fallbackConditions'],
-    ['sniper', 'targetPriority'],
-    ['charge', 'connector', 'detonate', 'emergencyConditions'],
-    ['bridge', 'drawbridge', 'raiseDrawbridge', 'lowerDrawbridge'],
-    ['flamethrower', 'fire'],
-    ['sectorsCompromised', 'customAlarms'],
+    ['wall', 'gate', 'stairs', 'archer', 'halfwall', 'ditch', 'walkway', 'corpseRecovery', 'stances', 'basicFallback', 'multiFallback',
+      'fallbackConditions', 'orders', 'alarms', 'zoneCounts', 'targetPriority', 'emergencyConditions', 'sectorsCompromised', 'customAlarms'],
+    ['highwall', 'highstairs', 'highgate'],
+    ['sniper', 'charge', 'connector', 'detonate'],
+    ['bridge', 'drawbridge', 'raiseDrawbridge', 'lowerDrawbridge', 'flamethrower', 'fire'],
     [],
   ];
-  const slots = [0, 1, 2, 2, 2, 3, 3, 4, 5, 5, 5, 5];
   const keys = expected.flat();
   assert.deepEqual(Object.keys(UNLOCKS).sort(), [...keys].sort());
+  for (let level = 1; level <= 5; level++) {
+    assert.deepEqual([...unlocksAtLevel(level)].sort(), [...expected[level - 1]].sort());
+    for (const siegeIndex of [1, 5, 10]) {
+      const state = { siegeIndex, zombie: { keep: { level } } };
+      for (const key of keys) assert.equal(unlocked(state, key), expected.slice(0, level).some(l => l.includes(key)), `${key} at keep ${level}, siege ${siegeIndex}`);
+    }
+  }
+  for (const key of keys) assert.ok(UNLOCKS[key].name && UNLOCKS[key].purpose && UNLOCKS[key].siege === R.keepLevels[UNLOCKS[key].keep - 1].siege);
+  const slots = [0, 1, 2, 2, 2, 3, 3, 4, 5, 5, 5, 5];
   for (let i = 0; i < slots.length; i++) {
-    const state = { siegeIndex: i + 1 };
-    assert.deepEqual([...unlocksAt(i + 1)].sort(), [...(expected[i] ?? [])].sort());
+    const state = { siegeIndex: i + 1, zombie: { keep: { level: 1 } } };
     assert.equal(commandSlots(state), slots[i]);
     assert.equal(campaignStage(state), i < 10 ? 'campaign' : 'endless');
-    for (const key of keys) {
-      assert.equal(unlocked(state, key), expected.slice(0, i + 1).some(siege => siege.includes(key)), key);
-      assert.ok(UNLOCKS[key].name && UNLOCKS[key].purpose);
-    }
   }
 });
 
+test('progression: reaching a siege alone unlocks nothing; the reason names the keep level and when it is available', () => {
+  const g = zombieGameAt(5, 123, { keepLevel: 1 });
+  const r = g.api.preview('highwall', 20, 20);
+  assert.equal(r.locked, true);
+  assert.equal(r.reason, 'Locked: High Wall requires Keep Level 2 (upgrade the keep)');
+  assert.equal(g.api.preview('charge', 20, 20).reason, 'Locked: Explosive Charge requires Keep Level 3 (reach Keep Level 2 first)');
+  assert.equal(g.api.recruit(1, 'sniper').locked, true);
+  const early = zombieGameAt(1);
+  assert.equal(early.api.preview('highwall', 20, 20).reason, 'Locked: High Wall requires Keep Level 2 (upgrade available at Siege 3)');
+});
+
 function assertLocked(result, key) {
-  const { name, siege } = UNLOCKS[key];
+  const { name, keep } = UNLOCKS[key];
   assert.equal(result.ok, false);
   assert.equal(result.locked, true);
-  assert.equal(result.reason, `Locked: ${name} unlocks at Siege ${siege}`);
+  assert.ok(result.reason.startsWith(`Locked: ${name} requires Keep Level ${keep}`), result.reason);
 }
 
 test('progression: siege 1 builds and recruits with its starting tools', () => {
@@ -66,9 +77,9 @@ test('progression: siege 1 builds and recruits with its starting tools', () => {
 });
 
 test('progression: all later pieces refuse early previews and construction without side effects', () => {
-  for (const [key, siege] of [['halfwall', 2], ['ditch', 3], ['highwall', 4], ['charge', 6], ['connector', 6]]) {
+  for (const [key, siege] of [['highwall', 2], ['charge', 3], ['connector', 3]]) {
     for (const index of [siege - 1, siege]) {
-      const g = zombieGameAt(index);
+      const g = zombieGameAt(10, 123, { keepLevel: index });
       const before = g.api.saveZombie();
       const results = [g.api.preview(key, 20, 20), g.api.previewLine(key, 20, 20, 20, 20)];
       if (index < siege) results.push(g.api.place(key, 20, 20), g.api.placeLine(key, 20, 20, 20, 20));
@@ -81,12 +92,12 @@ test('progression: all later pieces refuse early previews and construction witho
     }
   }
   for (const key of ['bridge', 'drawbridge']) {
-    for (const index of [6, 7]) {
-      const g = zombieGameAt(index);
+    for (const index of [3, 4]) {
+      const g = zombieGameAt(10, 123, { keepLevel: index });
       place(g, 'wall', 20, 20);
       place(g, 'wall', 24, 20);
       const span = [20, 20, 24, 20];
-      if (index === 6) {
+      if (index === 3) {
         const before = g.api.saveZombie();
         assertLocked(g.api.preview(key, 22, 20), key);
         assertLocked(g.api.place(key, 22, 20), key);
@@ -117,16 +128,17 @@ function legacySave(g, siegeIndex) {
   return JSON.stringify(save);
 }
 
-test('progression: wall upgrades and both ways to request high stairs unlock at siege 4', () => {
-  for (const index of [3, 4]) {
+test('progression: wall upgrades and both ways to request high stairs unlock at keep level 2', () => {
+  for (const index of [1, 2]) {
     const original = zombieGameAt(4);
     place(original, 'wall', 20, 20);
     place(original, 'highwall', 23, 20);
     const g = zombieGame();
-    assert.equal(g.api.loadZombie(legacySave(original, index)).ok, true);
+    assert.equal(g.api.loadZombie(legacySave(original, 4)).ok, true);
+    if (index === 2) applyKeepLevel(g.state, 2);
     const before = g.api.saveZombie();
     const dir = { dir: 'n' };
-    if (index === 3) {
+    if (index === 1) {
       assertLocked(g.api.preview('highwall', 20, 20), 'highwall');
       assertLocked(g.api.place('highwall', 20, 20), 'highwall');
       for (const query of ['stairs', 'highstairs']) {

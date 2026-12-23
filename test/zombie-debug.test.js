@@ -20,7 +20,7 @@ test('debug: Siege 1 has every unlock, five order slots and room for specialists
   assert.equal(g.state.siegeIndex, 1);
   assert.equal(g.api.commandSlots(), 5);
   for (const kind of ['archer', 'sniper', 'flamer']) assert.equal(g.api.recruit(1, kind).ok, true, kind);
-  assert.match(plain.api.recruit(1, 'sniper').reason, /Siege 5/);
+  assert.match(plain.api.recruit(1, 'sniper').reason, /Keep Level 3/);
   const { count, entries, mix } = encounterAt(1, g.z.encounterSeed);
   assert.equal(g.z.totalZombies, count); assert.deepEqual(g.z.entries, entries);
   assert.equal(g.api.startSiege().ok, true);

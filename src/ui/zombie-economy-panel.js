@@ -130,7 +130,7 @@ export class EconomyPanel {
     const rows=sites.map(b=>{
       const refund=Math.floor(b.cost*(1-CONFIG.zombie.construction.cancelPenalty*b.progress));
       const eta=b.secondsRemaining==null?'':` · ${Math.ceil(b.secondsRemaining)} s`;
-      return `<li data-blueprint-id="${b.id}"><span>${esc(names[b.type]??b.type)} · ${Math.floor(b.progress*100)}% · <b>${esc(b.status)}</b>${eta}</span> ${button('blueprintPriority',b.priority?'★ Priority':'☆ Priority',b.id,`aria-pressed="${b.priority}"`)} ${button('cancelBlueprint',`Cancel · +${refund}`,b.id)}</li>`;
+      return `<li data-blueprint-id="${b.id}"><span>${esc(b.type==='keep'?`Keep → Level ${b.level}`:names[b.type]??b.type)} · ${Math.floor(b.progress*100)}% · <b>${esc(b.status)}</b>${eta}</span> ${button('blueprintPriority',b.priority?'★ Priority':'☆ Priority',b.id,`aria-pressed="${b.priority}"`)} ${button('cancelBlueprint',`Cancel · +${refund}`,b.id)}</li>`;
     }).join('');
     return `<section class="economy-work-row" aria-label="Builders"><h3>Builders</h3><p>${count} current / ${target} target · ${sites.length} blueprint${sites.length===1?'':'s'}</p>${prep?this.workStepper('builderCrew',target,null,'builders',reason):''}${rows?`<ul class="economy-blueprints">${rows}</ul>`:'<p class="zombie-hint">With no blueprints, builders clear designated rubble.</p>'}</section>`;
   }

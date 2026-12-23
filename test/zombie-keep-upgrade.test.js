@@ -5,7 +5,7 @@ import { graph } from '../src/sim/zombie/graph.js';
 import { zombieGameAt, quietSiege } from './zombie-helpers.js';
 
 test('keep upgrades gate recruitment and preserve existing damage', () => {
-  const g = zombieGameAt(1), keep = g.z.keep;
+  const g = zombieGameAt(1, 123, { keepLevel: 1 }), keep = g.z.keep;
   assert.equal(g.api.recruitQuote('archer').reason, 'Military capacity reached - upgrade the keep');
   assert.equal(g.api.recruit(1).reason, 'Military capacity reached - upgrade the keep');
   assert.equal(g.api.keepUpgradeQuote().reason, 'Requires Siege 3');
@@ -25,7 +25,7 @@ test('keep upgrades gate recruitment and preserve existing damage', () => {
 });
 
 test('civilian housing and military capacity are independent, including over-cap saves', () => {
-  const g = zombieGameAt(9);
+  const g = zombieGameAt(9, 123, { keepLevel: 1 });
   assert.equal(g.api.recruit(1).ok, false, 'siege progression does not expand the cap');
   assert.equal(g.api.takeInSurvivor().ok, true, 'a full garrison does not consume civilian housing');
   g.z.keep.food = 60;
@@ -39,7 +39,7 @@ test('civilian housing and military capacity are independent, including over-cap
 });
 
 test('keep upgrades leave the navigation graph unchanged at every level', () => {
-  const g = zombieGameAt(9);
+  const g = zombieGameAt(9, 123, { keepLevel: 1 });
   g.state.salvage = 10000;
   const navigation = () => {
     const nav = graph(structuredClone(g.state));
@@ -56,7 +56,7 @@ test('keep upgrades leave the navigation graph unchanged at every level', () => 
 });
 
 test('keep level and paid salvage survive a cleared-horde checkpoint restart', () => {
-  const g = zombieGameAt(5);
+  const g = zombieGameAt(5, 123, { keepLevel: 1 });
   assert.equal(g.api.upgradeKeep().ok, true);
   assert.equal(g.api.upgradeKeep().ok, true);
   quietSiege(g);
@@ -73,7 +73,7 @@ test('keep level and paid salvage survive a cleared-horde checkpoint restart', (
 });
 
 test('sandbox restart restores purchased keep level and salvage', () => {
-  const g = zombieGameAt(5);
+  const g = zombieGameAt(5, 123, { keepLevel: 1 });
   assert.equal(g.api.debugEnter().ok, true);
   assert.equal(g.api.debugSet('unlimitedSalvage', false).ok, true);
   assert.equal(g.api.upgradeKeep().ok, true);

@@ -36,15 +36,27 @@ const descriptions = {
 };
 
 const progression = CONFIG.zombie.progression;
-export const UNLOCKS = Object.fromEntries(Object.entries(descriptions).map(([key, [name, purpose]]) =>
-  [key, { siege: progression.unlockSieges[key], name, purpose }]));
+// Each technology needs a keep level; `siege` is when that keep upgrade first
+// becomes available (CONFIG.zombie.keepLevels).
+export const UNLOCKS = Object.fromEntries(Object.entries(descriptions).map(([key, [name, purpose]]) => {
+  const keep = progression.unlockKeepLevels[key];
+  return [key, { keep, siege: CONFIG.zombie.keepLevels[keep - 1].siege, name, purpose }];
+}));
 export const COMMAND_SLOTS = progression.commandSlots;
+// Technologies announced to the player (the rest are internal flags).
 export const CAMPAIGN_UNLOCK_KEYS = new Set([
-  'wall', 'gate', 'stairs', 'archer', 'stances', 'basicFallback', 'corpseRecovery',
-  'halfwall', 'ditch', 'walkway', 'highwall', 'highstairs', 'highgate', 'charge', 'connector', 'bridge', 'drawbridge',
-  'orders', 'alarms', 'zoneCounts', 'multiFallback', 'fallbackConditions', 'targetPriority', 'detonate', 'emergencyConditions',
-  'raiseDrawbridge', 'lowerDrawbridge', 'sectorsCompromised', 'customAlarms',
+  'wall', 'gate', 'stairs', 'archer', 'halfwall', 'ditch', 'walkway', 'highwall', 'highstairs', 'highgate',
+  'sniper', 'charge', 'connector', 'detonate', 'bridge', 'drawbridge', 'raiseDrawbridge', 'lowerDrawbridge', 'flamethrower', 'fire',
 ]);
+
+// Keep level briefings: what completing each upgrade brings.
+export const KEEP_UNLOCKS = {
+  1: { title: 'Keep Level 1 — Survival Settlement', why: 'Walls, gates, stairs, half walls, trenches and walkways; houses, farms and granaries; archers.' },
+  2: { title: 'Keep Level 2 — Fortified Settlement', why: 'High walls, high gates and high stairs for a stronger inner curtain. Existing walls and gates can be raised in place.' },
+  3: { title: 'Keep Level 3 — Specialized Fortress', why: 'Snipers, explosive charges and scuttle connectors for corpse piles, dangerous zombies and lost battlements.' },
+  4: { title: 'Keep Level 4 — Industrial Fortress', why: 'Flying bridges, drawbridges and flamethrowers join and isolate your defences.' },
+  5: { title: 'Keep Level 5 — Citadel', why: 'The largest garrison and the strongest keep.' },
+};
 
 export const SIEGE_UNLOCKS = {
   1: { title: 'Siege 1 — First Contact', why: 'Walls and gates shape the approach. Stairs give archers a way onto the battlements and fallbacks give them somewhere to go if a post is overrun.' },

@@ -351,12 +351,14 @@ CONFIG.zombie = {
   refunds: { current: 1, earlier: 0.75 },
   civilians: { speed:1.2, contactRadius:.6, contactSeconds:1, commuteCap:40 },
   keepHp: 2200, keepDamageFactor: 0.5, keepHeight: 3.5,
+  // buildSeconds: one builder's simulation time for the upgrade to this level
+  // (worker construction, DESIGN_DECISIONS 2026-12-23).
   keepLevels: [
     {siege:1,cost:0,military:12,hpMult:1,doorMult:1,visualHeight:1,mounts:0},
-    {siege:3,cost:350,military:16,hpMult:1.25,doorMult:1.25,visualHeight:1,mounts:0},
-    {siege:5,cost:600,military:20,hpMult:1.5,doorMult:1.5,visualHeight:1.5,mounts:0},
-    {siege:7,cost:900,military:24,hpMult:1.8,doorMult:1.75,visualHeight:1.5,mounts:2},
-    {siege:9,cost:1300,military:30,hpMult:2.2,doorMult:2,visualHeight:1.5,mounts:4},
+    {siege:3,cost:350,buildSeconds:30,military:16,hpMult:1.25,doorMult:1.25,visualHeight:1,mounts:0},
+    {siege:5,cost:600,buildSeconds:45,military:20,hpMult:1.5,doorMult:1.5,visualHeight:1.5,mounts:0},
+    {siege:7,cost:900,buildSeconds:60,military:24,hpMult:1.8,doorMult:1.75,visualHeight:1.5,mounts:2},
+    {siege:9,cost:1300,buildSeconds:90,military:30,hpMult:2.2,doorMult:2,visualHeight:1.5,mounts:4},
   ],
   wallHeight: 2, highWallHeight: 3, halfWallHeight: 0.55, wallHp: 150,
   prices: { wall: 10, stairs: 15, highwall: 28, highstairs: 33, halfwall: 4, ditch: 6, connector: 30, highconnector: 48, gate: 40, highgate: 70, bridge: 20, drawbridge: 45, walkway: 6, walkwaystairs: 11, charge: 70 },
@@ -436,16 +438,17 @@ CONFIG.zombie = {
   maxHorde: 900, spawnSeconds: 45,
   spawnGroupSize: 16, spawnGroupWindow: 0.4,
   progression: {
-    unlockSieges: {
-      wall: 1, gate: 1, stairs: 1, archer: 1, stances: 1, basicFallback: 1, corpseRecovery: 1,
-      halfwall: 2, orders: 2,
-      ditch: 3, walkway: 1, alarms: 3, zoneCounts: 3,
-      highwall: 4, highstairs: 4, highgate: 4, multiFallback: 4, fallbackConditions: 4,
-      sniper: 5, targetPriority: 5,
-      charge: 6, connector: 6, detonate: 6, emergencyConditions: 6,
-      bridge: 7, drawbridge: 7, raiseDrawbridge: 7, lowerDrawbridge: 7,
-      flamethrower: 8, fire: 8,
-      sectorsCompromised: 9, customAlarms: 9,
+    // Technology is unlocked by keep level (DESIGN_DECISIONS 2026-12-23):
+    // surviving hordes only makes the next keep upgrade available. Ordinary
+    // command functions are available from the start; equipment actions
+    // arrive with their equipment.
+    unlockKeepLevels: {
+      wall: 1, gate: 1, stairs: 1, archer: 1, halfwall: 1, ditch: 1, walkway: 1, corpseRecovery: 1,
+      stances: 1, basicFallback: 1, multiFallback: 1, fallbackConditions: 1, orders: 1, alarms: 1, zoneCounts: 1,
+      targetPriority: 1, emergencyConditions: 1, sectorsCompromised: 1, customAlarms: 1,
+      highwall: 2, highstairs: 2, highgate: 2,
+      sniper: 3, charge: 3, connector: 3, detonate: 3,
+      bridge: 4, drawbridge: 4, raiseDrawbridge: 4, lowerDrawbridge: 4, flamethrower: 4, fire: 4,
     },
     commandSlots: [0, 1, 2, 2, 2, 3, 3, 4, 5, 5],
   },

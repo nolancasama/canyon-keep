@@ -400,3 +400,6 @@
 .economy-blueprints li > span { flex: 1 1 100%; }
 .economy-blueprints li > button { flex: 1 1 0; width: auto; min-height: 0; padding: 3px 6px; font-size: 12px; }
 .economy-blueprints li > button[aria-pressed="true"] { border-color: #9fe3ff; color: #9fe3ff; }
+/* Locked technology (keep-level progression, 2026-12-23) */
+.zombie-app .zombie-palette .tool.locked{opacity:.55;cursor:help}.zombie-app .zombie-palette .tool.locked .tool-icon{font-size:13px}.tool small.tool-lock{color:#c9a37a;display:inline;margin-left:6px}
+.zombie-keep-project{margin:6px 0;padding:6px 8px;border:1px solid #5d5340;border-left:3px solid var(--gold);background:#1f2522}.zombie-keep-project .meter{margin:4px 0}.zombie-keep-unlocks{font-size:10px;color:#c9c1a5}

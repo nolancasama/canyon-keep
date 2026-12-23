@@ -206,37 +206,43 @@ test('zombie UI: Economy jobs, logistics overlay and instant buildings use the p
   assert.doesNotMatch(ui.economy.el.innerHTML,/approve|construction:keep/i);
 });
 
-test('zombie UI: locked tools collapse by category, and each siege announces its unlocks once',t=>{
+test('zombie UI: locked technology stays visible with its keep requirement; hordes make upgrades available and keep upgrades unlock',t=>{
   const {game,ui,event}=interfaceFixture(t),api=game.api.zombie;
-  const halfWallButton=()=>ui.el.palette.innerHTML.match(/<button [^>]*data-tool="halfwall"[^>]*>.*?<\/button>/)?.[0]??'';
-  assert.equal(halfWallButton(),'');
-  assert.match(ui.el.palette.innerHTML,/Half Wall · Siege 2[^"]*">\d+ more in later sieges/);
-  assert.match(ui.toast?.text??'',/^Siege 1 — First Contact · New: /,'the briefing is a passing toast');
+  const button=key=>ui.el.palette.innerHTML.match(new RegExp(`<button [^>]*data-tool="${key}"[^>]*>.*?<\\/button>`))?.[0]??'';
+  const lockedButton=key=>ui.el.palette.innerHTML.match(new RegExp(`<button [^>]*data-locked-tool="${key}"[^>]*>.*?<\\/button>`))?.[0]??'';
+  assert.match(button('halfwall'),/low stone obstacles/,'basic defences are available at keep level 1');
+  assert.match(button('ditch'),/trenches/i);
+  assert.equal(button('highwall'),'');
+  assert.match(lockedButton('highwall'),/disabled.*High Wall requires Keep Level 2 \(upgrade available at Siege 3\).*Keep 2/s);
+  assert.match(lockedButton('charge'),/requires Keep Level 3/);
   assert.equal('unlocks' in ui.el,false,'no permanent unlocks panel');
 
   ui.select('wall');
-  ui.select('halfwall');
+  ui.select('highwall');
   assert.equal(ui.tool,'wall');
-  assert.equal(ui.el.status.textContent,'Locked: Half Wall unlocks at Siege 2');
+  assert.equal(ui.el.status.textContent,'Locked: High Wall requires Keep Level 2 (upgrade available at Siege 3)');
   ui.pointerDown(event(20,22));ui.pointerUp(event(20,22));
   assert.equal(game.state.zombie.structures[0].type,'wall');
-  assert.equal(game.state.salvage,1490,'placement charges immediately');
 
-  assert.equal(api.loadZombie(zombieSave.load()).ok,true);
-  ui.toast=null;ui.update(0);
-  assert.doesNotMatch(ui.toast?.text??'',/First Contact/,'the preparation save records that the briefing was shown');
-
-  startSiege(ui);
+  // Beat hordes 1 and 2: Siege 3 makes keep level 2 available, nothing more.
   const z=game.state.zombie;
-  z.schedule=[];z.spawned=z.totalZombies;
-  api.step(.1);ui.update(0);ui.refresh();
-  assert.match(ui.el.modal.innerHTML,/\+190 XP/);
-  assert.match(ui.el.modal.innerHTML,/Promoted to<\/span><b>Sergeant/);
-  ui.action('continue');ui.update(0);
-  assert.match(ui.toast?.text??'',/^Horde 1 beaten .* · .*New: .*Half Wall/);
-  assert.match(halfWallButton(),/low stone obstacles/);
-  ui.select('halfwall');
-  assert.equal(ui.tool,'halfwall');
+  for(let horde=1;horde<=2;horde++){
+    startSiege(ui);z.schedule=[];z.spawned=z.totalZombies;api.step(.1);ui.update(0);ui.refresh();ui.action('continue');ui.update(0);
+  }
+  assert.equal(game.state.siegeIndex,3);
+  assert.match(ui.toast?.text??'',/Keep Level 2 upgrade available · select the keep · unlocks .*High Wall/);
+  ui.refresh();
+  assert.equal(button('highwall'),'','surviving hordes does not unlock high walls');
+  assert.match(lockedButton('highwall'),/\(upgrade the keep\)/);
+
+  game.state.salvage=5000;
+  assert.equal(api.upgradeKeep().ok,true);
+  assert.equal(z.keep.level,2,'the fixture builds instantly');
+  ui.update(0);ui.refresh();
+  assert.match(ui.toast?.text??'',/Keep Level 2 — Fortified Settlement complete · New: .*High Wall/);
+  assert.match(button('highwall'),/High Wall|Concrete Wall/);
+  ui.select('highwall');
+  assert.equal(ui.tool,'highwall');
 });
 
 test('zombie UI: campaign completion opens Endless Mode and labels the saved run',t=>{
@@ -392,8 +398,9 @@ test('zombie UI: conditional cards show enabled priority and the editor changes 
   assert.equal(api.pauseState().manual,true);
   assert.equal(panel.el.editor.hidden,false);
   assert.match(panel.el['condition-fields'].innerHTML,/cond.zone.*cond.count/s);
-  assert.doesNotMatch(panel.el['condition-fields'].innerHTML,/pickAnchor|cond.kind/);
-  assert.match(panel.el['condition-type'].innerHTML,/positionCompromised"\s+disabled>.*Siege 4/);
+  assert.doesNotMatch(panel.el['condition-fields'].innerHTML,/pickAnchor/);
+  assert.match(panel.el['condition-fields'].innerHTML,/cond.kind/,'target priority is a basic command');
+  assert.match(panel.el['condition-type'].innerHTML,/fireIn"\s+disabled>.*Keep 4/);
   const condition=panel.el['condition-type'];
   const selector={tagName:'SELECT',dataset:{field:'condType'},value:'wallMounted'};
   document.activeElement=selector;

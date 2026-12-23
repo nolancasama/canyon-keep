@@ -373,7 +373,7 @@ export class CommandPanel {
     if (inField && changedField !== 'condType' && changedField !== 'actionType') return;
     const s = this.state, d = this.draft, opt = (value, label, key, current) => {
       const lock = key && lockedTool(s, key);
-      return `<option value="${value}" ${value === current ? 'selected' : ''} ${lock ? 'disabled' : ''}>${esc(label)}${lock ? ` (Siege ${UNLOCKS[key].siege})` : ''}</option>`;
+      return `<option value="${value}" ${value === current ? 'selected' : ''} ${lock ? 'disabled' : ''}>${esc(label)}${lock ? ` (Keep ${UNLOCKS[key].keep})` : ''}</option>`;
     };
     if (!inField && this.renderedDraft !== d) {
       this.renderedDraft = d;

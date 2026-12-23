@@ -520,7 +520,12 @@ export function stepWork(state, dt, { zombies = state.zombie.zombies, width, hei
     blueprint.workers = workers;
     const interrupted = z.civilians.some(c => living(c) && c.job === 'builder' && c.work?.target?.blueprint === blueprint.id &&
       (c.work.state === 'retreating' || c.work.state === 'sheltered' || c.work.state === 'blocked' && c.work.cutOffCause));
-    if (workers) {
+    // A keep upgrade pauses while the keep is being struck or the alarm
+    // sounds; its progress is kept (DESIGN_DECISIONS 2026-12-23).
+    const keepHit = blueprint.kind === 'keep' && Number.isFinite(z.keepHitAt) && state.time - z.keepHitAt < CONFIG.zombie.safety.keepUpgradeSeconds - 1e-9;
+    if (blueprint.kind === 'keep' && alarm) blueprint.status = 'Paused by the alarm';
+    else if (keepHit) blueprint.status = 'Keep under attack';
+    else if (workers) {
       blueprint.status = `Building (${workers})`;
       blueprint.progress = Math.min(1, blueprint.progress + dt * workers ** CONFIG.zombie.construction.workerExponent / blueprint.seconds);
     } else if (interrupted || blueprint.status === 'Interrupted by danger') blueprint.status = 'Interrupted by danger';

@@ -115,13 +115,9 @@ test('command groups cap at eight and order slots follow the campaign including 
 });
 
 test('locked conditions, actions and parameters refuse without changing the order', () => {
-  const lockedConditions = [
-    [2, heard('south')], [3, { type: 'positionCompromised' }],
-    [3, { type: 'fallbackLost', letter: 'A' }], [4, { type: 'typeInRange', kind: 'brute' }],
-    [5, { type: 'pieceLost', zone: 'north' }], [7, { type: 'fireIn', zone: 'position' }],
-    [7, { type: 'groupFear' }], [8, { type: 'sectorsCompromised', count: 2 }],
-    [2, entry('north', 2)], [4, entry('north', 1, 'runner')],
-  ];
+  // Ordinary command functions are available from the start; only
+  // equipment conditions and actions wait for their keep level (2026-12-23).
+  const lockedConditions = [[6, { type: 'fireIn', zone: 'position' }]];
   for (const [siege, cond] of lockedConditions) {
     const { g, reserve } = commandFixture(siege);
     const order = addOrder(g, reserve, entry('east'), stance());
@@ -129,8 +125,7 @@ test('locked conditions, actions and parameters refuse without changing the orde
     assert.deepEqual(squad(g, reserve.id).orders, [order]);
   }
   const lockedActions = [
-    [2, alarm('south')], [3, { type: 'fallbackTo', letter: 'B' }], [3, { type: 'fallbackNext' }],
-    [4, { type: 'prioritize', kind: 'brute' }], [5, { type: 'detonate', piece: 999 }],
+    [4, { type: 'detonate', piece: 999 }],
     [6, { type: 'raiseDrawbridge', piece: 999 }], [6, { type: 'lowerDrawbridge', piece: 999 }],
   ];
   for (const [siege, action] of lockedActions) {
@@ -147,8 +142,8 @@ test('locked conditions, actions and parameters refuse without changing the orde
   }
   assert.equal(g.api.addOrder(reserve.id, { cond: entry('north'), action: stance(), enabled: 'false' }).ok, false);
   assert.equal(g.api.addAlarm('Custom').ok, true);
-  assert.equal(zombieGameAt(8).api.addAlarm('Locked').locked, true);
-  assert.equal(zombieGameAt(2).api.addZone('Locked', 0, 0, 1, 1).locked, true);
+  assert.equal(zombieGameAt(1).api.addAlarm('Early').ok, true, 'custom alarms are a basic command');
+  assert.equal(zombieGameAt(1).api.addZone('Early', 0, 0, 1, 1).ok, true, 'custom zones are a basic command');
 });
 
 test('zone counts include sector boundaries and overlapping rectangles, and respect thresholds and zombie kinds', () => {

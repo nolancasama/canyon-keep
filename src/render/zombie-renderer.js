@@ -440,6 +440,7 @@ export class ZombieRenderer {
     if (!list.length) return;
     c.save();
     for (const bp of list) {
+      if (bp.kind === 'keep') { this.keepScaffold(c, state.zombie.keep, bp); continue; }
       const stalled = /Interrupted|Waiting for (safe|footprint)/.test(bp.status);
       const stroke = stalled ? '#f0b45a' : bp.priority ? '#9fe3ff' : '#7fb6e8';
       for (const p of bp.tiles) {
@@ -451,6 +452,30 @@ export class ZombieRenderer {
       c.fillStyle = '#1d2a33'; c.fillRect(px + 3, py + 15, 14, 3);
       c.fillStyle = stroke; c.fillRect(px + 3, py + 15, 14 * bp.progress, 3);
     }
+    c.restore();
+  }
+
+  // A keep upgrade under construction (DESIGN_DECISIONS 2026-12-23): timber
+  // scaffolding around the walls and a progress bar; nothing covers the roof.
+  keepScaffold(c, k, bp) {
+    const x = k.x * TILE, y = k.y * TILE, w = k.w * TILE, h = k.h * TILE, pad = 7;
+    const stalled = !/^Building/.test(bp.status), wood = stalled ? '#9b7a4f' : '#c39a5c';
+    c.save();
+    c.strokeStyle = wood; c.lineWidth = 1.5;
+    for (let i = 0; i <= 6; i++) {
+      const px = x - pad + (w + 2 * pad) * i / 6;
+      line(c, px, y - pad, px, y - pad + 5, wood, 2); line(c, px, y + h + pad - 6, px, y + h + pad - 1, wood, 2);
+    }
+    for (let i = 0; i <= 6; i++) {
+      const py = y - pad + (h + 2 * pad) * i / 6;
+      line(c, x - pad, py, x - pad + 5, py, wood, 2); line(c, x + w + pad - 5, py, x + w + pad, py, wood, 2);
+    }
+    c.setLineDash([5, 3]); c.strokeRect(x - pad, y - pad, w + 2 * pad, h + 2 * pad); c.setLineDash([]);
+    for (let i = 0; i < 4; i++) line(c, x - pad + i * (w + 2 * pad) / 4, y - pad, x - pad + (i + 1) * (w + 2 * pad) / 4, y - pad + 5, '#8c6c43', 1);
+    const bw = w + 2 * pad, by = y - pad - 9;
+    c.fillStyle = '#1d2a33e6'; c.fillRect(x - pad, by, bw, 5);
+    c.fillStyle = stalled ? '#f0b45a' : '#e1b968'; c.fillRect(x - pad, by, bw * bp.progress, 5);
+    this.label(c, `Keep → Lv ${bp.level} · ${Math.floor(bp.progress * 100)}%${stalled ? ` · ${bp.status}` : ''}`, x + w / 2, by - 3, stalled ? '#ffcf8f' : '#f3dfae', '600 9px system-ui');
     c.restore();
   }
 
@@ -1332,7 +1357,19 @@ export class ZombieRenderer {
       const mounts = level >= 5 ? [[6, 6], [w - 6, 6], [6, h - 16], [w - 6, h - 16]] : [[6, 6], [w - 6, 6]];
       for (const [mx, my] of mounts) { c.fillStyle = '#34443d'; c.beginPath(); c.arc(x + mx, y + my, 4, 0, Math.PI * 2); c.fill(); c.strokeStyle = '#c1c4a5'; c.lineWidth = 1; c.stroke(); }
     }
-    if (level >= 5) { c.strokeStyle = '#d1d4b3'; c.lineWidth = 2; c.strokeRect(x + 2, y + 1, w - 4, h - 11); }
+    // Industrial fortress: riveted steel plating on the front face.
+    if (level >= 4) {
+      c.fillStyle = '#4e5a58'; c.fillRect(x + 4, y + h - 7, w - 8, 4);
+      c.fillStyle = '#9aa39a'; for (let i = 0; i < 8; i++) c.fillRect(x + 7 + i * (w - 14) / 7, y + h - 6, 1.5, 1.5);
+    }
+    // Citadel: squat corner bastions (decorative; the roof is unchanged).
+    if (level >= 5) {
+      c.strokeStyle = '#d1d4b3'; c.lineWidth = 2; c.strokeRect(x + 2, y + 1, w - 4, h - 11);
+      for (const [bx, by] of [[x - 6, y - 6], [x + w - 6, y - 6], [x - 6, y + h - 14], [x + w - 6, y + h - 14]]) {
+        c.fillStyle = '#5f6d63'; c.fillRect(bx, by, 12, 12); c.fillStyle = '#b8bd9f'; c.fillRect(bx + 1, by + 1, 10, 3);
+        c.fillStyle = '#26302b'; c.fillRect(bx + 4, by + 6, 4, 3);
+      }
+    }
   }
 
   // The keep's own entrance on its south face, and the head of its internal

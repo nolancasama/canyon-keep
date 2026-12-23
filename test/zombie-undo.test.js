@@ -1,3 +1,4 @@
+import { applyKeepLevel } from '../src/sim/zombie/blueprints.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { CONFIG } from '../src/config.js';
@@ -39,7 +40,7 @@ test('undo: a building blueprint charges once and replays all footprint tiles to
 
 test('undo: upgrades preserve the existing structure until completed or cancelled', () => {
   const g = fixture();
-  g.state.siegeIndex = 4; g.z.survived = 3;
+  g.state.siegeIndex = 4; g.z.survived = 3; applyKeepLevel(g.state, 2);
   ok(g.api.place('wall', 30, 35));
   ok(g.api.completeBlueprints());
   const before = structuredClone(g.z.structures), salvage = g.state.salvage;

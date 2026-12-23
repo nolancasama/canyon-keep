@@ -104,7 +104,7 @@ test('connectors: demolition after conversion never returns more than was paid',
 });
 
 test('connectors: refusals — locked, ruins, rubble, gates, stairs, spans and explicit high pieces', () => {
-  const locked = zombieGameAt(5); place(locked, 'highwall', 30, 35);
+  const locked = zombieGameAt(5, 123, { keepLevel: 2 }); place(locked, 'highwall', 30, 35);
   assert.equal(locked.api.place('connector', 30, 35).locked, true);
   assert.equal(locked.api.place('highconnector', 30, 35).locked, true, 'the high connector shares the unlock');
   const g = zombieGameAt(7);

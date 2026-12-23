@@ -235,14 +235,14 @@ test('continuous: repairs reject recent damage and nearby zombies, then succeed 
 });
 
 test('continuous: keep upgrades wait ten seconds after keep damage', () => {
-  const g = zombieGameAt(3);
+  const g = zombieGameAt(3, 123, { keepLevel: 1 });
   g.z.archers = [];
   const threat = zombie(g, 29, 31, { ambient: 'wanderer', speed: 0 });
   const hp = g.z.keep.hp;
   assert.equal(until(g, () => g.z.keep.hp < hp, 2, SIM_DT), true, 'real combat damages the keep');
   threat.hp = 0;
   assert.equal(g.api.upgradeKeep().ok, false);
-  const copy = zombieGameAt(3);
+  const copy = zombieGameAt(3, 123, { keepLevel: 1 });
   ok(copy.api.loadZombie(g.api.saveZombie()));
   assert.equal(copy.api.upgradeKeep().ok, false, 'loading cannot erase the damage cooldown');
   g.api.step(R.safety.keepUpgradeSeconds - SIM_DT);

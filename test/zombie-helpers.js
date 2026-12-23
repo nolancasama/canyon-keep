@@ -4,6 +4,7 @@ import { spawnZombie } from '../src/sim/zombie/combat.js';
 import { encounterAt } from '../src/sim/zombie/encounters.js';
 import { setInstantDeployment, serializeZombie } from '../src/sim/zombie/zombie.js';
 import { CONFIG } from '../src/config.js';
+import { applyKeepLevel } from '../src/sim/zombie/blueprints.js';
 
 // Mechanics fixtures place soldiers on their posts at once; physical
 // deployment has its own tests (zombie-active-prep.test.js).
@@ -26,11 +27,16 @@ export function zombieGame(seed=123,{instant=true,builders=0}={}) {
 
 // Isolate a late tool's mechanics at the siege where it is legal to build.
 // Keep the starting garrison so the fixture's battle conditions stay fixed.
-export function zombieGameAt(siegeIndex, seed=123) {
+// Technology follows the keep level (DESIGN_DECISIONS 2026-12-23): by
+// default the fixture has completed every keep upgrade that siege allows.
+// Pass { keepLevel } to fix it (keep-progression tests use 1).
+export function zombieGameAt(siegeIndex, seed=123, { keepLevel = null } = {}) {
   const g = zombieGame(seed);
   const { entries, count, announcement } = encounterAt(siegeIndex, seed);
   g.state.siegeIndex = siegeIndex;
   Object.assign(g.z, { survived: siegeIndex - 1, entries, totalZombies: count, announcement });
+  const level = keepLevel ?? CONFIG.zombie.keepLevels.findLastIndex(l => l.siege <= siegeIndex) + 1;
+  if (level > 1) applyKeepLevel(g.state, level);
   return g;
 }
 
@@ -107,6 +113,12 @@ export function legacySave(g,version=12) {
   for(const key of ['horde','ambient','alarm','hordeBlocked','keepHitAt']) delete z[key];
   delete s.checkpoint;delete s.results;
   z.zombies=[];
+  // Saves from before keep levels (v10) had the level-1 keep.
+  if(version<10&&z.keep) {
+    z.keep.level=1;z.keep.hp=Math.min(z.keep.hp,CONFIG.zombie.keepHp);z.keep.maxHp=CONFIG.zombie.keepHp;
+    z.keep.door.hp=Math.min(z.keep.door.hp,CONFIG.zombie.doorHp);z.keep.door.maxHp=CONFIG.zombie.doorHp;
+  }
+  if(z.blueprints) z.blueprints=z.blueprints.filter(bp=>bp.kind!=='keep');
   z.corpses=Object.fromEntries(Array.from({length:64*64},(_,t)=>[t,0]));
   return saved;
 }

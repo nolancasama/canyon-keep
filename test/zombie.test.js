@@ -69,15 +69,15 @@ test('zombie: preview, drag lines, proportional demolition refunds and safe live
   assert.equal(g.state.salvage,before-10+7-2.5,'safe live construction, 75% refunds and repairs charge normally');
 });
 
-test('zombie: horde hook refuses a sealed ring but accepts every entry through an opening',()=>{
+test('zombie: readiness reports a sealed ring (advisory) and the horde hook still starts the horde',()=>{
   const g=zombieGame();
   for(const [x0,y0,x1,y1] of [[27,27,35,27],[35,28,35,35],[34,35,27,35],[27,34,27,28]]) line(g,'wall',x0,y0,x1,y1);
   const readiness=g.api.readiness();
   assert.equal(readiness.ok,false);assert.equal(readiness.blockedEntries.length,3);
-  assert.equal(g.api.startSiege().ok,false);assert.equal(g.state.phase,'live');
   assert.equal(g.api.demolish(31,27).ok,true);
   assert.deepEqual(g.api.readiness().blockedEntries,[]);
-  assert.equal(g.api.startSiege().ok,true);assert.equal(g.state.phase,'live');
+  for(const [x0,y0,x1,y1] of [[31,27,31,27]]) line(g,'wall',x0,y0,x1,y1);
+  assert.equal(g.api.startSiege().ok,true,'a sealed keep never holds the horde');assert.equal(g.z.horde.active,true);
 });
 
 test('zombie: stairs and keep-touching walls join layers; isolated battlements refuse preparation posts',()=>{

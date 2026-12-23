@@ -152,7 +152,7 @@ test('alarms coordinate groups without feeding back on themselves', () => {
   assert.match(g.api.raiseAlarm('south').reason, /sounded \d+ s ago/);
   g.api.step(C.alarmSeconds);
   ok(g.api.raiseAlarm('east'));
-  assert.equal(zombieGameAt(2).api.raiseAlarm('east').locked, true);
+  assert.notEqual(zombieGameAt(2).api.raiseAlarm('east').locked, true, 'alarms are a basic command');
 });
 
 test('fall back skips a lost fallback, reports it once and never loops', () => {
@@ -179,10 +179,10 @@ test('fall back skips a lost fallback, reports it once and never loops', () => {
   g.api.step(6);
   assert.equal(g.api.groupFallBack(id).reason, 'No eligible fallback');
   assert.equal(log(g, id).filter(t => /skipped/.test(t)).length, 1, 'no retry loop on the lost one');
-  // Before Siege 4 a group holds one fallback.
-  const early = solo(3);
+  // Multiple fallbacks are a basic command from the start (2026-12-23).
+  const early = solo(1);
   ok(early.g.api.addGroupFallback(early.id, 16, 22, 0));
-  assert.equal(early.g.api.addGroupFallback(early.id, 18, 22, 0).locked, true);
+  ok(early.g.api.addGroupFallback(early.id, 18, 22, 0));
 });
 
 test('a group retreats down integrated stairs and across a flying bridge on real routes', () => {

@@ -11,6 +11,7 @@ import { setRubbleTile, clearRubbleTile, isRubble } from '../src/sim/zombie/terr
 import { damageBuilding } from '../src/sim/zombie/buildings.js';
 import { destroyPiece } from '../src/sim/zombie/combat.js';
 import { startPrepWork } from '../src/sim/zombie/work.js';
+import { applyKeepLevel } from '../src/sim/zombie/blueprints.js';
 import { zombieGame, place, line, tile, built, legacySave } from './zombie-helpers.js';
 
 const R = CONFIG.zombie;
@@ -224,7 +225,7 @@ test('ramps: rubble adds effective height to corpse piles but never ramps alone'
 
 test('ramps: a high wall needs 17 bodies over rubble and 22 without', () => {
   const g = zombieGame();
-  g.state.siegeIndex = 4; g.z.survived = 3;
+  g.state.siegeIndex = 4; g.z.survived = 3; applyKeepLevel(g.state, 2);
   line(g, 'highwall', 20, 20, 24, 20);
   const x = 22, y = 21, t = tile(x, y);
   g.z.corpses[t] = R.rampAtHigh - R.rubbleRampHeight; g.z.rampRevision++;
@@ -322,7 +323,7 @@ test('standalone roof stairs preserve rubble, connect both ways and survive save
     let fixture;
     for (let seed = 1; seed <= 20 && !fixture; seed++) {
       const g = campaign(123, seed);
-      g.state.siegeIndex = 5; g.z.survived = 4;
+      g.state.siegeIndex = 5; g.z.survived = 4; applyKeepLevel(g.state, 3);
       g.z.fog.explored.fill(1);
       for (const site of g.z.sites.filter(s => s.building != null && (R.sites.buildings[s.variant].height === 'high') === high)) {
         for (const [dx, dy, dir] of [[-1,0,'w'],[1,0,'e'],[0,-1,'n'],[0,1,'s']]) {

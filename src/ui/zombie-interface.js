@@ -1,9 +1,9 @@
 import { CONFIG } from '../config.js';
 import { ZOMBIE_SIZE } from '../data/zombie/map.js';
-import { CAMPAIGN_UNLOCK_KEYS, SIEGE_UNLOCKS, UNLOCKS } from '../data/zombie/progression.js';
+import { CAMPAIGN_UNLOCK_KEYS, KEEP_UNLOCKS, UNLOCKS } from '../data/zombie/progression.js';
 import { VIEW, TILE, soldierGeometry } from '../render/zombie-renderer.js';
 import { carriesDeck, fromKeep, graph, N, pieceHeight, surfaceHeight, trenchStatus } from '../sim/zombie/graph.js';
-import { allUnlocked, campaignStage, garrisonCap, lockedTool, siegeTitle, unlocked, unlocksAt } from '../sim/zombie/progression.js';
+import { allUnlocked, campaignStage, garrisonCap, lockedTool, siegeTitle, unlocked, unlocksAtLevel } from '../sim/zombie/progression.js';
 import { zombieSave } from './zombie-save.js';
 import { rangeOf, sniperModes } from '../sim/zombie/combat.js';
 import { CommandPanel } from './zombie-command-panel.js';
@@ -62,7 +62,7 @@ const stairTypes=new Set(['stairs','highstairs','walkwaystairs']);
 const connectorTypes=new Set(['connector','highconnector']);
 const directions=['n','e','s','w'];
 const spans=new Set(['bridge','drawbridge']);
-const releasedUnlocks=siege=>unlocksAt(siege).filter(key=>CAMPAIGN_UNLOCK_KEYS.has(key));
+const releasedUnlocks=level=>unlocksAtLevel(level).filter(key=>CAMPAIGN_UNLOCK_KEYS.has(key));
 const tools={select:['Inspect / select','↖','Click a soldier, wall, gate or bridge to inspect it.'],wall:['Wall','▥','Drag a wall line. Leave a ground route or gate to the keep.'],gate:['Gate','⛩','Automatic friendly passage; Hold Open lets everyone through; Locked refuses passage.'],highgate:['High Gate','⛩','Drag between high battlements, or upgrade a standard gate. Deck height 3.'],bridge:['Flying Bridge','⌒','Drag between walls, walkways or roofs across open ground. Units cross above while the ground stays open below.'],drawbridge:['Drawbridge','⊓','A shorter, dearer span you can raise in battle (3 s) to cut the walkway. Anyone still on it falls.'],connector:['Scuttle Connector','╫','A marked wall joint. Build on open ground, or drag over walls or walkways to convert them: a high wall becomes a high connector. Detonate in battle to leave a blocking rubble plug.'],post:['Soldier post','➶','Select soldiers (click, Shift-click or drag a box), then click a spot or drag along a wall to spread them out. The keep roof is always reachable through its own door.'],demolish:['Demolish','×','Click or drag across structures. Full refund for work built this preparation, 75% for older work, scaled by remaining health.'],repair:['Repair','+','Repair damaged pieces or rebuild ruins and rubble.']};
 const toolCategories=[
   ['Fortifications',['halfwall','ditch','wall','walkway','highwall','gate','highgate','stairs','bridge','drawbridge','connector','charge']],
@@ -163,17 +163,20 @@ export class ZombieInterface {
     return this.api.price(key);
   }
   buildPalette(){
-    const category=(name,buttons,locks)=>`<section class="zombie-tool-category"><h2>${esc(name)}</h2>${buttons.join('')}${locks.length?`<p class="zombie-hint" title="${esc(locks.map(key=>`${UNLOCKS[key].name} · Siege ${UNLOCKS[key].siege}. ${UNLOCKS[key].purpose}`).join(' '))}">${locks.length} more in later sieges</p>`:''}</section>`;
+    // Locked technology stays visible: price, the keep level it needs and why
+    // it is unavailable (DESIGN_DECISIONS 2026-12-23).
+    const category=(name,buttons)=>`<section class="zombie-tool-category"><h2>${esc(name)}</h2>${buttons.join('')}</section>`;
     const categories=(this.sideTab==='economy'?[['Settlement',['house','farm','granary']],['Reclamation',['clearance','cancelClearance']]]:toolCategories).map(([name,keys])=>{
-      const locks=keys.filter(key=>lockedTool(this.state,key));
-      if(keys.includes('stairs')&&!unlocked(this.state,'highstairs'))locks.push('highstairs');
-      const buttons=keys.filter(key=>!locks.includes(key)).map(key=>{
-        const [label,icon,description]=tools[key];
+      const buttons=keys.map(key=>{
+        const [label,icon,description]=tools[key],lock=lockedTool(this.state,key);
         const price=pieces.has(key)?`<small class="tool-price">${salvage(this.toolPrice(key))}</small>`:'';
-        const button=`<button class="tool" data-tool="${key}" title="${esc(description)}"><span class="tool-icon" aria-hidden="true">${icon}</span><span class="tool-name">${label}${price}</span></button>`;
-        return button;
+        if(lock){
+          const info=UNLOCKS[key],title=`${label} — Locked. ${lock.reason.replace(/^Locked: /,'')}. ${info.purpose}`;
+          return `<button class="tool locked" data-locked-tool="${key}" disabled aria-disabled="true" title="${esc(title)}"><span class="tool-icon" aria-hidden="true">🔒</span><span class="tool-name">${label}${price}<small class="tool-lock">Keep ${info.keep}</small></span></button>`;
+        }
+        return `<button class="tool" data-tool="${key}" title="${esc(description)}"><span class="tool-icon" aria-hidden="true">${icon}</span><span class="tool-name">${label}${price}</span></button>`;
       });
-      return category(name,buttons,locks);
+      return category(name,buttons);
     });
     const history=this.api.history();
     // Toolbar labels stay short; the title names the step Undo/Redo would replay.
@@ -225,10 +228,10 @@ export class ZombieInterface {
     spots.forEach((p,i)=>this.gestureEffects.push({x:p.x,y:p.y,at:now+i*60,amount:i===0?-spent:null,kind:'build'}));
     this.audio?.tone?.(300,.14,'triangle',.04,420);this.audio?.noise?.(.12,.02,900);
   }
-  unlockKey(){return `${this.state.siegeIndex}:${allUnlocked(this.state)}`;}
+  unlockKey(){const z=this.state.zombie;return `${this.state.siegeIndex}:${z.keep?.level}:${(z.blueprints??[]).some(bp=>bp.kind==='keep')}:${allUnlocked(this.state)}`;}
   recruitButton(kind){
     const q=this.api.recruitQuote(kind),civilian=kind==='survivor',name=civilian?'Civilian':SOLDIER_NAME[kind];
-    const reason=q.reason==='Not yet unlocked'?`Unlocks at Siege ${q.unlockSiege}`:q.reason;
+    const reason=q.reason;
     const z=this.state.zombie,count=[...z.archers,...z.reserve].filter(a=>a.hp>0).length;
     return `<button data-action="${civilian?'survivor':'recruit'}" data-value="${kind}" ${q.ok?'':'disabled'} title="${esc(reason||SOLDIER_HINT[kind]||'Recruit Civilian')}">${civilian?'':'%GLYPH% '}Recruit ${name}<small class="recruit-cost">${q.salvage?`${q.salvage} salvage · `:''}${q.food} food · ${civilian?`Civilian housing ${z.civilians.filter(c=>c.alive!==false).length} / ${this.economy.housing}`:`Soldiers ${count} / ${garrisonCap(this.state)}`}</small>${reason?`<small class="recruit-reason">${esc(reason)}</small>`:''}</button>`.replace('%GLYPH%',SOLDIER_GLYPH[kind]??'');
   }
@@ -703,6 +706,7 @@ export class ZombieInterface {
       case 'debug':this.debug.toggle();if(this.debug.open)this.setSideCollapsed(false);if(this.menuOpen)this.closeMenu();else if(!this.debug.open&&this.debug.root.contains?.(document.activeElement))this.canvas.focus({preventScroll:true});break;
       case 'selectKeep':if(this.el.info.contains?.(document.activeElement))this.canvas.focus({preventScroll:true});this.setSideTab(this.state.phase==='live'?'economy':'garrison');this.selectedIds.clear();this.selectedStructureId='keep';break;
       case 'upgradeKeep':result=api.upgradeKeep();if(result.ok)this.save();break;
+      case 'cancelKeepUpgrade':result=api.cancelBlueprint(Number(value));if(result.ok){this.notify(`Keep upgrade cancelled · +${result.refund} salvage`);this.save();}break;
       case 'repairKeep':result=api.repairKeep(value==='full'?undefined:Number(value));if(result.ok){if(this.el.info.contains?.(document.activeElement))this.canvas.focus({preventScroll:true});this.handleResult(result,`Keep repaired · ${Math.round(result.restored)} HP for ${salvage(result.cost)}`);result=null;}break;
       // The player's evacuation alarm (DESIGN_DECISIONS 2026-12-21): one sound per toggle.
       case 'alarm':{const on=!this.state.zombie.alarm?.active;result=on?api.soundEvacuation():api.allClear();if(result.ok){this.audio?.alarm?.(on);this.notify(on?'Alarm: civilians are heading for the keep':'All clear: civilians return to work',false,4000);}break;}
@@ -829,7 +833,8 @@ export class ZombieInterface {
       this.groupPlan=null;this.accessPlan=null;this.previewCells=[];this.clearancePreview=null;
       if(entered||s.phase==='live')this.debug.inspect(null);
       // A siege's new tools are announced once, as a passing toast; they then sit in their Build categories.
-      const unlockText=s.phase==='live'&&!s.zombie.debug&&this.api.seeUnlocks().shown?this.unlockBriefing():null,aftermath=s.phase==='live'?this.aftermathNotice:null;
+      const seen=s.phase==='live'&&!s.zombie.debug?this.api.seeUnlocks():null;
+      const unlockText=seen?.shown?this.unlockBriefing(seen.eligibleLevel):null,aftermath=s.phase==='live'?this.aftermathNotice:null;
       if(unlockText||aftermath)this.notify([unlockText,aftermath].filter(Boolean).join(' · '),false,unlockText?8000:9000,true);
       if(false&&scentedAssets(s).some(a=>{const tiles=a.pieces?.length?a.pieces:Array.from({length:a.w*a.h},(_,i)=>({x:a.x+i%a.w,y:a.y+Math.floor(i/a.w)}));return tiles.some(p=>s.zombie.fog?.explored[p.y*ZOMBIE_SIZE+p.x]&&scentAt(s,p.x,p.y)>=CONFIG.zombie.scent.levels.high);})){this.warnOnce('exposed','Exposed workplace: recent human activity may attract zombies');}
       this.aftermathNotice=null;
@@ -845,10 +850,17 @@ export class ZombieInterface {
       if(scentedAssets(s).some(a=>{const tiles=a.pieces?.length?a.pieces:Array.from({length:a.w*a.h},(_,i)=>({x:a.x+i%a.w,y:a.y+Math.floor(i/a.w)}));return tiles.some(p=>s.zombie.fog?.explored[p.y*ZOMBIE_SIZE+p.x]&&scentAt(s,p.x,p.y)>=CONFIG.zombie.scent.levels.high);}))this.warnOnce('exposed','Exposed workplace: recent human activity may attract zombies');
     }
     if(!entered&&this.lastSiegeIndex!=null&&s.siegeIndex>this.lastSiegeIndex){
-      const unlockText=!s.zombie.debug&&this.api.seeUnlocks().shown?this.unlockBriefing():null;
+      const seen=!s.zombie.debug?this.api.seeUnlocks():null,unlockText=seen?.shown?this.unlockBriefing(seen.eligibleLevel):null;
       this.notify([`Horde ${s.siegeIndex-1} beaten · checkpoint saved`,unlockText].filter(Boolean).join(' · '),false,unlockText?9000:6000,true);
       this.save();this.dataKey='';
     }
+    // Technologies arrive when builders finish a keep upgrade, not before.
+    const keepLevel=s.zombie.keep?.level??1;
+    if(!entered&&this.lastKeepLevel!=null&&keepLevel>this.lastKeepLevel&&s.phase==='live'){
+      const brief=this.keepBriefing(keepLevel);
+      this.notify(brief,false,9000,true);this.dataKey='';
+    }
+    this.lastKeepLevel=keepLevel;
     this.lastHordeActive=hordeActive;this.lastSiegeIndex=s.siegeIndex;
     if(!this.toolAllowed())this.setSideTab(this.sideTab,false);
     if(s.phase==='live'){
@@ -1176,7 +1188,10 @@ export class ZombieInterface {
   // Keep repair (SPEC §16.15). Prices come from the api's own quote.
   keepInfo(){
     const z=this.state.zombie,q=this.api.keepUpgradeQuote(),n=q.next,count=[...z.archers,...z.reserve].filter(a=>a.hp>0).length;
-    const upgrade=`<p>Keep level ${q.level} · Soldiers ${count} / ${garrisonCap(this.state)}</p>${n?`<p>Level ${n.level}: ${n.cost} salvage · Requires Siege ${n.siege}</p><p>Soldiers ${n.military} · Keep HP ×${n.hpMult} · Door HP ×${n.doorMult} · Mounts ${n.mounts}</p>`:''}<button data-action="upgradeKeep" ${q.ok?'':'disabled'} title="${esc(q.reason||'Upgrade keep')}">Upgrade keep</button>${q.reason?`<p class="zombie-hint">${esc(q.reason)}</p>`:''}<p class="zombie-hint">Keep upgrades cannot be undone and clear construction undo history.</p>`;
+    // Keep upgrades are built by the Builders crew (DESIGN_DECISIONS 2026-12-23).
+    const p=q.project,nextLine=n?`<p>Next: Level ${n.level} · ${n.cost} salvage · ${n.seconds} s for one builder · ${q.eligible?'available now':`available at Siege ${n.siege}`}</p><p>Soldiers ${n.military} · Keep HP ×${n.hpMult} · Door HP ×${n.doorMult}${n.mounts?` · Mounts ${n.mounts}`:''}</p>${n.unlocks.length?`<p class="zombie-keep-unlocks">Unlocks: ${esc(n.unlocks.join(', '))}</p>`:''}`:'<p>Maximum keep level.</p>';
+    const project=p?`<div class="zombie-keep-project" data-keep-project="${p.id}"><p>Upgrading to Level ${p.level} · ${Math.floor(p.progress*100)}% · <b>${esc(p.status)}</b>${p.secondsRemaining!=null?` · ~${Math.ceil(p.secondsRemaining)} s`:''}</p><div class="meter progress"><i style="width:${(p.progress*100).toFixed(1)}%"></i></div><p class="zombie-hint">The keep stays in use. Benefits and technologies arrive when the builders finish. Builders: Economy tab.</p><button data-action="cancelKeepUpgrade" data-value="${p.id}">Cancel upgrade · +${p.refund}</button></div>`:'';
+    const upgrade=`<p>Keep level ${q.level} · Soldiers ${count} / ${garrisonCap(this.state)}</p>${project||nextLine}${p?'':`<button data-action="upgradeKeep" ${q.ok?'':'disabled'} title="${esc(q.reason||'Upgrade keep')}">Upgrade keep${n?` · ${salvage(n.cost)}`:''}</button>${q.reason&&n?`<p class="zombie-hint">${esc(q.reason)}</p>`:''}`}`;
     let r=this.api.keepRepair(),head=`<h2>Keep · Centre</h2><div class="zombie-inspection-hp">${health(r.hp,r.maxHp)}</div>${this.state.phase==='live'?`<p>Civilian housing ${z.civilians.filter(c=>c.alive!==false).length}/${this.economy.housing} · Food held ${z.keep.food}/${CONFIG.zombie.economy.keepCapacity}</p>${upgrade}`:this.doorLine()}`;
     const threats=[...(this.alertMemory?.active.values()??[])].filter(({alert})=>alert.keep);
     // Threats show whether or not a repair is on offer: a safe repair can be
@@ -1332,12 +1347,15 @@ export class ZombieInterface {
   surfaceName(access){const h=access.height;return h===CONFIG.zombie.keepHeight?'Keep roof':h>0?`${h===CONFIG.zombie.highWallHeight?'High battlement':'Battlement'}, height ${h}`:'Ground';}
   accessText(access){const n=access.stairs.length;return `${this.surfaceName(access)} · reached from the keep${n?` by ${n} staircase${n>1?'s':''}`:''} · `;}
   // Plain text: shown as a canvas toast and in the status line, never as markup.
-  unlockBriefing(){
-    const siege=Object.keys(SIEGE_UNLOCKS).map(Number).reverse().find(index=>index<=this.state.siegeIndex&&
-      releasedUnlocks(index).some(key=>unlocked(this.state,key)));
-    const briefing=SIEGE_UNLOCKS[siege];
-    if(!briefing)return '';
-    return `${briefing.title} · New: ${releasedUnlocks(siege).map(key=>UNLOCKS[key].name).join(', ')}`;
+  // Surviving a horde only makes a keep upgrade available (DESIGN_DECISIONS 2026-12-23).
+  unlockBriefing(level){
+    const brief=KEEP_UNLOCKS[level];if(!brief)return '';
+    const names=releasedUnlocks(level).map(key=>UNLOCKS[key].name);
+    return `Keep Level ${level} upgrade available · select the keep${names.length?` · unlocks ${names.join(', ')}`:''}`;
+  }
+  keepBriefing(level){
+    const brief=KEEP_UNLOCKS[level],names=releasedUnlocks(level).map(key=>UNLOCKS[key].name);
+    return `${brief?.title??`Keep Level ${level}`} complete${names.length?` · New: ${names.join(', ')}`:` · Military capacity ${garrisonCap(this.state)}`}`;
   }
   resultsCard(){
     const r=this.api.results();if(!r)return '';const won=r.result==='victory',lost=r.archersLost??0;

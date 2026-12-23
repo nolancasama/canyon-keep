@@ -8,14 +8,27 @@ const lastSiege = COMMAND_SLOTS.length;
 // the garrison cap. Encounters read siegeIndex and never see it.
 export const allUnlocked = state => !!state.zombie?.debug?.unlockAll;
 
+// Technology follows the completed keep level, never siege progression alone
+// (DESIGN_DECISIONS 2026-12-23). A keep upgrade still under construction
+// unlocks nothing.
+export const keepLevel = state => state.zombie?.keep?.level ?? 1;
 export function unlocked(state, key) {
-  return Object.hasOwn(UNLOCKS, key) && (allUnlocked(state) || state.siegeIndex >= UNLOCKS[key].siege);
+  return Object.hasOwn(UNLOCKS, key) && (allUnlocked(state) || keepLevel(state) >= UNLOCKS[key].keep);
+}
+
+// Why a technology is unavailable: the keep level it needs and, when that
+// upgrade is not yet available, the siege that makes it so.
+export function lockReason(state, key) {
+  const { name, keep, siege } = UNLOCKS[key];
+  const building = (state.zombie?.blueprints ?? []).some(bp => bp.kind === 'keep' && bp.level === keep);
+  const when = building ? 'keep upgrade under construction' : keepLevel(state) + 1 < keep ? `reach Keep Level ${keep - 1} first`
+    : state.siegeIndex < siege ? `upgrade available at Siege ${siege}` : 'upgrade the keep';
+  return `Locked: ${name} requires Keep Level ${keep} (${when})`;
 }
 
 export function lockedTool(state, key) {
   if (!Object.hasOwn(UNLOCKS, key) || unlocked(state, key)) return null;
-  const { name, siege } = UNLOCKS[key];
-  return { ok: false, locked: true, reason: `Locked: ${name} unlocks at Siege ${siege}` };
+  return { ok: false, locked: true, reason: lockReason(state, key), keepLevel: UNLOCKS[key].keep };
 }
 
 export function commandSlots(state) {
@@ -28,8 +41,8 @@ export function garrisonCap(state) {
   return allUnlocked(state) ? Math.max(cap,housing(state),CONFIG.zombie.economy.debugHousing) : cap;
 }
 
-export function unlocksAt(siege) {
-  return Object.keys(UNLOCKS).filter(key => UNLOCKS[key].siege === siege);
+export function unlocksAtLevel(level) {
+  return Object.keys(UNLOCKS).filter(key => UNLOCKS[key].keep === level);
 }
 
 export function campaignStage(state) {

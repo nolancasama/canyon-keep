@@ -1,3 +1,4 @@
+import { applyKeepLevel } from '../src/sim/zombie/blueprints.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { CONFIG } from '../src/config.js';
@@ -58,7 +59,7 @@ test('recruit quotes match costs and new civilians fill vacancies',()=>{
   for(const kind of ['archer','sniper','flamer','survivor']) {
     const q=g.api.recruitQuote(kind);
     assert.equal(q.food,E.foodCosts[kind]);assert.equal(q.housing,1);
-    if(kind==='sniper'||kind==='flamer') assert.equal(q.reason,'Not yet unlocked');
+    if(kind==='sniper'||kind==='flamer') assert.match(q.reason,/^Locked: .* requires Keep Level/);
   }
   const f=place(g,'farm',35,35);
   for(const c of workers(g,f)) {c.job='idle';c.site=null;}
@@ -76,12 +77,14 @@ test('recruit quotes explain refusals and recruiting deducts the quoted costs',(
   ok(g.api.recruit(1,'archer'));
   assert.equal(g.state.salvage,salvage-q.salvage);assert.equal(totalFood(g.state),food-q.food);
   ok(g.api.dismiss([g.z.reserve[0].id]));
-  g.state.siegeIndex=5;g.state.salvage=CONFIG.zombie.sniper.cost-1;assert.equal(g.api.recruitQuote('sniper').reason,'Not enough salvage');
+  g.state.siegeIndex=5;applyKeepLevel(g.state,3);g.state.salvage=CONFIG.zombie.sniper.cost-1;assert.equal(g.api.recruitQuote('sniper').reason,'Not enough salvage');
   g.state.salvage=10000;g.z.keep.food=0;assert.equal(g.api.recruitQuote('archer').reason,'Not enough food');
   g.z.keep.food=E.keepCapacity;g.z.legacyHousing=0;
   while(g.api.recruitQuote('survivor').ok) ok(g.api.takeInSurvivor());
   assert.equal(g.api.recruitQuote('survivor').reason,'Housing full');
   assert.equal(g.api.recruitQuote('archer').ok,true,'civilian housing does not limit soldiers');
-  ok(g.api.recruit(1,'archer'));
+  // Keep level 3 holds 20 soldiers: fill it.
+  for(;;){g.z.keep.food=E.keepCapacity;if(!g.api.recruitQuote('archer').ok)break;ok(g.api.recruit(1,'archer'));}
   assert.equal(g.api.recruitQuote('archer').reason,'Military capacity reached - upgrade the keep');
+  assert.equal([...g.z.archers,...g.z.reserve].filter(a=>a.hp>0).length,CONFIG.zombie.keepLevels[2].military);
 });

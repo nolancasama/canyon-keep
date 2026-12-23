@@ -6,7 +6,7 @@
 import { CONFIG } from '../../config.js';
 import { W } from './graph.js';
 import { footprintOccupancy, applyFootprintMoves } from './occupancy.js';
-import { recordBlueprintTransaction, pruneBlueprintHistory } from './construction.js';
+import { recordBlueprintTransaction, pruneBlueprintHistory, clearHistory } from './construction.js';
 
 const rules = () => CONFIG.zombie.construction;
 const fail = reason => ({ ok: false, reason });
@@ -71,10 +71,48 @@ export function planConstruction(state, kind, settle, mutate) {
   return { ...result, blueprints: made.map(bp => bp.id) };
 }
 
+// Keep upgrades (DESIGN_DECISIONS 2026-12-23) are a blueprint of their own
+// kind: no pieces, the keep's footprint as the site. Builders work from the
+// ground around it; the keep stays fully in use until the work is done.
+export const keepBlueprint = state => (state.zombie.blueprints ?? []).find(bp => bp.kind === 'keep') ?? null;
+export function startKeepUpgrade(state, level, cost) {
+  const z = state.zombie, k = z.keep, spec = CONFIG.zombie.keepLevels[level - 1];
+  const tiles = [];
+  for (let y = k.y; y < k.y + k.h; y++) for (let x = k.x; x < k.x + k.w; x++) tiles.push({ x, y });
+  state.salvage -= cost;
+  const bp = { id: state.nextId++, type: 'keep', kind: 'keep', level, tiles, pieces: [], replaces: [], cost, progress: 0, workers: 0,
+    status: 'Waiting for builders', priority: true, placedAt: state.time, seconds: spec.buildSeconds };
+  z.blueprints.push(bp);
+  return bp;
+}
+// The new level's benefits. Maximum HP rises by the difference only, so an
+// upgrade is never a repair; damage taken before or during the work stays.
+export function applyKeepLevel(state, level) {
+  const keep = state.zombie.keep, spec = CONFIG.zombie.keepLevels[level - 1];
+  const maxHp = Math.round(CONFIG.zombie.keepHp * spec.hpMult), doorMaxHp = Math.round(CONFIG.zombie.doorHp * spec.doorMult);
+  keep.level = level;
+  keep.hp += maxHp - keep.maxHp; keep.maxHp = maxHp;
+  keep.door.hp += doorMaxHp - keep.door.maxHp; keep.door.maxHp = doorMaxHp;
+  clearHistory(state);
+}
+function completeKeep(state, bp, settle) {
+  const z = state.zombie;
+  z.blueprints = z.blueprints.filter(b => b !== bp);
+  if (bp.level !== z.keep.level + 1) return { ok: false, reason: 'Keep level changed' };
+  applyKeepLevel(state, bp.level);
+  bp.status = 'Complete'; bp.progress = 1;
+  const log = completedLog(z);
+  log.push({ id: bp.id, type: 'keep', level: bp.level, tiles: bp.tiles, time: state.time });
+  if (log.length > 20) log.shift();
+  settle(state);
+  return { ok: true, id: bp.id, level: bp.level };
+}
+
 // Builders finished: the planned pieces replace what they upgrade, once no
 // one stands in the way (stage A occupancy rules decide who steps aside).
 export function completeBlueprint(state, bp, settle) {
   const z = state.zombie;
+  if (bp.kind === 'keep') return completeKeep(state, bp, settle);
   const current = new Map(z.structures.map(s => [s.id, s]));
   if (bp.replaces.some(id => !current.has(id))) {
     // What it upgraded is gone (demolished); the planned work is void.
@@ -152,18 +190,29 @@ export function blueprintModels(state) {
   const exp = rules().workerExponent;
   return (state.zombie.blueprints ?? []).map(bp => ({
     id: bp.id, type: bp.type, kind: bp.kind, tiles: bp.tiles.map(p => ({ ...p })), progress: bp.progress, workers: bp.workers,
-    status: bp.status, priority: bp.priority, cost: bp.cost,
+    status: bp.status, priority: bp.priority, cost: bp.cost, ...(bp.kind === 'keep' ? { level: bp.level } : {}),
     secondsRemaining: bp.workers > 0 ? (1 - bp.progress) * bp.seconds / bp.workers ** exp : null,
   }));
 }
 
-const STATUSES = new Set(['Waiting for builders', 'Interrupted by danger', 'Waiting for safe access', 'Waiting for footprint clearance']);
+const STATUSES = new Set(['Waiting for builders', 'Interrupted by danger', 'Waiting for safe access', 'Waiting for footprint clearance', 'Keep under attack', 'Paused by the alarm']);
 export function validateBlueprints(state, ids) {
   const z = state.zombie;
   if (z.blueprints === undefined) z.blueprints = [];
   if (!Array.isArray(z.blueprints) || !Number.isSafeInteger(z.builderCrew) || z.builderCrew < 0) throw new Error('Invalid blueprints');
   const tiles = new Set(), structureIds = new Set(z.structures.map(s => s.id));
   for (const bp of z.blueprints) {
+    if (bp?.kind === 'keep') {
+      if (!Number.isSafeInteger(bp.id) || ids.has(bp.id) || bp.type !== 'keep' || bp.level !== z.keep.level + 1 || !CONFIG.zombie.keepLevels[bp.level - 1] ||
+          z.blueprints.filter(b => b?.kind === 'keep').length !== 1 || !Array.isArray(bp.tiles) || !bp.tiles.length ||
+          !bp.tiles.every(p => p.x >= z.keep.x && p.x < z.keep.x + z.keep.w && p.y >= z.keep.y && p.y < z.keep.y + z.keep.h) ||
+          !Array.isArray(bp.pieces) || bp.pieces.length || !Array.isArray(bp.replaces) || bp.replaces.length ||
+          !Number.isSafeInteger(bp.cost) || bp.cost < 0 || !Number.isFinite(bp.progress) || bp.progress < 0 || bp.progress > 1 ||
+          typeof bp.priority !== 'boolean' || !Number.isFinite(bp.placedAt) || !(bp.seconds > 0) ||
+          !(STATUSES.has(bp.status) || /^Building \(\d+\)$/.test(bp.status))) throw new Error('Invalid blueprint');
+      ids.add(bp.id); bp.workers = 0;
+      continue;
+    }
     if (!bp || !Number.isSafeInteger(bp.id) || ids.has(bp.id) || typeof bp.type !== 'string' || !['build', 'upgrade'].includes(bp.kind) ||
         !Array.isArray(bp.tiles) || !bp.tiles.length || !Array.isArray(bp.pieces) || bp.pieces.length !== bp.tiles.length ||
         !Array.isArray(bp.replaces) || !bp.replaces.every(id => structureIds.has(id)) ||
