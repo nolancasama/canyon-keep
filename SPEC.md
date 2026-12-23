@@ -3819,17 +3819,21 @@ New campaigns generate a ruined city (`mapStyle: 'urban'`). Older saves and
 
 ### 16.42 Keep-level technology and worker-built keep upgrades (2026-12-23)
 
-Technology follows the **completed** keep level. Surviving hordes only makes
-the next keep upgrade available (`keepLevels[n].siege`); a player at Siege 9
-with a level-1 keep has level-1 technology.
+Technology follows the **completed** keep level. Keep upgrades need only the
+previous level, the scrap, an assigned builder crew and the construction time;
+there is **no siege requirement** (resource-based keep, DESIGN_DECISIONS
+2026-12-23). A player at Siege 9 with a level-1 keep has level-1 technology;
+a player at Siege 1 who builds keep level 3 has level-3 technology. Enemy
+progression (horde size, zombie types, composition, countdown) follows the
+siege number only and never reads the keep level.
 
-| Keep level | Available from | Scrap | Build time (1 builder) | Military cap | New technology |
+| Keep level | Requires | Scrap | Build time (1 builder) | Military cap | New technology |
 |---|---:|---:|---:|---:|---|
 | 1 | start | 0 | — | 12 | Walls, gates, stairs, half walls, trenches, walkways (and walkway stairs), houses, farms, granaries, archers; every ordinary command |
-| 2 | Siege 3 | 350 | 30 s | 16 | High walls, high gates, high stairs (and raising walls and gates in place) |
-| 3 | Siege 5 | 600 | 45 s | 20 | Snipers, explosive charges, scuttle and high scuttle connectors, the Detonate action |
-| 4 | Siege 7 | 900 | 60 s | 24 | Flying bridges, drawbridges, flamethrowers, Raise/Lower Drawbridge actions, Fire conditions |
-| 5 | Siege 9 | 1300 | 90 s | 30 | No new technology yet: the largest garrison and strongest keep |
+| 2 | Level 1 | 350 | 30 s | 16 | High walls, high gates, high stairs (and raising walls and gates in place) |
+| 3 | Level 2 | 600 | 45 s | 20 | Snipers, explosive charges, scuttle and high scuttle connectors, the Detonate action |
+| 4 | Level 3 | 900 | 60 s | 24 | Flying bridges, drawbridges, flamethrowers, Raise/Lower Drawbridge actions, Fire conditions |
+| 5 | Level 4 | 1300 | 90 s | 30 | No new technology yet: the largest garrison and strongest keep |
 
 - **Commands** (stances, fallbacks, multiple fallbacks, fallback conditions,
   orders, zones and counts, target priority, alarms and custom alarms,
@@ -3837,9 +3841,8 @@ with a level-1 keep has level-1 technology.
   Command slots still follow the siege (0, 1, 2, 2, 2, 3, 3, 4, 5, 5).
 - **Enforcement** is in the simulation API (previews, placements, lines,
   spans, conversions, recruitment, orders). The reason names the level and
-  when it can be had: `Locked: High Wall requires Keep Level 2 (upgrade
-  available at Siege 3 | upgrade the keep | reach Keep Level N−1 first | keep
-  upgrade under construction)`. Existing structures and recruited specialists
+  the next step: `Locked: High Wall requires Keep Level 2 (upgrade the keep |
+  reach Keep Level N−1 first | keep upgrade under construction)`. Existing structures and recruited specialists
   beyond the current level stay usable, repairable and refundable.
 - **The upgrade** is a `kind: 'keep'` blueprint over the keep footprint
   (`startKeepUpgrade`). Scrap is paid at once. Builders work from the ground
@@ -3852,9 +3855,18 @@ with a level-1 keep has level-1 technology.
   is paused. Only one keep project can exist. Cancelling refunds
   cost × (1 − 0.25 × progress) once. On completion the level, caps and HP
   deltas apply and the new technology becomes available immediately.
-- The debug sandbox and instant fixtures complete the upgrade at once.
-- Notifications: reaching an upgrade's siege says the upgrade is available;
-  finishing the upgrade names the new technology. The Build palette shows
+- The quote refuses, in order: outside the live campaign, maximum level,
+  a project already under way, the keep under attack, `Not enough salvage`,
+  `No builders assigned (Economy tab)` (builder crew 0). A builder crew
+  withdrawn after the start leaves the project `Waiting for builders`.
+- The debug sandbox and instant fixtures complete the upgrade at once and
+  skip the builder check.
+- Notifications: once per siege (at the campaign start and after each horde
+  is beaten), if the next upgrade is affordable and not under way, a toast says
+  `Keep Level N upgrade affordable · select the keep · unlocks …`; finishing
+  the upgrade names the new technology. The keep panel shows the next level's
+  scrap, build time, `ready to build` or the salvage still needed, benefits
+  and unlocks, and the progress of an upgrade under way. The Build palette shows
   locked tools disabled, with price, `Keep N` and the reason.
 - Saves stay v13: the keep blueprint is validated strictly (next level only,
   one at most, footprint inside the keep).

@@ -8,8 +8,7 @@ test('keep upgrades gate recruitment and preserve existing damage', () => {
   const g = zombieGameAt(1, 123, { keepLevel: 1 }), keep = g.z.keep;
   assert.equal(g.api.recruitQuote('archer').reason, 'Military capacity reached - upgrade the keep');
   assert.equal(g.api.recruit(1).reason, 'Military capacity reached - upgrade the keep');
-  assert.equal(g.api.keepUpgradeQuote().reason, 'Requires Siege 3');
-  g.state.siegeIndex = 3;
+  assert.equal(g.api.keepUpgradeQuote().ok, true, 'no siege requirement');
   const salvage = g.state.salvage;
   keep.hp -= 100; keep.door.hp -= 25;
   const hpDamage = keep.maxHp - keep.hp, doorDamage = keep.door.maxHp - keep.door.hp;

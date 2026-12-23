@@ -36,11 +36,12 @@ const descriptions = {
 };
 
 const progression = CONFIG.zombie.progression;
-// Each technology needs a keep level; `siege` is when that keep upgrade first
-// becomes available (CONFIG.zombie.keepLevels).
+// Each technology needs a completed keep level. Keep upgrades need only the
+// previous level, salvage and builders, never a siege (DESIGN_DECISIONS
+// 2026-12-23, resource-based keep).
 export const UNLOCKS = Object.fromEntries(Object.entries(descriptions).map(([key, [name, purpose]]) => {
   const keep = progression.unlockKeepLevels[key];
-  return [key, { keep, siege: CONFIG.zombie.keepLevels[keep - 1].siege, name, purpose }];
+  return [key, { keep, name, purpose }];
 }));
 export const COMMAND_SLOTS = progression.commandSlots;
 // Technologies announced to the player (the rest are internal flags).
@@ -58,15 +59,17 @@ export const KEEP_UNLOCKS = {
   5: { title: 'Keep Level 5 — Citadel', why: 'The largest garrison and the strongest keep.' },
 };
 
+// Siege titles describe the threat only. Technology follows the keep level,
+// never the siege (DESIGN_DECISIONS 2026-12-23, resource-based keep).
 export const SIEGE_UNLOCKS = {
-  1: { title: 'Siege 1 — First Contact', why: 'Walls and gates shape the approach. Stairs give archers a way onto the battlements and fallbacks give them somewhere to go if a post is overrun.' },
-  2: { title: 'Siege 2 — The Growing Pile', why: 'Half walls slow concentrated attacks. Use the delay to shoot into the approach before corpses pile against your main line.' },
-  3: { title: 'Siege 3 — Divided Forces', why: 'Ditches buy time against fast attackers. Walkways carry defenders between sections above the horde, but a crowd beneath a manned walkway brings it down. Cover each announced route and leave room to shift defenders between them.' },
-  4: { title: 'Siege 4 — The Second Line', why: 'High walls take more bodies to climb, high stairs give archers access, and High Gates join the high battlements above a ground passage.' },
-  5: { title: 'Siege 5 — Priority Targets', why: 'Brutes hit harder and batter gates. Snipers on high walls or the keep roof pick them off from 12 tiles, but carry few rounds and are helpless at close quarters. Groups can now be ordered to target a zombie type first.' },
-  6: { title: 'Siege 6 — Desperate Measures', why: 'Charges can thin a crowded rush and clear heaps. Scuttle connectors let you cut off a captured walkway after your archers withdraw.' },
-  7: { title: 'Siege 7 — Elevated Defenses', why: 'Flying bridges join fighting positions across open ground. Drawbridges give defenders a retreat across the gap, then let them cut the route behind them.' },
-  8: { title: 'Siege 8 — Trial by Fire', why: 'Huge, dense waves. Flamethrowers set a packed approach alight, but fire spreads, burns wooden gates and bridges, ruins the remains you sell, and burning zombies can shake your defenders. Keep them out of stone corridors you need intact, and friends out of the flame.' },
+  1: { title: 'Siege 1 — First Contact', why: 'A first horde tests the approach. Shape it with walls and gates and give archers somewhere to fall back to.' },
+  2: { title: 'Siege 2 — The Growing Pile', why: 'Concentrated attacks pile corpses against your main line. Thin them before the heap becomes a ramp.' },
+  3: { title: 'Siege 3 — Divided Forces', why: 'Fast attackers arrive on several routes. Cover each announced route and leave room to shift defenders between them.' },
+  4: { title: 'Siege 4 — The Second Line', why: 'Larger waves climb standard walls more easily. A stronger inner line pays off.' },
+  5: { title: 'Siege 5 — Priority Targets', why: 'Brutes hit harder and batter gates. Order groups to target them first.' },
+  6: { title: 'Siege 6 — Desperate Measures', why: 'Crowded rushes and high heaps threaten to overrun battlements.' },
+  7: { title: 'Siege 7 — Elevated Defenses', why: 'Waves strike sections far apart. Positions that cannot reinforce each other fall one by one.' },
+  8: { title: 'Siege 8 — Trial by Fire', why: 'Huge, dense waves pack the approach.' },
   9: { title: 'Siege 9 — The Great Encirclement', why: 'Attacks start on every front together. Spread the garrison and prepare routes to reinforce weak sections.' },
   10: { title: 'Siege 10 — The Last Stand', why: 'Fast runners, brutes and heavy follow-up waves test the whole castle. Combine your defences and keep an escape route to the refuge.' },
 };

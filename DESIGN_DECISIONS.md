@@ -4067,3 +4067,37 @@ directly (the user said "do yourself"). Rules: SPEC §16.42–16.44.
 - Older urban saves keep their rubble and payouts (no `urbanVersion`) and get
   the new rendering (reclaimed lobe, foundations, props), which changes no
   gameplay state.
+
+## 2026-12-23 — Resource-based keep progression (supersedes the siege gate)
+
+The user's follow-up plan, accepted. Implemented by Claude directly. Rules:
+SPEC §16.42 (revised).
+
+- **Keep upgrades need no siege.** The previous level, the scrap, an assigned
+  builder crew and the build time are enough. `keepLevels[n].siege` and
+  `UNLOCKS[key].siege` are removed. Why: technology should be earned through
+  the economy, letting players get ahead of or fall behind the horde.
+  Rejected: keeping a softer siege floor (for example "Siege 2 for Level 3"),
+  which the user's plan ruled out.
+- **Builders are a requirement** (`No builders assigned (Economy tab)` when
+  the builder crew is 0), as the plan lists them. Withdrawing builders after
+  the start leaves the project waiting, as any blueprint does. The debug
+  sandbox and instant fixtures skip the check.
+- **Enemy progression** already read only `siegeIndex`; a test now proves
+  that horde timing, size and schedule are identical with and without a keep
+  upgrade.
+- **Notification**: the siege "upgrade available" toast became a once-per-
+  siege "upgrade affordable" reminder (campaign start and each beaten horde),
+  shown only when the next level is affordable and not under way. Why: the
+  earlier playtest question was whether players find the keep upgrade at all.
+- **Siege descriptions** (`SIEGE_UNLOCKS[].why`, not shown to players today)
+  rewritten to describe threats only, with no technology claims.
+- **Test fixtures** keep their siege-N keep levels (2 by Siege 3, 3 by 5, 4 by
+  7, 5 by 9) as an explicit fixture convention (`fixtureKeepLevel`), not a
+  game rule.
+- **Balance not changed**, as asked. Open question: starting salvage is 1 500,
+  so a player can buy Levels 2 and 3 (950) at once and field snipers and
+  charges in horde 1. Watch this in playtesting; the levers are starting
+  salvage or upgrade costs.
+- Saves stay v13; no saved field changed meaning (`seenUnlocks` still holds
+  the last siege seen).

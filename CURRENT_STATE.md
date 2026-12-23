@@ -1,6 +1,16 @@
 # Current State
 
 ## Status
+**Resource-based keep progression (2026-12-23, later).** Keep upgrades no
+longer need a siege: previous level + scrap + builder crew > 0 + build time
+(DESIGN_DECISIONS same date; SPEC §16.42 revised). Toast "Keep Level N upgrade
+affordable" once per siege when affordable. Enemy progression proven
+independent of keep level. Tests: `npm run test:zombie` 705/705; `npm test`
+13 known Frontier failures only; `npm run e2e` 45/45 (Apple A18 Pro).
+**Open balance question:** 1 500 starting salvage buys keep Levels 2+3 at
+once, so snipers and charges can be fielded in horde 1. Not rebalanced (user
+asked not to). The siege-based wording in the entry below is superseded.
+
 **Keep-based technology, worker-built keep upgrades, sealed-keep hordes,
 buried streets (2026-12-23).** The user's 26-section plan, accepted with
 amendments (DESIGN_DECISIONS 2026-12-23; SPEC §16.42-16.44). Save stays v13.

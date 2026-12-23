@@ -274,5 +274,5 @@ test('zombie High Gate: locked palette, instant upgrades and high battlement bod
   const a=z.archers[0];isolate(a,30,40,1);ui.select('select');ui.selectedIds.clear();ui.camera.zoom=1.5;ui.centerOn(gate);click(body(a));assert.deepEqual([...ui.selectedIds],[a.id]);
   const locked=fixture(t,1);
   assert.doesNotMatch(locked.ui.el.palette.innerHTML,/data-tool="highgate"/);
-  assert.match(locked.ui.el.palette.innerHTML,/data-locked-tool="highgate" disabled[^>]*title="High Gate — Locked. High Gate requires Keep Level 2 \(upgrade available at Siege 3\)/);
+  assert.match(locked.ui.el.palette.innerHTML,/data-locked-tool="highgate" disabled[^>]*title="High Gate — Locked. High Gate requires Keep Level 2 \(upgrade the keep\)/);
 });

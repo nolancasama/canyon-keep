@@ -27,15 +27,17 @@ export function zombieGame(seed=123,{instant=true,builders=0}={}) {
 
 // Isolate a late tool's mechanics at the siege where it is legal to build.
 // Keep the starting garrison so the fixture's battle conditions stay fixed.
-// Technology follows the keep level (DESIGN_DECISIONS 2026-12-23): by
-// default the fixture has completed every keep upgrade that siege allows.
-// Pass { keepLevel } to fix it (keep-progression tests use 1).
+// Technology follows the keep level (DESIGN_DECISIONS 2026-12-23). Fixture
+// convention, not a game rule: a siege-N fixture has the keep level a steady
+// player would have by then (keep 2 at Siege 3, 3 at 5, 4 at 7, 5 at 9); keep
+// upgrades themselves need no siege. Pass { keepLevel } to fix it.
+export const fixtureKeepLevel = siegeIndex => [1, 3, 5, 7, 9].filter(s => s <= siegeIndex).length;
 export function zombieGameAt(siegeIndex, seed=123, { keepLevel = null } = {}) {
   const g = zombieGame(seed);
   const { entries, count, announcement } = encounterAt(siegeIndex, seed);
   g.state.siegeIndex = siegeIndex;
   Object.assign(g.z, { survived: siegeIndex - 1, entries, totalZombies: count, announcement });
-  const level = keepLevel ?? CONFIG.zombie.keepLevels.findLastIndex(l => l.siege <= siegeIndex) + 1;
+  const level = keepLevel ?? fixtureKeepLevel(siegeIndex);
   if (level > 1) applyKeepLevel(g.state, level);
   return g;
 }

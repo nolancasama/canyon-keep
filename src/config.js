@@ -357,13 +357,14 @@ CONFIG.zombie = {
   civilians: { speed:1.2, contactRadius:.6, contactSeconds:1, commuteCap:40 },
   keepHp: 2200, keepDamageFactor: 0.5, keepHeight: 3.5,
   // buildSeconds: one builder's simulation time for the upgrade to this level
-  // (worker construction, DESIGN_DECISIONS 2026-12-23).
+  // (worker construction, DESIGN_DECISIONS 2026-12-23). No siege requirement:
+  // the previous level, salvage and builders are enough (DESIGN_DECISIONS 2026-12-23, resource-based keep).
   keepLevels: [
-    {siege:1,cost:0,military:12,hpMult:1,doorMult:1,visualHeight:1,mounts:0},
-    {siege:3,cost:350,buildSeconds:30,military:16,hpMult:1.25,doorMult:1.25,visualHeight:1,mounts:0},
-    {siege:5,cost:600,buildSeconds:45,military:20,hpMult:1.5,doorMult:1.5,visualHeight:1.5,mounts:0},
-    {siege:7,cost:900,buildSeconds:60,military:24,hpMult:1.8,doorMult:1.75,visualHeight:1.5,mounts:2},
-    {siege:9,cost:1300,buildSeconds:90,military:30,hpMult:2.2,doorMult:2,visualHeight:1.5,mounts:4},
+    {cost:0,military:12,hpMult:1,doorMult:1,visualHeight:1,mounts:0},
+    {cost:350,buildSeconds:30,military:16,hpMult:1.25,doorMult:1.25,visualHeight:1,mounts:0},
+    {cost:600,buildSeconds:45,military:20,hpMult:1.5,doorMult:1.5,visualHeight:1.5,mounts:0},
+    {cost:900,buildSeconds:60,military:24,hpMult:1.8,doorMult:1.75,visualHeight:1.5,mounts:2},
+    {cost:1300,buildSeconds:90,military:30,hpMult:2.2,doorMult:2,visualHeight:1.5,mounts:4},
   ],
   wallHeight: 2, highWallHeight: 3, halfWallHeight: 0.55, wallHp: 150,
   prices: { wall: 10, stairs: 15, highwall: 28, highstairs: 33, halfwall: 4, ditch: 6, connector: 30, highconnector: 48, gate: 40, highgate: 70, bridge: 20, drawbridge: 45, walkway: 6, walkwaystairs: 11, charge: 70 },

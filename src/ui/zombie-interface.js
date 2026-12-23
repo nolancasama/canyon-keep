@@ -1189,7 +1189,7 @@ export class ZombieInterface {
   keepInfo(){
     const z=this.state.zombie,q=this.api.keepUpgradeQuote(),n=q.next,count=[...z.archers,...z.reserve].filter(a=>a.hp>0).length;
     // Keep upgrades are built by the Builders crew (DESIGN_DECISIONS 2026-12-23).
-    const p=q.project,nextLine=n?`<p>Next: Level ${n.level} · ${n.cost} salvage · ${n.seconds} s for one builder · ${q.eligible?'available now':`available at Siege ${n.siege}`}</p><p>Soldiers ${n.military} · Keep HP ×${n.hpMult} · Door HP ×${n.doorMult}${n.mounts?` · Mounts ${n.mounts}`:''}</p>${n.unlocks.length?`<p class="zombie-keep-unlocks">Unlocks: ${esc(n.unlocks.join(', '))}</p>`:''}`:'<p>Maximum keep level.</p>';
+    const p=q.project,nextLine=n?`<p>Next: Level ${n.level} · ${n.cost} salvage · ${n.seconds} s for one builder · ${this.state.salvage>=n.cost?'ready to build':`${n.cost-Math.floor(this.state.salvage)} more salvage needed`}</p><p>Soldiers ${n.military} · Keep HP ×${n.hpMult} · Door HP ×${n.doorMult}${n.mounts?` · Mounts ${n.mounts}`:''}</p>${n.unlocks.length?`<p class="zombie-keep-unlocks">Unlocks: ${esc(n.unlocks.join(', '))}</p>`:''}`:'<p>Maximum keep level.</p>';
     const project=p?`<div class="zombie-keep-project" data-keep-project="${p.id}"><p>Upgrading to Level ${p.level} · ${Math.floor(p.progress*100)}% · <b>${esc(p.status)}</b>${p.secondsRemaining!=null?` · ~${Math.ceil(p.secondsRemaining)} s`:''}</p><div class="meter progress"><i style="width:${(p.progress*100).toFixed(1)}%"></i></div><p class="zombie-hint">The keep stays in use. Benefits and technologies arrive when the builders finish. Builders: Economy tab.</p><button data-action="cancelKeepUpgrade" data-value="${p.id}">Cancel upgrade · +${p.refund}</button></div>`:'';
     const upgrade=`<p>Keep level ${q.level} · Soldiers ${count} / ${garrisonCap(this.state)}</p>${project||nextLine}${p?'':`<button data-action="upgradeKeep" ${q.ok?'':'disabled'} title="${esc(q.reason||'Upgrade keep')}">Upgrade keep${n?` · ${salvage(n.cost)}`:''}</button>${q.reason&&n?`<p class="zombie-hint">${esc(q.reason)}</p>`:''}`}`;
     let r=this.api.keepRepair(),head=`<h2>Keep · Centre</h2><div class="zombie-inspection-hp">${health(r.hp,r.maxHp)}</div>${this.state.phase==='live'?`<p>Civilian housing ${z.civilians.filter(c=>c.alive!==false).length}/${this.economy.housing} · Food held ${z.keep.food}/${CONFIG.zombie.economy.keepCapacity}</p>${upgrade}`:this.doorLine()}`;
@@ -1347,11 +1347,11 @@ export class ZombieInterface {
   surfaceName(access){const h=access.height;return h===CONFIG.zombie.keepHeight?'Keep roof':h>0?`${h===CONFIG.zombie.highWallHeight?'High battlement':'Battlement'}, height ${h}`:'Ground';}
   accessText(access){const n=access.stairs.length;return `${this.surfaceName(access)} · reached from the keep${n?` by ${n} staircase${n>1?'s':''}`:''} · `;}
   // Plain text: shown as a canvas toast and in the status line, never as markup.
-  // Surviving a horde only makes a keep upgrade available (DESIGN_DECISIONS 2026-12-23).
+  // A reminder that the next keep upgrade is affordable; sieges unlock nothing (DESIGN_DECISIONS 2026-12-23, resource-based keep).
   unlockBriefing(level){
     const brief=KEEP_UNLOCKS[level];if(!brief)return '';
     const names=releasedUnlocks(level).map(key=>UNLOCKS[key].name);
-    return `Keep Level ${level} upgrade available · select the keep${names.length?` · unlocks ${names.join(', ')}`:''}`;
+    return `Keep Level ${level} upgrade affordable · select the keep${names.length?` · unlocks ${names.join(', ')}`:''}`;
   }
   keepBriefing(level){
     const brief=KEEP_UNLOCKS[level],names=releasedUnlocks(level).map(key=>UNLOCKS[key].name);

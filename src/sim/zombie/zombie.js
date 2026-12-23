@@ -1183,19 +1183,23 @@ export function zombieApi(getState,setState,returnToTitle) {
         byCategory:{damaged:list('damaged'),destroyed:list('destroyed'),scuttled:list('scuttled')},
         skipped:skipped.map(({keep,type,x,y,category,reason})=>keep?{keep:true,category,reason}:{type,x,y,category,reason})};
     }),
-    // Keep upgrades (DESIGN_DECISIONS 2026-12-23): surviving hordes makes the
-    // next level available; builders complete it over simulation time and
-    // only then do its benefits and technologies arrive.
+    // Keep upgrades (DESIGN_DECISIONS 2026-12-23, resource-based keep): the
+    // previous level, salvage and builders are enough, whatever the siege.
+    // Builders complete it over simulation time and only then do its benefits
+    // and technologies arrive.
     keepUpgradeQuote:run(state=>{
       const level=state.zombie.keep.level, spec=rules().keepLevels[level], project=keepBlueprint(state);
-      const next=spec?{level:level+1,cost:spec.cost,siege:spec.siege,military:spec.military,hpMult:spec.hpMult,doorMult:spec.doorMult,mounts:spec.mounts,
+      const next=spec?{level:level+1,cost:spec.cost,military:spec.military,hpMult:spec.hpMult,doorMult:spec.doorMult,mounts:spec.mounts,
         seconds:spec.buildSeconds,unlocks:unlocksAtLevel(level+1).filter(key=>CAMPAIGN_UNLOCK_KEYS.has(key)).map(key=>UNLOCKS[key].name)}:null;
+      const quick=instant(state)||state.zombie.instantConstruction||state.zombie.debug;
+      const builders=state.zombie.builderCrew>0;
       const reason=!prep(state)?'Live campaign only':!next?'Maximum level':project?'Keep upgrade under construction':
-        keepDanger(state,rules().safety.keepUpgradeSeconds)?'The keep is under attack':state.siegeIndex<next.siege?`Requires Siege ${next.siege}`:state.salvage<next.cost?'Not enough salvage':null;
+        keepDanger(state,rules().safety.keepUpgradeSeconds)?'The keep is under attack':state.salvage<next.cost?'Not enough salvage':
+        !quick&&!builders?'No builders assigned (Economy tab)':null;
       const progress=project?{id:project.id,level:project.level,progress:project.progress,status:project.status,workers:project.workers,
         secondsRemaining:project.workers>0?(1-project.progress)*project.seconds/project.workers**rules().construction.workerExponent:null,
         refund:Math.floor(project.cost*(1-rules().construction.cancelPenalty*project.progress))}:null;
-      return {level,next,ok:!reason,reason,eligible:!!next&&state.siegeIndex>=next.siege,project:progress,military:garrisonCap(state)};
+      return {level,next,ok:!reason,reason,eligible:!!next,project:progress,military:garrisonCap(state)};
     }),
     upgradeKeep:run(state=>{
       const quote=api.keepUpgradeQuote();if(!quote.ok) return quote;
@@ -1315,7 +1319,7 @@ export function zombieApi(getState,setState,returnToTitle) {
       const salvage=kind==='survivor'?0:recruitCostOf(kind),food=rules().economy.foodCosts[kind];
       const locked=kind==='survivor'?null:lockedTool(state,UNIT_KEY[kind]);
       const check=recruitmentCheck(state,1,kind,salvage,garrisonCap(state));
-      return {kind,salvage,food,housing:1,unlocked:!locked,unlockSiege:kind==='survivor'?null:UNLOCKS[UNIT_KEY[kind]]?.siege??null,
+      return {kind,salvage,food,housing:1,unlocked:!locked,
         unlockKeep:kind==='survivor'?null:UNLOCKS[UNIT_KEY[kind]]?.keep??null,
         ok:!locked&&check.ok,reason:locked?locked.reason:check.reason==='Housing capacity reached'?'Housing full':check.reason??null};
     }),
@@ -1372,10 +1376,10 @@ export function zombieApi(getState,setState,returnToTitle) {
     seeUnlocks:run(state=>{
       if(!prep(state)) return fail('Live campaign only');
       const z=state.zombie;
-      // Surviving hordes makes a keep upgrade available; it unlocks nothing
-      // by itself (DESIGN_DECISIONS 2026-12-23).
-      const level=rules().keepLevels.findIndex(l=>l.siege===state.siegeIndex)+1;
-      const shown=state.siegeIndex>z.seenUnlocks&&level>1&&z.keep.level<level;
+      // Once per siege, a reminder when the next keep upgrade is affordable.
+      // Sieges unlock nothing (DESIGN_DECISIONS 2026-12-23, resource-based keep).
+      const level=z.keep.level+1,spec=rules().keepLevels[level-1];
+      const shown=state.siegeIndex>z.seenUnlocks&&!!spec&&!keepBlueprint(state)&&state.salvage>=spec.cost;
       if(state.siegeIndex>z.seenUnlocks) z.seenUnlocks=state.siegeIndex;
       return {ok:true,shown,...(shown?{eligibleLevel:level}:{})};
     }),

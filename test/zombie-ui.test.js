@@ -206,31 +206,32 @@ test('zombie UI: Economy jobs, logistics overlay and instant buildings use the p
   assert.doesNotMatch(ui.economy.el.innerHTML,/approve|construction:keep/i);
 });
 
-test('zombie UI: locked technology stays visible with its keep requirement; hordes make upgrades available and keep upgrades unlock',t=>{
+test('zombie UI: locked technology stays visible with its keep requirement; sieges unlock nothing and keep upgrades unlock',t=>{
   const {game,ui,event}=interfaceFixture(t),api=game.api.zombie;
   const button=key=>ui.el.palette.innerHTML.match(new RegExp(`<button [^>]*data-tool="${key}"[^>]*>.*?<\\/button>`))?.[0]??'';
   const lockedButton=key=>ui.el.palette.innerHTML.match(new RegExp(`<button [^>]*data-locked-tool="${key}"[^>]*>.*?<\\/button>`))?.[0]??'';
   assert.match(button('halfwall'),/low stone obstacles/,'basic defences are available at keep level 1');
   assert.match(button('ditch'),/trenches/i);
   assert.equal(button('highwall'),'');
-  assert.match(lockedButton('highwall'),/disabled.*High Wall requires Keep Level 2 \(upgrade available at Siege 3\).*Keep 2/s);
+  assert.match(lockedButton('highwall'),/disabled.*High Wall requires Keep Level 2 \(upgrade the keep\).*Keep 2/s);
   assert.match(lockedButton('charge'),/requires Keep Level 3/);
   assert.equal('unlocks' in ui.el,false,'no permanent unlocks panel');
 
   ui.select('wall');
   ui.select('highwall');
   assert.equal(ui.tool,'wall');
-  assert.equal(ui.el.status.textContent,'Locked: High Wall requires Keep Level 2 (upgrade available at Siege 3)');
+  assert.equal(ui.el.status.textContent,'Locked: High Wall requires Keep Level 2 (upgrade the keep)');
   ui.pointerDown(event(20,22));ui.pointerUp(event(20,22));
   assert.equal(game.state.zombie.structures[0].type,'wall');
 
-  // Beat hordes 1 and 2: Siege 3 makes keep level 2 available, nothing more.
-  const z=game.state.zombie;
+  // Beat hordes 1 and 2: sieges unlock nothing; with salvage in hand the
+  // horde report reminds the player that the keep upgrade is affordable.
+  const z=game.state.zombie;game.state.salvage=5000;
   for(let horde=1;horde<=2;horde++){
     startSiege(ui);z.schedule=[];z.spawned=z.totalZombies;api.step(.1);ui.update(0);ui.refresh();ui.action('continue');ui.update(0);
   }
   assert.equal(game.state.siegeIndex,3);
-  assert.match(ui.toast?.text??'',/Keep Level 2 upgrade available · select the keep · unlocks .*High Wall/);
+  assert.match(ui.toast?.text??'',/Keep Level 2 upgrade affordable · select the keep · unlocks .*High Wall/);
   ui.refresh();
   assert.equal(button('highwall'),'','surviving hordes does not unlock high walls');
   assert.match(lockedButton('highwall'),/\(upgrade the keep\)/);

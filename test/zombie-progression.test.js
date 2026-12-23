@@ -35,7 +35,7 @@ test('progression: technology follows the completed keep level; command slots fo
       for (const key of keys) assert.equal(unlocked(state, key), expected.slice(0, level).some(l => l.includes(key)), `${key} at keep ${level}, siege ${siegeIndex}`);
     }
   }
-  for (const key of keys) assert.ok(UNLOCKS[key].name && UNLOCKS[key].purpose && UNLOCKS[key].siege === R.keepLevels[UNLOCKS[key].keep - 1].siege);
+  for (const key of keys) assert.ok(UNLOCKS[key].name && UNLOCKS[key].purpose && !('siege' in UNLOCKS[key]));
   const slots = [0, 1, 2, 2, 2, 3, 3, 4, 5, 5, 5, 5];
   for (let i = 0; i < slots.length; i++) {
     const state = { siegeIndex: i + 1, zombie: { keep: { level: 1 } } };
@@ -44,7 +44,7 @@ test('progression: technology follows the completed keep level; command slots fo
   }
 });
 
-test('progression: reaching a siege alone unlocks nothing; the reason names the keep level and when it is available', () => {
+test('progression: reaching a siege alone unlocks nothing; the reason names the keep level and the next step', () => {
   const g = zombieGameAt(5, 123, { keepLevel: 1 });
   const r = g.api.preview('highwall', 20, 20);
   assert.equal(r.locked, true);
@@ -52,7 +52,7 @@ test('progression: reaching a siege alone unlocks nothing; the reason names the 
   assert.equal(g.api.preview('charge', 20, 20).reason, 'Locked: Explosive Charge requires Keep Level 3 (reach Keep Level 2 first)');
   assert.equal(g.api.recruit(1, 'sniper').locked, true);
   const early = zombieGameAt(1);
-  assert.equal(early.api.preview('highwall', 20, 20).reason, 'Locked: High Wall requires Keep Level 2 (upgrade available at Siege 3)');
+  assert.equal(early.api.preview('highwall', 20, 20).reason, 'Locked: High Wall requires Keep Level 2 (upgrade the keep)');
 });
 
 function assertLocked(result, key) {

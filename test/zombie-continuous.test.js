@@ -93,16 +93,19 @@ test('continuous: ambient survivors do not delay horde defeat and rewards apply 
   close(g.z.horde.countdown, R.hordes.interval - 1);
 });
 
-test('continuous: keep level 2 still requires the third horde number', () => {
+// Resource-based keep (DESIGN_DECISIONS 2026-12-23): beating hordes never
+// unlocks technology; the upgrade is open at every horde number.
+test('continuous: beating hordes without upgrading unlocks nothing; the upgrade is open throughout', () => {
   const g = zombieGame();
   g.state.salvage = 10000;
-  for (let defeated = 0; defeated < 2; defeated++) {
-    assert.equal(g.api.keepUpgradeQuote().ok, false);
-    assert.match(g.api.keepUpgradeQuote().reason, /3/);
+  for (let defeated = 0; defeated < 4; defeated++) {
+    assert.equal(g.api.keepUpgradeQuote().ok, true, `horde ${defeated + 1}`);
     quietHorde(g); beatHorde(g);
+    assert.equal(g.z.keep.level, 1);
+    assert.equal(g.api.preview('highwall', 20, 20).locked, true, 'high walls stay locked');
+    assert.equal(g.api.recruit(1, 'sniper').locked, true, 'snipers stay locked');
   }
-  assert.equal(g.state.siegeIndex, 3);
-  assert.equal(g.z.survived, 2);
+  assert.equal(g.state.siegeIndex, 5);
   ok(g.api.upgradeKeep());
   assert.equal(g.z.keep.level, 2);
 });

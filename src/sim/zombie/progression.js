@@ -16,13 +16,13 @@ export function unlocked(state, key) {
   return Object.hasOwn(UNLOCKS, key) && (allUnlocked(state) || keepLevel(state) >= UNLOCKS[key].keep);
 }
 
-// Why a technology is unavailable: the keep level it needs and, when that
-// upgrade is not yet available, the siege that makes it so.
+// Why a technology is unavailable: the keep level it needs and the next step
+// toward it. Sieges never gate it (DESIGN_DECISIONS 2026-12-23, resource-based keep).
 export function lockReason(state, key) {
-  const { name, keep, siege } = UNLOCKS[key];
+  const { name, keep } = UNLOCKS[key];
   const building = (state.zombie?.blueprints ?? []).some(bp => bp.kind === 'keep' && bp.level === keep);
   const when = building ? 'keep upgrade under construction' : keepLevel(state) + 1 < keep ? `reach Keep Level ${keep - 1} first`
-    : state.siegeIndex < siege ? `upgrade available at Siege ${siege}` : 'upgrade the keep';
+    : 'upgrade the keep';
   return `Locked: ${name} requires Keep Level ${keep} (${when})`;
 }
 
