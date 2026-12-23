@@ -11,6 +11,7 @@ import { setRubbleTile, clearRubbleTile, isRubble } from '../src/sim/zombie/terr
 import { damageBuilding } from '../src/sim/zombie/buildings.js';
 import { destroyPiece } from '../src/sim/zombie/combat.js';
 import { startPrepWork } from '../src/sim/zombie/work.js';
+import { clearPayout } from '../src/sim/zombie/urban.js';
 import { applyKeepLevel } from '../src/sim/zombie/blueprints.js';
 import { zombieGame, place, line, tile, built, legacySave } from './zombie-helpers.js';
 
@@ -140,7 +141,8 @@ test('clearance: rectangles select explored rubble only, report yield, and cance
   const rect = { mode: 'rect', from: { x: 20, y: 30 }, to: { x: 23, y: 32 } };
   const preview = g.api.previewClearance(rect);
   assert.equal(preview.tiles.length, 6, 'only the explored half');
-  assert.equal(preview.yield, 6 * R.rubbleSalvage);
+  // Road debris on urban v2 maps mostly pays nothing (SPEC §16.44).
+  assert.equal(preview.yield, preview.tiles.reduce((sum, t) => sum + clearPayout(g.state, t), 0));
   ok(g.api.designateClearance(rect));
   assert.equal(Object.keys(g.z.clearance).length, 6);
   assert.equal(g.api.previewClearance(rect).fresh, 0, 'already designated tiles are not new');

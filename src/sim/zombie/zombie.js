@@ -523,7 +523,10 @@ export function deserializeZombie(text) {
   // Urban maps (stage E) carry a road layer and wrecks; every other save
   // keeps its map exactly and has neither.
   // A save from before v13 never had one; its map is the classic terrain.
-  if(saved.version<13) {delete z.mapStyle;delete z.roads;delete z.wrecks;}
+  if(saved.version<13) {delete z.mapStyle;delete z.roads;delete z.wrecks;delete z.urbanVersion;}
+  // Version-2 urban maps (buried streets, DESIGN_DECISIONS 2026-12-23); older
+  // urban saves keep their map and payouts exactly.
+  if(z.urbanVersion!==undefined&&(z.mapStyle!=='urban'||z.urbanVersion!==2)) throw new Error('Invalid map style');
   if(z.mapStyle!==undefined) {
     if(z.mapStyle!=='urban') throw new Error('Invalid map style');
     z.roads=decodeRoads(z.roads,N);z.wrecks=decodeWrecks(z.wrecks,N,z.rubble);

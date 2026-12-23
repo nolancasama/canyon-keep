@@ -6,6 +6,7 @@ import { dropOrigin, rangeOf } from '../sim/zombie/combat.js';
 import { pressureStatus } from '../sim/zombie/pressure.js';
 import { logistics, buildingAccess } from '../sim/zombie/logistics.js';
 import { rubbleVariant, isFertile, fertileFootprint } from '../sim/zombie/terrain.js';
+import { surfaceAt, reclaimedDepth } from '../sim/zombie/urban.js';
 import { visibility, isVisiblePoint, visibleZombies, seenHeapMass, siteDiscovered } from '../sim/zombie/fog.js';
 
 export const TILE = 20;
@@ -236,7 +237,10 @@ export class ZombieRenderer {
   }
 
   cacheTerrain(state) {
-    const z = state.zombie, key = `${z.terrainSeed}:${z.rubbleRevision}:${z.fog?.revision ?? -1}:${!!z.debug?.fogOff}`;
+    // Buildings change the ground under them (no road markings under crops).
+    const occupied = new Set();
+    for (const s of state.zombie.structures) if (['farm', 'house', 'granary'].includes(s.type)) occupied.add(s.y * ZOMBIE_SIZE + s.x);
+    const z = state.zombie, key = `${z.terrainSeed}:${z.rubbleRevision}:${z.fog?.revision ?? -1}:${!!z.debug?.fogOff}:${occupied.size}:${[...occupied].reduce((a, t) => (a * 31 + t) | 0, 7)}`;
     if (this.terrainState === z && this.terrainKey === key) return;
     this.terrainState = z; this.terrainKey = key;
     const c = this.terrain.getContext('2d'); c.clearRect(0, 0, WORLD, WORLD); c.drawImage(this.ground, 0, 0);
@@ -255,19 +259,42 @@ export class ZombieRenderer {
       }
     }
     // Urban maps (stage E): the street grid sits under everything else.
-    if (z.roads) this.drawRoads(c, z);
+    if (z.roads) this.drawRoads(c, state, occupied);
     // Pass 1: dusty broken ground, so ruins read as a different surface from
     // cleared grass at any zoom. Tones vary per tile; nothing rises above units.
     for (let tile = 0; tile < (z.rubble?.length ?? 0); tile++) if (z.rubble[tile] && !z.wrecks?.[tile]) {
       const x = tile % ZOMBIE_SIZE * TILE, y = Math.floor(tile / ZOMBIE_SIZE) * TILE, tone = hash(tile, 9, 1);
-      c.globalAlpha = fertileAt(tile) ? .62 : 1;
-      c.fillStyle = tone < .33 ? '#5b5749' : tone < .66 ? '#615c4d' : '#565345'; c.fillRect(x, y, TILE, TILE);
-      c.globalAlpha = 1;
+      const dust = tone < .33 ? '#5b5749' : tone < .66 ? '#615c4d' : '#565345';
+      if (z.roads?.[tile]) {
+        // A buried street (2026-12-23): drifts of debris over a thin veil, so
+        // the asphalt, a kerb or a marking still shows at the edges.
+        c.globalAlpha = .5; c.fillStyle = dust; c.fillRect(x, y, TILE, TILE);
+        c.globalAlpha = .92;
+        for (let i = 0; i < 4; i++) { c.beginPath(); c.ellipse(x + 3 + hash(tile, i, 12) * 14, y + 3 + hash(tile, i, 13) * 14, 5 + hash(tile, i, 14) * 5, 4 + hash(tile, i, 15) * 4, hash(tile, i, 16) * 3, 0, TAU); c.fill(); }
+        c.globalAlpha = 1;
+      } else {
+        c.globalAlpha = fertileAt(tile) ? .62 : 1;
+        c.fillStyle = dust; c.fillRect(x, y, TILE, TILE);
+        c.globalAlpha = 1;
+      }
       for (let i = 0; i < 5; i++) { c.fillStyle = i % 2 ? '#6c6655' : '#4c4a3e'; c.fillRect(x + hash(tile, i, 5) * 17, y + hash(tile, i, 6) * 17, 2 + hash(tile, i, 7) * 2, 2); }
     }
-    // Pass 2: a soft shadowed lip where ruins meet cleared ground.
+    // Pass 2: a soft shadowed lip where ruins meet cleared ground; on an open
+    // street, scattered spill from the drift beside it.
+    for (let tile = 0; tile < (z.rubble?.length ?? 0); tile++) if (z.roads?.[tile] && !z.rubble[tile]) {
+      const tx = tile % ZOMBIE_SIZE, ty = Math.floor(tile / ZOMBIE_SIZE), x = tx * TILE, y = ty * TILE;
+      if (this.reclaimDepths(state)[tile] > 0) continue;
+      for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) if (rubbleAt(tx + dx, ty + dy)) {
+        for (let i = 0; i < 3; i++) {
+          const along = 2 + hash(tile, i + dx * 3 + dy * 7, 17) * 16, into = hash(tile, i, 18) * 6;
+          const px = dx ? (dx > 0 ? x + TILE - into : x + into) : x + along, py = dy ? (dy > 0 ? y + TILE - into : y + into) : y + along;
+          c.fillStyle = i % 2 ? '#6a6553c0' : '#57534590'; c.fillRect(px - 1.5, py - 1, 2.5 + hash(tile, i, 19) * 2, 2);
+        }
+      }
+    }
     for (let tile = 0; tile < (z.rubble?.length ?? 0); tile++) if (z.rubble[tile] && !z.wrecks?.[tile]) {
       const tx = tile % ZOMBIE_SIZE, ty = Math.floor(tile / ZOMBIE_SIZE), x = tx * TILE, y = ty * TILE;
+      if (z.roads?.[tile]) continue;
       c.fillStyle = '#2f2e2655';
       if (!rubbleAt(tx, ty - 1) && ty > 0) c.fillRect(x, y, TILE, 2);
       if (!rubbleAt(tx, ty + 1) && ty < ZOMBIE_SIZE - 1) c.fillRect(x, y + TILE - 2, TILE, 2);
@@ -280,6 +307,14 @@ export class ZombieRenderer {
       if (hash(tile, 3, 11) < .32) continue;
       const x = tile % ZOMBIE_SIZE * TILE, y = Math.floor(tile / ZOMBIE_SIZE) * TILE, variant = rubbleVariant(state, tile);
       c.fillStyle = '#3e3d3350'; c.beginPath(); c.ellipse(x + 10, y + 12, 8, 5, 0, 0, TAU); c.fill();
+      if (z.roads?.[tile] && hash(tile, 4, 20) < .5) {
+        // Street debris: tilted asphalt slabs, a twisted rail, broken glass.
+        c.fillStyle = '#2f3233'; c.save(); c.translate(x + 6 + hash(tile, 1, 21) * 8, y + 6 + hash(tile, 2, 21) * 8); c.rotate(hash(tile, 3, 21) * 3);
+        c.fillRect(-4, -2.5, 8, 5); c.fillStyle = '#45494a'; c.fillRect(-4, -2.5, 8, 1.5); c.restore();
+        if (hash(tile, 5, 22) < .5) line(c, x + 3, y + 14, x + 9, y + 11 + hash(tile, 6, 22) * 4, '#6c5a48', 1.2);
+        for (let i = 0; i < 3; i++) { c.fillStyle = '#b9c8c470'; c.fillRect(x + 2 + hash(tile, i, 23) * 15, y + 2 + hash(tile, i, 24) * 15, 1, 1); }
+        continue;
+      }
       if (variant === 0) {
         for (let i = 0; i < 7; i++) { c.fillStyle = i % 2 ? '#948d78' : '#7d7766'; c.fillRect(x + 2 + hash(tile, i, 2) * 12, y + 4 + hash(tile, i, 3) * 10, 4, 2.5); }
       } else if (variant === 1) {
@@ -293,82 +328,182 @@ export class ZombieRenderer {
         c.fillStyle = '#9b7f5f'; c.fillRect(x + 6, y + 9, 6, 4); c.fillStyle = '#33362f'; c.fillRect(x + 14, y + 14, 3, 2);
       }
     }
-    if (z.roads) { this.drawWrecks(c, z); this.drawProps(c, z); }
+    if (z.roads) { this.drawWrecks(c, z); this.drawProps(c, state); }
   }
 
   // Road layer codes from src/sim/zombie/urban.js: 1 sidewalk, 2 east-west
-  // lane, 3 north-south lane, 4 junction, 5/6 crosswalks.
-  drawRoads(c, z) {
-    const road = (x, y) => x < 0 || y < 0 || x >= ZOMBIE_SIZE || y >= ZOMBIE_SIZE ? 0 : z.roads[y * ZOMBIE_SIZE + x];
+  // lane, 3 north-south lane, 4 junction, 5/6 crosswalks. What lies under the
+  // rubble (DESIGN_DECISIONS 2026-12-23): cracked asphalt with broken
+  // markings, damaged paving, bare foundations where buildings stood, and in
+  // the starting settlement dug-up soil and gravel where streets once ran.
+  drawRoads(c, state, occupied) {
+    const z = state.zombie, road = (x, y) => x < 0 || y < 0 || x >= ZOMBIE_SIZE || y >= ZOMBIE_SIZE ? 0 : z.roads[y * ZOMBIE_SIZE + x];
+    const depthAt = this.reclaimDepths(state);
     for (let tile = 0; tile < N; tile++) {
-      const code = z.roads[tile];
-      if (!code) continue;
-      const tx = tile % ZOMBIE_SIZE, ty = Math.floor(tile / ZOMBIE_SIZE), x = tx * TILE, y = ty * TILE, tone = hash(tx, ty, 41);
+      const code = z.roads[tile], tx = tile % ZOMBIE_SIZE, ty = Math.floor(tile / ZOMBIE_SIZE), x = tx * TILE, y = ty * TILE, tone = hash(tx, ty, 41);
+      const depth = depthAt[tile];
+      // Reclaimed ground: survivors broke up the pavement for building and farming.
+      if (depth > 0 || occupied.has(tile)) {
+        if (!code && depth > 0) {
+          c.globalAlpha = Math.min(.7, .25 + depth * .5);
+          c.fillStyle = tone < .5 ? '#5a4c3b' : '#544737'; c.fillRect(x, y, TILE, TILE); c.globalAlpha = 1;
+          if (hash(tx, ty, 61) < .3) line(c, x + 3, y + 5 + hash(tx, ty, 62) * 10, x + 17, y + 5 + hash(tx, ty, 63) * 10, '#463a2c90', 1);
+          continue;
+        }
+        if (!code) continue;
+        c.fillStyle = tone < .33 ? '#5d4f3d' : tone < .66 ? '#615241' : '#58493a'; c.fillRect(x, y, TILE, TILE);
+        for (let i = 0; i < 6; i++) { c.fillStyle = i % 2 ? '#8a8270' : '#6f6858'; c.fillRect(x + hash(tile, i, 64) * 18, y + hash(tile, i, 65) * 18, 1.5, 1.5); }
+        if (code > 1 && depth < .5 && !occupied.has(tile) && hash(tx, ty, 66) < .55) {
+          // A remnant of asphalt near the settlement's edge.
+          c.fillStyle = '#383b3c'; c.beginPath();
+          const ax = x + 2 + hash(tx, ty, 67) * 6, ay = y + 2 + hash(tx, ty, 68) * 6;
+          c.moveTo(ax, ay); c.lineTo(ax + 7 + hash(tx, ty, 69) * 5, ay + 1); c.lineTo(ax + 9, ay + 8 + hash(tx, ty, 70) * 3); c.lineTo(ax + 1, ay + 7); c.closePath(); c.fill();
+        } else if (code === 1 && depth < .5 && hash(tx, ty, 71) < .4) { c.fillStyle = '#6f716a'; c.fillRect(x + 3, y + 4, 6, 5); c.fillRect(x + 11, y + 11, 5, 4); }
+        continue;
+      }
+      if (!code) {
+        // A cleared former building: its foundation slab, cracked, with rebar stubs.
+        if (!z.rubble[tile] && surfaceAt(state, tile) === 'footprint') {
+          c.fillStyle = tone < .5 ? '#5f5e56' : '#5a5951'; c.fillRect(x, y, TILE, TILE);
+          c.fillStyle = '#4b4a4470'; if (tx % 3 === 0) c.fillRect(x, y, 1, TILE); if (ty % 3 === 0) c.fillRect(x, y, TILE, 1);
+          if (hash(tx, ty, 72) < .35) line(c, x + 4, y + 3 + hash(tx, ty, 73) * 12, x + 15, y + 6 + hash(tx, ty, 74) * 10, '#3d3c37', 1);
+          if (hash(tx, ty, 75) < .15) { line(c, x + 6, y + 6, x + 7, y + 3, '#6b4a33', 1.5); line(c, x + 9, y + 6, x + 10, y + 2, '#6b4a33', 1.5); }
+        }
+        continue;
+      }
       if (code === 1) {
         c.fillStyle = tone < .5 ? '#5d5f58' : '#595b54'; c.fillRect(x, y, TILE, TILE);
         c.fillStyle = '#4a4c4670'; c.fillRect(x + 9, y, 1, TILE); c.fillRect(x, y + 9, TILE, 1);
-        // The kerb: a pale edge where the sidewalk meets the carriageway.
+        // Heaved and missing slabs.
+        if (hash(tx, ty, 76) < .25) { c.fillStyle = '#4d4a40'; c.fillRect(x + (hash(tx, ty, 77) < .5 ? 0 : 10), y + (hash(tx, ty, 78) < .5 ? 0 : 10), 9, 9); }
+        // The kerb: a pale edge where the sidewalk meets the carriageway, chipped.
         c.fillStyle = '#7a7b72';
-        if (road(tx, ty - 1) > 1) c.fillRect(x, y, TILE, 2);
-        if (road(tx, ty + 1) > 1) c.fillRect(x, y + TILE - 2, TILE, 2);
-        if (road(tx - 1, ty) > 1) c.fillRect(x, y, 2, TILE);
-        if (road(tx + 1, ty) > 1) c.fillRect(x + TILE - 2, y, 2, TILE);
+        const kerb = (kx, ky, kw, kh) => { if (hash(kx, ky, 79) > .12) c.fillRect(kx, ky, kw, kh); };
+        if (road(tx, ty - 1) > 1) kerb(x, y, TILE, 2);
+        if (road(tx, ty + 1) > 1) kerb(x, y + TILE - 2, TILE, 2);
+        if (road(tx - 1, ty) > 1) kerb(x, y, 2, TILE);
+        if (road(tx + 1, ty) > 1) kerb(x + TILE - 2, y, 2, TILE);
         continue;
       }
       c.fillStyle = tone < .33 ? '#36393a' : tone < .66 ? '#393c3c' : '#333637'; c.fillRect(x, y, TILE, TILE);
-      if (hash(tx, ty, 42) < .35) { const cx = x + 3 + hash(tx, ty, 43) * 12, cy = y + 3 + hash(tx, ty, 44) * 12; line(c, cx, cy, cx + 5, cy + 3, '#26292a', 1); line(c, cx + 5, cy + 3, cx + 7, cy + 8, '#26292a', 1); }
-      if (code === 2 && road(tx, ty + 1) === 2 && tx % 2 === 0) { c.fillStyle = '#c8b46a99'; c.fillRect(x + 3, y + TILE - 1, 12, 2); }
-      if (code === 3 && road(tx + 1, ty) === 3 && ty % 2 === 0) { c.fillStyle = '#c8b46a99'; c.fillRect(x + TILE - 1, y + 3, 2, 12); }
-      if (code === 5) for (let i = 0; i < 4; i++) { c.fillStyle = '#b9b8ad80'; c.fillRect(x + 1 + i * 5, y + 3, 3, 14); }
-      if (code === 6) for (let i = 0; i < 4; i++) { c.fillStyle = '#b9b8ad80'; c.fillRect(x + 3, y + 1 + i * 5, 14, 3); }
+      if (hash(tx, ty, 42) < .45) { const cx = x + 3 + hash(tx, ty, 43) * 12, cy = y + 3 + hash(tx, ty, 44) * 12; line(c, cx, cy, cx + 5, cy + 3, '#26292a', 1); line(c, cx + 5, cy + 3, cx + 7, cy + 8, '#26292a', 1); }
+      if (hash(tx, ty, 80) < .12) { c.fillStyle = '#2a2b29'; c.beginPath(); c.ellipse(x + 10, y + 10, 4 + hash(tx, ty, 81) * 3, 3, hash(tx, ty, 82) * 3, 0, TAU); c.fill(); }
+      // Faded, broken markings: some dashes are simply gone.
+      const faded = hash(tx, ty, 83) < .35;
+      if (!faded && code === 2 && road(tx, ty + 1) === 2 && tx % 2 === 0) { c.fillStyle = '#c8b46a70'; c.fillRect(x + 3, y + TILE - 1, 12 - hash(tx, ty, 84) * 6, 2); }
+      if (!faded && code === 3 && road(tx + 1, ty) === 3 && ty % 2 === 0) { c.fillStyle = '#c8b46a70'; c.fillRect(x + TILE - 1, y + 3, 2, 12 - hash(tx, ty, 84) * 6); }
+      if (code === 5) for (let i = 0; i < 4; i++) if (hash(tx + i, ty, 85) > .3) { c.fillStyle = '#b9b8ad66'; c.fillRect(x + 1 + i * 5, y + 3, 3, 14); }
+      if (code === 6) for (let i = 0; i < 4; i++) if (hash(tx, ty + i, 85) > .3) { c.fillStyle = '#b9b8ad66'; c.fillRect(x + 3, y + 1 + i * 5, 14, 3); }
     }
   }
 
+  reclaimDepths(state) {
+    const z = state.zombie;
+    if (this.reclaimSeed === z.terrainSeed && this.reclaimState === z) return this.reclaimCache;
+    const depths = new Float32Array(N);
+    if (z.roads) for (let tile = 0; tile < N; tile++) depths[tile] = reclaimedDepth(state, tile % ZOMBIE_SIZE, Math.floor(tile / ZOMBIE_SIZE));
+    this.reclaimSeed = z.terrainSeed; this.reclaimState = z; this.reclaimCache = depths;
+    return depths;
+  }
+
   // Wrecks: each tile draws its own part, so a half-cleared bus reads as one.
+  // Condition comes from the vehicle's head tile: intact-but-dead, burned out,
+  // overturned, or half buried by a neighbouring collapse.
   drawWrecks(c, z) {
-    const colors = { car: ['#6e4535', '#4d3027'], van: ['#666a6c', '#474b4d'], truck: ['#56603f', '#3c4430'], bus: ['#86733a', '#5d5129'], container: ['#4a5c6b', '#36444f'] };
+    const colors = { car: [['#6e4535', '#4d3027'], ['#5b6168', '#3f444a'], ['#6b6648', '#4a4632'], ['#3f4f5a', '#2c3840']], van: [['#666a6c', '#474b4d'], ['#76705e', '#514c3f']],
+      truck: [['#56603f', '#3c4430'], ['#6a4a35', '#4a3326']], bus: [['#86733a', '#5d5129']], container: [['#4a5c6b', '#36444f'], ['#6b4637', '#4a3026'], ['#4f6146', '#374432']] };
     const lengths = { car: 1, van: 1, truck: 2, bus: 3, container: 2 };
     for (let tile = 0; tile < N; tile++) {
       const value = z.wrecks[tile];
       if (!value || !z.rubble[tile]) continue;
       const kind = ['car', 'van', 'truck', 'bus', 'container'][(value & 7) - 1], dir = value >> 3 & 1, part = value >> 4, last = part === lengths[kind] - 1;
-      const tx = tile % ZOMBIE_SIZE, ty = Math.floor(tile / ZOMBIE_SIZE), [body, shade] = colors[kind];
+      const tx = tile % ZOMBIE_SIZE, ty = Math.floor(tile / ZOMBIE_SIZE), hx = tx - part * (1 - dir), hy = ty - part * dir;
+      const junction = z.roads?.[tile] === 4, roll = hash(hx, hy, 86), burned = roll < .28, overturned = !burned && lengths[kind] === 1 && roll > .9;
+      const palette = colors[kind][Math.floor(hash(hx, hy, 87) * colors[kind].length)];
+      const [body, shade] = burned ? ['#3b3430', '#24201d'] : palette;
       c.save(); c.translate(tx * TILE + TILE / 2, ty * TILE + TILE / 2); if (dir) c.rotate(Math.PI / 2);
-      c.rotate((hash(tx - part * (1 - dir), ty - part * dir, 45) - .5) * .12);
+      c.rotate((hash(hx, hy, 45) - .5) * (junction ? 1.1 : .14));
       const head = part === 0 ? 2 : 0, tail = last ? 2 : 0, w = kind === 'car' ? 9 : 12;
       c.fillStyle = '#1f211f66'; c.fillRect(-10 + head, -w / 2 + 1.5, 20 - head - tail + 1, w);
       c.fillStyle = shade; c.fillRect(-10 + head, -w / 2, 20 - head - tail, w);
       c.fillStyle = body; c.fillRect(-10 + head + 1, -w / 2 + 1, 18 - head - tail, w - 3);
-      if (kind === 'container') for (let i = -8; i < 9; i += 3) line(c, i, -w / 2 + 1, i, w / 2 - 2, shade, 1);
+      if (overturned) {
+        // Wheels up: the dark underside and four tyres.
+        c.fillStyle = '#2a2826'; c.fillRect(-7, -w / 2 + 2, 14, w - 5);
+        for (const [wx, wy] of [[-6, -w / 2], [5, -w / 2], [-6, w / 2 - 3], [5, w / 2 - 3]]) { c.fillStyle = '#151515'; c.fillRect(wx, wy, 3, 3); }
+      } else if (kind === 'container') for (let i = -8; i < 9; i += 3) line(c, i, -w / 2 + 1, i, w / 2 - 2, shade, 1);
       else if (kind === 'bus') for (let i = -7; i < 8; i += 4) { c.fillStyle = '#1e2326'; c.fillRect(i, -w / 2 + 1, 2.5, 2); c.fillRect(i, w / 2 - 3, 2.5, 2); }
-      else if (part === 0) { c.fillStyle = '#1e2326'; c.fillRect(-6, -w / 2 + 1.5, 4, w - 4); c.fillRect(3, -w / 2 + 1.5, 3, w - 4); }
+      else if (part === 0) { c.fillStyle = burned ? '#141414' : '#1e2326'; c.fillRect(-6, -w / 2 + 1.5, 4, w - 4); c.fillRect(3, -w / 2 + 1.5, 3, w - 4); }
       // Rust and scorch: no two wrecks alike.
-      c.fillStyle = '#2a201b80'; c.beginPath(); c.ellipse(-3 + hash(tx, ty, 46) * 6, 0, 3 + hash(tx, ty, 47) * 3, w / 3, 0, 0, TAU); c.fill();
+      c.fillStyle = burned ? '#1a1715a0' : '#2a201b80'; c.beginPath(); c.ellipse(-3 + hash(tx, ty, 46) * 6, 0, 3 + hash(tx, ty, 47) * 3, w / 3, 0, 0, TAU); c.fill();
+      if (burned) { c.fillStyle = '#7a3f2470'; c.fillRect(-8 + hash(tx, ty, 88) * 10, -w / 2 + 1, 4, 2); }
       c.restore();
+      // Half buried by the collapse beside it.
+      if (hash(hx, hy, 89) < .3) {
+        const x = tx * TILE, y = ty * TILE;
+        c.fillStyle = '#5e5a4bcc'; c.beginPath(); c.ellipse(x + (dir ? 10 : 4), y + (dir ? 4 : 10), 7, 5, 0, 0, TAU); c.fill();
+        for (let i = 0; i < 4; i++) { c.fillStyle = i % 2 ? '#8b846f' : '#6f6a58'; c.fillRect(x + 1 + hash(tile, i, 90) * 9, y + 1 + hash(tile, i, 91) * 9, 3, 2); }
+      }
     }
   }
 
-  // Props are render-only (DESIGN_DECISIONS 2026-12-21, E): derived from
-  // tile and seed, never saved, no collision, hidden under rubble.
-  drawProps(c, z) {
-    const density = CONFIG.zombie.urban.propDensity, seed = z.terrainSeed ?? 0;
+  // Props are render-only (DESIGN_DECISIONS 2026-12-21, E; 2026-12-23):
+  // derived from tile and seed, never saved, no collision. Dead traffic
+  // lights stand, lean or lie at junction corners; streetlights line the
+  // sidewalks; small street furniture hides under rubble, tall poles do not.
+  drawProps(c, state) {
+    const z = state.zombie, density = CONFIG.zombie.urban.propDensity, seed = z.terrainSeed ?? 0, depthAt = this.reclaimDepths(state);
+    const road = (x, y) => x < 0 || y < 0 || x >= ZOMBIE_SIZE || y >= ZOMBIE_SIZE ? -1 : z.roads[y * ZOMBIE_SIZE + x];
+    const pole = (x, y, angle, length, color, head) => {
+      const ex = x + Math.cos(angle) * length, ey = y + Math.sin(angle) * length;
+      c.strokeStyle = '#11131266'; c.lineWidth = 2.5; c.beginPath(); c.moveTo(x + 1, y + 1); c.lineTo(ex + 1, ey + 1); c.stroke();
+      line(c, x, y, ex, ey, color, 2.6); head(ex, ey, angle);
+    };
     for (let tile = 0; tile < N; tile++) {
-      if (z.rubble[tile]) continue;
       const code = z.roads[tile], tx = tile % ZOMBIE_SIZE, ty = Math.floor(tile / ZOMBIE_SIZE), x = tx * TILE, y = ty * TILE;
-      const roll = hash(tx + seed % 997, ty, 51);
-      if (code === 1 && roll < density) {
+      if (depthAt[tile] > 0) continue; // the settlement has taken its street furniture
+      const roll = hash(tx + seed % 997, ty, 51), buried = !!z.rubble[tile];
+      if (code === 1) {
+        // A junction corner: the junction lies diagonally from this sidewalk tile.
+        const corner = [[1, 1], [-1, 1], [1, -1], [-1, -1]].find(([dx, dy]) => road(tx + dx, ty + dy) === 4);
+        if (corner && roll < .6) {
+          const state3 = hash(tx, ty, 92), [dx, dy] = corner;
+          const angle = state3 < .45 ? -Math.PI / 2 : state3 < .75 ? -Math.PI / 2 + (hash(tx, ty, 93) < .5 ? .5 : -.5) : Math.atan2(dy, dx) + (hash(tx, ty, 94) - .5) * .6;
+          const length = state3 < .75 ? 13 : 22;
+          pole(x + 10, y + 10, angle, length, '#2f3331', (ex, ey) => {
+            c.fillStyle = '#151715'; c.fillRect(ex - 4, ey - 7, 8, 14); c.fillStyle = '#2b2f2b'; c.fillRect(ex - 3, ey - 6, 6, 12);
+            for (let i = 0; i < 3; i++) circle(c, ex, ey - 4 + i * 4, 1.6, ['#5a2a24', '#5a4e24', '#24452f'][i]);
+          });
+          continue;
+        }
+        if ((tx + ty) % 4 === 0 && hash(tx, ty, 95) < .55) {
+          const s3 = hash(tx, ty, 96), angle = s3 < .55 ? -Math.PI / 2 : s3 < .8 ? -Math.PI / 2 + .45 : hash(tx, ty, 97) * TAU;
+          pole(x + 4, y + 16, angle, s3 < .8 ? 14 : 22, '#2c2f2f', (ex, ey) => { c.fillStyle = '#1d201e'; c.fillRect(ex - 3, ey - 2, 6, 4); c.fillStyle = '#9b977a'; c.fillRect(ex - 2, ey - 1, 4, 2); });
+          continue;
+        }
+        if (buried || roll >= density) continue;
         const pick = hash(tx, ty + seed % 991, 52);
-        if (pick < .3) { line(c, x + 4, y + 16, x + 4, y + 3, '#2c2f2f', 2); line(c, x + 4, y + 3, x + 9, y + 3, '#2c2f2f', 2); c.fillStyle = '#8c8a6a'; c.fillRect(x + 8, y + 2, 3, 2); }
-        else if (pick < .48) { c.fillStyle = '#7b3b31'; c.fillRect(x + 7, y + 8, 5, 6); c.fillStyle = '#5a2a23'; c.fillRect(x + 6, y + 9, 7, 2); }
-        else if (pick < .66) { line(c, x + 10, y + 16, x + 10, y + 6, '#3b3e3c', 1.5); c.fillStyle = '#6f7a6c'; c.fillRect(x + 6, y + 3, 9, 5); }
-        else if (pick < .84) { c.fillStyle = '#5c4b3a'; c.fillRect(x + 3, y + 9, 13, 3); c.fillStyle = '#3d342a'; c.fillRect(x + 4, y + 12, 2, 3); c.fillRect(x + 13, y + 12, 2, 3); }
-        else { c.fillStyle = '#3f4743'; c.fillRect(x + 7, y + 7, 6, 8); c.fillStyle = '#2d3330'; c.fillRect(x + 6, y + 6, 8, 2); }
-      } else if (!code && roll < density * .6) {
+        if (pick < .18) { c.fillStyle = '#7b3b31'; c.fillRect(x + 7, y + 8, 5, 6); c.fillStyle = '#5a2a23'; c.fillRect(x + 6, y + 9, 7, 2); }
+        else if (pick < .42) { line(c, x + 10, y + 16, x + 10 + (hash(tx, ty, 98) - .5) * 6, y + 6, '#3b3e3c', 1.5); c.fillStyle = '#6f7a6c'; c.fillRect(x + 6, y + 3, 9, 5); }
+        else if (pick < .62) { c.fillStyle = '#5c4b3a'; c.fillRect(x + 3, y + 9, 13, 3); c.fillStyle = '#3d342a'; c.fillRect(x + 4, y + 12, 2, 3); if (hash(tx, ty, 99) < .5) c.fillRect(x + 13, y + 12, 2, 3); }
+        else if (pick < .8) { c.fillStyle = '#3f4743'; c.fillRect(x + 7, y + 7, 6, 8); c.fillStyle = '#2d3330'; c.fillRect(x + 6, y + 6, 8, 2); }
+        else { for (let i = 0; i < 4; i++) line(c, x + 2 + i * 5, y + 14, x + 4 + i * 5, y + 6 + hash(tx + i, ty, 100) * 4, '#4c4c44', 1); line(c, x + 1, y + 9, x + 19, y + 11, '#4c4c44', 1); }
+      } else if (code >= 2 && code <= 3 && !buried && roll < .025) {
+        // A broken traffic barrier across a lane.
+        c.save(); c.translate(x + 10, y + 10); c.rotate((code === 3 ? Math.PI / 2 : 0) + (hash(tx, ty, 101) - .5) * .5);
+        for (let i = 0; i < 4; i++) { c.fillStyle = i % 2 ? '#c9c1a8' : '#9a4a36'; c.fillRect(-8 + i * 4, -1.5, 4, 3); }
+        c.restore();
+      } else if (!code && !buried && roll < density * .6) {
         if (hash(tx, ty, 53) < .55) {
           // A dead tree: bare branches over the lot.
           line(c, x + 10, y + 17, x + 10, y + 7, '#3a3026', 2); line(c, x + 10, y + 10, x + 5, y + 5, '#3a3026', 1.5);
           line(c, x + 10, y + 9, x + 15, y + 4, '#3a3026', 1.5); line(c, x + 7, y + 7, x + 6, y + 3, '#3a3026', 1);
-        } else { for (let i = 0; i < 3; i++) line(c, x + 2 + i * 7, y + 6, x + 2 + i * 7, y + 15, '#4b4339', 1.5); line(c, x + 1, y + 8, x + 19, y + 8, '#4b4339', 1); line(c, x + 1, y + 12, x + 19, y + 12, '#4b4339', 1); }
+        } else { for (let i = 0; i < 3; i++) line(c, x + 2 + i * 7, y + 6 + (i === 1 ? 3 : 0), x + 2 + i * 7, y + 15, '#4b4339', 1.5); line(c, x + 1, y + 8, x + 12, y + 9, '#4b4339', 1); line(c, x + 1, y + 12, x + 19, y + 12, '#4b4339', 1); }
+      }
+      // Weeds push through the debris.
+      if (buried && hash(tx, ty, 102) < .16) for (let i = 0; i < 3; i++) {
+        const wx = x + 3 + hash(tx, ty, 103 + i) * 14, wy = y + 5 + hash(tx, ty, 106 + i) * 12;
+        line(c, wx, wy, wx - 1.5, wy - 3, '#5f6f3c', 1); line(c, wx, wy, wx + 1.5, wy - 3, '#6f7f45', 1);
       }
     }
   }
@@ -472,7 +607,7 @@ export class ZombieRenderer {
     }
     c.setLineDash([5, 3]); c.strokeRect(x - pad, y - pad, w + 2 * pad, h + 2 * pad); c.setLineDash([]);
     for (let i = 0; i < 4; i++) line(c, x - pad + i * (w + 2 * pad) / 4, y - pad, x - pad + (i + 1) * (w + 2 * pad) / 4, y - pad + 5, '#8c6c43', 1);
-    const bw = w + 2 * pad, by = y - pad - 9;
+    const bw = w + 2 * pad, by = y - pad - 22;
     c.fillStyle = '#1d2a33e6'; c.fillRect(x - pad, by, bw, 5);
     c.fillStyle = stalled ? '#f0b45a' : '#e1b968'; c.fillRect(x - pad, by, bw * bp.progress, 5);
     this.label(c, `Keep → Lv ${bp.level} · ${Math.floor(bp.progress * 100)}%${stalled ? ` · ${bp.status}` : ''}`, x + w / 2, by - 3, stalled ? '#ffcf8f' : '#f3dfae', '600 9px system-ui');

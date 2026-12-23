@@ -4011,3 +4011,59 @@ cut-off status and a warning per cause.
   signs, benches, bins on sidewalks; dead trees and fences on lots) come
   from tile and seed only, and never draw on rubble. Per-chunk caching was
   not needed at 64×64 and is deferred.
+
+## 2026-12-23 — Keep-based technology, worker-built keep upgrades, sealed-keep hordes, buried streets
+
+The user's 26-section plan, accepted with amendments. Implemented by Claude
+directly (the user said "do yourself"). Rules: SPEC §16.42–16.44.
+
+### Accepted
+- **Hordes against a sealed keep (stage A).** Confirmed cause: `stepHorde()`
+  called `groundReadiness()` when the countdown hit 0 and returned early if
+  any entry lacked an open ground or gate route. Solid walls counted as
+  impassable there, so a walled-in keep held the horde at 0 indefinitely
+  while the rest of the simulation ran on. `callHordeNow` refused the same
+  way. Fix: the hold is removed. The flow field already crosses walls and
+  closed gates at their breach cost, so no navigation change was needed.
+  Readiness stays as advice (entry marker "SEALED · HORDE WILL BREACH").
+  Spawns now avoid non-walkable entry tiles (widen, then step inward).
+  Rejected: a separate "breach target" search; the breach-cost field already
+  picks reachable barriers and re-routes as they fall.
+- **Technology by keep level (stage B).** The plan's table, with three
+  placements decided here: walkway stairs follow walkways (level 1); Fire
+  conditions follow flamethrowers (level 4); the Detonate action follows
+  charges (level 3). Every ordinary command is level 1. Command slots still
+  follow the siege, as the plan asked ("preserve command-slot balancing").
+- **Worker-built keep upgrades (stage C)** reuse the blueprint system as a
+  `kind: 'keep'` blueprint: same builders, rate, statuses, cancel refund and
+  save path. The upgrade starts at priority so it is not starved by wall
+  blueprints. The alarm and keep damage pause it. Rejected: a separate
+  construction subsystem for the keep.
+- **Buried streets (stage D/E)** as `urbanVersion: 2`, new campaigns only.
+  Road scrap is kept neutral by paying rubble scrap on only 5% of road rubble.
+  Rejected: fractional scrap per tile (loads and payouts are whole numbers).
+
+### Amended or deferred
+- **In-place upgrades.** Wall → high wall and gate → high gate already existed
+  as blueprint upgrades and are now gated by keep level 2. Standard stairs →
+  high stairs and standard connector → high connector are **not** added: the
+  piece would stand at height 3 inside a height-2 wall line, and the deck,
+  stair-entrance and ramp rules assume a stair or connector matches its wall.
+  The supported path is to raise the wall to a high wall, then convert it.
+- **Visual height** of the keep stays decorative; functional elevation,
+  roof, stair and navigation are unchanged, so no connection revalidation
+  was needed. Level 4 adds steel plating and level 5 corner bastions (art only).
+- **Surfaces** are derived from the seed, not saved per tile; the plan's
+  "original surface type" is `surfaceAt()`. No reclamation mechanic was added
+  (plan §17 allowed deferring it).
+- **Future industrial progression (§21)**, district simulation, new weapons
+  for level 5 and a fuel economy are deferred, as the plan asked.
+
+### Save compatibility
+- Saves stay v13. Existing keep levels, soldiers (including specialists above
+  the new tier) and structures load unchanged; new rules apply to future
+  construction and recruitment. A save at Siege 8 with a level-1 keep loses
+  access to high walls and specialists until it upgrades, by design.
+- Older urban saves keep their rubble and payouts (no `urbanVersion`) and get
+  the new rendering (reclaimed lobe, foundations, props), which changes no
+  gameplay state.

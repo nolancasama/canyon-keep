@@ -34,10 +34,64 @@ export function wreckAt(state, tile) {
   const value = state.zombie.wrecks?.[tile] ?? 0;
   return value ? unpackWreck(value) : null;
 }
-/** Salvage paid for clearing this tile: wreck scrap instead of rubble scrap. */
+/**
+ * Salvage paid for clearing this tile: wreck scrap instead of rubble scrap.
+ * Road debris on version-2 maps is mostly dust and broken asphalt: only a
+ * seeded share of it pays, so burying the streets adds little scrap
+ * (DESIGN_DECISIONS 2026-12-23).
+ */
 export function clearPayout(state, tile) {
-  const wreck = wreckAt(state, tile);
-  return wreck ? rules().wrecks[wreck.kind].scrap : CONFIG.zombie.rubbleSalvage;
+  const wreck = wreckAt(state, tile), z = state.zombie;
+  if (wreck) return rules().wrecks[wreck.kind].scrap;
+  if ((z.urbanVersion ?? 1) >= 2 && z.roads?.[tile] && noise(z.terrainSeed ?? 0, tile, 0xa1) >= rules().roadScrapShare) return 0;
+  return CONFIG.zombie.rubbleSalvage;
+}
+
+// Street geometry from the seed alone, so renderers and old saves agree.
+function streetFrame(seed) {
+  const S = rules().streetSpacing;
+  return { S, ox: Math.floor(noise(seed, 0, 0x11) * S), oy: Math.floor(noise(seed, 1, 0x11) * S) };
+}
+function lotAt(seed, x, y) {
+  const { S, ox, oy } = streetFrame(seed);
+  const block = Math.floor((y - oy) / S) * 97 + Math.floor((x - ox) / S);
+  return noise(seed, block, 0x44) < rules().lotShare;
+}
+// Smooth seeded value noise in [0,1): how buried a stretch of street is.
+function smooth(seed, x, y, cell, salt) {
+  const gx = Math.floor(x / cell), gy = Math.floor(y / cell), fx = x / cell - gx, fy = y / cell - gy;
+  const v = (i, j) => noise(seed, (gy + j + 64) * 997 + gx + i + 64, salt);
+  const sx = fx * fx * (3 - 2 * fx), sy = fy * fy * (3 - 2 * fy);
+  return (v(0, 0) * (1 - sx) + v(1, 0) * sx) * (1 - sy) + (v(0, 1) * (1 - sx) + v(1, 1) * sx) * sy;
+}
+
+/**
+ * What a tile was before the collapse (render and clearance only; never
+ * saved): 'road', 'sidewalk', 'footprint' (a former building), 'lot' or
+ * 'ground'. Classic maps are all 'ground'.
+ */
+export function surfaceAt(state, tile) {
+  const z = state.zombie, code = z.roads?.[tile];
+  if (!z.roads) return 'ground';
+  if (code === ROAD.sidewalk) return 'sidewalk';
+  if (code) return 'road';
+  const width = z.terrainWidth ?? 64, x = tile % width, y = Math.floor(tile / width);
+  return lotAt(z.terrainSeed ?? 0, x, y) ? 'lot' : 'footprint';
+}
+
+/**
+ * The starting settlement's reclaimed ground (render only): 0 outside, else
+ * how deep inside the ragged lobe the tile lies, 1 at the keep. Survivors dug
+ * up the streets here, so pavement gives way to soil and gravel.
+ */
+export function reclaimedDepth(state, x, y) {
+  const z = state.zombie, keep = z.keep ?? ZOMBIE_MAP.keep, t = CONFIG.zombie.terrain, seed = z.terrainSeed ?? 0;
+  const width = z.terrainWidth ?? 64;
+  const cx = keep.x + keep.w / 2, cy = keep.y + keep.h / 2, phase = noise(seed, 2, 0x22) * 2 * Math.PI;
+  const angle = Math.atan2(y + .5 - cy, x + .5 - cx);
+  const edge = t.startCoherence * Math.sin(angle + phase) + (1 - t.startCoherence) * (2 * noise(seed, y * width + x, 0x33) - 1);
+  const radius = t.startRadius + edge * t.startNoise, d = Math.hypot(x + .5 - cx, y + .5 - cy);
+  return d <= radius ? Math.min(1, (radius - d) / 3 + .01) : 0;
 }
 
 export function generateUrban(state, seed, options = {}) {
@@ -47,7 +101,7 @@ export function generateUrban(state, seed, options = {}) {
   const t = CONFIG.zombie.terrain, u = rules(), S = u.streetSpacing;
   const ox = Math.floor(noise(seed, 0, 0x11) * S), oy = Math.floor(noise(seed, 1, 0x11) * S);
   const band = v => (((v % S) + S) % S); // 0 sidewalk, 1-2 asphalt, 3 sidewalk; 4+ block
-  const roads = new Uint8Array(size), rubble = new Uint8Array(size), wrecks = new Uint8Array(size);
+  const roads = new Uint8Array(size), rubble = new Uint8Array(size), wrecks = new Uint8Array(size), roadTiles = [];
   const cx = keep.x + keep.w / 2, cy = keep.y + keep.h / 2, phase = noise(seed, 2, 0x22) * 2 * Math.PI;
   const inKeep = (x, y) => x >= keep.x && x < keep.x + keep.w && y >= keep.y && y < keep.y + keep.h;
   // The same protected ground as the classic map: keep, door, entries and a
@@ -75,12 +129,29 @@ export function generateUrban(state, seed, options = {}) {
       const block = Math.floor((y - oy) / S) * 97 + Math.floor((x - ox) / S);
       if (noise(seed, block, 0x44) < u.lotShare) continue; // an open lot
       if (noise(seed, tile, 0x55) < u.blockRubble) rubble[tile] = 1;
-    } else if (noise(seed, tile, 0x66) < u.roadDebris) rubble[tile] = 1;
+    } else roadTiles.push(tile);
   }
-  // Wrecks park along straight lanes, laid in the street's direction.
+  // Streets lie buried (DESIGN_DECISIONS 2026-12-23): irregular drifts from
+  // smooth noise, thicker where a ruined block spills onto the sidewalk,
+  // thinner across junctions, so stretches of road stay recognisable.
+  for (const tile of roadTiles) {
+    const x = tile % width, y = Math.floor(tile / width), code = roads[tile];
+    let p = u.roadCover + (smooth(seed, x, y, u.roadCoverCell, 0xb2) - .5) * 2 * u.roadCoverVariation;
+    const spill = [[1, 0], [-1, 0], [0, 1], [0, -1]].some(([dx, dy]) => roads[(y + dy) * width + x + dx] === ROAD.none && rubble[(y + dy) * width + x + dx]);
+    if (spill) p += u.roadSpill;
+    if (code === ROAD.junction || code === ROAD.crossEW || code === ROAD.crossNS) p -= u.junctionClear;
+    if (noise(seed, tile, 0x66) < p) rubble[tile] = 1;
+  }
+  // Wrecks park along straight lanes, laid in the street's direction; the
+  // occasional car or van was abandoned mid-junction after a crash.
   const weights = WRECK_KINDS.map(k => u.wrecks[k].share), total = weights.reduce((a, b) => a + b, 0);
   for (let tile = 0; tile < size; tile++) {
     const code = roads[tile];
+    if (code === ROAD.junction && !wrecks[tile] && !reserved(tile % width, Math.floor(tile / width)) && noise(seed, tile, 0x79) < u.junctionWrecks) {
+      const k = noise(seed, tile, 0x7a) < .7 ? 0 : 1;
+      wrecks[tile] = packWreck(k + 1, noise(seed, tile, 0x7b) < .5 ? 0 : 1, 0); rubble[tile] = 1;
+      continue;
+    }
     if (code !== ROAD.ew && code !== ROAD.ns || wrecks[tile] || noise(seed, tile, 0x77) >= u.wreckDensity) continue;
     let pick = noise(seed, tile, 0x88) * total, k = 0;
     while (pick >= weights[k] && k < weights.length - 1) pick -= weights[k++];
@@ -91,6 +162,7 @@ export function generateUrban(state, seed, options = {}) {
     tiles.forEach((t2, part) => { wrecks[t2] = packWreck(k + 1, dir, part); rubble[t2] = 1; });
   }
   z.mapStyle = 'urban';
+  z.urbanVersion = 2;
   z.terrainSeed = seed >>> 0;
   z.terrainWidth = width; z.terrainHeight = height;
   z.rubble = rubble; z.roads = roads; z.wrecks = wrecks;

@@ -140,7 +140,7 @@ test('preparation management and recruitment stay available in their contextual 
     await expect(button).not.toContainText('housing');
     if (!quote.unlocked) {
       await expect(button).toBeDisabled();
-      await expect(button).toContainText(new RegExp(`unlocks at Siege ${quote.unlockSiege}`, 'i'));
+      await expect(button).toContainText(new RegExp(`requires Keep Level ${quote.unlockKeep}`, 'i'));
     }
   }
   await sideTab(page, 'economy').click();
@@ -725,7 +725,8 @@ test('groups and orders: a group row selects and focuses; an order is built with
   const command = page.locator('#zombie-command');
   const addOrder = async () => {
     await command.locator('[data-cmd="newOrder"]').click();
-    const condition = command.locator('select').first();
+    // Target priority is a basic command now, so its select can come first.
+    const condition = command.locator('#zombie-condition-type select');
     const value = await condition.locator('option').filter({ hasText: /mount a wall/i }).first().getAttribute('value');
     await condition.selectOption(value);
   };

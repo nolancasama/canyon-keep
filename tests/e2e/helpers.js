@@ -31,6 +31,11 @@ export async function startZombie(page, { siegeIndex = 1, pieces = [], posts = [
       const { entries, count, announcement } = encounterAt(siegeIndex, z.encounterSeed);
       state.siegeIndex = siegeIndex;
       Object.assign(z, { survived: siegeIndex - 1, entries, totalZombies: count, announcement });
+      // Technology follows the keep level (2026-12-23): complete every keep
+      // upgrade this siege allows, as the headless fixtures do.
+      const { CONFIG } = await import('/src/config.js');
+      const level = CONFIG.zombie.keepLevels.findLastIndex(l => l.siege <= siegeIndex) + 1;
+      if (level > 1) (await import('/src/sim/zombie/blueprints.js')).applyKeepLevel(state, level);
     }
     for (const [type, x, y] of pieces) {
       const result = game.api.zombie.place(type, x, y);

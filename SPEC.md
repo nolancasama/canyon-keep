@@ -1947,14 +1947,14 @@ configured mix supplies a seeded distribution of kinds across its spawns.
 
 **Unlocks.** `src/data/zombie/progression.js` exposes each key's siege,
 name and purpose, and the siege briefing text. `src/sim/zombie/progression.js`
-exposes `unlocked(state,key)`, `unlocksAt(siege)` (registry keys),
+exposes `unlocked(state,key)`, `unlocksAtLevel(level)` (registry keys),
 `commandSlots(state)` and `campaignStage(state)` (`'campaign'` or
 `'endless'`). Command capacity is 0, 1, 2, 2, 2, 3, 3, 4, 5, 5 and stays
 at 5 in Endless. Later command and specialist features have registry entries
 for their scheduled unlocks. The build API checks unlocks for previews and
 placements (including lines and spans), wall upgrades, stair conversion and
 recruitment. Refusal returns `{ok:false, locked:true, reason}` with
-`Locked: <Name> unlocks at Siege N`. Loaded pieces can be used, repaired,
+`Locked: <Name> requires Keep Level N (…)` (§16.42). Loaded pieces can be used, repaired,
 rebuilt, demolished and refunded at any siege. Manual controls keep their
 usual behavior, including detonating owned charges or connectors and
 operating owned drawbridges.
@@ -3612,9 +3612,10 @@ there is room. The unlock-all sandbox retains its generous military cap.
 | 4 | 7 | 900 | 24 | 1.8 | 1.75 | 1.5 | 2 |
 | 5 | 9 | 1300 | 30 | 2.2 | 2 | 1.5 | 4 |
 
-Upgrades are purchased in preparation. Each increases current keep and door
-HP by exactly the increase in their respective maximum HP, preserving damage.
-They cannot be undone and clear the existing construction undo/redo history.
+Upgrades are built by the Builders crew over simulation time (§16.42). On
+completion each increases current keep and door HP by exactly the increase in
+their respective maximum HP, preserving damage, and clears the construction
+undo/redo history.
 Siege advancement alone does not upgrade the keep. Height and emplacements
 are visual only: footprint, hit areas, roof capacity, stair, keep joins and
 all navigation remain unchanged. Emplacements have no weapons yet.
@@ -3744,8 +3745,8 @@ movement, fog and scent. Pause and speed stay.
 
 - **Major hordes.** The first horde comes 300 s into the campaign. After each
   horde is defeated, the countdown restarts at 300 s. It does not run while a
-  horde is active, and it holds at 0 ("Held", with the reason) while ground
-  readiness blocks a horde. Horde content is
+  horde is active. A horde arrives when the countdown ends however completely
+  the keep is walled in (§16.43); ground readiness is advisory only. Horde content is
   the authored encounter list by index. A horde is defeated when every
   horde-tagged zombie is dead or neutralised; ambient zombies never block it.
   Defeat applies rewards and unlocks once, pays the harvest, clears corpses,
@@ -3815,3 +3816,89 @@ New campaigns generate a ruined city (`mapStyle: 'urban'`). Older saves and
   only. They come from the seed, have no collision and disappear with their
   rubble. Roads, wrecks and props are drawn into the cached terrain layer.
 - The road layer and wrecks are saved in v13 and strictly validated.
+
+### 16.42 Keep-level technology and worker-built keep upgrades (2026-12-23)
+
+Technology follows the **completed** keep level. Surviving hordes only makes
+the next keep upgrade available (`keepLevels[n].siege`); a player at Siege 9
+with a level-1 keep has level-1 technology.
+
+| Keep level | Available from | Scrap | Build time (1 builder) | Military cap | New technology |
+|---|---:|---:|---:|---:|---|
+| 1 | start | 0 | — | 12 | Walls, gates, stairs, half walls, trenches, walkways (and walkway stairs), houses, farms, granaries, archers; every ordinary command |
+| 2 | Siege 3 | 350 | 30 s | 16 | High walls, high gates, high stairs (and raising walls and gates in place) |
+| 3 | Siege 5 | 600 | 45 s | 20 | Snipers, explosive charges, scuttle and high scuttle connectors, the Detonate action |
+| 4 | Siege 7 | 900 | 60 s | 24 | Flying bridges, drawbridges, flamethrowers, Raise/Lower Drawbridge actions, Fire conditions |
+| 5 | Siege 9 | 1300 | 90 s | 30 | No new technology yet: the largest garrison and strongest keep |
+
+- **Commands** (stances, fallbacks, multiple fallbacks, fallback conditions,
+  orders, zones and counts, target priority, alarms and custom alarms,
+  emergency and compromised-sector conditions) are available from the start.
+  Command slots still follow the siege (0, 1, 2, 2, 2, 3, 3, 4, 5, 5).
+- **Enforcement** is in the simulation API (previews, placements, lines,
+  spans, conversions, recruitment, orders). The reason names the level and
+  when it can be had: `Locked: High Wall requires Keep Level 2 (upgrade
+  available at Siege 3 | upgrade the keep | reach Keep Level N−1 first | keep
+  upgrade under construction)`. Existing structures and recruited specialists
+  beyond the current level stay usable, repairable and refundable.
+- **The upgrade** is a `kind: 'keep'` blueprint over the keep footprint
+  (`startKeepUpgrade`). Scrap is paid at once. Builders work from the ground
+  around the keep at the ordinary rate (n^0.8 for n workers, up to 4). The keep
+  stays fully in use: HP, door, roof, refuge, stairs and navigation are
+  unchanged until completion. Work pauses (progress kept) while the alarm
+  sounds (`Paused by the alarm`), for `safety.keepUpgradeSeconds` after the
+  keep is struck (`Keep under attack`), when zombies are near the site
+  (`Interrupted by danger`), when no builder can reach it, and while the game
+  is paused. Only one keep project can exist. Cancelling refunds
+  cost × (1 − 0.25 × progress) once. On completion the level, caps and HP
+  deltas apply and the new technology becomes available immediately.
+- The debug sandbox and instant fixtures complete the upgrade at once.
+- Notifications: reaching an upgrade's siege says the upgrade is available;
+  finishing the upgrade names the new technology. The Build palette shows
+  locked tools disabled, with price, `Keep N` and the reason.
+- Saves stay v13: the keep blueprint is validated strictly (next level only,
+  one at most, footprint inside the keep).
+
+### 16.43 Hordes against a sealed keep (2026-12-23)
+
+A major horde starts when its countdown reaches zero, whether or not any open
+ground route or gate reaches the keep. `readiness()` still reports entries
+with no open route, as advice ("SEALED · HORDE WILL BREACH" on the entry
+marker); it no longer holds the horde or the debug `callHordeNow` hook.
+Zombies follow the existing flow field, which crosses intact walls and closed
+gates at their breach cost, so they assault the barriers, batter gates, build
+corpse ramps and re-route as structures fall. Nothing becomes passable and
+nothing is teleported. Spawning never uses a solid tile: if the entry tile is
+not walkable, the spawn widens along the edge (±4) and then steps up to three
+tiles inward. Neutralisation is unchanged and applies only to zombies with no
+movement, attack or breach objective at all.
+
+### 16.44 Buried streets and reclaimed ground (urban v2, 2026-12-23)
+
+New urban campaigns save `urbanVersion: 2`. Older urban saves keep their maps
+and payouts exactly; classic maps are unchanged.
+
+- **Cover.** Road tiles outside the starting lobe are rubble with probability
+  `roadCover` (0.66) ± `roadCoverVariation` (0.3) from smooth seeded noise
+  (5-tile cells), +0.18 beside a ruined block, −0.15 on junctions and
+  crossings. About two thirds of street tiles are buried, irregularly.
+- **Scrap.** Only `roadScrapShare` (5%) of road rubble pays rubble scrap; the
+  rest pays 0. Measured over eight seeds, total map scrap moved from 6 704 to
+  6 674 per map (rubble 2 030 → 1 891, wrecks 274 → 383, sites unchanged).
+- **Wrecks.** Density 0.06 along lanes; 12% of junctions hold a crashed car or
+  van. Condition (burned, overturned, half buried) and colour are render-only.
+  Clearing a wreck still pays its wreck scrap instead of rubble scrap.
+- **Surfaces** are derived, never saved: `surfaceAt` gives road, sidewalk,
+  footprint (former building), lot or ground; `reclaimedDepth` gives the
+  starting lobe. Cleared roads show cracked asphalt with broken markings,
+  cleared footprints a cracked foundation slab. Inside the lobe the streets
+  were dug up: soil and gravel with asphalt remnants near the edge. Farms,
+  houses and granaries suppress road markings under them.
+- **Props** (render-only, no collision): dead traffic lights at junction
+  corners (standing, leaning or fallen), streetlights along sidewalks, barriers,
+  benches, signs, hydrants, bins, fences, weeds. Tall poles show over rubble;
+  small furniture hides under it. Everything is drawn into the cached terrain
+  layer.
+- Movement is unchanged: rubble is slow ground for both factions, cleared
+  tiles are full speed, decks are unaffected, rubble still adds ramp height.
+

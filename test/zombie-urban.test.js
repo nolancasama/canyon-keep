@@ -62,5 +62,65 @@ test('urban: clearing a wreck tile pays its wreck scrap only, once, and the wrec
   for (let i = 0; i < 5 && z.rubble[tile]; i++) stepWork(st, CONFIG.zombie.dt, { zombies: [] });
   assert.equal(z.rubble[tile], 0); assert.equal(z.wrecks[tile], 0);
   assert.equal(c.work.load, scrap, 'wreck scrap instead of rubble scrap, never both');
-  assert.equal(clearPayout(st, tile), CONFIG.zombie.rubbleSalvage);
+  assert.ok([0, CONFIG.zombie.rubbleSalvage].includes(clearPayout(st, tile)), 'the wreck no longer pays: only road debris rules remain');
+});
+
+// Version-2 urban maps (DESIGN_DECISIONS 2026-12-23): buried streets.
+import { surfaceAt, reclaimedDepth, ROAD } from '../src/sim/zombie/urban.js';
+import { clearRubbleTile, isRubble } from '../src/sim/zombie/terrain.js';
+import { graph } from '../src/sim/zombie/graph.js';
+
+test('urban v2: most streets outside the settlement are buried, irregularly, and junctions stay partly visible', () => {
+  let road = 0, buried = 0, junction = 0, junctionBuried = 0, rowsMixed = 0, rows = 0;
+  for (const seed of [11, 4242, 90001, 123457]) {
+    const st = createZombieState(9, { settlementSeed: seed }), z = st.zombie;
+    assert.equal(z.urbanVersion, 2);
+    for (let t = 0; t < 64 * 64; t++) {
+      if (!z.roads[t] || reclaimedDepth(st, t % 64, Math.floor(t / 64)) > 0 || z.wrecks[t]) continue;
+      road++; if (z.rubble[t]) buried++;
+      if (z.roads[t] === ROAD.junction) { junction++; if (z.rubble[t]) junctionBuried++; }
+    }
+    // Irregular coverage: along each lane row, buried and exposed stretches alternate.
+    for (let y = 0; y < 64; y++) {
+      const lane = [...Array(64).keys()].map(x => y * 64 + x).filter(t => z.roads[t] === ROAD.ew && reclaimedDepth(st, t % 64, y) === 0);
+      if (lane.length < 20) continue;
+      rows++;
+      const share = lane.filter(t => z.rubble[t]).length / lane.length;
+      if (share > 0.2 && share < 0.98) rowsMixed++;
+    }
+  }
+  assert.ok(buried / road > 0.55 && buried / road < 0.9, `road cover ${(buried / road).toFixed(2)}`);
+  assert.ok(junctionBuried / junction < buried / road, 'junctions are clearer than the streets');
+  assert.ok(rowsMixed / rows > 0.7, 'most streets mix buried and exposed stretches');
+});
+
+test('urban v2: road rubble adds little scrap; clearing it exposes the original surface and restores speed', () => {
+  const st = createZombieState(9, { settlementSeed: 4242 }), z = st.zombie;
+  let paying = 0, total = 0;
+  for (let t = 0; t < 64 * 64; t++) if (z.rubble[t] && z.roads[t] && !z.wrecks[t]) { total++; if (clearPayout(st, t) > 0) paying++; }
+  assert.ok(paying / total < 0.12, `only a small share of road debris pays (${paying}/${total})`);
+  const tile = [...Array(64 * 64).keys()].find(t => z.rubble[t] && z.roads[t] === ROAD.ew && !z.wrecks[t] && !z.structures.some(s => s.y * 64 + s.x === t));
+  const x = tile % 64, y = Math.floor(tile / 64);
+  assert.equal(surfaceAt(st, tile), 'road');
+  assert.ok(graph(st).terrainRubble[tile], 'buried road is slow ground');
+  clearRubbleTile(st, x, y);
+  assert.equal(isRubble(st, x, y), false);
+  assert.equal(z.roads[tile], ROAD.ew, 'the asphalt underneath is still a road');
+  assert.ok(!graph(st).terrainRubble[tile], 'cleared road returns to normal speed');
+});
+
+test('urban v2: surfaces and the reclaimed settlement are derived from the seed, also for older urban saves', () => {
+  const st = createZombieState(9, { settlementSeed: 4242 }), z = st.zombie;
+  const kinds = new Set([...Array(64 * 64).keys()].map(t => surfaceAt(st, t)));
+  for (const k of ['road', 'sidewalk', 'footprint', 'lot']) assert.ok(kinds.has(k), k);
+  const k = z.keep;
+  assert.ok(reclaimedDepth(st, k.x + 1, k.y + 1) > 0.9);
+  assert.equal(reclaimedDepth(st, 1, 1), 0);
+  const old = JSON.parse(serializeZombie(st)); delete old.state.zombie.urbanVersion;
+  const back = deserializeZombie(JSON.stringify(old));
+  assert.equal(back.zombie.urbanVersion, undefined);
+  const roadRubble = [...Array(64 * 64).keys()].find(t => back.zombie.rubble[t] && back.zombie.roads[t] && !back.zombie.wrecks[t]);
+  assert.equal(clearPayout(back, roadRubble), CONFIG.zombie.rubbleSalvage, 'older urban saves keep their payouts');
+  const bad = JSON.parse(serializeZombie(st)); bad.state.zombie.urbanVersion = 3;
+  assert.throws(() => deserializeZombie(JSON.stringify(bad)), /map style/);
 });

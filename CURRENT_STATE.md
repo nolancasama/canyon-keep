@@ -1,6 +1,39 @@
 # Current State
 
 ## Status
+**Keep-based technology, worker-built keep upgrades, sealed-keep hordes,
+buried streets (2026-12-23).** The user's 26-section plan, accepted with
+amendments (DESIGN_DECISIONS 2026-12-23; SPEC §16.42-16.44). Save stays v13.
+Implemented by Claude directly (user: "do yourself").
+- **Hordes** now arrive when the countdown ends however sealed the keep is
+  (cause: `stepHorde` held at 0 on `groundReadiness`). Readiness is advisory
+  ("SEALED · HORDE WILL BREACH"). Spawns avoid non-walkable entry tiles.
+- **Technology by completed keep level**: L1 basics + all commands; L2 high
+  walls/gates/stairs; L3 snipers, charges, connectors; L4 bridges,
+  drawbridges, flamethrowers, fire conditions; L5 capacity only. Sieges only
+  make the next upgrade available. Locked tools stay in the palette with
+  `Keep N` and the reason. Command slots still follow sieges.
+- **Keep upgrades** are a `kind:'keep'` blueprint (30/45/60/90 s for one
+  builder), paused by the alarm, keep damage or nearby zombies; cancel refunds
+  the usual share; scaffolding and a progress bar on the map; keep panel shows
+  progress, ETA and cancel. Fixtures/sandbox upgrade instantly.
+- **Urban v2** (`urbanVersion: 2`, new campaigns): about two thirds of street
+  tiles buried irregularly; only 5% of road rubble pays scrap (map total
+  6 704 → 6 674); junction crash wrecks; derived surfaces (`surfaceAt`,
+  `reclaimedDepth`); reclaimed soil/gravel settlement; foundations, traffic
+  lights, streetlights, barriers, weeds; burned/overturned/buried wrecks.
+- Tests: `npm run test:zombie` 703/703 (new `zombie-sealed-horde`,
+  `zombie-keep-construction`, urban v2 cases); `npm test` 13 failures, all the
+  known Frontier ones; `npm run e2e` 45/45 on hardware Chromium (Apple A18 Pro;
+  the old "tabs retain selection" failure did not recur). Screenshots from
+  `tests/visual/zombie-keep-wasteland.spec.js` reviewed at 1366×768. Terrain
+  cache rebuild 10 ms (was 5.8 ms on the same map); it rebuilds only on
+  rubble, fog or building changes.
+- **Not playtested.** Questions: is level-1 technology enough to survive to
+  Siege 3? Do players find the keep upgrade (toast says "select the keep")?
+  Are 350 scrap + builder time competitive with walls? Do buried streets make
+  horde routes less readable?
+
 **Continuous campaign, worker construction, urban wasteland (2026-12-22).**
 The user's continuous-gameplay plan, accepted with amendments (DESIGN_DECISIONS
 2026-12-21/22; SPEC §16.39-16.41). Save v13. **Entries below that mention
@@ -1150,6 +1183,12 @@ No browser suites, controller acceptance checks or screenshots were run/produced
 UI layout at 1366×768 and final aesthetics remain for controller/Claude review.
 
 ## Known Issues / Next Steps
+- **2026-12-23 keep technology / buried streets need a playtest** (questions
+  above). Known limits: stairs → high stairs and connector → high connector
+  in place are not offered (raise the wall first; DESIGN_DECISIONS
+  2026-12-23). Old saves past Siege 3 with a level-1 keep lose access to
+  advanced building until they upgrade (by design). Industrial production
+  chains for advanced weapons are deferred (plan §21).
 - **Continuous campaign (2026-12-22) needs a playtest first.** Is a 300 s
   horde interval right with live income? Is ambient pressure readable, or just
   attrition? Do players find the Builders crew and blueprint priority, and are

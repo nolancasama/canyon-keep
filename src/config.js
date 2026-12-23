@@ -301,7 +301,12 @@ CONFIG.zombie = {
   rubbleSalvage: 2,
   // Urban wasteland (DESIGN_DECISIONS 2026-12-21, E): new campaigns only.
   // Streets every `streetSpacing` tiles: sidewalk, two asphalt lanes, sidewalk.
-  urban: { streetSpacing: 12, lotShare: 0.3, blockRubble: 0.8, roadDebris: 0.07, wreckDensity: 0.05,
+  // Version 2 (DESIGN_DECISIONS 2026-12-23): streets mostly buried. Road
+  // cover = roadCover ± roadCoverVariation from smooth noise (cell tiles),
+  // +roadSpill beside a ruined block, −junctionClear on junctions/crossings.
+  // Only roadScrapShare of road rubble pays rubble scrap.
+  urban: { streetSpacing: 12, lotShare: 0.3, blockRubble: 0.8, wreckDensity: 0.06,
+    roadCover: 0.66, roadCoverVariation: 0.3, roadCoverCell: 5, roadSpill: 0.18, junctionClear: 0.15, roadScrapShare: 0.05, junctionWrecks: 0.12,
     wrecks: { car: { share: 0.5, length: 1, scrap: 5 }, van: { share: 0.2, length: 1, scrap: 6 }, truck: { share: 0.12, length: 2, scrap: 7 },
       bus: { share: 0.1, length: 3, scrap: 8 }, container: { share: 0.08, length: 2, scrap: 9 } },
     propDensity: 0.22 },
