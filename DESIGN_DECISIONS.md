@@ -4101,3 +4101,51 @@ SPEC §16.42 (revised).
   salvage or upgrade costs.
 - Saves stay v13; no saved field changed meaning (`seenUnlocks` still holds
   the last siege seen).
+
+## 2026-12-23 — Direct civilian control
+
+The user's 19-section plan, accepted with amendments. Implemented by Claude
+directly. Rules: SPEC §16.45.
+
+### Accepted
+- Click to select, the next click orders by what is under it; Shift-click
+  and box selection; group orders that spread over nearby tiles and stop at
+  workplace capacity with a list of refusals; Wait here, To shelter, Deliver,
+  Resume auto; a small menu only where a click has several sensible actions
+  (the keep: shelter, deliver, help build the upgrade); hover glyph and order
+  ring; saves.
+- **Reuse, not a second system.** The existing manual orders (move, clear,
+  salvage, shelter, auto), pinned jobs, danger retreat with its resume delay,
+  alarm evacuation, carried loads (`carry`) and save path were already there
+  (2026-12-20). New order kinds farm, build and deliver go through the same
+  `orderCivilian`; automatic staffing now counts ordered farmers and builders
+  toward each workplace's places.
+- **Temporary orders remember the job** they interrupted (`order.resume`), so
+  Resume auto gives a moved farmer back its farm instead of whatever staffing
+  picks. Rejected: keeping the job while moving, which made crew counts lie
+  (the reason pinned jobs were chosen on 2026-12-20).
+
+### Amended
+- **Controls: left click orders, right click cancels.** The plan suggested
+  right-click to order. Zombie Siege uses right-click only to cancel, for
+  soldiers and every tool, and soldiers are ordered with the left button; the
+  plan allowed resolving the conflict consistently. Left click also matches
+  touch (tap to select, tap to order). Clicking a structure while civilians
+  are selected is an order, not an inspection: clear the selection first.
+- **Repairs are not civilian work.** They are an instant salvage purchase with
+  safety rules (recently damaged, zombies near). Making them labour would be a
+  second repair mechanic and a balance change, both excluded by the plan.
+  Deferred: decide whether repairs should become builder work.
+- **Delivery** is to the keep only (the one salvage drop-off); food is not
+  carried, so the granary offers nothing.
+- **The old pick buttons** (Move here…, Clear rubble…, Gather at site…) left
+  the panel: the map click does the same. Their code path remains.
+- **Bug fixed on the way:** ordering a farmer to shelter left its job `farm`,
+  which the save validator rejects (`shelter` needs `idle`). Shelter now
+  always idles the job and remembers it.
+
+### Known limitations
+- Group moves try up to six nearby tiles per civilian; a crowd sent into a
+  narrow pocket may report "No free place nearby" for some.
+- The move preview checks a route for the selection, cached per tile for a
+  second; a route that opens or closes within that second shows late.

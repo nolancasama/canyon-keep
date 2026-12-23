@@ -3914,3 +3914,52 @@ and payouts exactly; classic maps are unchanged.
 - Movement is unchanged: rubble is slow ground for both factions, cleared
   tiles are full speed, decks are unaffected, rubble still adds ramp height.
 
+
+### 16.45 Direct civilian control (2026-12-23)
+
+Selected civilians take orders from the next click on the map. Every order
+goes through `orderCivilian`, so staffing, capacity, danger retreat, the
+alarm and saves follow one set of rules.
+
+- **Selection.** Click a civilian to select it; Shift-click adds or removes;
+  a drag box with no soldier in it selects the civilians inside. Soldiers
+  keep priority: a box with soldiers selects soldiers, and clicking a soldier
+  while civilians are selected selects that soldier. Escape or right-click
+  closes an open action menu first, then clears the selection.
+- **The click** (left button or tap; right-click still only cancels, as
+  everywhere in Zombie Siege) means, by what is under it
+  (`civilianActions(ids,x,y,layer)`):
+
+  | Target | Order |
+  |---|---|
+  | Keep | Take shelter; also Deliver salvage when a selected civilian carries some; also Help build when a keep upgrade is under way (several actions open a menu at the pointer) |
+  | Unfinished blueprint | Help build (`{kind:'build',blueprint}`) |
+  | Discovered site with salvage | Gather (`salvage`) |
+  | Standing farm | Work this farm (`{kind:'farm',building}`) |
+  | Explored rubble outside a site | Clear (designated if needed) |
+  | Open ground, walkway or roof | Move and wait |
+  | Anything else | Nothing: `⊘` and the reason (`No route there`, `Civilians cannot stand there`) |
+
+  The hovered tile shows the action's glyph (👣 ⛏ 🔨 🌾 ⌂ 📦, `…` for a
+  menu, `⊘` for none) and the status line names it; an issued order flashes
+  a ring on its target.
+- **Orders.** Move and shelter leave the civilian idle and remember the
+  automatic job they interrupted (`order.resume`); Resume auto hands that job
+  back. Clear, salvage, farm and build pin the job: automatic staffing works
+  around them and counts them toward the workplace's places (farm:
+  `workersPerFarm`; site: its slots; blueprint: min(4, tiles + 1), ordered
+  builders first). Deliver carries the load to the keep now and keeps the
+  order in hand. Wait here is a move to the tile the civilian stands on. A
+  build order ends when its blueprint finishes or is cancelled and the
+  civilian returns to automatic work; a farm or salvage order ends with its
+  workplace. Repeated orders replace, never add: one civilian, one job.
+- **Groups** (`orderCivilians`): moves spread over the nearest free tiles
+  (Chebyshev rings up to 3), clearing over nearby rubble one tile each (up to
+  2), workplaces fill to capacity; the result lists who was refused and why.
+- **Safety.** Danger retreat, the resume delay and the alarm override every
+  order and keep it; carried loads are kept. No orders while the alarm sounds.
+- **Not civilian work: repairs.** Repairs stay the instant salvage purchase
+  (Repair tool, Repair All) with their safety rules.
+- **Saves** stay v13: `order` may be `farm` (job farm at that building) or
+  `build` (job builder, the blueprint exists) and may carry `resume` on move
+  and shelter. Finished orders are dropped when saving.

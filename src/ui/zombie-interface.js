@@ -17,6 +17,8 @@ import { siteAt } from '../sim/zombie/terrain.js';
 const WORLD=ZOMBIE_SIZE*TILE;
 const SOLDIER_UNLOCK={archer:'archer',sniper:'sniper',flamer:'flamethrower'};
 const SOLDIER_NAME={archer:'Archer',sniper:'Sniper',flamer:'Flamethrower'};
+// Order feedback on the map (SPEC §16.45).
+const CIVILIAN_GLYPH={move:'👣',clear:'⛏',salvage:'⛏',build:'🔨',farm:'🌾',shelter:'⌂',deliver:'📦'};
 const SOLDIER_GLYPH={archer:'➶',sniper:'◎',flamer:'🔥'};
 const SOLDIER_HINT={archer:'Reliable bow: 7 tiles (+2 on a wall), steady fire.',sniper:`Rifle: ${CONFIG.zombie.sniper.range} tiles (+2 on a wall), ${CONFIG.zombie.sniper.damage} damage every ${CONFIG.zombie.sniper.seconds} s, ${CONFIG.zombie.sniper.ammo} rounds a siege. Helpless at arm's length.`,flamer:`Flame cone: ${CONFIG.zombie.flamer.range} tiles, sets crowds alight, ${CONFIG.zombie.flamer.bursts} bursts a siege. Burns friends in the cone, wooden gates and bridges; burned bodies are worth less.`};
 const MODE_NAME={brute:'Brutes',runner:'Runners',shambler:'Shamblers',climbers:'Climbers',gate:'Gate attackers',keep:'Nearest the keep',nearest:'Nearest'};
@@ -95,7 +97,7 @@ export class ZombieInterface {
   constructor(game,canvas,audio) {
     this.game=game;this.canvas=canvas;this.audio=audio;
     this.root=document.getElementById('zombie-app');
-    this.el=Object.fromEntries(['resources','palette','side','status','pending','phase-actions','keep','clock','modal','menu','info','actions','alerts','alert-announcement'].map(id=>[id,document.getElementById(`zombie-${id}`)]));
+    this.el=Object.fromEntries(['resources','palette','side','status','pending','phase-actions','keep','clock','modal','menu','info','actions','alerts','alert-announcement','civilian-menu'].map(id=>[id,document.getElementById(`zombie-${id}`)]));
     this.camera={x:(WORLD-VIEW.width)/2,y:(WORLD-VIEW.height)/2,zoom:1};
     this.tool='select';this.sideTab='build';this.sideCollapsed=false;this.menuOpen=false;this.menuSpeed=null;this.rosterFilter='all';this.hover=null;this.pointer=null;this.hoverUnitId=null;this.hoverElapsed=0;this.intent={kind:'none'};this.previewCells=[];this.lineCost=0;
     // The stair preview faces the side with the shortest walk from the keep
@@ -105,6 +107,9 @@ export class ZombieInterface {
     this.coverageData=null;this.observation=null;this.blockedEntries=[];this.readiness=null;
     this.pointers=new Map();this.drag=null;this.pan=null;this.pinch=null;this.spaceHeld=false;
     this.gestureEffects=[];this.cursorLabel='';this.clearancePreview=null;this.selectedSiteId=null;
+    // Direct civilian control (SPEC §16.45): the selected civilians (the first
+    // is the one the panel describes) and an open action menu.
+    this.civilianIds=new Set();this.civilianMenu=null;this.civilianActionCheck=null;
     this.lastState=null;this.lastPhase='';this.dataKey='';this.observationClock=0;this.refreshClock=0;
     this.toast=null;this.message='';this.messageUntil=0;this.movePending=false;this.saved=false;
     this.preparationFinish=null;
@@ -338,7 +343,7 @@ export class ZombieInterface {
     if(this.pointers.size===2){const [a,b]=[...this.pointers.values()];this.pinch={d:Math.hypot(a.x-b.x,a.y-b.y),mx:(a.x+b.x)/2,my:(a.y+b.y)/2};this.drag=null;this.pan=null;this.box=null;this.deploy=null;this.commandPress=null;return;}
     if(e.button===1||this.spaceHeld){e.preventDefault?.();this.pan={x:p.x,y:p.y,moved:0};this.drag=null;this.box=null;this.deploy=null;this.commandPress=null;this.pointer=p;this.refreshPointer();return;}
     if(e.button!==0)return;
-    this.pointer=p;this.pointerShift=!!e.shiftKey;this.hover=this.tileAt(p);this.preview();this.refreshPointer();
+    this.pointer=p;this.pointerShift=!!e.shiftKey;this.hover=this.tileAt(p);this.lastClient={x:e.clientX,y:e.clientY};this.preview();this.refreshPointer();
     // Wait for release so a drag or second finger cannot place a target.
     if(this.intent.kind==='command'){this.commandPress={id:e.pointerId,x:e.clientX,y:e.clientY,pick:this.command.pick};return;}
     const prep=this.state.phase==='live';
@@ -443,6 +448,14 @@ export class ZombieInterface {
     }
     // A pending civilian order takes the next click as its target.
     if(this.civilianPick&&this.selectedCivilianId!=null)return {kind:'destination',civilian:true,valid:this.civilianPick==='salvage'?!!this.discoveredSiteAt(tile):this.civilianPick==='clear'?!!this.state.zombie.rubble?.[tile.y*ZOMBIE_SIZE+tile.x]:true};
+    // Selected civilians: another civilian selects, a soldier selects, and
+    // anything else is an order whose meaning depends on what is clicked.
+    if(prep&&this.civilianSelection().length&&!ids.length&&!this.reserveSelection.size&&this.tool==='select'){
+      const person=this.civilianHit(p);if(person)return {kind:'civilian',civilian:person};
+      const soldier=this.unitHit(p);if(soldier?.body)return {kind:'unit',unit:soldier.unit};
+      const r=this.civilianActionsAt(tile,layer);
+      return {kind:'civilianCommand',tile,layer,actions:r.actions,reason:r.reason,valid:r.actions.length>0};
+    }
     if((this.movePending||this.fallbackPending)&&ids.length){
       return {kind:'destination',structure,valid:this.destinationValid(ids,tile,layer)};
     }
@@ -488,14 +501,16 @@ export class ZombieInterface {
   }
   updateCursor(){
     const kind=this.intent.kind;
-    this.cursor=this.pan?'grabbing':this.spaceHeld?'grab':['unit','structure','keep','zombie','site','civilian'].includes(kind)?'pointer':['build','destination','command'].includes(kind)?this.intent.valid===false?'not-allowed':'crosshair':'default';
+    this.cursor=this.pan?'grabbing':this.spaceHeld?'grab':['unit','structure','keep','zombie','site','civilian'].includes(kind)?'pointer':['build','destination','command','civilianCommand'].includes(kind)?this.intent.valid===false?'not-allowed':'crosshair':'default';
     if(this.canvas.style)this.canvas.style.cursor=this.cursor;
   }
   archerOn(tile,layer){return this.state.zombie.archers.find(a=>a.hp>0&&a.layer===layer&&Math.floor(a.x)===tile.x&&Math.floor(a.y)===tile.y);}
   inspect(p,shift=false){
     const tile=this.tileAt(p),intent=this.pointerIntent(p,shift),a=intent.unit,prep=this.state.phase==='live';
     if(intent.civilian&&this.civilianPick){this.civilianOrderAt(tile);this.refresh();return;}
-    if(intent.kind==='civilian'){this.clearCivilian();this.selectedCivilianId=intent.civilian.id;this.selectedSiteId=null;this.selectedStructureId=null;this.selectedIds.clear();this.reserveSelection.clear();this.setSideTab('economy');this.refresh();return;}
+    this.civilianMenu=null;
+    if(intent.kind==='civilian'){this.selectCivilian(intent.civilian.id,shift);this.selectedSiteId=null;this.selectedStructureId=null;this.selectedIds.clear();this.reserveSelection.clear();this.setSideTab('economy');this.refresh();return;}
+    if(intent.kind==='civilianCommand'){this.civilianCommand(intent);this.refresh();return;}
     this.clearCivilian();
     this.selectedSiteId=null;
     if(intent.kind==='site'){this.selectedSiteId=intent.site.id;this.selectedStructureId=null;this.selectedIds.clear();this.setSideTab('economy');this.refresh();return;}
@@ -522,6 +537,12 @@ export class ZombieInterface {
     const c=this.camera,x0=Math.min(box.x0,box.x1),x1=Math.max(box.x0,box.x1),y0=Math.min(box.y0,box.y1),y1=Math.max(box.y0,box.y1);
     if(!box.shift)this.selectedIds.clear();this.clearCivilian();
     for(const a of this.state.zombie.archers){if(a.hp<=0)continue;const pos=soldierGeometry(this.state,a),x=(pos.centerX-c.x)*c.zoom,y=(pos.centerY-c.y)*c.zoom;if(x>=x0&&x<=x1&&y>=y0&&y<=y1)this.selectedIds.add(a.id);}
+    // No soldier in the box: select the civilians in it (SPEC §16.45).
+    if(!this.selectedIds.size&&this.state.phase==='live'){
+      const nav=graph(this.state),inside=[];
+      for(const person of this.state.zombie.civilians){if(person.alive===false||person.sheltered||!Number.isFinite(person.x))continue;const tile=Math.floor(person.y)*ZOMBIE_SIZE+Math.floor(person.x),lift=person.layer===1?(nav.deckHeight[tile]||CONFIG.zombie.wallHeight)*4:0,x=(person.x*TILE-c.x)*c.zoom,y=(person.y*TILE-lift-5-c.y)*c.zoom;if(x>=x0&&x<=x1&&y>=y0&&y<=y1)inside.push(person.id);}
+      if(inside.length){inside.sort((a,b)=>a-b);this.selectedCivilianId=inside[0];this.civilianIds=new Set(inside);this.selectedStructureId=null;this.setSideTab('economy');this.notify(`${inside.length} civilian${inside.length>1?'s':''} selected`);this.refresh();return;}
+    }
     this.selectedStructureId=null;this.movePending=false;this.movePlan=null;
     if(this.selectedIds.size){this.setSideTab('garrison');this.notify(`${this.selectedIds.size} archer${this.selectedIds.size>1?'s':''} selected`);}
     this.refresh();
@@ -534,6 +555,7 @@ export class ZombieInterface {
   cancel(){
     if(this.reserveSelection.size){this.reserveSelection.clear();this.deploy=null;this.previewCells=[];this.groupPlan=null;this.refresh();return true;}
     if(this.command.cancelPick()){this.notify('Cancelled');this.refresh();return true;}
+    if(this.civilianMenu){this.civilianMenu=null;this.refresh();return true;}
     if(this.civilianPick){this.civilianPick=null;this.notify('Order cancelled');this.refresh();return true;}
     if(this.selectedCivilianId!=null&&this.tool==='select'&&!this.drag&&!this.box){this.clearCivilian();this.refresh();return true;}
     const cancelled=!!(this.drag||this.deploy||this.box||this.movePending||this.fallbackPending||this.tool!=='select'||this.selectedIds.size||this.selectedStructureId!=null);
@@ -767,7 +789,12 @@ export class ZombieInterface {
       case 'upgradeGate':{const gate=this.selectedStructure();if(this.state.phase==='live'&&gate?.type==='gate'){result=api.place('highgate',gate.x,gate.y);if(result.ok&&this.el.info.contains?.(document.activeElement))this.canvas.focus({preventScroll:true});}break;}
       case 'pause':api.pause();break;
       case 'speed':api.setSpeed(Number(value));break;
-      case 'civilianOrder':{if(this.selectedCivilianId==null)break;if(['move','clear','salvage'].includes(value)){this.civilianPick=this.civilianPick===value?null:value;break;}result=api.orderCivilian(this.selectedCivilianId,{kind:value});if(result.ok){this.civilianPick=null;this.handleResult(result,value==='auto'?'Civilian back on the work plan':'Civilian returning to shelter');result=null;}break;}
+      case 'civilianOrder':{if(this.selectedCivilianId==null)break;if(['move','clear','salvage'].includes(value)){this.civilianPick=this.civilianPick===value?null:value;break;}
+        this.civilianPick=null;this.civilianMenu=null;
+        if(value==='hold'){const ids=this.civilianSelection(),r=ids.map(id=>{const c=this.state.zombie.civilians.find(p=>p.id===id);return c&&Number.isFinite(c.x)?api.orderCivilian(id,{kind:'move',x:Math.floor(c.x),y:Math.floor(c.y),layer:c.layer===1?1:0}):{ok:false,reason:'Not out on the map'};});
+          const ok=r.filter(x=>x.ok).length;this.handleResult(ok?{ok:true}:r[0],ok?`${ok>1?`${ok} civilians`:'Civilian'} waiting here`:null);break;}
+        this.runCivilianOrder({kind:value});break;}
+      case 'civilianMenu':{const m=this.civilianMenu,a=m?.actions[Number(value)];this.civilianMenu=null;if(a)this.runCivilianOrder(a.order,m.tile,a);break;}
       case 'selectAll':this.reserveSelection.clear();this.clearCivilian();this.selectedIds=new Set(this.state.zombie.archers.filter(a=>a.hp>0).map(a=>a.id));this.selectedConnectorId=null;break;
       case 'archer':this.reserveSelection.clear();this.clearCivilian();if(shift){const id=Number(value);if(!this.selectedIds.delete(id))this.selectedIds.add(id);}else this.selectedIds=new Set([Number(value)]);this.selectedConnectorId=null;this.setSideTab('garrison');if(this.state.phase==='live')this.tool='select';break;
       case 'continue':{const damaged=(this.state.results?.investigation??[]).filter(e=>this.exploredInvestigation(e));const completedSiege=this.state.siegeIndex-1;result=api.dismissReport();if(result.ok){this.save();this.aftermathNotice=null;const warnings=[];if(damaged.some(e=>e.kind==='farm'))warnings.push('Farm damaged: food production reduced');for(const kind of new Set(damaged.filter(e=>['factory','office','depot','warehouse'].includes(e.kind)).map(e=>e.kind)))warnings.push(`${kind[0].toUpperCase()+kind.slice(1)} requires repairs`);if(warnings.length){this.aftermathNotice=[this.aftermathNotice,...warnings].filter(Boolean).join(' · ');this.feedbackWarnings??=new Set();for(const e of damaged)this.feedbackWarnings.add(`${completedSiege}:damage:${e.kind}`);}}break;}
@@ -868,7 +895,8 @@ export class ZombieInterface {
       // Active preparation changes the settlement as it runs: keep the
       // autosave current while time is moving (SPEC §16.31).
       if(!this.api.pauseState().paused&&!s.zombie.debug){this.prepSaveClock=(this.prepSaveClock??0)+dt;if(this.prepSaveClock>=CONFIG.zombie.prep.saveEvery){this.prepSaveClock=0;this.save();}}
-      if(this.selectedCivilianId!=null&&!s.zombie.civilians.some(c=>c.id===this.selectedCivilianId&&c.alive!==false))this.clearCivilian();
+      for(const id of this.civilianIds)if(!s.zombie.civilians.some(c=>c.id===id&&c.alive!==false))this.civilianIds.delete(id);
+      if(this.selectedCivilianId!=null&&!s.zombie.civilians.some(c=>c.id===this.selectedCivilianId&&c.alive!==false)){const next=this.civilianIds.values().next().value;if(next!=null)this.selectedCivilianId=next;else this.clearCivilian();}
     }
     this.observationClock+=dt;this.refreshClock+=dt;this.syncData();this.refreshPointer();if(this.hoverUnitId!=null)this.hoverElapsed+=dt;
     for(const id of this.selectedIds)if(!s.zombie.archers.some(a=>a.id===id&&a.hp>0))this.selectedIds.delete(id);
@@ -977,7 +1005,40 @@ export class ZombieInterface {
     return r;
   }
   syncPause(){if(this.active()&&this.state.phase==='live')this.api.setAutoPause(this.autoPauseReasons());}
-  clearCivilian(){this.selectedCivilianId=null;this.civilianPick=null;}
+  clearCivilian(){this.selectedCivilianId=null;this.civilianPick=null;this.civilianIds.clear();this.civilianMenu=null;}
+  // The selected civilians, the described one first.
+  civilianSelection(){const ids=[...this.civilianIds];if(this.selectedCivilianId!=null&&!ids.includes(this.selectedCivilianId))ids.unshift(this.selectedCivilianId);return ids;}
+  selectCivilian(id,shift=false){
+    if(!shift||this.selectedCivilianId==null){this.clearCivilian();this.selectedCivilianId=id;this.civilianIds.add(id);return;}
+    this.civilianPick=null;this.civilianMenu=null;this.civilianIds.add(this.selectedCivilianId);
+    if(this.civilianIds.has(id)){this.civilianIds.delete(id);if(this.selectedCivilianId===id)this.selectedCivilianId=this.civilianIds.values().next().value??null;}
+    else this.civilianIds.add(id);
+    if(this.selectedCivilianId==null)this.clearCivilian();
+  }
+  // What a click on this tile would do; one answer per tile, selection and
+  // world revision, refreshed each second as civilians move.
+  civilianActionsAt(tile,layer){
+    const z=this.state.zombie,ids=this.civilianSelection(),now=performance.now(),key=[tile.x,tile.y,layer,ids,z.structureRevision,z.rubbleRevision,(z.blueprints??[]).length,z.alarm?.active].join();
+    if(this.civilianActionCheck?.key===key&&this.civilianActionCheck.state===this.state&&now-this.civilianActionCheck.at<1000)return this.civilianActionCheck.result;
+    const result=this.api.civilianActions(ids,tile.x,tile.y,layer);
+    this.civilianActionCheck={key,state:this.state,at:now,result};return result;
+  }
+  civilianCommand(intent){
+    if(!intent.actions.length){this.notify(intent.reason??'Civilians cannot do anything there');return;}
+    if(intent.actions.length===1){this.runCivilianOrder(intent.actions[0].order,intent.tile,intent.actions[0]);return;}
+    // Several sensible actions (the keep): a small menu at the click.
+    this.civilianMenu={tile:intent.tile,actions:intent.actions,at:this.lastClient??null};
+  }
+  runCivilianOrder(order,tile=null,action=null){
+    const ids=this.civilianSelection();if(!ids.length)return;
+    this.civilianActionCheck=null;
+    const result=this.api.orderCivilians(ids,order),n=result.assigned?.length??0;
+    const verb={move:'moving',clear:'clearing rubble',salvage:'gathering salvage',farm:'working the farm',build:'helping build',shelter:'returning to shelter',deliver:'delivering salvage',auto:'back on the work plan'}[order.kind]??'ordered';
+    const who=n>1?`${n} civilians`:'Civilian',short=result.refused?.length&&n?` · ${result.refused.length} could not: ${result.refused[0].reason}`:'';
+    this.handleResult(result,result.ok?`${who} ${verb}${short}`:null);
+    if(result.ok&&tile){const now=performance.now();this.gestureEffects=this.gestureEffects.filter(e=>now-e.at<1200).slice(-7);this.gestureEffects.push({x:tile.x,y:tile.y,at:now,kind:'order',glyph:CIVILIAN_GLYPH[order.kind]??''});}
+    if(result.ok)this.save?.();
+  }
   // Civilians are hit by their drawn figure, which stands on its deck height.
   civilianHit(p){
     const c=this.camera,nav=graph(this.state);let best=null,bestD=11*11;
@@ -991,25 +1052,39 @@ export class ZombieInterface {
   }
   civilianPanel(){
     const info=this.api.civilianInfo(this.selectedCivilianId);if(!info||info.ok===false)return '';
+    const ids=this.civilianSelection(),many=ids.length>1,people=ids.map(id=>this.api.civilianInfo(id)).filter(i=>i&&i.ok!==false);
     const siege=!!this.state.zombie.alarm?.active,pick=siege?null:this.civilianPick,b=(value,label,title)=>`<button data-action="civilianOrder" data-value="${value}" aria-pressed="${pick===value}" title="${esc(title)}" ${siege?'disabled':''}>${label}</button>`;
     const status=siege?({evacuating:'Evacuating',sheltered:'Sheltered',blocked:'Evacuation route blocked'}[info.status]??info.status):info.status;
     const where=info.destination?`${info.destination.x}, ${info.destination.y}${info.destination.layer?' (raised)':''}`:'—';
-    return `<h2>${esc(info.name)}</h2><p>${esc(info.occupation)} · <b>${esc(status)}</b> · ${info.manual?'Manual order':'Automatic'}</p>${siege?'<p class="zombie-hint">Civilians shelter until you sound the all-clear</p>':''}
-      <div class="zombie-civilian-orders" role="group" aria-label="Civilian orders">${b('move','Move here…','Click a reachable spot')}${b('clear','Clear rubble…','Click explored rubble; it is designated if needed')}${b('salvage','Gather at site…','Click a discovered salvage site')}${b('shelter','To shelter','Go home and stay there')}${b('auto','Resume auto','Back to the automatic work plan')}</div>${pick?`<p class="zombie-hint">${pick==='move'?'Click a destination':pick==='clear'?'Click a rubble tile':'Click a salvage site'} · Esc cancels</p>`:''}
-      <p>Task · ${esc(info.task)}</p><p>To ${esc(where)} · Carrying ${info.carried}/${info.capacity}</p>${health(Math.round(info.health*100),100)}`;
+    const carrying=people.some(i=>i.carried>0&&i.status!=='sheltered'),manual=people.some(i=>i.manual);
+    const head=many?`<h2>${ids.length} civilians</h2><p>${people.filter(i=>i.manual).length} on manual orders · carrying ${people.reduce((n,i)=>n+i.carried,0)} · showing #${info.id}</p>`
+      :`<h2>${esc(info.name)}</h2><p>${esc(info.occupation)} · <b>${esc(status)}</b> · ${info.manual?'Manual order':'Automatic'}</p>`;
+    // Clicking the map gives the work orders (SPEC §16.45); the panel keeps
+    // the orders that have no map target.
+    return `${head}${siege?'<p class="zombie-hint">Civilians shelter until you sound the all-clear</p>':''}
+      <div class="zombie-civilian-orders" role="group" aria-label="Civilian orders">${b('hold','Wait here','Stop and wait where they stand')}${b('shelter','To shelter','Go home and stay there')}${carrying?b('deliver','Deliver','Carry the load to the keep now, then carry on'):''}${manual?b('auto',info.resumes&&!many?`Resume auto · ${esc(info.resumes)}`:'Resume auto','Back to the automatic work plan'):''}</div>
+      <p>${esc(info.task)}${info.workplace?` · ${esc(info.workplace)}`:''} · to ${esc(where)} · carrying ${info.carried}/${info.capacity}</p>${health(Math.round(info.health*100),100)}${pick?`<p class="zombie-hint">${pick==='move'?'Click a destination':pick==='clear'?'Click a rubble tile':'Click a salvage site'} · Esc cancels</p>`:`<p class="zombie-hint">Click the map: ground, rubble, a site, a farm, a blueprint or the keep. Shift-click or drag adds civilians.</p>`}`;
+  }
+  // The action menu for a click with several sensible actions.
+  renderCivilianMenu(){
+    const el=this.el['civilian-menu'];if(!el)return;const m=this.civilianMenu;
+    if(!m){if(!el.hidden){el.hidden=true;el.innerHTML='';}return;}
+    const html=`<div class="zombie-civilian-menu-title">Civilians at ${m.tile.x}, ${m.tile.y}</div>${m.actions.map((a,i)=>`<button data-action="civilianMenu" data-value="${i}">${CIVILIAN_GLYPH[a.kind]??''} ${esc(a.label)}</button>`).join('')}`;
+    if(el.innerHTML!==html)el.innerHTML=html;el.hidden=false;
+    const wrap=this.canvas.parentElement?.getBoundingClientRect?.();
+    if(wrap&&m.at&&el.style){el.style.left=`${Math.max(4,Math.min(wrap.width-180,m.at.x-wrap.left+8))}px`;el.style.top=`${Math.max(4,Math.min(wrap.height-120,m.at.y-wrap.top+8))}px`;}
   }
   civilianOrderAt(tile){
-    const id=this.selectedCivilianId,kind=this.civilianPick;this.civilianPick=null;
+    const kind=this.civilianPick;this.civilianPick=null;
     const order=kind==='move'?{kind,x:tile.x,y:tile.y,layer:this.layerAt(tile)}:kind==='clear'?{kind,x:tile.x,y:tile.y}:{kind:'salvage',site:this.discoveredSiteAt(tile)?.id??siteAt(this.state,tile.x,tile.y)?.id};
-    const result=this.api.orderCivilian(id,order);
-    this.handleResult(result,result?.ok?({move:'Civilian moving',clear:'Civilian clearing rubble',salvage:'Civilian gathering salvage'})[kind]:null);
+    this.runCivilianOrder(order,tile);
   }
   refresh(){
     if(!this.active())return;this.syncPause();this.economy.sync();this.refreshPointer();const s=this.state,z=s.zombie,prep=s.phase==='live',battle=!!z.horde?.active,over=s.phase==='defeat',alive=z.archers.filter(a=>a.hp>0).length,cap=this.observation?.archerCap??garrisonCap(s);
     this.root.classList.toggle('debug-sandbox',!!z.debug);
     this.root.classList.toggle('in-battle',battle);
     this.renderHud(prep,battle,alive,cap);
-    this.renderAlerts(battle);
+    this.renderAlerts(battle);this.renderCivilianMenu();
     this.el.clock.textContent=`Day ${Math.floor(s.time/60)}:${String(Math.floor(s.time%60)).padStart(2,'0')} · Zoom ${Math.round(this.camera.zoom*100)}%`;
     const tab=this.sideTab,build=tab==='build',economy=tab==='economy',garrison=tab==='garrison';
     for(const button of document.getElementById('zombie-side-tabs').querySelectorAll('[data-action="sideTab"]')){button.setAttribute('aria-pressed',String(button.dataset.value===tab));button.setAttribute('aria-expanded',String(!this.sideCollapsed));}
@@ -1319,6 +1394,7 @@ export class ZombieInterface {
     if(this.selectedIds.size&&this.movePending)return 'Move · click a destination'+cancel;
     if(this.selectedIds.size&&this.fallbackPending)return 'Set Fallback · click or drag along a wall'+cancel;
     if(this.state.phase!=='live')return '';
+    if(this.intent?.kind==='civilianCommand'){const i=this.intent,n=this.civilianSelection().length,who=n>1?`${n} civilians`:'Civilian';return (i.actions.length>1?`${who} · click to choose: ${i.actions.map(a=>a.label).join(' / ')}`:i.actions.length?`${who} · ${CIVILIAN_GLYPH[i.actions[0].kind]??''} ${i.actions[0].label}`:`${who} · ⊘ ${i.reason??'cannot go there'}`)+cancel;}
     if(clearanceTools.has(this.tool))return `${tools[this.tool][0]} · click a tile, drag a rectangle, Shift+drag a line${cancel}`;
     if(pieces.has(this.tool)){
       const action=singles.has(this.tool)?'click to build':'drag to build';

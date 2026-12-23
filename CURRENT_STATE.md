@@ -1,6 +1,19 @@
 # Current State
 
 ## Status
+**Direct civilian control (2026-12-23, latest).** Click a civilian, then click
+the map: ground moves, rubble clears, a site gathers, a farm farms, a
+blueprint builds, the keep shelters (menu with Deliver / Help build when
+relevant). Shift-click and box select groups; group orders spread and respect
+capacity. Repairs stay the instant purchase (deferred). Left click orders,
+right click cancels (plan's right-click amended). New:
+`src/sim/zombie/civilian-commands.js`; order kinds farm/build/deliver and
+`order.resume` in `work.js`; staffing counts ordered farmers/builders
+(`civilians.js`). SPEC §16.45. Tests: `test/zombie-civilian-control.test.js`
+(11), a UI controller test, `tests/e2e/zombie-civilian-control.spec.js`
+(real mouse), screenshots `tests/visual/zombie-civilian-control.spec.js`
+reviewed. Not playtested.
+
 **Resource-based keep progression (2026-12-23, later).** Keep upgrades no
 longer need a siege: previous level + scrap + builder crew > 0 + build time
 (DESIGN_DECISIONS same date; SPEC §16.42 revised). Toast "Keep Level N upgrade

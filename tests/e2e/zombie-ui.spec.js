@@ -1076,7 +1076,8 @@ test('civilians: a real click selects a civilian, pauses preparation and a Move 
   await expect.poll(() => readState(page, () => window.__game.api.zombie.pauseState().reasons)).toEqual(['manual']);
   await page.evaluate(() => window.__game.api.zombie.pause()); // release the manual pause
   await expect.poll(() => readState(page, () => window.__game.api.zombie.pauseState().paused)).toBe(false);
-  await page.locator('[data-action="civilianOrder"][data-value="move"]').click();
+  // Direct control (SPEC §16.45): with the civilian selected, the next click
+  // on open ground is the Move order.
   await clickTile(page, person.target.x, person.target.y);
   await expect.poll(() => readState(page, id => window.__game.state.zombie.civilians.find(c => c.id === id).order?.kind, person.id)).toBe('move');
   await page.keyboard.press('Escape');

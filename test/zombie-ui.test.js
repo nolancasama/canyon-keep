@@ -942,3 +942,62 @@ test('zombie renderer: delayed hover tooltip reports the soldier without mutatin
   calls.length=0;renderer.soldierTooltip(context,state,{...ui,hoverUnitId:null});assert.deepEqual(texts(),[]);
   assert.deepEqual(state.zombie,before,'hover rendering does not change selection, routes, morale or simulation state');
 });
+
+// Direct civilian control (SPEC §16.45): input/controller checks only.
+test('zombie UI: civilians are selected by click, ordered by the next click, grouped with Shift and by a box',t=>{
+  const {game,ui,point}=interfaceFixture(t),api=game.api.zombie,z=game.state.zombie;
+  api.step(CONFIG.zombie.dt);
+  const at=(x,y,extra={})=>{const p=point(x,y);return {clientX:24+p.x/2,clientY:36+p.y/2,pointerId:1,button:0,preventDefault(){},...extra};};
+  const click=(e)=>{ui.pointerDown(e);ui.pointerUp(e);ui.update(0);};
+  const k=z.keep,people=z.civilians.filter(c=>c.alive!==false&&!c.sheltered&&Number.isFinite(c.x));
+  // Spread three civilians out on open ground so each can be clicked alone.
+  const spots=[[k.x-3,k.y+k.h+5],[k.x+1,k.y+k.h+5],[k.x+5,k.y+k.h+5]];
+  people.slice(0,3).forEach((c,i)=>{Object.assign(c,{x:spots[i][0]+.5,y:spots[i][1]+.5,layer:0});c.node=spots[i][1]*64+spots[i][0];c.work.path=null;});
+  const [a,b,c]=people;
+  click(at(a.x,a.y-.1));
+  assert.equal(ui.selectedCivilianId,a.id,'a click selects');
+  assert.match(ui.el.info.innerHTML,/Civilian #/);
+  // Hovering open ground shows the move; clicking orders it.
+  const goal={x:k.x+1,y:k.y+k.h+9};
+  ui.pointerMove(at(goal.x+.5,goal.y+.5));ui.refreshPointer();
+  assert.equal(ui.intent.kind,'civilianCommand');
+  assert.deepEqual(ui.intent.actions.map(x=>x.kind),['move']);
+  assert.match(ui.pendingAction(),/Move here/);
+  click(at(goal.x+.5,goal.y+.5));
+  assert.equal(a.order?.kind,'move');
+  assert.equal(a.order.node,goal.y*64+goal.x);
+  assert.equal(ui.selectedCivilianId,a.id,'the selection stays for the next order');
+  assert.ok(ui.gestureEffects.some(e=>e.kind==='order'),'a marker shows the target');
+  // Shift adds; a plain click on another replaces.
+  click(at(b.x,b.y-.1,{shiftKey:true}));
+  assert.deepEqual(ui.civilianSelection().sort(),[a.id,b.id].sort());
+  assert.match(ui.el.info.innerHTML,/2 civilians/);
+  click(at(c.x,c.y-.1));
+  assert.deepEqual(ui.civilianSelection(),[c.id]);
+  // The keep offers several actions to a carrier: a menu, then a choice.
+  c.work.load=3;ui.civilianActionCheck=null;
+  click(at(k.x+1.5,k.y+1.5));
+  assert.deepEqual(ui.civilianMenu?.actions.map(x=>x.kind),['shelter','deliver']);
+  ui.renderCivilianMenu();
+  assert.equal(ui.el['civilian-menu'].hidden,false);
+  assert.match(ui.el['civilian-menu'].innerHTML,/Deliver salvage/);
+  ui.action('civilianMenu','1');
+  assert.equal(ui.civilianMenu,null);
+  assert.equal(c.work.state,'carrying','the chosen action runs');
+  // Escape/right-click closes a menu first, then clears the selection.
+  click(at(k.x+1.5,k.y+1.5));
+  assert.ok(ui.civilianMenu);
+  ui.pointerDown(at(k.x+1.5,k.y+1.5,{button:2}));
+  assert.equal(ui.civilianMenu,null);
+  assert.deepEqual(ui.civilianSelection(),[c.id]);
+  ui.pointerDown(at(k.x+1.5,k.y+1.5,{button:2}));
+  assert.deepEqual(ui.civilianSelection(),[]);
+  // A box with no soldiers in it selects the civilians inside.
+  const p0=point(k.x-4,k.y+k.h+4),p1=point(k.x+7,k.y+k.h+6.5);
+  ui.boxSelect({x0:p0.x,y0:p0.y,x1:p1.x,y1:p1.y,shift:false});
+  assert.ok(ui.civilianSelection().length>=2,'several civilians selected');
+  assert.equal(ui.selectedIds.size,0);
+  // Resume auto from the panel releases every selected civilian.
+  ui.action('civilianOrder','auto');
+  for(const id of ui.civilianSelection())assert.equal(z.civilians.find(p=>p.id===id).order,undefined);
+});

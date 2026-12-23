@@ -1252,6 +1252,14 @@ export class ZombieRenderer {
       }
       c.strokeStyle = '#ffce70'; c.lineWidth = 1.5; c.beginPath(); c.ellipse(chosen.x * TILE, chosen.y * TILE - lift + 1, 7, 4, 0, 0, TAU); c.stroke();
     }
+    // The rest of a multiple civilian selection (SPEC §16.45): rings, no routes.
+    for (const id of ui.civilianIds ?? []) {
+      if (id === ui.selectedCivilianId) continue;
+      const p = state.zombie.civilians?.find(q => q.id === id && q.alive !== false && !q.sheltered && Number.isFinite(q.x));
+      if (!p || (p.layer === 1 ? 1 : 0) !== layer) continue;
+      const tile = Math.floor(p.y) * ZOMBIE_SIZE + Math.floor(p.x), lift = layer ? (this.nav.deckHeight[tile] || CONFIG.zombie.wallHeight) * HEIGHT_PX : 0;
+      c.strokeStyle = '#ffce70c0'; c.lineWidth = 1.2; c.beginPath(); c.ellipse(p.x * TILE, p.y * TILE - lift + 1, 7, 4, 0, 0, TAU); c.stroke();
+    }
     if (bodies) {
       for (const person of state.zombie.civilians ?? []) if (person.alive !== false && !person.sheltered && Number.isFinite(person.x) && Number.isFinite(person.y) && (person.layer === 1 ? 1 : 0) === layer) this.civilian(c, person.x, person.y, person.id, person.evacuation?.blocked || person.work?.warned, person, layer);
       return;
@@ -2040,10 +2048,26 @@ export class ZombieRenderer {
   }
 
   gestureFeedback(c, ui) {
+    // Selected civilians: the hovered tile shows what a click will do.
+    if (ui.hover && ui.intent?.kind === 'civilianCommand') {
+      const i = ui.intent, x = ui.hover.x * TILE, y = ui.hover.y * TILE, a = i.actions?.[0];
+      c.save(); c.strokeStyle = i.valid ? '#ffce70' : '#ff9b91'; c.lineWidth = 1.5; c.setLineDash([3, 2]);
+      c.strokeRect(x + 1, y + 1, TILE - 2, TILE - 2); c.setLineDash([]);
+      const glyph = !i.valid ? '⊘' : i.actions.length > 1 ? '…' : { move: '👣', clear: '⛏', salvage: '⛏', build: '🔨', farm: '🌾', shelter: '⌂', deliver: '📦' }[a?.kind] ?? '';
+      if (glyph) this.label(c, glyph, x + TILE / 2, y - 6, i.valid ? '#ffe1a2' : '#ff9b91', '12px system-ui');
+      c.restore();
+    }
     for (const effect of ui.gestureEffects ?? []) {
       const age = (performance.now() - effect.at) / 1000;
       if (age < 0 || age > .8) continue;
       const x = (effect.x + .5) * TILE, y = (effect.y + .5) * TILE;
+      // A civilian order: a closing ring on the target and the action's glyph.
+      if (effect.kind === 'order') {
+        c.save(); c.globalAlpha = Math.max(0, 1 - age / .8); c.strokeStyle = '#ffce70'; c.lineWidth = 2;
+        c.beginPath(); c.ellipse(x, y, 12 - age * 8, 7 - age * 4.5, 0, 0, TAU); c.stroke();
+        if (effect.glyph) this.label(c, effect.glyph, x, y - 12 - age * 10, '#ffe1a2', '13px system-ui');
+        c.restore(); continue;
+      }
       c.save(); c.globalAlpha = Math.max(0, 1 - age / .8);
       for (let i = 0; i < 12; i++) {
         const angle = i * Math.PI * 2 / 12, distance = age * (10 + i % 3 * 4);

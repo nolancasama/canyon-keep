@@ -27,6 +27,7 @@ import { footprintOccupancy, applyFootprintMoves } from './occupancy.js';
 import { initializeEconomy, validateEconomy, recruitmentCheck, spendFood, harvest, projectedHarvest, civilianPopulation, housing } from './economy.js';
 import { clearHistory, constructionHistory, forgetSoldierMoves, investment, logisticsPreview, migrateConstruction, refundOf, replayConstruction, selectDemolition, spanPieces, structurePieces, transact, validateInvestments } from './construction.js';
 import { planConstruction, reservedBlueprint, blueprintModels, setBlueprintPriority, cancelBlueprint, completeBlueprint, completeBlueprints, validateBlueprints, keepBlueprint, startKeepUpgrade, applyKeepLevel } from './blueprints.js';
+import { civilianActions, orderCivilians } from './civilian-commands.js';
 import { assignWorkers, assignHomes, workerCounts, commuteRoutes, evacuationForecast, resetCivilians, validateCivilians, civilianRecords } from './civilians.js';
 import { initFog, recomputeFog, tickFog, encodeFog, visibility, isVisiblePoint, zombieVisible, visibleZombies, seenHeapMass, siteDiscovered } from './fog.js';
 import { ensureScent, stepScent, validateScent } from './scent.js';
@@ -1443,6 +1444,9 @@ export function zombieApi(getState,setState,returnToTitle) {
     civilians:read(state=>state.zombie.civilians.filter(c=>c.alive!==false).map(c=>civilianInfo(state,c.id))),
     investigationStatus:read(investigationStatus),
     orderCivilian:run((state,id,order)=>orderCivilian(state,id,order)),
+    // Direct civilian control (SPEC §16.45): what a click offers, and group orders.
+    civilianActions:read((state,ids,x,y,layer=0)=>civilianActions(state,ids,x,y,layer)),
+    orderCivilians:run((state,ids,order)=>orderCivilians(state,ids,order)),
     // The player's evacuation alarm (DESIGN_DECISIONS 2026-12-21, stage C).
     // Not the command panel's custom alarms (z.alarms), which only signal
     // soldiers' orders. Everyone walks to shelter; jobs and loads are kept.

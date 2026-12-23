@@ -102,6 +102,11 @@
 .zombie-app .zombie-prep-clock.urgent strong{color:#ff8f70}
 .zombie-civilian-orders{display:grid;grid-template-columns:1fr 1fr;gap:4px;margin-top:6px}
 .zombie-civilian-orders button[aria-pressed="true"]{outline:2px solid #ffce70}
+/* Civilian action menu (SPEC §16.45): opened by a click with several sensible actions. */
+.zombie-civilian-menu{position:absolute;z-index:5;min-width:170px;display:grid;gap:3px;padding:6px;background:#1b1712f2;border:1px solid #ffce7099;border-radius:6px;box-shadow:0 4px 14px #0008;font:600 12px/1.2 system-ui}
+.zombie-civilian-menu[hidden]{display:none}
+.zombie-civilian-menu-title{color:#d9c7a4;font-size:11px;padding:0 2px 2px}
+.zombie-civilian-menu button{text-align:left}
 .zombie-app .zombie-hud > button{flex:none;min-width:32px;padding:5px 7px;letter-spacing:0}
 .zombie-app #zombie-keep.damaged strong{color:var(--red)}
 .zombie-app #zombie-keep.damaged .meter i{background:var(--red)}

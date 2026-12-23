@@ -216,14 +216,26 @@ function blueprintSpots(blueprint, width, height) {
   return [...spots].sort((a, b) => a - b);
 }
 
+export function blueprintWorkerLimit(blueprint) {
+  const cfg = CONFIG.zombie.construction;
+  return Math.min(cfg.maxWorkersPerSite, blueprint.tiles.length + cfg.extraWorker);
+}
+
+// Builders ordered to a blueprint (DESIGN_DECISIONS 2026-12-23, direct
+// civilian control) take their places first; the automatic crew fills what is
+// left of each site's limit.
 function builderAssignments(state) {
-  const cfg = CONFIG.zombie.construction, assignments = new Map();
-  const builders = state.zombie.civilians.filter(c => living(c) && c.job === 'builder' && !c.order).sort((a, b) => a.id - b.id);
+  const assignments = new Map(), used = new Map();
   const blueprints = (state.zombie.blueprints ?? []).filter(b => b.status !== 'Complete' && b.progress < 1)
     .sort((a, b) => Number(b.priority) - Number(a.priority) || a.id - b.id);
+  for (const c of state.zombie.civilians) if (living(c) && c.job === 'builder' && c.order?.kind === 'build') {
+    const blueprint = blueprints.find(b => b.id === c.order.blueprint);
+    if (blueprint) { assignments.set(c.id, blueprint); used.set(blueprint.id, (used.get(blueprint.id) ?? 0) + 1); }
+  }
+  const builders = state.zombie.civilians.filter(c => living(c) && c.job === 'builder' && !c.order).sort((a, b) => a.id - b.id);
   let index = 0;
   for (const blueprint of blueprints) {
-    const limit = Math.min(cfg.maxWorkersPerSite, blueprint.tiles.length + cfg.extraWorker);
+    const limit = blueprintWorkerLimit(blueprint) - (used.get(blueprint.id) ?? 0);
     for (let n = 0; n < limit && index < builders.length; n++) assignments.set(builders[index++].id, blueprint);
   }
   return assignments;
@@ -392,7 +404,7 @@ export function stepWork(state, dt, { zombies = state.zombie.zombies, width, hei
       const invalidSite = c.job === 'salvage' && !z.sites.some(s => s.id === c.site && s.discovered && s.reserve > 0);
       const invalidClear = c.job === 'clear' && (c.order?.kind === 'clear' ? !Object.hasOwn(z.clearance, c.order.tile) : clearanceCount === 0);
       if (invalidFarm || invalidSite || invalidClear) {
-        if (c.order?.kind === 'clear' || c.order?.kind === 'salvage') delete c.order;
+        if (['clear', 'salvage', 'farm'].includes(c.order?.kind)) delete c.order;
         c.job = 'idle'; c.site = null; w.target = null; jobsChanged = true;
       }
     }
@@ -445,6 +457,13 @@ export function stepWork(state, dt, { zombies = state.zombie.zombies, width, hei
       if (w.target?.kind === 'clear') { w.target = null; w.path = null; }
     }
     if (order?.kind === 'salvage' && (c.job !== 'salvage' || c.site !== order.site)) { delete c.order; jobsChanged = true; }
+    if (order?.kind === 'farm' && (c.job !== 'farm' || c.site !== order.building)) { delete c.order; jobsChanged = true; }
+    // A build order ends with its blueprint (finished or cancelled); the
+    // civilian returns to automatic work.
+    if (order?.kind === 'build' && (c.job !== 'builder' || !blueprint || blueprint.id !== order.blueprint)) {
+      delete c.order; c.job = 'idle'; c.site = null; jobsChanged = true;
+      if (w.target?.kind === 'build') { w.target = null; w.path = null; if (w.state === 'working') w.state = 'walking'; }
+    }
     if (!workJob(c)) {
       // Preparation only: farmers stand in their field, the idle outside
       // home. Anything carried is delivered first.
@@ -536,11 +555,14 @@ export function stepWork(state, dt, { zombies = state.zombie.zombies, width, hei
 }
 
 /**
- * Manual civilian orders (SPEC §16.31), in preparation or battle:
+ * Manual civilian orders (SPEC §16.31, §16.45):
  * {kind:'move',x,y,layer} · {kind:'clear',x,y} · {kind:'salvage',site} ·
+ * {kind:'farm',building} · {kind:'build',blueprint} · {kind:'deliver'} ·
  * {kind:'shelter'} · {kind:'auto'} (resume automatic work). Move and shelter
- * leave the civilian idle and out of automatic staffing; clear and salvage
- * set the job and pin it. Carried salvage stays carried and is delivered.
+ * leave the civilian idle and out of automatic staffing and remember the job
+ * they interrupted; clear, salvage, farm and build set the job and pin it.
+ * Deliver sends the load to the keep and keeps the order in hand. Carried
+ * salvage stays carried; danger retreat and the alarm still override.
  */
 export function orderCivilian(state, id, order = {}) {
   if (state.phase !== 'live') return fail('Live campaign only');
@@ -556,17 +578,50 @@ export function orderCivilian(state, id, order = {}) {
     c.work = { state: c.sheltered ? 'sheltered' : 'walking', target: null, load: 0, path: null, index: 1, safeFor: 0, gather: 0, warned: false };
   }
   const fresh = () => { if (c.work) { c.work.target = null; c.work.path = null; delete c.work.cutOffCause; if (c.work.state !== 'retreating' && c.work.state !== 'sheltered') c.work.state = 'walking'; } };
+  // Temporary orders (move, shelter) remember the automatic job they
+  // interrupted so Resume auto can hand it back (DESIGN_DECISIONS 2026-12-23,
+  // direct civilian control). A chain of temporary orders keeps the first.
+  const resume = () => c.order?.resume ?? (c.order ? null : { job: c.job, site: c.site });
   switch (order.kind) {
     case 'auto': {
       if (!c.order) return { ok: true, id, kind: 'auto' };
-      const wasShelter = c.order.kind === 'shelter';
+      const wasShelter = c.order.kind === 'shelter', back = c.order.resume;
       delete c.order; fresh();
+      if (back && back.job !== 'idle' && c.job === 'idle') { c.job = back.job; c.site = back.site; }
       if (wasShelter && c.work?.state === 'sheltered') c.work.safeFor = rules().resumeSeconds;
       restaff(); return { ok: true, id, kind: 'auto' };
     }
-    case 'shelter':
-      c.order = { kind: 'shelter' }; if (workJob(c)) { c.job = 'idle'; c.site = null; } fresh(); restaff();
+    case 'shelter': {
+      const back = resume();
+      c.order = { kind: 'shelter', ...(back ? { resume: back } : {}) }; if (c.job !== 'idle') { c.job = 'idle'; c.site = null; } fresh(); restaff();
       return { ok: true, id, kind: 'shelter' };
+    }
+    case 'farm': {
+      const farm = z.structures.find(s => s.type === 'farm' && s.building === order.building && !s.destroyed && s.hp > 0);
+      if (!farm) return fail('Choose a standing farm');
+      const pinned = z.civilians.filter(p => p !== c && living(p) && p.order?.kind === 'farm' && p.order.building === farm.building).length;
+      if (pinned >= CONFIG.zombie.economy.workersPerFarm) return fail('That farm already has its most ordered farmers');
+      c.order = { kind: 'farm', building: farm.building }; c.job = 'farm'; c.site = farm.building;
+      fresh(); restaff(); return { ok: true, id, kind: 'farm', building: farm.building };
+    }
+    case 'build': {
+      const blueprint = (z.blueprints ?? []).find(b => b.id === order.blueprint && b.status !== 'Complete' && b.progress < 1);
+      if (!blueprint) return fail('Choose an unfinished blueprint');
+      const pinned = z.civilians.filter(p => p !== c && living(p) && p.order?.kind === 'build' && p.order.blueprint === blueprint.id).length;
+      if (pinned >= blueprintWorkerLimit(blueprint)) return fail('That site already has its most builders');
+      c.order = { kind: 'build', blueprint: blueprint.id }; c.job = 'builder'; c.site = null;
+      fresh(); restaff(); return { ok: true, id, kind: 'build', blueprint: blueprint.id };
+    }
+    // Carry the load to the keep now; the order or job in hand continues after.
+    case 'deliver': {
+      const load = (c.work?.load ?? 0) + (c.carry ?? 0);
+      if (load <= 0) return fail('Nothing to deliver');
+      if (!c.work || c.sheltered) return fail('Already at the keep');
+      c.work.load = load; delete c.carry;
+      if (!route(state, nodeOf(c, width, size), dropOffPoints(state))) return fail('No route to the keep');
+      c.work.target = null; setPath(state, c, dropOffPoints(state), 'carrying', width, size);
+      return { ok: true, id, kind: 'deliver', load };
+    }
     case 'move': {
       const layer = order.layer === 1 ? 1 : 0;
       if (!inside(order.x, order.y)) return fail('Choose a map tile');
@@ -574,7 +629,8 @@ export function orderCivilian(state, id, order = {}) {
       if (layer === 0 ? !nav.walk[node] : !nav.decks[node - size] && !nav.roof[node - size]) return fail('Civilians can only go to open ground, walkways and roofs');
       const from = c.work ? nodeOf(c, width, size) : doorNodes().ground;
       if (from !== node && !route(state, from, [node])) return fail('No route there');
-      c.order = { kind: 'move', node }; if (c.job !== 'idle') { c.job = 'idle'; c.site = null; }
+      const back = resume();
+      c.order = { kind: 'move', node, ...(back ? { resume: back } : {}) }; if (c.job !== 'idle') { c.job = 'idle'; c.site = null; }
       fresh(); restaff(); return { ok: true, id, kind: 'move', node };
     }
     case 'clear': {
@@ -603,6 +659,7 @@ export function orderCivilian(state, id, order = {}) {
   }
 }
 
+const jobName = job => ({ farm: 'Farmer', clear: 'Rubble clearer', salvage: 'Salvager', builder: 'Builder' })[job] ?? 'Idle';
 /** One civilian's work state for the selection panel. */
 export function civilianInfo(state, id) {
   const z = state.zombie, c = z.civilians.find(p => p.id === id && living(p));
@@ -611,7 +668,7 @@ export function civilianInfo(state, id) {
   const tileXY = tile => tile == null ? null : { x: tile % size % width, y: Math.floor(tile % size / width), layer: tile >= size ? 1 : 0 };
   const site = c.job === 'salvage' ? z.sites.find(s => s.id === c.site) : null;
   const occupation = c.job === 'farm' ? 'Farmer' : c.job === 'clear' ? 'Rubble clearer' : c.job === 'salvage' ? 'Salvager' : c.job === 'builder' ? 'Builder' : 'Idle';
-  const task = c.order ? { move: 'Ordered: move', clear: 'Ordered: clear rubble', salvage: 'Ordered: gather salvage', shelter: 'Ordered: shelter' }[c.order.kind]
+  const task = c.order ? { move: w?.state === 'holding' ? 'Ordered: wait here' : 'Ordered: move', clear: 'Ordered: clear rubble', salvage: 'Ordered: gather salvage', shelter: 'Ordered: shelter', farm: 'Ordered: work the farm', build: 'Ordered: help build' }[c.order.kind]
     : w?.target?.kind === 'build' ? 'Building' : w?.target?.kind === 'clear' ? 'Clearing rubble' : w?.target?.kind === 'salvage' ? `Gathering at ${site?.variant ?? 'site'}` : c.job === 'farm' ? 'Tending the farm' : c.job === 'idle' ? 'Waiting at home' : 'Looking for work';
   const raw = c.sheltered ? 'sheltered' : w?.state ?? (c.evacuation ? (c.evacuation.blocked ? 'blocked' : 'retreating') : 'idle');
   const status = !c.sheltered && (w?.state === 'blocked' && w.cutOffCause || c.evacuation?.blocked) ? 'cut off' : z_alarm(state) ? (c.sheltered ? 'sheltered' : raw === 'blocked' ? 'blocked' : 'evacuating') : ({ walking: 'moving', commuting: 'moving', moving: 'moving', carrying: 'delivering', working: 'working', farming: 'working', holding: 'holding', idle: 'idle', retreating: 'retreating', sheltered: 'sheltered', blocked: 'blocked' }[raw] ?? raw);
@@ -619,6 +676,8 @@ export function civilianInfo(state, id) {
   const exposure = Math.min(1, (c.contactSeconds ?? 0) / CONFIG.zombie.civilians.contactSeconds);
   return { id: c.id, name: `Civilian #${c.id}`, health: 1 - exposure, job: c.job, site: c.site, occupation, task, status, destination,
     carried: (w?.load ?? 0) + (c.carry ?? 0), capacity: rules().load, order: c.order ? { ...c.order } : null, manual: !!c.order,
+    workplace: c.job === 'farm' ? `Farm #${c.site}` : site ? `${site.variant[0].toUpperCase()}${site.variant.slice(1)} site` : c.order?.kind === 'build' ? `Blueprint #${c.order.blueprint}` : c.job === 'builder' ? 'Construction crew' : c.job === 'clear' ? 'Rubble clearance' : null,
+    resumes: c.order?.resume && c.order.resume.job !== 'idle' ? jobName(c.order.resume.job) : null,
     x: c.x ?? null, y: c.y ?? null, layer: c.layer ?? 0, warned: !!w?.warned };
 }
 

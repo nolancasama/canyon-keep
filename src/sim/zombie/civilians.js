@@ -144,6 +144,9 @@ export function autoAssignWorkers(state) {
   // around them, and they count toward their site's slots.
   const assigned = new Set(people.filter(c => c.order));
   const pinnedAt = site => people.filter(c => c.order && c.job === 'salvage' && c.site === site).length;
+  // Ordered farmers (DESIGN_DECISIONS 2026-12-23) take farm places first.
+  const pinnedFarm = id => people.filter(c => c.order && c.job === 'farm' && c.site === id).length;
+  const farmCount = farm => Math.max(0, Math.min(targets[farm.building] ?? CONFIG.zombie.economy.workersPerFarm, CONFIG.zombie.economy.workersPerFarm - pinnedFarm(farm.building)));
   const allocate = (job, site, count) => {
     const current = people.filter(c => !assigned.has(c) && c.job === job && c.site === site);
     const selected = current.slice(0, count);
@@ -155,12 +158,12 @@ export function autoAssignWorkers(state) {
   // Reserve every valid farmer before filling vacancies so a farm cannot steal
   // another farm's retained workers merely because it is visited first.
   for (const { farm } of ordered) {
-    const count = targets[farm.building] ?? CONFIG.zombie.economy.workersPerFarm;
-    for (const c of people.filter(c => c.job === 'farm' && c.site === farm.building).slice(0, count)) assigned.add(c);
+    const count = farmCount(farm);
+    for (const c of people.filter(c => !c.order && c.job === 'farm' && c.site === farm.building).slice(0, count)) assigned.add(c);
   }
   for (const { farm } of ordered) {
-    const count = targets[farm.building] ?? CONFIG.zombie.economy.workersPerFarm;
-    const retained = people.filter(c => assigned.has(c) && c.job === 'farm' && c.site === farm.building).length;
+    const count = farmCount(farm);
+    const retained = people.filter(c => assigned.has(c) && !c.order && c.job === 'farm' && c.site === farm.building).length;
     allocate('farm', farm.building, Math.max(0, count - retained));
   }
   allocate('builder', null, state.zombie.builderCrew ?? CONFIG.zombie.construction.builderCrew);
@@ -184,7 +187,7 @@ export function autoAssignWorkers(state) {
 export function assignHomes(state) {
   if (state.phase === 'live') autoAssignWorkers(state);
   for (const c of state.zombie.civilians) if (c.job === 'farm' && !state.zombie.structures.some(s => s.type === 'farm' && s.building === c.site)) {
-    c.job = 'idle'; c.site = null;
+    c.job = 'idle'; c.site = null; if (c.order?.kind === 'farm') delete c.order;
   }
   const homes = buildings(state, 'house').filter(standing).map(s => {
     const pieces = buildingPieces(state, s);
@@ -328,7 +331,9 @@ export function civilianRecords(state) {
   return state.zombie.civilians.filter(living).map(({ id, job, site, home, order, work, carry }) => {
     const load = (work?.load ?? 0) + (carry ?? 0);
     // An order already finished (its tile cleared, its site gone) is not kept.
-    const live = order && !(order.kind === 'clear' && !Object.hasOwn(state.zombie.clearance, order.tile)) && !(order.kind === 'salvage' && (job !== 'salvage' || site !== order.site));
+    const live = order && !(order.kind === 'clear' && !Object.hasOwn(state.zombie.clearance, order.tile)) && !(order.kind === 'salvage' && (job !== 'salvage' || site !== order.site)) &&
+      !(order.kind === 'farm' && (job !== 'farm' || site !== order.building)) &&
+      !(order.kind === 'build' && (job !== 'builder' || !(state.zombie.blueprints ?? []).some(b => b.id === order.blueprint && b.status !== 'Complete' && b.progress < 1)));
     return { id, job, site, home, ...(live ? { order: { ...order } } : {}), ...(load > 0 ? { carry: load } : {}) };
   });
 }
@@ -364,6 +369,9 @@ export function validateCivilians(state) {
       o.kind === 'shelter' && c.job !== 'idle' ||
       o.kind === 'clear' && !(Number.isSafeInteger(o.tile) && Object.hasOwn(state.zombie.clearance, o.tile) && c.job === 'clear') ||
       o.kind === 'salvage' && !(c.job === 'salvage' && c.site === o.site) ||
-      !['move', 'shelter', 'clear', 'salvage'].includes(o.kind))) throw new Error('Invalid civilian order');
+      o.kind === 'farm' && !(c.job === 'farm' && c.site === o.building) ||
+      o.kind === 'build' && !(c.job === 'builder' && c.site === null && (state.zombie.blueprints ?? []).some(b => b.id === o.blueprint)) ||
+      o.resume !== undefined && !(o.resume && ['move', 'shelter'].includes(o.kind) && ['idle', 'farm', 'clear', 'salvage', 'builder'].includes(o.resume.job)) ||
+      !['move', 'shelter', 'clear', 'salvage', 'farm', 'build'].includes(o.kind))) throw new Error('Invalid civilian order');
   }
 }
