@@ -3,6 +3,7 @@ import { ZOMBIE_MAP, ZOMBIE_SIZE } from '../data/zombie/map.js';
 import { drawNavigation } from './zombie-navigation.js';
 import { graph, surfaceHeight, isTall, rampThreshold } from '../sim/zombie/graph.js';
 import { dropOrigin, rangeOf } from '../sim/zombie/combat.js';
+import { usablePositions } from '../sim/zombie/garrison.js';
 import { pressureStatus } from '../sim/zombie/pressure.js';
 import { logistics, buildingAccess } from '../sim/zombie/logistics.js';
 import { rubbleVariant, isFertile, fertileFootprint } from '../sim/zombie/terrain.js';
@@ -94,6 +95,9 @@ export function soldierGeometry(stateOrGraph, unit) {
   const left=x-(unit.kind==='flamer'?7:5)*s,right=x+(unit.kind==='sniper'?10:unit.kind==='flamer'?8:8.5)*s;
   return {x,y,centerX:x,centerY:y-7.5*s,left,right,top:y-15*s,bottom:y,radius:Math.max(right-x,x-left,7.5*s)};
 }
+// Keep firing positions stand on the keep's battlements as the keep is drawn
+// (its roof is drawn at ground level), not lifted by the roof's height.
+const garrisonFeet=p=>({x:p.x*TILE,y:p.y*TILE+2});
 const climbProgress=unit=>1-Math.max(0,unit.climb.remaining)/(unit.climb.total??CONFIG.zombie.climbSeconds);
 const unitX=unit=>unit.climb?nodeX(unit.climb.from)+(nodeX(unit.climb.to)-nodeX(unit.climb.from))*climbProgress(unit):unit.x*TILE;
 const unitY=(nav,unit,base=0)=>(unit.climb?nodeY(unit.climb.from)+(nodeY(unit.climb.to)-nodeY(unit.climb.from))*climbProgress(unit):unit.y*TILE)-base-surfaceHeight(nav,unit)*HEIGHT_PX;
@@ -184,6 +188,7 @@ export class ZombieRenderer {
     this.zombies(c, this.visibleEnemies, 1);
     this.civilians(c, state, ui, 1);
     for (const a of z.archers) if (a.hp > 0 && (a.layer === 1||a.climb)) this.archer(c, a, ui.selectedIds?.has(a.id), ui.hoverUnitId === a.id);
+    this.garrison(c, state, ui.keepSelected || ui.sideTab === 'garrison');
     if (garrisonOverlay) {
       this.fallbacks(c, state, ui);
       this.commandOverlay(c, ui);
@@ -192,7 +197,8 @@ export class ZombieRenderer {
     this.arrows(c, state);
     this.blasts(c, z, state);
     if (state.phase === 'live' && cam.zoom > VIEW.height / (ZOMBIE_SIZE * TILE)) this.strainMarks(c, z);
-    this.keepLabels(c, z.keep, z.archers, this.visibleEnemies, state.phase === 'live');
+    const posts = usablePositions(state).filter(Boolean).length, manned = z.reserve.filter(a => a.hp > 0 && a.loophole !== undefined).length;
+    this.keepLabels(c, z.keep, z.archers, this.visibleEnemies, state.phase === 'live', { manned, posts });
     if (!z.debug?.fogOff) { c.imageSmoothingEnabled = true; c.drawImage(this.fog, 0, 0, WORLD, WORLD); }
     this.siteBadges(c, state, ui);
     if (ui.debug?.open) drawNavigation(c, this.nav, ui);
@@ -1567,7 +1573,7 @@ export class ZombieRenderer {
   }
 
   // Drawn after archers so roof defenders never cover the keep's status.
-  keepLabels(c, k, archers, zombies, battle) {
+  keepLabels(c, k, archers, zombies, battle, garrison = null) {
     const x = k.x * TILE, y = k.y * TILE, w = k.w * TILE, h = k.h * TILE;
     let occupants = 0, hostile = 0;
     for (const a of archers) if (a.hp > 0 && a.layer === 1 && a.x >= k.x && a.x < k.x + k.w && a.y >= k.y && a.y < k.y + k.h) occupants++;
@@ -1584,6 +1590,11 @@ export class ZombieRenderer {
     if (battle) c.globalAlpha = .55;
     c.fillStyle = '#182d26eb'; c.fillRect(x + w + 4, y + h - 16, 58, 14);
     this.label(c, `ROOF ${occupants}/${CONFIG.zombie.roofCapacity}${hostile ? `  ! ${hostile}` : ''}`, x + w + 33, y + h - 6, hostile ? '#ffac8b' : '#c6e6d8', 'bold 9px system-ui');
+    // Keep firing positions manned (SPEC §16.46), above the roof count.
+    if (garrison?.posts) {
+      c.fillStyle = '#182d26eb'; c.fillRect(x + w + 4, y + h - 32, 58, 14);
+      this.label(c, `KEEP ${garrison.manned}/${garrison.posts}`, x + w + 33, y + h - 22, garrison.manned ? '#e8dba6' : '#a8b3a8', 'bold 9px system-ui');
+    }
     c.globalAlpha = 1;
   }
 
@@ -1916,10 +1927,51 @@ export class ZombieRenderer {
     c.restore();
   }
 
+  // Keep firing positions (SPEC §16.46): a small figure at each manned one,
+  // leaning out over its face; empty positions show only while the keep or
+  // the Garrison tab is in view. Waiting reserves are inside and not drawn.
+  garrison(c, state, showEmpty) {
+    const z = state.zombie, positions = usablePositions(state), byIndex = new Map();
+    for (const a of z.reserve) if (a.hp > 0 && a.loophole !== undefined) byIndex.set(a.loophole, a);
+    for (const p of positions) {
+      if (!p) continue;
+      const a = byIndex.get(p.index), g = garrisonFeet(p);
+      if (!a) {
+        if (!showEmpty) continue;
+        c.strokeStyle = '#d7e8cf88'; c.lineWidth = 1; c.setLineDash([1.5, 1.5]);
+        c.beginPath(); c.arc(g.x, g.y - 3, 3.2, 0, TAU); c.stroke(); c.setLineDash([]);
+        continue;
+      }
+      const kind = a.kind ?? 'archer', ready = (a.cooldown ?? 0) <= 1e-9;
+      c.save(); c.translate(g.x, g.y); c.scale(SOLDIER_SCALE * .72, SOLDIER_SCALE * .72);
+      // Facing out over the parapet: weapon along the face's normal.
+      const ax = p.nx * 7, ay = p.ny * 5 - 5;
+      if (kind === 'sniper') { line(c, 0, -5, ax * 1.4, ay - 1, '#2a2a2a', 2.2); line(c, 0, -5, ax * 1.4, ay - 1, '#c9b98d', .9); }
+      else { c.strokeStyle = '#eed9a4'; c.lineWidth = 1.4; c.beginPath(); c.arc(ax * .55, -5 + p.ny * 3, 3.6, Math.atan2(p.ny, p.nx) - 1.2, Math.atan2(p.ny, p.nx) + 1.2); c.stroke(); }
+      c.strokeStyle = '#10252b'; c.lineWidth = 1.8; c.beginPath(); c.rect(-4, -9, 8, 8); c.stroke();
+      c.fillStyle = kind === 'sniper' ? '#7f72b4' : '#4caeb7'; c.fillRect(-3.5, -9, 7, 7.5);
+      circle(c, 0, -11, 2.8, '#ecd8aa'); c.fillStyle = '#294b4c'; c.fillRect(-3, -14, 6, 2.5);
+      if (!ready) { c.fillStyle = '#ffe4a0'; c.fillRect(-3, -17, 6 * Math.min(1, a.cooldown), 1.4); }
+      c.restore();
+    }
+  }
+
   arrows(c, state) {
     const z = state.zombie;
     if (this.lastTime != null && state.time < this.lastTime) { this.cooldowns.clear(); this.shots.length = 0; }
     this.lastTime = state.time;
+    // Keep firing positions: the arrow leaves from the soldier's own position.
+    const positions = usablePositions(state);
+    for (const a of z.reserve) {
+      const before = this.cooldowns.get(a.id); this.cooldowns.set(a.id, a.cooldown);
+      const p = a.loophole === undefined ? null : positions[a.loophole];
+      if (!p || a.hp <= 0 || before == null || a.cooldown <= before + .1) continue;
+      const target = z.zombies.find(e => e.id === a.lastTargetId);
+      if (!target) continue;
+      // From the defender as drawn on the parapet, machicolation shots included.
+      const g = garrisonFeet(p), from = { x: g.x + p.nx * 5, y: g.y - 6 + p.ny * 3 }, to = unitPosition(this.nav, target, 3);
+      this.shots.push({ x: from.x, y: from.y, tx: to.x, ty: to.y, gx: target.x, gy: target.y, at: this.time });
+    }
     for (const a of z.archers) {
       const before = this.cooldowns.get(a.id); this.cooldowns.set(a.id, a.cooldown);
       // Combat is instant in the API. Cooldown resets supply cosmetic shot timing.

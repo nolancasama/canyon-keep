@@ -180,7 +180,8 @@ test('reserve deployment, cancellation, return and siege confirmation', async ({
   const counts = () => ui(page, () => ({ reserve: window.__game.state.zombie.reserve.length, deployed: window.__game.state.zombie.archers.length }));
   expect(await counts()).toEqual({ reserve: 12, deployed: 0 });
   await sideTab(page, 'garrison').click();
-  await expect(page.locator('#zombie-side')).toContainText('Deployed 0 · Reserve 12');
+  await expect(page.locator('#zombie-side')).toContainText('Keep Garrison: 12 soldiers');
+  await expect(page.locator('#zombie-side [data-keep-garrison]')).toContainText('Deployed elsewhere 0');
   expect(await counts()).toEqual({ reserve: 12, deployed: 0 });
   const reserve = page.locator('[data-action="reserve"]');
   await reserve.first().click();
@@ -201,12 +202,14 @@ test('reserve deployment, cancellation, return and siege confirmation', async ({
   await roster(page, id).click();
   const before = await counts();
   await page.locator('[data-action="returnReserve"]').click();
-  await expect.poll(counts).toEqual({ reserve: before.reserve + 1, deployed: before.deployed - 1 });
+  // The soldier walks back to the keep and joins its garrison on arrival (SPEC §16.46).
+  await expect.poll(counts, { timeout: 20000 }).toEqual({ reserve: before.reserve + 1, deployed: before.deployed - 1 });
   // A horde arrives on its countdown with no confirmation (DESIGN_DECISIONS
   // 2026-12-21); undeployed soldiers simply wait in the keep.
   await startSiege(page);
   await expect(page.locator('#zombie-modal')).toBeHidden();
-  await expect(page.locator('#zombie-side')).toContainText('In the keep (noncombatant)');
+  await expect(page.locator('#zombie-side [data-keep-garrison]')).toContainText(/Active defenders \d+ \/ 4/);
+  await expect(page.locator('#zombie-side [data-action="recallGarrison"]')).toBeVisible();
 });
 
 test('reserve recruitment and invalid deployment leave soldiers in the keep', async ({ page }) => {
@@ -489,7 +492,7 @@ test('personnel: convert and dismiss ask first and update the roster and populat
   await action(page, 'personnelConfirm').click();
   await expect.poll(counts).toEqual({ reserve: start.reserve - 3, deployed: 0, civilians: start.civilians + 2 });
   await expect(roster(page, id)).toHaveCount(0);
-  await expect(page.locator('#zombie-side')).toContainText(`Reserve ${start.reserve - 3}`);
+  await expect(page.locator('#zombie-side')).toContainText(`Keep Garrison: ${start.reserve - 3} soldiers`);
 });
 
 test('demolition drag follows turns, previews refund and cancels on right click', async ({ page }) => {

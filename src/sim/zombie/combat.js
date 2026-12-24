@@ -11,6 +11,7 @@ import { collapseBuilding, damageBuilding, trampleFarms } from './buildings.js';
 import { unsupportedWalkways } from './walkways.js';
 import { rubbleSpeedAt } from './terrain.js';
 import { scentedAssets, investigationAsset, consumeAssetScent } from './scent.js';
+import { positionUnit, syncGarrison, usablePositions } from './garrison.js';
 
 const directions = [[1, 0], [0, 1], [-1, 0], [0, -1]];
 const rules = () => CONFIG.zombie;
@@ -217,11 +218,12 @@ export function aggroTarget(state, zombie) {
   return best;
 }
 
-export function chooseTarget(state, archer) {
+// `accept` narrows the field further (a keep firing position's own arc).
+export function chooseTarget(state, archer, accept = null) {
   const nav = graph(state), field = flow(state), component = nav.components[nodeOf(archer)];
   let best = null, bestPriority = Infinity, bestFlow = Infinity, bestDistance = Infinity;
   for (const zombie of state.zombie.zombies) {
-    if (!alive(zombie) || zombie.neutralised || !canShoot(state, archer, zombie)) continue;
+    if (!alive(zombie) || zombie.neutralised || accept && !accept(zombie) || !canShoot(state, archer, zombie)) continue;
     const d = distance(archer, zombie);
     let priority = 3;
     if (archer.layer === 1 && zombie.layer === 1 && component >= 0 && nav.components[nodeOf(zombie)] === component && d <= rules().priorityRadius) priority = 0;
@@ -362,11 +364,11 @@ function preferred(state, zombie, mode, nav) {
     default: return false;
   }
 }
-function sniperTarget(state, archer) {
+function sniperTarget(state, archer, accept = null) {
   const nav = graph(state), field = flow(state), mode = archer.priorityKind ?? archer.targetMode ?? 'brute';
   let best = null, bestKey = Infinity;
   for (const zombie of state.zombie.zombies) {
-    if (!alive(zombie) || zombie.neutralised || !canShoot(state, archer, zombie)) continue;
+    if (!alive(zombie) || zombie.neutralised || accept && !accept(zombie) || !canShoot(state, archer, zombie)) continue;
     const d = distance(archer, zombie), remaining = field.dist[nodeOf(zombie)];
     const key = (preferred(state, zombie, mode, nav) ? 0 : 1e7) + (mode === 'nearest' ? d * 1e3 : (Number.isFinite(remaining) ? remaining : 1e6) * 1e3 + d);
     if (key < bestKey || key === bestKey && zombie.id < best.id) { best = zombie; bestKey = key; }
@@ -956,25 +958,60 @@ function tickArchers(state, dt) {
     const melee = state.zombie.zombies.some(zombie => alive(zombie) && !zombie.neutralised &&
       sameLayerComponent(graph(state), archer, zombie) && distance(archer, zombie) <= rules().meleeRadius);
     if (archer.kind === 'flamer') { archer.cooldown = Math.max(0, (archer.cooldown ?? 0) - dt * bow); fireFlamer(state, archer, dt); continue; }
-    if (archer.kind === 'sniper') {
-      // A rifle needs room: no shot with a zombie at arm's length, none without rounds.
-      archer.cooldown = Math.max(0, (archer.cooldown ?? 0) - dt * bow);
-      if (melee || archer.cooldown > 1e-9 || !(archer.ammo > 0)) continue;
-      const target = sniperTarget(state, archer);
-      if (target) {
-        archer.lastTargetId = target.id; archer.shots = (archer.shots ?? 0) + 1; archer.ammo--;
-        archer.lastShot = { x: target.x, y: target.y, layer: target.layer, t: state.time };
-        damageZombie(state, target, rules().sniper.damage); archer.cooldown += rules().sniper.seconds;
-      }
-      continue;
-    }
-    archer.cooldown = Math.max(0, (archer.cooldown ?? 0) - dt * bow * (melee ? rules().meleeFireFactor : 1));
-    if (archer.cooldown > 1e-9) continue;
-    const target = chooseTarget(state, archer);
+    fireWeapon(state, archer, dt, bow, melee);
+  }
+}
+
+// One bow or rifle step: reload by dt, then at most one shot. Shared by
+// deployed soldiers and the keep's firing positions, so a weapon's rate,
+// damage, rounds and target rules are the same wherever it is used.
+function fireWeapon(state, archer, dt, bow, melee, accept = null) {
+  if (archer.kind === 'sniper') {
+    // A rifle needs room: no shot with a zombie at arm's length, none without rounds.
+    archer.cooldown = Math.max(0, (archer.cooldown ?? 0) - dt * bow);
+    if (melee || archer.cooldown > 1e-9 || !(archer.ammo > 0)) return;
+    const target = sniperTarget(state, archer, accept);
     if (target) {
-      archer.lastTargetId = target.id; archer.shots = (archer.shots ?? 0) + 1;
-      damageZombie(state, target, rules().archerDamage); archer.cooldown += 1 / rules().archerRate;
+      archer.lastTargetId = target.id; archer.shots = (archer.shots ?? 0) + 1; archer.ammo--;
+      archer.lastShot = { x: target.x, y: target.y, layer: target.layer, t: state.time };
+      damageZombie(state, target, rules().sniper.damage); archer.cooldown += rules().sniper.seconds;
     }
+    return;
+  }
+  archer.cooldown = Math.max(0, (archer.cooldown ?? 0) - dt * bow * (melee ? rules().meleeFireFactor : 1));
+  if (archer.cooldown > 1e-9) return;
+  const target = chooseTarget(state, archer, accept);
+  if (target) {
+    archer.lastTargetId = target.id; archer.shots = (archer.shots ?? 0) + 1;
+    damageZombie(state, target, rules().archerDamage); archer.cooldown += 1 / rules().archerRate;
+  }
+}
+
+/**
+ * Keep garrison defence (SPEC §16.46). Each manned firing position fires its
+ * soldier's own weapon from the parapet through the shared rules: range,
+ * line of sight (drop shots through the machicolations included), target
+ * priority, cooldown and rounds. A position only covers the half-plane in
+ * front of its face. Waiting reserves only reload. Nobody inside is a target.
+ */
+function tickGarrison(state, dt) {
+  const z = state.zombie;
+  syncGarrison(state);
+  if (!z.reserve.length) return;
+  const positions = usablePositions(state), nav = graph(state);
+  for (const a of z.reserve) {
+    if (!alive(a)) continue;
+    const p = a.loophole === undefined ? null : positions[a.loophole];
+    const bow = fireFactor(a);
+    if (!p || !bow) { a.cooldown = Math.max(0, (a.cooldown ?? 0) - dt); continue; }
+    const unit = positionUnit(a, p);
+    const melee = z.zombies.some(zombie => alive(zombie) && !zombie.neutralised && zombie.layer === 1 &&
+      sameLayerComponent(nav, unit, zombie) && distance(unit, zombie) <= rules().meleeRadius);
+    fireWeapon(state, unit, dt, bow, melee, zombie => (zombie.x - p.x) * p.nx + (zombie.y - p.y) * p.ny > 0);
+    a.cooldown = unit.cooldown;
+    if (unit.shots !== undefined) a.shots = unit.shots;
+    if (unit.lastTargetId !== undefined) a.lastTargetId = unit.lastTargetId;
+    if (a.kind === 'sniper') { a.ammo = unit.ammo; if (unit.lastShot) a.lastShot = unit.lastShot; }
   }
 }
 
@@ -1539,6 +1576,7 @@ export function stepCombat(state, dt) {
   tickWalkways(state, dt);
   tickGates(state, dt);
   tickArchers(state, dt);
+  tickGarrison(state, dt);
   const investigations = investigationFrame(state);
   for (const zombie of state.zombie.zombies) tickZombie(state, zombie, dt, investigations);
   trampleFarms(state, dt);

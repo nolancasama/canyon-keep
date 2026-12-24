@@ -4149,3 +4149,41 @@ directly. Rules: SPEC §16.45.
   narrow pocket may report "No free place nearby" for some.
 - The move preview checks a route for the selection, cached per tile for a
   second; a route that opens or closes within that second shows late.
+
+## 2026-12-24 — Keep garrison defence (automatic fire from the keep)
+
+The user's 16-section plan, accepted with amendments; implemented by Claude
+directly (user: "do yourself no codex"). SPEC §16.46.
+
+### Accepted
+- Reserve soldiers fire from a limited number of keep firing positions:
+  4/6/8/10 for keep levels 1-4, configurable (`CONFIG.zombie.garrison`). Level
+  5 was kept (the game has five levels) with a provisional 12.
+- One real soldier per position, with that soldier's own weapon, cooldown and
+  rounds, through the deployed soldiers' firing code (extracted as
+  `fireWeapon`). No damage or accuracy penalty; balance comes from capacity,
+  range, line of sight and arcs.
+- Capacity follows the completed keep level; a project under way adds none.
+
+### Amended
+- **Positions fire only over their own face** (a 180° arc). On a 3×3 keep,
+  `shotCheck` alone lets any roof position shoot across the roof in every
+  direction, so position would not matter. Rejected: full-circle positions.
+- **Flamethrowers do not man positions.** Their cone hurts roof soldiers and
+  ignites farms, and a flame needs an open deck. Kinds are configurable.
+- **Return to reserve now walks** (renamed *Return to keep* in the panel).
+  The old instant return would let a soldier on a far wall jump straight into
+  a keep position, defeating the plan's "no teleport" rule. Headless fixtures
+  with instant deployment keep the instant return.
+- **Garrison defenders cannot be targeted or hurt.** They are inside the
+  masonry; the keep and its door stay the vulnerable points. Rejected: letting
+  zombies on the roof attack them (no new melee model inside the keep).
+- **Positions are on the parapet, not separate roof tiles**, so they do not
+  compete with the six manual roof places; a soldier posted on the roof still
+  stands and fights there as before.
+
+### Known limitations
+- The coverage overlay does not include keep positions.
+- Mid-horde garrison fire changes horde balance (an undeployed garrison now
+  kills); not playtested, no rebalancing done (plan: do not change zombie
+  progression).

@@ -2746,7 +2746,7 @@ the deployed `state.zombie.archers`. Reserve soldiers retain their identity,
 health, kind, stance, targeting, morale, XP and other persistent attributes,
 but have no battlefield location, post, route, fallback or movement state.
 Military capacity counts living soldiers in both arrays; civilian housing counts
-only living civilians. Reserves cannot fight, be targeted or damaged, provide coverage,
+only living civilians. Reserves fire only from the keep's firing positions (§16.46); they cannot be targeted or damaged, provide coverage,
 occupy roofs, affect battlefield morale or refuge, or prevent keep defeat.
 Groups retain reserve members, but field orders and alarms skip them.
 
@@ -3963,3 +3963,55 @@ alarm and saves follow one set of rules.
 - **Saves** stay v13: `order` may be `farm` (job farm at that building) or
   `build` (job builder, the blueprint exists) and may carry `resume` on move
   and shelter. Finished orders are dropped when saving.
+
+### 16.46 Keep garrison defence (2026-12-24)
+
+Undeployed soldiers in `state.zombie.reserve` defend the keep from a limited
+number of firing positions. This replaces §16.19's "reserves cannot fight":
+they still cannot be targeted, damaged, occupy roofs or provide coverage.
+
+- **Capacity** follows the completed keep level only:
+  `garrison.positions` = 4 / 6 / 8 / 10 / 12 for levels 1-5 (level 5's value
+  is provisional). A keep upgrade under construction adds nothing; on
+  completion positions are recomputed and reserves fill the new ones.
+- **Positions** (`firingPositions`) are spread evenly round the keep's
+  perimeter, starting over the door on the south face and running clockwise,
+  each `garrison.inset` (0.22) tiles inside its face on a roof tile at roof
+  height. Each covers only the half-plane in front of its face, so where a
+  soldier stands matters. A position whose tile is not roof is unusable.
+- **Who mans them** (`syncGarrison`, every tick and after every API call):
+  living reserves of `garrison.kinds` (archer, sniper; a sniper only with
+  rounds). A holder keeps its position; vacancies go to waiting soldiers in
+  reserve order, each to the free position farthest round the perimeter from
+  the manned ones. Flamethrowers stay in reserve: their cone burns roof
+  soldiers and farms. The assignment is saved as `loophole` on the soldier;
+  invalid values are reassigned on load.
+- **Firing** (`tickGarrison`, after deployed soldiers) uses the soldier's own
+  weapon through the same routine as deployed soldiers (`fireWeapon`): range
+  (`rangeOf` with the elevated bonus), line of sight via `shotCheck` from the
+  position (drop shots through the machicolations included), `chooseTarget` /
+  `sniperTarget` priorities (zombies nearest the keep by the horde's flow
+  first), the soldier's cooldown, rounds, morale fire factor and the melee
+  rule. One shot per cooldown, damage once, through `damageZombie`, so kills
+  and corpses follow the usual rules. Waiting reserves only reload.
+- **Deployment** removes the soldier from the reserve and its position at
+  once; a reserve takes the position in the same call.
+- **Return to keep / Recall Garrison.** `returnToReserve(ids)` and
+  `recallGarrison()` order soldiers to walk by the friendly graph to the ground
+  tile at the keep door (`returning: true`, post at the door). They stay
+  deployed, fight and can be hurt on the way; they join the reserve only on
+  arrival (`stepReturning`). A soldier with no route is refused with the
+  reason; one whose route is cut later stops where it is (`recallBlocked`)
+  and the interface says so. Any new order cancels a return. Headless fixtures
+  with instant deployment still return at once.
+- **Supply.** Reserve snipers' rounds refill when a horde starts and when it
+  is beaten, as deployed soldiers' do.
+- **Interface.** Garrison tab: *Keep Garrison: N soldiers*, Active defenders
+  a / c, Reserves, Deployed elsewhere (Returning), Keep level, and a Recall
+  Garrison button. Reserve roster marks *defending*; returning soldiers show
+  ↩. The keep inspector shows positions manned. On the map, manned positions
+  show a small figure at the parapet, their arrows leave from it, a *KEEP a/c*
+  label sits above the *ROOF* label, and empty positions show as dotted rings
+  while the keep or Garrison tab is in view.
+- **Saves** stay v13 (`loophole` on reserves; `returning`, `recallBlocked` on
+  deployed soldiers). The military cap is unchanged and separate.

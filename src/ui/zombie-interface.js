@@ -4,6 +4,7 @@ import { CAMPAIGN_UNLOCK_KEYS, KEEP_UNLOCKS, UNLOCKS } from '../data/zombie/prog
 import { VIEW, TILE, soldierGeometry } from '../render/zombie-renderer.js';
 import { carriesDeck, fromKeep, graph, N, pieceHeight, surfaceHeight, trenchStatus } from '../sim/zombie/graph.js';
 import { allUnlocked, campaignStage, garrisonCap, lockedTool, siegeTitle, unlocked, unlocksAtLevel } from '../sim/zombie/progression.js';
+import { garrisonStatus } from '../sim/zombie/garrison.js';
 import { zombieSave } from './zombie-save.js';
 import { rangeOf, sniperModes } from '../sim/zombie/combat.js';
 import { CommandPanel } from './zombie-command-panel.js';
@@ -736,7 +737,8 @@ export class ZombieInterface {
       case 'continueDeployment':this.startReserveModal=false;this.setSideTab('garrison');this.selectedIds.clear();this.selectedStructureId=null;this.tool='select';this.reserveSelection=new Set(this.state.zombie.reserve.filter(a=>a.hp>0).map(a=>a.id));break;
       case 'reserveAll':this.selectedIds.clear();this.selectedStructureId=null;this.tool='select';this.reserveSelection=new Set(this.state.zombie.reserve.filter(a=>a.hp>0).map(a=>a.id));break;
       case 'reserve':if(this.state.phase!=='live')break;this.selectedIds.clear();this.selectedStructureId=null;this.tool='select';if(shift){const id=Number(value);if(!this.reserveSelection.delete(id))this.reserveSelection.add(id);}else this.reserveSelection=new Set([Number(value)]);break;
-      case 'returnReserve':result=api.returnToReserve([...this.selectedIds]);if(result.ok)this.selectedIds.clear();break;
+      case 'returnReserve':result=api.returnToReserve([...this.selectedIds]);if(result.ok){this.selectedIds.clear();this.handleResult(result,this.recallText(result));result=null;}break;
+      case 'recallGarrison':result=api.recallGarrison();if(result.ok){this.selectedIds.clear();this.handleResult(result,this.recallText(result));result=null;}break;
       // Dismiss and Convert are permanent, so both ask first (SPEC §16.20).
       case 'personnel':if(this.state.phase!=='live')break;{const ids=this.reserveSelection.size?[...this.reserveSelection]:[...this.selectedIds];if(ids.length&&['dismiss','convert'].includes(value))this.personnelModal={action:value,ids};}break;
       case 'personnelCancel':this.personnelModal=null;break;
@@ -1086,6 +1088,10 @@ export class ZombieInterface {
     this.renderHud(prep,battle,alive,cap);
     this.renderAlerts(battle);this.renderCivilianMenu();
     this.el.clock.textContent=`Day ${Math.floor(s.time/60)}:${String(Math.floor(s.time%60)).padStart(2,'0')} · Zoom ${Math.round(this.camera.zoom*100)}%`;
+    // A recall whose way back was cut mid-route (SPEC §16.46): say so once.
+    const cutOff=z.archers.filter(a=>a.hp>0&&a.recallBlocked).length;
+    if(cutOff>(this.recallCutOff??0))this.notify(`${cutOff===1?'A soldier':`${cutOff} soldiers`} cannot get back to the keep and will hold where they are`);
+    this.recallCutOff=cutOff;
     const tab=this.sideTab,build=tab==='build',economy=tab==='economy',garrison=tab==='garrison';
     for(const button of document.getElementById('zombie-side-tabs').querySelectorAll('[data-action="sideTab"]')){button.setAttribute('aria-pressed',String(button.dataset.value===tab));button.setAttribute('aria-expanded',String(!this.sideCollapsed));}
     this.el.palette.hidden=!prep||garrison;
@@ -1117,7 +1123,10 @@ export class ZombieInterface {
     const live=z.archers.filter(a=>a.hp>0),kinds=[...new Set(live.map(a=>a.kind??'archer'))];
     if(this.rosterFilter!=='all'&&!kinds.includes(this.rosterFilter))this.rosterFilter='all';
     const reserves=z.reserve.filter(a=>a.hp>0),summary=Object.entries(SOLDIER_NAME).map(([kind,name])=>{const n=reserves.filter(a=>(a.kind??'archer')===kind).length;return n?`${n} ${name}${n===1?'':'s'}`:'';}).filter(Boolean).join(' · ');
-    html(this.el.side,`<div class="zombie-section"><h2>Garrison</h2><p>Soldiers ${alive+reserves.length} / ${garrisonCap(s)}</p><p>Deployed ${alive} · Reserve ${reserves.length}</p><h2>Available Reserves</h2><p>${summary||'No reserves'}${battle?' · In the keep (noncombatant)':''}</p>${prep?`<button data-action="reserveAll" ${reserves.length?'':'disabled'}>Select all</button>${this.reserveSelection.size?`<p class="zombie-hint">Click or drag to deploy selected soldiers.</p>${this.personnelButtons()}`:''}`:''}<div class="zombie-reserves zombie-roster">${reserves.map(a=>prep?`<button data-action="reserve" data-value="${a.id}" aria-pressed="${this.reserveSelection.has(a.id)}" class="${this.reserveSelection.has(a.id)?'active':''}">${SOLDIER_GLYPH[a.kind??'archer']} ${SOLDIER_NAME[a.kind??'archer']} #${a.id}<small>${Math.ceil(a.hp)} HP</small></button>`:`<span>${SOLDIER_GLYPH[a.kind??'archer']} ${SOLDIER_NAME[a.kind??'archer']} #${a.id} · ${Math.ceil(a.hp)} HP</span>`).join('')}</div><h2>Deployed Soldiers</h2><button data-action="selectAll">Select all deployed</button>${kinds.length>1?`<div class="zombie-filters">${[['all','All'],...kinds.map(k=>[k,`${SOLDIER_NAME[k]}s`])].map(([k,n])=>`<button data-action="rosterFilter" data-value="${k}" aria-pressed="${this.rosterFilter===k}">${n}</button>`).join('')}</div>`:''}<div class="zombie-roster">${live.filter(a=>this.rosterFilter==='all'||(a.kind??'archer')===this.rosterFilter).map(a=>`<button data-action="archer" data-value="${a.id}" aria-pressed="${this.selectedIds.has(a.id)}" class="${this.selectedIds.has(a.id)?'active':''} morale-${a.moraleState??'steady'}" title="Select ${SOLDIER_NAME[a.kind??'archer']} ${a.id}: ${Math.ceil(a.hp)} HP · ${this.moraleLabel(a)}">${SOLDIER_GLYPH[a.kind??'archer']}${a.id}${a.moraleState==='routing'?' ⚠':a.moraleState==='shaken'||a.hp/a.maxHp<.35?' !':''}<small>${Math.ceil(a.hp)} HP</small></button>`).join('')}</div></div>`);
+    const gs=garrisonStatus(s);
+    // Keep garrison defence (SPEC §16.46): firing positions are not the military cap.
+    const keepGarrison=`<h2>Keep Garrison: ${gs.stationed} soldier${gs.stationed===1?'':'s'}</h2><p class="zombie-garrison-lines" data-keep-garrison>Active defenders <b>${gs.active} / ${gs.capacity}</b> · Reserves ${gs.reserves}<br>Deployed elsewhere ${gs.deployed}${gs.returning?` · Returning ${gs.returning}`:''} · Keep level ${gs.level}</p>${prep?`<button data-action="recallGarrison" ${gs.deployed>0?'':'disabled'} title="Every deployed soldier walks back to the keep and joins its garrison on arrival.">Recall Garrison</button>`:''}`;
+    html(this.el.side,`<div class="zombie-section"><h2>Garrison</h2><p>Soldiers ${alive+reserves.length} / ${garrisonCap(s)}</p>${keepGarrison}<h2>Available Reserves</h2><p>${summary||'No reserves'}</p>${prep?`<button data-action="reserveAll" ${reserves.length?'':'disabled'}>Select all</button>${this.reserveSelection.size?`<p class="zombie-hint">Click or drag to deploy selected soldiers.</p>${this.personnelButtons()}`:''}`:''}<div class="zombie-reserves zombie-roster">${reserves.map(a=>prep?`<button data-action="reserve" data-value="${a.id}" aria-pressed="${this.reserveSelection.has(a.id)}" class="${this.reserveSelection.has(a.id)?'active':''}">${SOLDIER_GLYPH[a.kind??'archer']} ${SOLDIER_NAME[a.kind??'archer']} #${a.id}<small>${Math.ceil(a.hp)} HP${a.loophole!==undefined?' · defending':''}</small></button>`:`<span>${SOLDIER_GLYPH[a.kind??'archer']} ${SOLDIER_NAME[a.kind??'archer']} #${a.id} · ${Math.ceil(a.hp)} HP${a.loophole!==undefined?' · defending':''}</span>`).join('')}</div><h2>Deployed Soldiers</h2><button data-action="selectAll">Select all deployed</button>${kinds.length>1?`<div class="zombie-filters">${[['all','All'],...kinds.map(k=>[k,`${SOLDIER_NAME[k]}s`])].map(([k,n])=>`<button data-action="rosterFilter" data-value="${k}" aria-pressed="${this.rosterFilter===k}">${n}</button>`).join('')}</div>`:''}<div class="zombie-roster">${live.filter(a=>this.rosterFilter==='all'||(a.kind??'archer')===this.rosterFilter).map(a=>`<button data-action="archer" data-value="${a.id}" aria-pressed="${this.selectedIds.has(a.id)}" class="${this.selectedIds.has(a.id)?'active':''} morale-${a.moraleState??'steady'}" title="Select ${SOLDIER_NAME[a.kind??'archer']} ${a.id}: ${Math.ceil(a.hp)} HP · ${this.moraleLabel(a)}">${SOLDIER_GLYPH[a.kind??'archer']}${a.id}${a.returning?' ↩':''}${a.moraleState==='routing'?' ⚠':a.moraleState==='shaken'||a.hp/a.maxHp<.35?' !':''}<small>${Math.ceil(a.hp)} HP</small></button>`).join('')}</div></div>`);
     const recruitment=document.getElementById('zombie-recruitment');
     html(recruitment,`<h2>Recruitment</h2>${Object.keys(SOLDIER_NAME).map(kind=>this.recruitButton(kind)).join('')}`);
     const civilianRecruitment=document.getElementById('zombie-civilian-recruitment');
@@ -1228,7 +1237,7 @@ export class ZombieInterface {
     const modes=snipers.length&&unlocked(this.state,'targetPriority')?`<label class="zombie-command-row"><span>Sniper targets</span><select data-sniper-mode aria-label="Sniper target priority">${sniperModes().map(m=>`<option value="${m}" ${m===mode?'selected':''}>${MODE_NAME[m]}</option>`).join('')}</select></label>${snipers.some(a=>a.priorityKind)?'<p class="zombie-hint">Their group\'s Prioritize order overrides this.</p>':''}`:'';
     const groups=this.api.groups().filter(g=>g.members.some(id=>this.selectedIds.has(id)));
     const header=one?this.soldierHeader(one):`<h2>${selected.length} soldiers selected</h2><p>${composition}</p><p>${count.steady} steady · ${count.shaken} shaken · ${count.routing} fleeing</p>`;
-    return `${header}${prep?`<button data-action="returnReserve" title="Take them off the battlefield; they stay in the garrison.">Return to reserve</button>${this.personnelButtons()}`:''}<p>Stance · <span data-selection-stance>${stance==='hold'?'Hold Ground':stance==='distance'?'Keep Distance':'Mixed'}</span></p>
+    return `${header}${prep?`<button data-action="returnReserve" title="They walk back to the keep and join its garrison on arrival.">Return to keep</button>${this.personnelButtons()}`:''}<p>Stance · <span data-selection-stance>${stance==='hold'?'Hold Ground':stance==='distance'?'Keep Distance':'Mixed'}</span></p>
       ${prep||battle?this.commandGrid(selected,battle):''}
       ${!one&&snipers.length?`<p>${snipers.reduce((n,a)=>n+(a.ammo??CONFIG.zombie.sniper.ammo),0)} rounds</p>`:''}${modes}
       ${!one&&flamers.length?`<p>${flamers.reduce((n,a)=>n+(a.fuel??CONFIG.zombie.flamer.bursts),0)} bursts of fuel</p>`:''}
@@ -1237,10 +1246,15 @@ export class ZombieInterface {
       ${selected.some(a=>a.fallback)?'<button data-action="clearFallback">Clear fallback</button>':''}
       ${groups.length?`<p>Groups · ${groups.map(g=>esc(g.name)).join(' · ')}</p>`:''}`;
   }
+  recallText(r){
+    const n=r.returning?.length??0,arrived=r.arrived?.length??0,refused=r.refused?.length??0;
+    const head=n?`${n} soldier${n===1?'':'s'} returning to the keep`:`${arrived} soldier${arrived===1?'':'s'} back in the keep`;
+    return refused?`${head} · ${refused} cannot get back: ${r.refused[0].reason}`:head;
+  }
   soldierHeader(a){
     const kind=a.kind??'archer',hp=Math.ceil(a.hp),morale=Math.round(a.morale??100);
     const where=a.layer?(this.onKeep(a)?'Keep roof':`Battlement height ${Number(surfaceHeight(this.state,a).toFixed(1))}`):'Ground';
-    const doing=a.lastStand?'Last stand':a.moraleState==='routing'?'Fleeing':a.withdrawing?'Withdrawing':a.route?.length||a.climb?'Moving':'Holding';
+    const doing=a.lastStand?'Last stand':a.moraleState==='routing'?'Fleeing':a.returning?'Returning to the keep':a.withdrawing?'Withdrawing':a.route?.length||a.climb?'Moving':a.recallBlocked?'Holding · no way back to the keep':'Holding';
     return `<h2><span aria-hidden="true">${SOLDIER_GLYPH[kind]}</span> ${SOLDIER_NAME[kind]} #${a.id}</h2>
       <p>${hp} / ${a.maxHp} HP</p>${meter('Soldier health',hp,a.maxHp)}
       <div class="zombie-morale morale-${a.moraleState??'steady'}"><p>Morale · ${this.moraleLabel(a)}</p>${meter('Morale',morale,100)}</div>
@@ -1266,7 +1280,8 @@ export class ZombieInterface {
     // Keep upgrades are built by the Builders crew (DESIGN_DECISIONS 2026-12-23).
     const p=q.project,nextLine=n?`<p>Next: Level ${n.level} · ${n.cost} salvage · ${n.seconds} s for one builder · ${this.state.salvage>=n.cost?'ready to build':`${n.cost-Math.floor(this.state.salvage)} more salvage needed`}</p><p>Soldiers ${n.military} · Keep HP ×${n.hpMult} · Door HP ×${n.doorMult}${n.mounts?` · Mounts ${n.mounts}`:''}</p>${n.unlocks.length?`<p class="zombie-keep-unlocks">Unlocks: ${esc(n.unlocks.join(', '))}</p>`:''}`:'<p>Maximum keep level.</p>';
     const project=p?`<div class="zombie-keep-project" data-keep-project="${p.id}"><p>Upgrading to Level ${p.level} · ${Math.floor(p.progress*100)}% · <b>${esc(p.status)}</b>${p.secondsRemaining!=null?` · ~${Math.ceil(p.secondsRemaining)} s`:''}</p><div class="meter progress"><i style="width:${(p.progress*100).toFixed(1)}%"></i></div><p class="zombie-hint">The keep stays in use. Benefits and technologies arrive when the builders finish. Builders: Economy tab.</p><button data-action="cancelKeepUpgrade" data-value="${p.id}">Cancel upgrade · +${p.refund}</button></div>`:'';
-    const upgrade=`<p>Keep level ${q.level} · Soldiers ${count} / ${garrisonCap(this.state)}</p>${project||nextLine}${p?'':`<button data-action="upgradeKeep" ${q.ok?'':'disabled'} title="${esc(q.reason||'Upgrade keep')}">Upgrade keep${n?` · ${salvage(n.cost)}`:''}</button>${q.reason&&n?`<p class="zombie-hint">${esc(q.reason)}</p>`:''}`}`;
+    const gs=garrisonStatus(this.state);
+    const upgrade=`<p>Keep level ${q.level} · Soldiers ${count} / ${garrisonCap(this.state)}</p><p>Garrison · ${gs.active} / ${gs.capacity} firing positions manned · ${gs.reserves} in reserve</p>${project||nextLine}${p?'':`<button data-action="upgradeKeep" ${q.ok?'':'disabled'} title="${esc(q.reason||'Upgrade keep')}">Upgrade keep${n?` · ${salvage(n.cost)}`:''}</button>${q.reason&&n?`<p class="zombie-hint">${esc(q.reason)}</p>`:''}`}`;
     let r=this.api.keepRepair(),head=`<h2>Keep · Centre</h2><div class="zombie-inspection-hp">${health(r.hp,r.maxHp)}</div>${this.state.phase==='live'?`<p>Civilian housing ${z.civilians.filter(c=>c.alive!==false).length}/${this.economy.housing} · Food held ${z.keep.food}/${CONFIG.zombie.economy.keepCapacity}</p>${upgrade}`:this.doorLine()}`;
     const threats=[...(this.alertMemory?.active.values()??[])].filter(({alert})=>alert.keep);
     // Threats show whether or not a repair is on offer: a safe repair can be

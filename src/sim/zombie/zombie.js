@@ -31,6 +31,7 @@ import { civilianActions, orderCivilians } from './civilian-commands.js';
 import { assignWorkers, assignHomes, workerCounts, commuteRoutes, evacuationForecast, resetCivilians, validateCivilians, civilianRecords } from './civilians.js';
 import { initFog, recomputeFog, tickFog, encodeFog, visibility, isVisiblePoint, zombieVisible, visibleZombies, seenHeapMass, siteDiscovered } from './fog.js';
 import { ensureScent, stepScent, validateScent } from './scent.js';
+import { garrisonStatus, syncGarrison } from './garrison.js';
 
 const rules = () => CONFIG.zombie;
 const fail = reason => ({ok:false, reason});
@@ -107,6 +108,7 @@ export function createZombieState(seed=CONFIG.seed,{settlementSeed,mapStyle="urb
   }
   initFog(state);
   resetOrders(state);
+  syncGarrison(state);
   writeCheckpoint(state,'Campaign start');
   return state;
 }
@@ -315,7 +317,7 @@ function moveToReserve(state,a) {
   const z=state.zombie;
   forgetSoldierMoves(state,a.id);
   z.archers=z.archers.filter(s=>s!==a);
-  for(const key of ['x','y','node','layer','post','fallback','route','routeRevision','climb','_moveTo','ordered','lastStand','withdrawing','withdrawKind']) delete a[key];
+  for(const key of ['x','y','node','layer','post','fallback','route','routeRevision','climb','_moveTo','ordered','lastStand','withdrawing','withdrawKind','returning','recallBlocked']) delete a[key];
   z.reserve.push(a);
 }
 function reserveInvalidPosts(state) {
@@ -614,6 +616,7 @@ export function deserializeZombie(text) {
       a.kind!==undefined&&!SOLDIER_KINDS.includes(a.kind)||a.targetMode!==undefined&&!sniperModes().includes(a.targetMode)||
       !Number.isFinite(a.hp)||a.hp<=0||a.hp>maxHpOf(a.kind??'archer')||!a.post||!validTile(Math.floor(a.post.x),Math.floor(a.post.y))||![0,1].includes(a.post.layer)||
       a.hold!==undefined&&typeof a.hold!=='boolean'||a.stance!==undefined&&!STANCES.includes(a.stance)||
+      a.returning!==undefined&&typeof a.returning!=='boolean'||a.recallBlocked!==undefined&&typeof a.recallBlocked!=='boolean'||
       a.fallback!=null&&(!Number.isFinite(a.fallback.x)||!Number.isFinite(a.fallback.y)||!validTile(Math.floor(a.fallback.x),Math.floor(a.fallback.y))||![0,1].includes(a.fallback.layer))) throw new Error('Invalid saved archer');
     // Saves without standing orders still hold their ground; explicit stances
     // and fallbacks persist, independently of the default for new soldiers.
@@ -624,7 +627,8 @@ export function deserializeZombie(text) {
   for(const a of z.archers) if(a.priorityKind!==undefined&&!Object.hasOwn(rules().kinds,a.priorityKind)) throw new Error('Invalid saved archer');
   for(const a of z.reserve) {
     if(!Number.isSafeInteger(a.id)||a.id<1||ids.has(a.id)||!SOLDIER_KINDS.includes(a.kind)||!Number.isFinite(a.hp)||a.hp<=0||a.maxHp!==maxHpOf(a.kind)||a.hp>a.maxHp||
-      ['x','y','node','layer','post','fallback','route','routeRevision','climb','_moveTo','ordered','lastStand','withdrawing','withdrawKind'].some(key=>Object.hasOwn(a,key))||
+      ['x','y','node','layer','post','fallback','route','routeRevision','climb','_moveTo','ordered','lastStand','withdrawing','withdrawKind','returning','recallBlocked'].some(key=>Object.hasOwn(a,key))||
+      a.loophole!==undefined&&(!Number.isSafeInteger(a.loophole)||a.loophole<0)||
       a.stance!==undefined&&!STANCES.includes(a.stance)||a.targetMode!==undefined&&!sniperModes().includes(a.targetMode)) throw new Error('Invalid reserve soldier');
     ids.add(a.id);
   }
@@ -705,6 +709,10 @@ export function deserializeZombie(text) {
   for(const c of z.civilians) if(!c.sheltered) repairGroundOccupant(state,c,g);
   initFog(state,savedFog?.explored,savedFog===undefined);
   resetOrders(state);
+  // Firing positions are saved with their soldiers; one no longer valid (a
+  // changed keep, an empty rifle) is reassigned as in play.
+  for(const a of z.archers) delete a.loophole;
+  syncGarrison(state);
   const checkpoint=saved.version>=13?saved.state.checkpoint:undefined;
   delete state.checkpoint;
   if(checkpoint!==undefined) {
@@ -731,6 +739,7 @@ export function stepZombie(state,dt=rules().dt) {
   stepAmbient(state,dt);
   const keepHp=z.keep.hp;
   stepCombat(state,dt);
+  stepReturning(state);
   if(z.keep.hp<keepHp-1e-9) z.keepHitAt=state.time;
   if(stepWork(state,dt)) assignHomes(state);
   if(!z.alarm?.active) for(const blueprint of z.blueprints) if(blueprint.progress>=1&&blueprint.status!=='Complete') completeBlueprint(state,blueprint,changed);
@@ -771,6 +780,8 @@ export function startHorde(state) {
   z.workTotals={salvageDelivered:0,rubbleCleared:0,aftermathSalvage:0,aftermathCleared:0};
   for(const s of z.structures) if(s.type==='charge') {s.state='armed';s.detected=0;s.triggerTime=0;delete s.chain;}
   for(const a of z.archers) {resetMorale(a);supply(a);}
+  // Reserve snipers fire from the keep (SPEC §16.46): their rounds refill too.
+  for(const a of z.reserve) supply(a);
   resetOrders(state);resetZones(state);
   const encounter=encounterAt(state.siegeIndex,z.encounterSeed);
   z.totalZombies=encounter.count;
@@ -799,6 +810,7 @@ function hordeDefeated(state) {
   z.archers=z.archers.filter(alive);
   z.keep.door.hp=z.keep.door.maxHp;delete z.keep.door.nextEntry;delete z.doorBreachedAt;
   for(const a of z.archers) {resetMorale(a);supply(a);}
+  for(const a of z.reserve) supply(a);
   resetCivilians(state,{preserveRuntime:true});
   z.horde={countdown:rules().hordes.interval,active:false};
   z.schedule=[];z.spawnIndex=0;z.spawned=0;prepareEncounter(state);
@@ -889,7 +901,7 @@ export function zombieApi(getState,setState,returnToTitle) {
   const current=()=>getState().stageId==='zombie'?getState():null;
   const read=fn=>(...args)=>{const state=current();return state?fn(state,...args):fail('No Zombie Siege');};
   const run=fn=>(...args)=>{const state=current();if(!state) return fail('No Zombie Siege');
-    keepPurseFull(state);const result=fn(state,...args);const after=current();if(after) keepPurseFull(after);return result;};
+    keepPurseFull(state);const result=fn(state,...args);const after=current();if(after) {keepPurseFull(after);if(after.zombie) syncGarrison(after);}return result;};
   const prep=state=>state.phase==='live';
   const settleConstruction=state=>{changed(state);keepPurseFull(state);};
   const construct=(kind,fn)=>run((state,...args)=>{
@@ -1248,12 +1260,24 @@ export function zombieApi(getState,setState,returnToTitle) {
     previewDeploy:run((state,ids,x0,y0,x1=x0,y1=y0,layer=0)=>deploy(state,ids,x0,y0,x1,y1,layer,true)),
     // Orders never reveal fog: soldiers see only as they walk (SPEC §16.31).
     deploy:run((state,ids,x0,y0,x1=x0,y1=y0,layer=0)=>deploy(state,ids,x0,y0,x1,y1,layer,false)),
+    // Soldiers walk back to the keep door and join the garrison only on
+    // arrival (SPEC §16.46). Fixtures with instant deployment step at once.
     returnToReserve:run((state,ids)=>{
       if(!prep(state)) return fail('Live campaign only');
       const soldiers=living(state,ids);if(!soldiers) return fail('Choose living soldiers');
+      if(!instant(state)) return manual(state,ids,recall(state,ids));
       for(const a of soldiers) moveToReserve(state,a);
-      state.zombie.postingRevision++;tickGates(state,0);return {ok:true,ids:[...ids]};
+      state.zombie.postingRevision++;tickGates(state,0);return {ok:true,ids:[...ids],returning:[],arrived:[...ids]};
     }),
+    // Recall Garrison: every deployed soldier not already on the way back.
+    recallGarrison:run(state=>{
+      if(!prep(state)) return fail('Live campaign only');
+      const ids=state.zombie.archers.filter(a=>alive(a)&&!a.returning).map(a=>a.id);
+      if(!ids.length) return fail(state.zombie.archers.some(alive)?'Everyone is already returning':'No deployed soldiers');
+      if(instant(state)) {for(const id of ids) moveToReserve(state,state.zombie.archers.find(a=>a.id===id));state.zombie.postingRevision++;tickGates(state,0);return {ok:true,ids,returning:[],arrived:ids,refused:[]};}
+      return manual(state,ids,recall(state,ids));
+    }),
+    garrisonStatus:run(state=>garrisonStatus(state)),
     // Personnel decisions (SPEC §16.20): preparation only, permanent, outside
     // construction history, no refund. Deployed and reserve soldiers alike.
     dismiss:run((state,ids)=>retire(state,ids,false)),
@@ -1707,6 +1731,32 @@ function living(state,ids) {
 // Battle orders. Each archer gets the first goal it can reach (roof capacity
 // counts archers already heading there). Unreachable archers are refused
 // individually; the order fails only if nobody can go.
+// Recall (SPEC §16.46): the soldiers walk to the ground tile at the keep door
+// by the ordinary friendly routes and stay deployed, fighting as they go,
+// until they reach it. Those with no route are refused with the reason.
+function recall(state,ids) {
+  const door=doorNodes().ground;
+  const result=order(state,ids,()=>[door],'No route back to the keep');
+  if(!result.ok) return {...result,returning:[]};
+  const returning=result.assignments.map(p=>p.id);
+  for(const id of returning) state.zombie.archers.find(a=>a.id===id).returning=true;
+  return {...result,returning,arrived:[]};
+}
+// After combat each tick: returning soldiers at the door enter the keep's
+// reserve; one whose route ended elsewhere (a morale flight, a recomputed
+// castle) heads back again, or stops where it is when no way remains.
+function stepReturning(state) {
+  const z=state.zombie,door=doorNodes().ground;let entered=false;
+  for(const a of [...z.archers]) {
+    if(!a.returning||!alive(a)||a.route?.length||a.climb) continue;
+    if(nodeOf(a)===door) {moveToReserve(state,a);entered=true;continue;}
+    const path=route(state,nodeOf(a),[door]);
+    if(path) {a.route=path;a.routeRevision=`${z.structureRevision}:${z.rampRevision}:${z.rubbleRevision??0}`;a.ordered=true;continue;}
+    delete a.returning;a.recallBlocked=true;a.ordered=false;
+    a.post={x:a.x,y:a.y,layer:a.layer??0};
+  }
+  if(entered) {z.postingRevision++;tickGates(state,0);syncGarrison(state);}
+}
 function order(state,ids,goalsFor,unreachable='Cannot reach destination') {
   if(state.phase!=='live') return fail('Live campaign only');
   if(!Array.isArray(ids)||ids.length===0||new Set(ids).size!==ids.length) return fail('Choose archers');
@@ -1730,7 +1780,7 @@ function order(state,ids,goalsFor,unreachable='Cannot reach destination') {
 function commit(state,planned) {
   const rev=`${state.zombie.structureRevision}:${state.zombie.rampRevision}:${state.zombie.rubbleRevision??0}`;
   // A battle order also moves the post: there is no later return to it.
-  for(const {a,path} of planned) {a.route=path;a.routeRevision=rev;a.ordered=true;a.lastStand=false;delete a.climb;const p=centerOf(path.at(-1));a.post={x:p.x,y:p.y,layer:p.layer};}
+  for(const {a,path} of planned) {a.route=path;a.routeRevision=rev;a.ordered=true;a.lastStand=false;delete a.climb;delete a.returning;delete a.recallBlocked;const p=centerOf(path.at(-1));a.post={x:p.x,y:p.y,layer:p.layer};}
 }
 // Why an archer has no route: name the physical cause where it is clear.
 function unreachableReason(state,a,fallback,target=null) {
@@ -1842,7 +1892,7 @@ function postRoute(state,a,target) {
 }
 function sendToPost(state,a,target,path=postRoute(state,a,target)) {
   if(!path) return false;
-  const p=centerOf(target);a.post={x:p.x,y:p.y,layer:p.layer};delete a._moveTo;delete a.blocked;
+  const p=centerOf(target);a.post={x:p.x,y:p.y,layer:p.layer};delete a._moveTo;delete a.blocked;delete a.returning;delete a.recallBlocked;
   if(instant(state)) {Object.assign(a,p);a.node=target;a.route=null;delete a.climb;return true;}
   if(a.climb) {Object.assign(a,centerOf(a.climb.from));a.node=a.climb.from;delete a.climb;}
   a.route=path.length?path:null;a.routeRevision=`${state.zombie.structureRevision}:${state.zombie.rampRevision}:${state.zombie.rubbleRevision??0}`;
@@ -1865,7 +1915,7 @@ function deploy(state,ids,x0,y0,x1,y1,layer,preview) {
     const door=doorNodes().ground;
     for(let i=0;i<deployed.length;i++) {
       const a=state.zombie.reserve.find(a=>a.id===deployed[i]),node=nodes[i];
-      state.zombie.reserve=state.zombie.reserve.filter(s=>s!==a);state.zombie.archers.push(a);
+      state.zombie.reserve=state.zombie.reserve.filter(s=>s!==a);state.zombie.archers.push(a);delete a.loophole;
       Object.assign(a,centerOf(instant(state)?node:door));a.node=instant(state)?node:door;a.route=null;
       if(!sendToPost(state,a,node)) {Object.assign(a,centerOf(node));a.node=node;a.post={x:a.x,y:a.y,layer:a.layer};}
       a.ordered=false;a.lastStand=false;a.withdrawing=false;

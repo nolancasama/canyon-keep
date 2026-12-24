@@ -1,6 +1,25 @@
 # Current State
 
 ## Status
+**Keep garrison defence (2026-12-24, latest).** Undeployed archers and
+snipers fire from the keep's firing positions: 4/6/8/10/12 by completed keep
+level (`CONFIG.zombie.garrison`; level 5's 12 is provisional). Positions sit
+on the parapet round all four faces, each covering only its own face's
+half-plane. Each one is a real reserve soldier using the deployed soldiers'
+firing code (`fireWeapon`), with its own cooldown and rounds. Flamers stay in
+reserve. Return to keep / Recall Garrison now **walk** to the keep door; a
+soldier joins the reserve only on arrival (instant only in headless
+fixtures). Garrison tab: Keep Garrison block + Recall Garrison; map: defender
+figures, their arrows, a KEEP a/c label. New `src/sim/zombie/garrison.js`;
+SPEC §16.46; DESIGN_DECISIONS 2026-12-24. Tests: new
+`test/zombie-keep-garrison.test.js` (12; mutation-checked: 5 fail with
+capacity/arc broken); `npm run test:zombie` 729/729; `npm test` 13 known
+Frontier failures only; `npm run e2e` 46/46 (Apple A18 Pro); screenshots
+`tests/visual/zombie-keep-garrison.spec.js` reviewed. **Not playtested.**
+Questions: does a 4-position keep make early hordes too easy (an undeployed
+garrison now kills)? Is "Return to keep" walking clear to players? The
+coverage overlay ignores keep positions (known limit).
+
 **Direct civilian control (2026-12-23, latest).** Click a civilian, then click
 the map: ground moves, rubble clears, a site gathers, a farm farms, a
 blueprint builds, the keep shelters (menu with Deliver / Help build when

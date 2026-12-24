@@ -404,6 +404,12 @@ CONFIG.zombie = {
   archerRate: 1, archerSpeed: 2, meleeRadius: 0.8, priorityRadius: 3,
   eyeHeight: 1, meleeFireFactor: 0.5,
   rescueRadius: 2, roofCapacity: 6,
+  // Keep garrison defence (SPEC §16.46, DESIGN_DECISIONS 2026-12-24): undeployed
+  // soldiers of these kinds man up to positions[keepLevel-1] firing positions
+  // spread round the keep's parapet, `inset` tiles inside its outer face. Each
+  // covers the half-plane in front of its own face. Level 5's value is
+  // provisional pending the separate keep-level decision.
+  garrison: { positions: [4, 6, 8, 10, 12], kinds: ['archer', 'sniper'], inset: 0.22 },
   zombieSpeed: 1.35, speedVariation: 0.1,
   kinds: {
     shambler: { hp: 36, speedMultiplier: 1, wallDpsMultiplier: 1, unitDpsMultiplier: 1, corpseMass: 1 },

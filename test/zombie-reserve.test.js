@@ -39,7 +39,11 @@ test('reserve: preview is pure, click deploys in selection order and return pres
   assert.equal(new Set(r.cells.map(c=>c.node)).size,3);
   const a=g.z.archers.find(u=>u.id===selected[0]); a.hp--; a.xp=7;
   const pop=population(g.state), persistent=[a.id,a.hp,a.kind,a.xp];
-  ok(g.api.returnToReserve([a.id])); const returned=g.z.reserve.find(u=>u.id===a.id);
+  // Return walks to the keep door (SPEC §16.46): still deployed until it arrives.
+  const order=ok(g.api.returnToReserve([a.id])); assert.deepEqual(order.returning,[a.id]);
+  assert.equal(a.returning,true); assert.equal(g.z.reserve.some(u=>u.id===a.id),false);
+  for(let i=0;i<600&&!g.z.reserve.some(u=>u.id===a.id);i++) g.api.step(1/60);
+  const returned=g.z.reserve.find(u=>u.id===a.id);
   assert.deepEqual([returned.id,returned.hp,returned.kind,returned.xp],persistent); assert.equal(population(g.state),pop);
   for(const key of ['x','y','node','layer','post','route','fallback','climb','_moveTo']) assert.equal(Object.hasOwn(returned,key),false,key);
   assert.equal(g.api.deploy([99999],31,33).reason,'Choose reserve soldiers');
@@ -56,17 +60,22 @@ test('reserve: wall drag spreads, skips occupied cells and deploys a partial fit
   assert.ok(result.remaining.every(id=>g.z.reserve.some(a=>a.id===id)));
 });
 
-test('reserve: active hordes permit transfers, leave reserves inert and count deployed soldiers in reports', () => {
+test('reserve: active hordes permit transfers, reserves defend from the keep and reports count deployed soldiers', () => {
   const g=fresh(), selected=ids(g), deployed=selected[0]; ok(g.api.deploy([deployed],31,33));
   ok(g.api.startSiege());
   ok(g.api.deploy([selected[1]],32,33));
   ok(g.api.returnToReserve([selected[1]]));
-  const reserve=structuredClone(g.z.reserve);
-  const enemy=zombie(g,30,33,{speed:0,hp:1e9,maxHp:1e9}); g.api.step(1); enemy.hp=0;
-  assert.deepEqual(g.z.reserve,reserve); win(g);
+  for(let i=0;i<300&&!g.z.reserve.some(a=>a.id===selected[1]);i++) g.api.step(1/60);
+  const roster=g.z.reserve.map(a=>[a.id,a.hp,a.kind]);
+  assert.equal(roster.length,11);
+  // The keep's firing positions (SPEC §16.46) shoot; nobody inside is hurt.
+  const enemy=zombie(g,30,33,{speed:0,hp:1e9,maxHp:1e9}); g.api.step(1);
+  assert.ok(enemy.hp<1e9); enemy.hp=0;
+  assert.deepEqual(g.z.reserve.map(a=>[a.id,a.hp,a.kind]),roster); win(g);
   const result=g.api.results(); assert.equal(result.archersAlive,1); assert.equal(result.reserveCount,11);
-  ok(g.api.continue()); assert.equal(g.z.archers[0].id,deployed); assert.deepEqual(g.z.reserve,reserve);
+  ok(g.api.continue()); assert.equal(g.z.archers[0].id,deployed); assert.deepEqual(g.z.reserve.map(a=>[a.id,a.hp,a.kind]),roster);
   ok(g.api.returnToReserve([deployed]));
+  for(let i=0;i<300&&!g.z.reserve.some(a=>a.id===deployed);i++) g.api.step(1/60);
   assert.equal(g.z.reserve.some(a=>a.id===deployed),true);
 });
 
