@@ -36,7 +36,7 @@ export function clampCommander(state, from, to) {
 // h is the deck underfoot. Yaw grows clockwise from north, pitch up is
 // positive. The commander starts at the parapet above the keep door, looking
 // out and slightly down over the settlement (a chest-high parapet hides the
-// near ground from the middle of the roof).
+// near ground from the middle of the roof), beside the door's defender.
 export function commanderSpawn(state) {
   const { tiles, height } = roofArea(state);
   let x = 0, y = 0;
@@ -50,6 +50,10 @@ export function commanderSpawn(state) {
   const dy = Math.floor(ground / W) - Math.floor((roof - N) / W);
   const length = Math.hypot(dx, dy) || 1;
   const reach = Math.sqrt(tiles.size) / 2 - CONFIG.zombie.commander.parapetInset - .6;
-  const at = clampCommander(state, { x, y, h: height }, { x: x + dx / length * reach, y: y + dy / length * reach });
+  // Keep-garrison firing positions sit at parapet tile centres, the first one
+  // over the door (garrison.js), so stand half a tile along the face: the
+  // seam between two tiles is a crenel and never a firing position.
+  const fx = dx / length, fy = dy / length;
+  const at = clampCommander(state, { x, y, h: height }, { x: x + fx * reach + fy * .5, y: y + fy * reach - fx * .5 });
   return { x: at.x, y: at.y, h: height, yaw: Math.atan2(dx, -dy), pitch: -.3 };
 }
