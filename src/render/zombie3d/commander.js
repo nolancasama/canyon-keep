@@ -1,14 +1,17 @@
 import * as THREE from '../../../vendor/three/three.module.js';
 import { CONFIG } from '../../config.js';
 import { commanderSpawn, clampCommander, toWorld } from './space.js';
-import { World } from './world.js';
+import { CommanderWorld } from './commander-world.js';
 import { Atmosphere } from './atmosphere.js';
+import { Entities } from './entities.js';
+import { Effects } from './effects.js';
+import { pick, tileHit, unitHit } from './picking.js';
 
 const settings = CONFIG.zombie.commander;
 const pitchLimit = 85 * Math.PI / 180;
 
 export class CommanderRenderer {
-  constructor(canvas, { shadows = true } = {}) {
+  constructor(canvas, { shadows = false } = {}) {
     this.canvas = canvas;
     this.renderer = new THREE.WebGLRenderer({ canvas, antialias: true });
     this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, 1.5));
@@ -21,6 +24,10 @@ export class CommanderRenderer {
 
   clear() {
     this.world?.dispose();
+    this.entities?.dispose();
+    this.effects?.dispose();
+    this.entities = this.effects = null;
+    this.target = null;
     this.world = null;
     this.pose = null;
     this.state = null;
@@ -52,12 +59,27 @@ export class CommanderRenderer {
     });
   }
 
-  draw(state, elapsed) {
+  setHighEffects(high) {
+    if (this.renderer.shadowMap.enabled === high) return;
+    this.renderer.shadowMap.enabled = this.atmosphere.sun.castShadow = high;
+    if (!this.world) return;
+    this.world.shadows = high;
+    for (const groups of [this.world.fixed, this.world.moving]) {
+      for (const group of groups.values()) {
+        group.shadows = high;
+        if (group.mesh) group.mesh.castShadow = group.mesh.receiveShadow = high;
+      }
+    }
+  }
+
+  draw(state, elapsed, fraction, selected, pointer) {
     if (this.state !== state) {
       this.clear();
       this.state = state;
       this.reset();
-      this.world = new World(this.scene, this.renderer.shadowMap.enabled, this.renderer);
+      this.world = new CommanderWorld(this.scene, this.renderer.shadowMap.enabled, this.renderer);
+      this.entities = new Entities(this.scene);
+      this.effects = new Effects(this.scene);
     }
     const width = this.canvas.clientWidth, height = this.canvas.clientHeight;
     if (width !== this.width || height !== this.height) {
@@ -72,11 +94,27 @@ export class CommanderRenderer {
     this.camera.rotation.set(pitch, -yaw, 0, 'YXZ');
     this.atmosphere.follow(this.camera.position);
     this.world.update(state, elapsed);
+    const high = this.renderer.shadowMap.enabled;
+    this.entities.update(state, fraction, selected, high);
+    this.effects.update(state, this.entities.tracks, high);
+    this.camera.updateMatrixWorld();
+    this.target = pointer ? pick(state, this.camera, this.entities.tracks, pointer) : null;
     this.renderer.render(this.scene, this.camera);
+    this.frameMs = elapsed * 1000;
+  }
+
+  unitHit(id) {
+    const track = this.entities?.tracks.get(id);
+    return track ? unitHit(track) : null;
+  }
+
+  tileHit(x, y, layer) {
+    return this.state ? tileHit(this.state, x, y, layer) : null;
   }
 
   stats() {
     const { memory, programs } = this.renderer.info;
-    return { geometries: memory.geometries, textures: memory.textures, programs: programs.length };
+    return { geometries: memory.geometries, textures: memory.textures, programs: programs.length,
+      drawCalls: this.renderer.info.render.calls, frameMs: this.frameMs ?? 0 };
   }
 }

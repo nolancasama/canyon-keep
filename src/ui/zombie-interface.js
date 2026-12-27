@@ -522,12 +522,7 @@ export class ZombieInterface {
     if(intent.kind==='structure'){this.selectedStructureId=s.id;this.selectedIds.clear();this.setSideTab(['farm','house','granary'].includes(s.type)?'economy':prep&&!this.state.zombie.horde?.active?'build':'garrison');this.refresh();return;}
     if(this.selectedIds.size){
       const ids=[...this.selectedIds],layer=this.layerAt(tile);
-      // Preparation: one archer posts exactly there; a group spreads over the
-      // nearest free spots on that level. Battle: the group walks there.
-      const result=prep?(ids.length===1?this.api.post(ids[0],tile.x,tile.y,layer):this.api.postGroup(ids,tile.x,tile.y,tile.x,tile.y,layer)):this.api.move(ids,tile.x,tile.y,layer);
-      if(prep&&ids.length===1&&result?.ok)result.assignments=[{id:ids[0],x:tile.x+.5,y:tile.y+.5}];
-      this.handleResult(result,prep?(ids.length===1?'Archer heading to post':`${ids.length} archers heading to posts`):this.orderText(result,'moving'),prep);
-      this.afterOrder(result);
+      this.orderSoldiers(ids,tile,layer);
       return;
     }
     this.selectedStructureId=s?.id??(this.onKeep(tile)?'keep':null);if(this.selectedStructureId!=null)this.setSideTab(prep&&(this.selectedStructureId==='keep'||s&&['farm','house','granary'].includes(s.type))?'economy':prep?'build':'garrison');this.refresh();
@@ -580,6 +575,13 @@ export class ZombieInterface {
   }
   // Destination markers for a confirmed order, shown briefly.
   markOrder(result,kind='move'){this.orderMarks={kind,cells:(result.assignments??[]).map(p=>({x:Math.floor(p.x),y:Math.floor(p.y),ok:true})),until:performance.now()+1600};}
+  orderSoldiers(ids,tile,layer){
+    const prep=this.state.phase==='live';
+    const result=prep?(ids.length===1?this.api.post(ids[0],tile.x,tile.y,layer):this.api.postGroup(ids,tile.x,tile.y,tile.x,tile.y,layer)):this.api.move(ids,tile.x,tile.y,layer);
+    if(prep&&ids.length===1&&result?.ok)result.assignments=[{id:ids[0],x:tile.x+.5,y:tile.y+.5}];
+    this.handleResult(result,prep?(ids.length===1?'Archer heading to post':`${ids.length} archers heading to posts`):this.orderText(result,'moving'),prep);
+    this.afterOrder(result);
+  }
   afterOrder(result,kind='move'){
     if(!result?.ok)return;
     this.markOrder(result,kind);
@@ -710,7 +712,7 @@ export class ZombieInterface {
     else return;
     this.debug.refreshData();
   }
-  action(action,value,shift=false){
+  action(action,value,shift=false,structure=null){
     if(!this.active()||this.preparationFinish)return;const api=this.api;let result;
     if(this.economy.action(action,value))return;
     switch(action){
@@ -783,12 +785,12 @@ export class ZombieInterface {
       // Standing orders change the selection's stance and keep it selected,
       // so a fallback can be set next.
       case 'stance':result=api.stance([...this.selectedIds],value||undefined);if(result.ok){this.handleResult(result,result.stance==='distance'?'Keep Distance: they will withdraw from reachable threats':'Hold Ground: they stay at their posts');result=null;}break;
-      case 'drawbridge':{const s=this.selectedStructure();if(s?.type==='drawbridge'){result=api.operateDrawbridge(s.id);if(result.ok){this.notify(result.raised?(result.seconds?'Raising drawbridge…':'Drawbridge raised'):(result.seconds?'Lowering drawbridge…':'Drawbridge lowered'));if(this.state.phase==='live'){this.dataKey='';this.save();}result=null;}}break;}
+      case 'drawbridge':{const s=structure??this.selectedStructure();if(s?.type==='drawbridge'){result=api.operateDrawbridge(s.id);if(result.ok){this.notify(result.raised?(result.seconds?'Raising drawbridge…':'Drawbridge raised'):(result.seconds?'Lowering drawbridge…':'Drawbridge lowered'));if(this.state.phase==='live'){this.dataKey='';this.save();}result=null;}}break;}
       case 'rally':result=api.rally([...this.selectedIds]);if(result.ok){this.handleResult(result,`Rallied ${result.rallied.length}${result.refused.length?` · ${result.refused.length} rallied recently`:''}`);result=null;}break;
       case 'detonate':{const s=this.selectedStructure();if(s?.type==='charge'){result=api.detonateCharge(s.id);if(result.ok){if(this.el.info.contains?.(document.activeElement))this.canvas.focus({preventScroll:true});this.notify('Charge detonated');this.selectedStructureId=null;result=null;}}else result=api.detonate(this.selectedConnectorId);break;}
       case 'chargeMode':{const s=this.selectedStructure();if(s?.type==='charge'){result=api.configureCharge(s.id,{mode:s.mode==='manual'?'proximity':'manual'});if(result.ok){this.notify(`Charge set to ${result.mode==='manual'?'Manual':'Proximity'}`);if(this.state.phase==='live'){this.dataKey='';this.save();}result=null;}}break;}
       case 'chargeThreshold':{const s=this.selectedStructure();if(s?.type==='charge'){const c=CONFIG.zombie.charge,t=Math.max(c.minThreshold,Math.min(c.maxThreshold,s.threshold+Number(value)));result=api.configureCharge(s.id,{threshold:t});if(result.ok){if(this.state.phase==='live'){this.dataKey='';this.save();}result=null;}}break;}
-      case 'gate':case 'gateMode':{const gate=this.selectedStructure();if(gate?.type==='drawbridge'){this.action('drawbridge');return;}if(['gate','highgate'].includes(gate?.type)){result=api.setGateMode(gate.id,value??(gate.mode==='open'?'auto':'open'));if(result.ok){this.notify(api.gateStatus(gate.id).message);this.toast=null;}}break;}
+      case 'gate':case 'gateMode':{const gate=structure??this.selectedStructure();if(gate?.type==='drawbridge'){this.action('drawbridge');return;}if(['gate','highgate'].includes(gate?.type)){result=api.setGateMode(gate.id,value??(gate.mode==='open'?'auto':'open'));if(result.ok){this.notify(api.gateStatus(gate.id).message);this.toast=null;}}break;}
       case 'upgradeGate':{const gate=this.selectedStructure();if(this.state.phase==='live'&&gate?.type==='gate'){result=api.place('highgate',gate.x,gate.y);if(result.ok&&this.el.info.contains?.(document.activeElement))this.canvas.focus({preventScroll:true});}break;}
       case 'pause':api.pause();break;
       case 'speed':api.setSpeed(Number(value));break;
@@ -814,7 +816,7 @@ export class ZombieInterface {
     if(this.preparationFinish){if(e.key!=='Tab')e.preventDefault();return;}
     if(this.personnelModal){if(e.key==='Escape'){e.preventDefault();this.canvas.focus({preventScroll:true});this.action('personnelCancel');}return;}
     if(this.startReserveModal){if(e.key==='Escape'||e.key==='Enter'){e.preventDefault();this.canvas.focus({preventScroll:true});this.action(e.key==='Escape'?'continueDeployment':'confirmStart');}return;}
-    if(this.menuOpen){if(e.key==='Escape'){e.preventDefault();this.closeMenu();return;}if(e.key==='Tab'){const items=[...this.el.menu.querySelectorAll('button:not([disabled]),input[type="range"],summary')].filter(item=>item.getClientRects().length);if(items.length){const i=items.indexOf(document.activeElement);if(e.shiftKey&&i<=0){e.preventDefault();items[items.length-1].focus();}else if(!e.shiftKey&&(i<0||i===items.length-1)){e.preventDefault();items[0].focus();}}}return;}
+    if(this.menuOpen){if(e.key==='Escape'){e.preventDefault();this.closeMenu();return;}if(e.key==='Tab'){const items=[...this.el.menu.querySelectorAll('button:not([disabled]),input[type="range"],input[type="checkbox"],summary')].filter(item=>item.getClientRects().length);if(items.length){const i=items.indexOf(document.activeElement);if(e.shiftKey&&i<=0){e.preventDefault();items[items.length-1].focus();}else if(!e.shiftKey&&(i<0||i===items.length-1)){e.preventDefault();items[0].focus();}}}return;}
     if(this.perspective?.keydown(e))return;
     if(e.key==='Escape'&&this.economy.resource){this.economy.resource=null;this.refresh();return;}
     if(e.key==='Escape'&&this.command.picking){this.cancel();return;}
@@ -1021,8 +1023,8 @@ export class ZombieInterface {
   }
   // What a click on this tile would do; one answer per tile, selection and
   // world revision, refreshed each second as civilians move.
-  civilianActionsAt(tile,layer){
-    const z=this.state.zombie,ids=this.civilianSelection(),now=performance.now(),key=[tile.x,tile.y,layer,ids,z.structureRevision,z.rubbleRevision,(z.blueprints??[]).length,z.alarm?.active].join();
+  civilianActionsAt(tile,layer,ids=this.civilianSelection()){
+    const z=this.state.zombie,now=performance.now(),key=[tile.x,tile.y,layer,ids,z.structureRevision,z.rubbleRevision,(z.blueprints??[]).length,z.alarm?.active].join();
     if(this.civilianActionCheck?.key===key&&this.civilianActionCheck.state===this.state&&now-this.civilianActionCheck.at<1000)return this.civilianActionCheck.result;
     const result=this.api.civilianActions(ids,tile.x,tile.y,layer);
     this.civilianActionCheck={key,state:this.state,at:now,result};return result;
@@ -1033,8 +1035,8 @@ export class ZombieInterface {
     // Several sensible actions (the keep): a small menu at the click.
     this.civilianMenu={tile:intent.tile,actions:intent.actions,at:this.lastClient??null};
   }
-  runCivilianOrder(order,tile=null,action=null){
-    const ids=this.civilianSelection();if(!ids.length)return;
+  runCivilianOrder(order,tile=null,action=null,ids=this.civilianSelection()){
+    if(!ids.length)return;
     this.civilianActionCheck=null;
     const result=this.api.orderCivilians(ids,order),n=result.assigned?.length??0;
     const verb={move:'moving',clear:'clearing rubble',salvage:'gathering salvage',farm:'working the farm',build:'helping build',shelter:'returning to shelter',deliver:'delivering salvage',auto:'back on the work plan'}[order.kind]??'ordered';
@@ -1254,6 +1256,8 @@ export class ZombieInterface {
     const head=n?`${n} soldier${n===1?'':'s'} returning to the keep`:`${arrived} soldier${arrived===1?'':'s'} back in the keep`;
     return refused?`${head} · ${refused} cannot get back: ${r.refused[0].reason}`:head;
   }
+  soldierName(a){return SOLDIER_NAME[a.kind??'archer'];}
+  structureName(type){return tools[type]?.[0]??type;}
   soldierHeader(a){
     const kind=a.kind??'archer',hp=Math.ceil(a.hp),morale=Math.round(a.morale??100);
     const where=a.layer?(this.onKeep(a)?'Keep roof':`Battlement height ${Number(surfaceHeight(this.state,a).toFixed(1))}`):'Ground';
@@ -1322,7 +1326,7 @@ export class ZombieInterface {
     const broken=s.destroyed||s.hp<=0,jammed=total<CONFIG.zombie.jamBelow*max;
     const moving=s.motion?.to==='raised'?'Raising':'Lowering';
     const state=broken?'Fallen · elevated route severed':s.motion?`${moving} · ${Math.round((1-s.motion.remaining/s.motion.total)*100)}%`:s.raised?'Raised · walkway cut':'Lowered · walkway open';
-    return {text:`<p>${state}${jammed&&!broken?' · <span class="pile-warning">Winch jammed</span>':''}</p>`,label:s.motion?`${moving}…`:`${s.raised?'Lower':'Raise'} drawbridge`,busy:broken||!!s.motion};
+    return {state,jammed:jammed&&!broken,text:`<p>${state}${jammed&&!broken?' · <span class="pile-warning">Winch jammed</span>':''}</p>`,label:s.motion?`${moving}…`:`${s.raised?'Lower':'Raise'} drawbridge`,busy:broken||!!s.motion};
   }
   // Refresh readouts and control state without replacing the focused control.
   updateFocusedStructure(s){

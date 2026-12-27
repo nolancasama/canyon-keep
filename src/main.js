@@ -76,7 +76,7 @@ function frame(now){
     if(game.state.stageId==='zombie'&&game.state.phase!=='title'){
       castleUi.update(elapsed,castleRenderer.effects);zombieUi.update(elapsed);
       document.getElementById('classic-app').hidden=true;
-      if(!perspective.draw(game.state,elapsed))zombieRenderer.draw(game.state,zombieUi,elapsed);
+      if(!perspective.draw(game.state,elapsed,accumulator/SIM_DT))zombieRenderer.draw(game.state,zombieUi,elapsed);
     }else{
       perspective.leaveCampaign();
       zombieUi.update(elapsed);

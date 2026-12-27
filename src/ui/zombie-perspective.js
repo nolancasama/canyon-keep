@@ -1,5 +1,10 @@
+import { describeTarget, overview } from './commander-hud.js';
+import { isGate } from '../sim/zombie/graph.js';
+
 const startKey = 'canyonKeep.zombie.perspective';
 const sensitivityKey = 'canyonKeep.commander.sensitivity';
+const effectsKey = 'canyonKeep.commander.highEffects';
+const crosshair = { x: 0, y: 0 };
 
 function read(key) {
   try { return localStorage.getItem(key); } catch { return null; }
@@ -28,9 +33,15 @@ export class ZombiePerspective {
     this.pause = this.layer.querySelector('#zombie-commander-pause');
     this.loading = this.layer.querySelector('.commander-loading');
     this.hint = this.layer.querySelector('.commander-hint');
-    this.keep = this.layer.querySelector('[data-keep]');
-    this.stock = this.layer.querySelector('[data-stock]');
-    this.horde = this.layer.querySelector('[data-horde]');
+    this.alarm = this.layer.querySelector('#zombie-commander-alarm');
+    this.fields = Object.fromEntries([...this.layer.querySelectorAll('[data-keep],[data-stock],[data-horde],[data-population],[data-military],[data-alerts],[data-selection],[data-target],[data-command],[data-feedback]')]
+      .map(el => [Object.keys(el.dataset)[0], el]));
+    this.selected = new Set();
+    this.clearSelection();
+    this.effects = ui.el.menu.querySelector('.commander-effects input');
+    this.autoEffects = read(effectsKey) == null;
+    this.effects.checked = read(effectsKey) === 'true';
+    this.fastFrames = 0;
     this.sensitivity = ui.el.menu.querySelector('input[type="range"]');
     this.sensitivity.value = read(sensitivityKey) || '1';
     this.preference = read(startKey);
@@ -46,18 +57,35 @@ export class ZombiePerspective {
     this.listen(this.pause, 'click', () => {
       if (this.canSwitch()) this.ui.action('pause');
     });
+    this.listen(this.alarm, 'click', () => {
+      if (this.canSwitch()) this.ui.action('alarm');
+    });
+    this.listen(this.effects, 'change', () => {
+      this.autoEffects = false;
+      write(effectsKey, String(this.effects.checked));
+    });
     this.listen(this.sensitivity, 'input', () => write(sensitivityKey, this.sensitivity.value));
-    this.listen(this.canvas, 'click', () => {
-      if (!this.ready || !this.canSwitch() || this.locked) return;
-      this.canvas.requestPointerLock?.()?.catch(() => {});
+    this.listen(this.canvas, 'click', e => {
+      if (!this.ready || !this.canSwitch()) return;
+      if (this.locked) this.click(this.renderer.target, e.shiftKey);
+      else this.canvas.requestPointerLock?.()?.catch(() => {});
+    });
+    this.listen(this.canvas, 'contextmenu', e => {
+      e.preventDefault();
+      if (this.canSwitch()) this.clearSelection();
     });
     this.listen(document, 'pointerlockchange', () => {
       if (this.locked && (!this.commander || !this.canSwitch())) this.release();
       this.hint.hidden = this.locked;
+      this.pointer = null;
     });
     this.listen(document, 'mousemove', e => {
       if (this.locked && this.commander && this.canSwitch()) {
         this.renderer?.look(e.movementX, e.movementY, this.sensitivity.valueAsNumber);
+      } else if (this.commander && e.target === this.canvas) {
+        this.pointer = { x: 2 * e.offsetX / this.canvas.clientWidth - 1, y: 1 - 2 * e.offsetY / this.canvas.clientHeight };
+      } else {
+        this.pointer = null;
       }
     });
     this.listen(window, 'blur', () => this.release());
@@ -71,8 +99,21 @@ export class ZombiePerspective {
       get failed() { return !!controller.reason; },
       get reason() { return controller.reason; },
       pose: () => this.renderer?.pose ? { ...this.renderer.pose } : null,
+      unitPosition: id => {
+        const p = this.renderer?.entities?.tracks.get(id)?.position;
+        return p ? { x: p.x, y: p.y, z: p.z } : null;
+      },
+      zombieIds: () => [...(this.renderer?.entities?.tracks.values() ?? [])].filter(t => t.type === 'zombie').map(t => t.unit.id),
+      worldRevision: () => this.renderer?.world?.revision ?? null,
+      selection: () => ({ kind: this.selectionKind, ids: [...this.selected] }),
+      target: () => {
+        const hit = this.renderer?.target;
+        return hit ? { kind: hit.kind, id: hit.id, x: hit.x, y: hit.y, layer: hit.layer } : null;
+      },
+      clickUnit: (id, shift = false) => this.click(this.renderer?.unitHit(id), shift),
+      clickTile: (x, y, layer = 0) => this.click(this.renderer?.tileHit(x, y, layer)),
       stats: () => ({
-        geometries: 0, textures: 0, programs: 0, ...this.renderer?.stats(),
+        geometries: 0, textures: 0, programs: 0, drawCalls: 0, frameMs: 0, ...this.renderer?.stats(),
         listeners: this.listeners, renderers: this.renderers
       })
     });
@@ -112,6 +153,8 @@ export class ZombiePerspective {
 
   show(commander) {
     this.release();
+    this.pointer = null;
+    this.clearSelection();
     this.perspective = commander ? 'commander' : 'tactical';
     this.layer.hidden = !commander;
     document.body.classList.toggle('commander-mode', commander);
@@ -168,6 +211,11 @@ export class ZombiePerspective {
     if (key === 'k') this.renderer?.reset();
     if (!e.repeat && key === 'p') this.ui.action('pause');
     if (['1', '2', '4'].includes(key)) this.ui.action('speed', key);
+    if (!e.repeat && ['5', '6', '7', '8'].includes(key)) {
+      const hit = this.renderer?.target;
+      const index = Number(key) - 5;
+      if (this.actions(hit)?.actions[index]) this.click(hit, false, index);
+    }
     return true;
   }
 
@@ -182,7 +230,7 @@ export class ZombiePerspective {
     this.state = null;
   }
 
-  draw(state, elapsed) {
+  draw(state, elapsed, fraction = 1) {
     if (state !== this.state) {
       this.leaveCampaign();
       this.state = state;
@@ -192,11 +240,20 @@ export class ZombiePerspective {
     this.button.hidden = state.phase !== 'live';
     if (state.phase !== 'live' && this.commander) this.show(false);
     if (!this.commander) return false;
-    this.updateHud(state);
     if (this.renderer) {
       try {
+        const start = performance.now();
+        const paused = this.ui.api.pauseState().paused;
+        this.renderer.setHighEffects(this.effects.checked);
         this.renderer.walk(this.keys, elapsed);
-        this.renderer.draw(state, elapsed);
+        this.renderer.draw(state, elapsed, paused ? 1 : fraction, this.selected, this.locked ? crosshair : this.pointer);
+        for (const id of this.selected) {
+          const track = this.renderer.entities.tracks.get(id);
+          if (!track || track.unit !== track.source) this.selected.delete(id);
+        }
+        if (!this.selected.size) this.selectionKind = null;
+        this.updateHud();
+        if (!paused) this.adjustEffects(elapsed, performance.now() - start);
         this.loading.hidden = true;
       } catch (error) {
         this.fail(error.message);
@@ -205,21 +262,91 @@ export class ZombiePerspective {
     return this.commander;
   }
 
-  updateHud(state) {
-    const { keep, debug } = state.zombie;
-    const pause = this.ui.api.pauseState();
-    const horde = this.ui.api.hordeStatus();
-    const seconds = Math.max(0, Math.ceil(horde.countdown));
-    const clock = Math.floor(seconds / 60) + ':' + String(seconds % 60).padStart(2, '0');
-    const labels = [
-      [this.keep, `Keep L${keep.level} · ${Math.ceil(keep.hp)}/${keep.maxHp} HP`],
-      [this.stock, `Salvage ${debug?.unlimitedSalvage ? '∞' : Math.floor(state.salvage)} · Food ${this.ui.economy.food}`],
-      [this.horde, horde.active ? 'Horde active' : 'Horde in ' + clock],
-      [this.pause, pause.manual ? 'Resume [P]' : 'Pause [P]']
-    ];
-    for (const [element, text] of labels) {
-      if (element.textContent !== text) element.textContent = text;
+  adjustEffects(elapsed, drawMs) {
+    if (!this.autoEffects) return;
+    // Give the first render and shader compilation time to settle before
+    // enabling expensive effects. A sustained slowdown ends the trial.
+    if (!this.effects.checked) {
+      this.fastFrames = elapsed < .0175 && drawMs < 10 ? this.fastFrames + 1 : 0;
+      if (this.fastFrames >= 90) this.effects.checked = true;
+    } else {
+      this.slowFrames = elapsed > .019 ? (this.slowFrames ?? 0) + 1 : 0;
+      if (this.slowFrames >= 10) {
+        this.effects.checked = false;
+        this.autoEffects = false;
+      }
     }
+  }
+
+  clearSelection() {
+    this.selected.clear();
+    this.selectionKind = null;
+  }
+
+  actions(hit) {
+    if (this.selectionKind !== 'civilian' || hit?.x == null || isGate(hit.piece) || hit.piece?.type === 'drawbridge') return null;
+    return this.ui.civilianActionsAt(hit, hit.layer, [...this.selected]);
+  }
+
+  click(hit, shift = false, index = 0) {
+    if (!hit || !this.commander || !this.ready || !this.canSwitch() || this.state !== this.ui.state) return false;
+    const { kind, id, piece } = hit;
+    if (kind === 'civilian' || kind === 'soldier') {
+      if (hit.garrison) {
+        this.ui.notify('Deploy this defender from the keep in Tactical');
+        return true;
+      }
+      if (!shift || this.selectionKind !== kind) this.clearSelection();
+      if (this.selected.has(id)) this.selected.delete(id);
+      else if (this.selected.size < 8) this.selected.add(id);
+      else this.ui.notify('Select up to 8 units');
+      this.selectionKind = this.selected.size ? kind : null;
+    } else if (isGate(piece) || piece?.type === 'drawbridge') {
+      this.ui.action(isGate(piece) ? 'gate' : 'drawbridge', undefined, false, piece);
+    } else if (hit.x != null && this.selectionKind === 'soldier') {
+      this.ui.orderSoldiers([...this.selected], hit, hit.layer);
+    } else if (hit.x != null && this.selectionKind === 'civilian') {
+      const { actions, reason } = this.actions(hit);
+      const action = actions[index];
+      if (action) this.ui.runCivilianOrder(action.order, hit, action, [...this.selected]);
+      else this.ui.notify(reason ?? 'Civilians cannot do anything there');
+    }
+    return true;
+  }
+
+  commandLabel(hit) {
+    if (!hit || hit.kind === 'zombie') return '';
+    if (hit.unit) return hit.garrison ? '' : 'Click: Select · Shift-click: Group';
+    if (isGate(hit.piece)) return hit.piece.mode === 'open' ? 'Click: Automatic gate' : 'Click: Hold gate open';
+    if (hit.piece?.type === 'drawbridge') return 'Click: ' + (hit.piece.raised ? 'Lower' : 'Raise') + ' drawbridge';
+    if (this.selectionKind === 'soldier') return 'Click: Post here';
+    const options = this.actions(hit);
+    if (!options) return '';
+    if (!options.actions.length) return options.reason;
+    const labels = options.actions.map((a, i) => `[${i + 5}] ${a.label}`);
+    return 'Click: ' + options.actions[0].label + (labels.length > 1 ? '\n' + labels.join('\n') : '');
+  }
+
+  updateHud() {
+    const hit = this.renderer.target;
+    const { ui } = this;
+    const pause = ui.api.pauseState();
+    const alarm = !!ui.state.zombie.alarm?.active;
+    const labels = {
+      ...overview(ui),
+      selection: this.selected.size ? `Selected · ${this.selectionKind} ${[...this.selected].map(id => '#' + id).join(', ')}` : '',
+      target: describeTarget(ui, hit),
+      command: this.commandLabel(hit),
+      feedback: performance.now() < ui.messageUntil ? ui.message : ''
+    };
+    for (const [key, text] of Object.entries(labels)) {
+      if (this.fields[key].textContent !== text) this.fields[key].textContent = text;
+    }
+    const pauseText = pause.manual ? 'Resume [P]' : 'Pause [P]';
+    if (this.pause.textContent !== pauseText) this.pause.textContent = pauseText;
+    const alarmText = alarm ? 'All clear' : 'Alarm';
+    if (this.alarm.textContent !== alarmText) this.alarm.textContent = alarmText;
     this.pause.setAttribute('aria-pressed', String(pause.manual));
+    this.alarm.setAttribute('aria-pressed', String(alarm));
   }
 }
