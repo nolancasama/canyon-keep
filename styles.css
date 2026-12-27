@@ -70,7 +70,9 @@
 .zombie-perspective label{display:flex;align-items:center;gap:3px;cursor:pointer}
 .zombie-perspective input{margin:0;accent-color:#c4d28d}
 .zombie-perspective label:has(:disabled){color:var(--muted);cursor:help}
-.zombie-app .zombie-hud #zombie-commander-switch{white-space:nowrap;font-size:12px;color:var(--gold)}
+/* A map overlay, not a top-bar button: the 1280px bar has no room to spare, and wrapping it resizes the map. */
+.zombie-wrap #zombie-commander-switch{position:absolute;right:10px;bottom:10px;z-index:4;line-height:1.2;white-space:nowrap;font-size:12px;padding:7px 11px;color:var(--gold);background:#141d1ee6;border-color:#a8ad8a88}
+.zombie-wrap #zombie-commander-switch kbd{margin-left:4px}
 .commander-sensitivity{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-top:14px}
 .commander-sensitivity input{width:45%;accent-color:var(--gold)}
 .commander-effects{display:none}

@@ -4270,3 +4270,36 @@ Shots use the weapon's recorded target and timing, with a short visual
 flight for arrows. The shared Tactical handlers issue orders and report
 refusals. High effects enables smoke and shadows after sustained fast
 frames unless the player has set a preference in the menu.
+
+### Commander art direction and presentation (Claude, 2026-12-27)
+
+- **Look:** stylized low-poly, late-afternoon overcast. One shared
+  world-space (triplanar) detail texture per surface kind
+  (`materials.js`: masonry, roof flagstones, timber, metal, asphalt, soil,
+  rubble, concrete, window facade), multiplied by each piece's colour, so the
+  instanced unit boxes get stone courses and planks at true scale without UV
+  stretching. Haze (`FogExp2`) matches the sky's horizon colour; a ring of
+  seeded ruined towers beyond the map (`skyline.js`) is pure scenery, never
+  fog-of-war dimmed. Sun from the north-west so the opening view (south, out
+  of the keep door) is lit, not backlit. Rejected: Codex's first pass of flat
+  untextured boxes under grey light; image assets (none in the repo, no build).
+- **Human scale:** a person is ~0.9 height units, eyes at 0.82. Parapets are
+  chest high (0.42) with merlons to the shoulder (+0.3). The commander spawns
+  0.6 back from the door-side parapet, looking out through a crenel, rather
+  than mid-roof (where the parapet hides the whole settlement).
+- **Keep levels** follow the tactical drawing: 2 iron bands, 3 raised north
+  screen and string course, 4 riveted steel plating and north corner mounts,
+  5 squat corner bastions and four mounts. Mounts sit on the parapet corners,
+  outside the walkable roof. Damage shows as cracks, spalled stone and fallen
+  blocks on every exposed face.
+- **Commander switch** is an overlay in the map's bottom-right corner, not a
+  top-bar button. Why: at 1280 px the top bar had no room; the extra button
+  made "Sound alarm" and "Pause" wrap, and the bar's height then changed with
+  the horde counter, resizing the map under the camera (two intermittent
+  tactical e2e failures; 0 in 4 full runs since the move).
+- **Draw calls:** static world chunks are 16×16 tiles (was 8×8): ~750 → ~300
+  calls with shadows on, at the cost of coarser culling.
+- **Ownership:** architecture, figures, materials and atmosphere are
+  Claude-authored (user instruction); Codex built the perspective system,
+  instancing, animation drivers, effects, picking, orders and the HUD against
+  `models.js`'s frozen hierarchy contract.

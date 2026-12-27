@@ -4015,3 +4015,52 @@ they still cannot be targeted, damaged, occupy roofs or provide coverage.
   while the keep or Garrison tab is in view.
 - **Saves** stay v13 (`loophole` on reserves; `returning`, `recallBlocked` on
   deployed soldiers). The military cap is unchanged and separate.
+
+### 16.47 Commander Mode: first-person 3D view (2026-12-27)
+
+A second perspective on the same Zombie Siege campaign. Tactical (the 2D map
+and sidebar) and Commander (first person, Three.js) share one state, one
+simulation clock and one save; only the renderer differs. DESIGN_DECISIONS
+2026-12-27 holds the frozen contract and its reasons.
+
+- **Choosing a view.** The title card's "Start in: Tactical / Commander"
+  choice is remembered (`canyonKeep.zombie.perspective`, Tactical the first
+  time) and applies to New, Continue and the Debug sandbox. In a live
+  campaign Tab, the map's "Commander view" overlay button or the HUD's
+  "Tactical" button switch views. Switching never ticks, resets or pauses
+  the simulation and never changes an existing pause. Without WebGL (or if
+  3D fails to load or loses its context) the game stays in Tactical with a
+  notice; `?no3d=1` forces that path.
+- **The commander** is a camera, not a unit (no health, weapon or targeting).
+  It spawns on the keep roof by the door-side parapet, eyes
+  `CONFIG.zombie.commander.eyeHeight` above the roof's graph `deckHeight`,
+  facing out over the door. WASD walks, clamped to the roof tiles inset from
+  the parapet; the mouse looks under pointer lock (the first click captures;
+  Esc releases, a second Esc opens the menu); K returns to the spawn. The
+  pose is kept per campaign in memory, so switching back restores it; it is
+  not saved. P and 1/2/4 work as in Tactical; Tactical's map keys are off.
+  The menu adds mouse sensitivity and a High effects toggle.
+- **The world** is built from the current state: terrain, roads and buried
+  streets, reclaimed ground, wrecks and street furniture, salvage sites and
+  buildings, every structure type at its graph height, construction
+  blueprints with progress, damaged and destroyed pieces, ditches, corpse
+  heaps and ramps, and the keep at each level. Static geometry rebuilds on
+  `structureRevision`, `rampRevision`, `rubbleRevision` or explored-fog
+  changes. A seeded ruined skyline surrounds the map as scenery.
+- **Units** (civilians, deployed soldiers, keep-garrison defenders, visible
+  zombies) are instanced low-poly figures (`models.js`) with feet at
+  `surfaceHeight`, interpolated between ticks, animated from real state
+  (walking, working, climbing, attacking, firing). Shots, blasts and fire
+  come from the sim's own records.
+- **Fog of war** is the 2D view's: hidden zombies, undiscovered sites and
+  unseen heaps never appear; unexplored ground is darkened and hazed.
+- **Orders.** The crosshair picks units, structures and tiles (ground or
+  elevated layer). Click selects civilians or soldiers (Shift adds, up to
+  eight); a click on a target then issues the same order Tactical would
+  (civilian actions with 5-8 for alternatives, soldier moves and posts);
+  gates and drawbridges toggle; right click clears. The HUD shows keep,
+  resources, population, military, horde timer, top alerts, the target's
+  condition or construction progress, and Alarm / Pause / Tactical buttons.
+  Building, area designations, groups and conditional orders stay Tactical.
+- **Not yet:** walking off the roof (internal stair, ground, walls), spatial
+  audio, commander combat.

@@ -57,8 +57,28 @@ test('capture the fortress from outside review cameras', async ({ page }, testIn
     }, view);
     await page.evaluate(() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r))));
     precondition(await readState(page, () => window.__frameErrors), 'frames rendered without errors').toEqual([]);
+    const info = await readState(page, () => { const i = window.__zombieUi.perspective.renderer.renderer.info.render; return { calls: i.calls, triangles: i.triangles }; });
+    console.log(`[art] ${name}: ${info.calls} draw calls, ${info.triangles} triangles`);
     await page.screenshot({ path: testInfo.outputPath(`commander-art-${name}-1366x768.png`) });
   }
+  // A horde against the south wall, revealed, with the garrison on it.
+  const horde = await page.evaluate(async () => {
+    const { state } = window.__game, z = state.zombie, k = z.keep;
+    const { spawnZombie } = await import('/src/sim/zombie/combat.js');
+    const { revealMap } = await import('/src/sim/zombie/fog.js');
+    revealMap(state);
+    const by = k.y + k.h + 2;
+    let n = 0;
+    for (let i = 0; i < 70; i++) {
+      const x = k.x - 3 + (i * 7.3) % (k.w + 6), y = by + 1.3 + (i * 3.7) % 5;
+      if (spawnZombie(state, { x, y, exact: true })) n++;
+    }
+    window.__zombieUi.perspective.renderer.pose = { x: k.x + 1.5, y: by + 9, h: 2.2, yaw: 0, pitch: -.32 };
+    return { n, visible: window.__commander.visibleZombieIds?.().length ?? null };
+  });
+  console.log('[art] horde', JSON.stringify(horde));
+  for (let i = 0; i < 4; i++) await page.evaluate(() => new Promise(r => requestAnimationFrame(r)));
+  await page.screenshot({ path: testInfo.outputPath('commander-art-horde-1366x768.png') });
   // The fully upgraded keep (level 5) from the aerial camera.
   await page.evaluate(view => {
     const z = window.__game.state.zombie;

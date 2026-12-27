@@ -312,11 +312,14 @@ test('Commander reports draw calls and frame time during a 900-zombie siege', as
     for (let i = 0; i < 60; i++) {
       await new Promise(resolve => requestAnimationFrame(resolve));
       const { frameMs, drawCalls } = window.__commander.stats();
-      frames.push({ frameMs, drawCalls });
+      frames.push({ frameMs, drawCalls, at: performance.now() });
     }
     return frames;
   });
   expect(samples.every(s => s.drawCalls > 0 && s.frameMs > 0)).toBe(true);
+  const sorted = samples.map(s => s.frameMs).sort((a, b) => a - b);
+  const fps = (samples.length - 1) * 1000 / (samples.at(-1).at - samples[0].at);
+  console.log(`[perf] 900 zombies: ${fps.toFixed(1)} fps, render ${sorted[30].toFixed(2)} ms median / ${sorted[56].toFixed(2)} ms p95, ${samples[30].drawCalls} draw calls`);
   await testInfo.attach('commander-900-zombies', { body: JSON.stringify(samples), contentType: 'application/json' });
 });
 
@@ -326,10 +329,12 @@ for (const width of [1280, 1366]) {
     await startZombie(page);
     await precondition(commander(page), 'the live game has a switch button').toBeVisible();
     await expect(commander(page)).toBeInViewport({ ratio: 1 });
-    const fits = await page.locator('.zombie-hud').evaluate(bar => {
-      const switchButton = bar.querySelector('#zombie-commander-switch').getBoundingClientRect();
-      const menu = bar.querySelector('[data-action="menu"]').getBoundingClientRect();
-      return bar.scrollWidth <= bar.clientWidth && switchButton.right <= menu.left;
+    // The switch is a map overlay: inside the map, never part of the top bar.
+    const fits = await page.locator('#zombie-commander-switch').evaluate(button => {
+      const map = document.querySelector('.zombie-wrap').getBoundingClientRect(), r = button.getBoundingClientRect();
+      const bar = document.querySelector('.zombie-hud');
+      return !bar.contains(button) && bar.scrollWidth <= bar.clientWidth &&
+        r.left >= map.left && r.right <= map.right && r.top >= map.top && r.bottom <= map.bottom;
     });
     expect(fits).toBe(true);
     await commander(page).focus();

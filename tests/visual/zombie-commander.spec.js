@@ -104,6 +104,9 @@ test('capture defenders, a corpse ramp under attack and a burning gate', async (
       ['stairs', 29, 35], ['gate', 31, 35]],
     posts: [[0, 30, 35, 1], [1, 33, 35, 1]],
   });
+  // Posting walks: let the two soldiers reach the wall before staging the attack.
+  await pollPrecondition(() => readState(page, () => window.__game.state.zombie.archers
+    .filter(a => a.layer === 1 && Math.floor(a.y) === 35 && !a.route?.length).length), 'the posted soldiers reached the wall').toBe(2);
   const fixture = await readState(page, async () => {
     const { state, api: { zombie: api } } = window.__game;
     api.setPauseReason('manual', true);

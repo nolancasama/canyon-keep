@@ -6,7 +6,7 @@ import { buildFortress } from './fortress.js';
 import { surfaceMaterial } from './materials.js';
 import { Skyline } from './skyline.js';
 
-const chunkSize = 8;
+const chunkSize = 16;
 const veil = new THREE.Color(0x424a4e);
 
 // Keep the original colour and tile for each instance so a change in line of

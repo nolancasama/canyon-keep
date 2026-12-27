@@ -1,6 +1,25 @@
 # Current State
 
 ## Status
+**Commander Mode (2026-12-27, latest).** A first-person 3D view (Three.js
+r188, vendored in `vendor/three/`, lazy-loaded) of the same Zombie Siege
+campaign; Tab / the map's "Commander view" overlay / the HUD switch views
+without touching the clock or pause. Commander walks the keep roof, picks
+units and structures with a crosshair, issues the Tactical orders, and has
+its own HUD. SPEC §16.47; DESIGN_DECISIONS 2026-12-27 (frozen contract, art
+direction). Code: `src/ui/zombie-perspective.js`, `src/ui/commander-hud.js`,
+`src/render/zombie3d/` (world/fortress/scenery/skyline/materials/atmosphere/
+models are Claude's art; entities/motion/effects/picking/commander are
+Codex's). Default view is Tactical (user's plan said Commander; amended).
+Tests: `test/zombie-commander.test.js`; `tests/e2e/zombie-commander.spec.js`
+(switching, pause, pose, leaks, fallback, orders, 900-zombie sample);
+`tests/visual/zombie-commander.spec.js` and `zombie-commander-art.spec.js`
+(review cameras, legacy map, level-5 keep, horde, figure line-up). `npm run
+test:zombie` green; `npm run e2e` 57/57 (Apple A18 Pro, Metal); 900 zombies
+60 fps on this Mac (not a Chromebook figure). **Not playtested.** Questions:
+is roof-only movement enough to feel present? Is the crosshair order flow
+discoverable? Does the haze hide too much of the far settlement?
+
 **Keep garrison defence (2026-12-24, latest).** Undeployed archers and
 snipers fire from the keep's firing positions: 4/6/8/10/12 by completed keep
 level (`CONFIG.zombie.garrison`; level 5's 12 is provisional). Positions sit
@@ -1225,6 +1244,12 @@ No browser suites, controller acceptance checks or screenshots were run/produced
 UI layout at 1366×768 and final aesthetics remain for controller/Claude review.
 
 ## Known Issues / Next Steps
+- **Commander Mode next (plan stage 5):** walking off the roof (keep stair,
+  ground, walls and walkways) once roof collision has been played; spatial
+  audio; atmosphere options. Known limits: the pose is not saved; review
+  cameras in the art spec write the renderer pose directly (evidence only);
+  near the camera the world-space masonry joints can line up across
+  different surfaces; ground views looking north are backlit by design.
 - **2026-12-23 keep technology / buried streets need a playtest** (questions
   above). Known limits: stairs → high stairs and connector → high connector
   in place are not offered (raise the wall first; DESIGN_DECISIONS
