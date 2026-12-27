@@ -4254,3 +4254,19 @@ frozen decisions (Claude, as design lead):
 - Rejected: a second campaign or a separate sim loop; a decorative
   pre-generated 3D world; storing the camera pose in the save; making
   Commander the default before it has been playtested.
+
+### Commander live view and orders
+
+Commander keeps a selection of up to eight deployed soldiers or civilians.
+The first click captures the pointer. With capture active, the crosshair
+chooses the target. The mouse previews targets when released. Keys 5–8
+issue the corresponding civilian action when there is a choice. The first
+action is the click default. Gates and drawbridges take priority over tile
+orders. Parapet defenders are inspectable and remain in the reserve.
+
+The renderer samples visible units by id and uses the fixed-step remainder
+to interpolate their feet. A pause displays the exact simulation position.
+Shots use the weapon's recorded target and timing, with a short visual
+flight for arrows. The shared Tactical handlers issue orders and report
+refusals. High effects enables smoke and shadows after sustained fast
+frames unless the player has set a preference in the menu.
