@@ -39,7 +39,8 @@ const money=n=>`${Math.round(Number(n)||0)} G`;
 Object.assign(descriptions,{emergencyRepair:'Restore up to 25% HP per siege after 3 seconds without enemy damage. Paid per HP restored; enemy hits interrupt repairs.',palisade:'Cheap timber stakes; a little tougher than a barricade. Prep or siege.',caltrops:'Walkable iron spikes slow and lightly damage enemies; supplies run out.'});
 
 export class Interface {
-  constructor(game,canvas,audio){
+  constructor(game,canvas,audio,zombiePerspective){
+    this.zombiePerspective=zombiePerspective;
     this.game=game;this.canvas=canvas;this.audio=audio;this.tool='wall';this.hover=null;this.drag=null;this.previewCells=[];this.message='';this.messageUntil=0;this.inspected=false;this.lastPhase='';this.previousSpeed=1;this.refreshClock=0;
     this.career=createCareerController();this.contractSession=null;this.developmentAward=0;this.seedSequence=CONFIG.seed;this.seedText=String(CONFIG.seed);this.archetypeChoice='random';this.lastContract=null;
     Object.defineProperty(globalThis,'__frontierCareer',{configurable:true,get:()=>Object.freeze({...this.career.record,skills:Object.freeze(this.career.record.skills),contractSession:this.contractSession,developmentAward:this.developmentAward})});
@@ -56,6 +57,9 @@ export class Interface {
     this.el.results.addEventListener('click',e=>{const b=e.target.closest('[data-action]');if(b){this.unlock();this.action(b.dataset.action);}});
     this.el.results.addEventListener('keydown',e=>{if(e.key==='Enter'&&e.target.matches('[data-contract-seed]')){e.preventDefault();this.action('playSeed');}});
     this.el.results.addEventListener('input',e=>{if(this.creation&&e.target.matches('[data-engineer-name]'))this.creation.identity.name=e.target.value;});
+    this.el.results.addEventListener('change',e=>{
+      if(e.target.name==='zombie-perspective')this.zombiePerspective?.remember(e.target.value);
+    });
     this.el.mute.addEventListener('click',()=>{this.unlock();this.toggleMute();});
     canvas.addEventListener('pointermove',e=>{this.hover=this.coordinates(e);this.preview();});
     canvas.addEventListener('pointerleave',()=>{if(!this.drag){this.hover=null;this.previewCells=[];}});
@@ -241,7 +245,14 @@ export class Interface {
     let card=this.el.results.querySelector('.zombie-choice');
     if(!card){card=document.createElement('article');card.className='stage-choice zombie-choice';this.el.results.querySelector('.commission-cards').append(card);}
     const continueLabel=zombieSave.continueLabel();
-    html(card,`<div class="commission-mark" aria-hidden="true">☠</div><h3>Zombie Siege</h3><p>Shape the horde with walls. Defend the keep through ten sieges, then fight on in Endless Mode.</p><div class="contract-buttons"><button class="primary" data-action="stageZombie">New</button>${continueLabel?`<button data-action="continueZombie">${escapeText(continueLabel)}</button>`:''}<button class="quiet" data-action="debugZombie" title="Developer testing: any siege, everything unlocked. Your campaign save is not touched.">Debug sandbox</button></div>`);
+    const start=this.zombiePerspective?.startView??'tactical',reason=this.zombiePerspective?.reason??'';
+    html(card,`<div class="commission-mark" aria-hidden="true">☠</div><h3>Zombie Siege</h3><p>Shape the horde with walls. Defend the keep through ten sieges, then fight on in Endless Mode.</p>
+      <div class="zombie-perspective" role="radiogroup" aria-label="Start in">
+        Start in:
+        <label><input type="radio" name="zombie-perspective" value="tactical" ${start==='tactical'?'checked':''}>Tactical</label>
+        <label title="${escapeText(reason)}"><input type="radio" name="zombie-perspective" value="commander" title="${escapeText(reason)}" ${reason?'disabled':''} ${start==='commander'?'checked':''}>Commander</label>
+      </div>
+      <div class="contract-buttons"><button class="primary" data-action="stageZombie">New</button>${continueLabel?`<button data-action="continueZombie">${escapeText(continueLabel)}</button>`:''}<button class="quiet" data-action="debugZombie" title="Developer testing: any siege, everything unlocked. Your campaign save is not touched.">Debug sandbox</button></div>`);
   }
   title(){
     this.el.palette.hidden=true;this.el.request.hidden=true;this.el.results.hidden=false;this.blockedRoadTiles=[];html(this.el.resources,'');html(this.el.actions,'');html(this.el['battle-stats'],'');this.el['phase-label'].textContent='CANYON KEEP';this.el.clock.textContent='CHOOSE YOUR COMMISSION';this.el.status.textContent='Two commissions. One engineer.';

@@ -4187,3 +4187,70 @@ directly (user: "do yourself no codex"). SPEC §16.46.
 - Mid-horde garrison fire changes horde balance (an undeployed garrison now
   kills); not playtested, no rebalancing done (plan: do not change zombie
   progression).
+
+## 2026-12-27 — Commander Mode: a first-person 3D perspective on the same campaign
+
+The user's plan asked for a 3D first-person "Commander" view of the Zombie
+Siege campaign, switchable with the 2D Tactical view. Accepted with these
+frozen decisions (Claude, as design lead):
+
+- **One game, two views.** `src/sim/` is untouched by the feature and stays the
+  only gameplay state. The main loop in `src/main.js` is unchanged except for
+  which renderer draws: Tactical draws `ZombieRenderer`, Commander draws the 3D
+  renderer; never both. `ZombieInterface.update` keeps running in both views
+  (autosave, horde notices, alerts, modals). Switching never ticks, resets or
+  pauses the simulation and never adds a pause reason.
+- **Default view is Tactical, not Commander** (amends the plan). The title card
+  gets a remembered "Start in: Tactical / Commander" choice
+  (`localStorage canyonKeep.zombie.perspective`), Tactical the first time.
+  Why: building, staffing and orders live in Tactical, and a new campaign
+  starts with building; the plan's own design goal is "design in 2D, then
+  step inside". Commander is offered once WebGL is available.
+- **Coordinates.** Three.js x = sim x, z = sim y (tiles; a tile centre is
+  x+0.5), y = height in the sim's own height units (`surfaceHeight`,
+  `pieceHeight`, `deckHeight`, `CONFIG.zombie.keepHeight`; 1 unit = one tile
+  width). Unit feet are `surfaceHeight(graph, unit)`, which already
+  interpolates timed climbs, vaults and ditch depth. Pure (no Three.js, no
+  DOM) helpers live in `src/render/zombie3d/space.js` so Node tests cover them.
+- **Commander.** A camera, not a unit: no health, weapon or targeting. Spawns
+  on the keep roof (`keepRoofNodes` + the graph's `deckHeight`) at
+  `CONFIG.zombie.commander.eyeHeight` above the roof, facing out over the keep
+  door. Walking is clamped to the roof tiles inset from the parapet. Its pose
+  is presentation state kept in memory per campaign (not in the save), so save
+  data and its compatibility are unchanged; Tab back restores it; K returns to
+  the roof spawn. Ground, stairs and walls are not walkable yet (plan stage 5,
+  deferred until roof collision is proven).
+- **Controls.** Tab toggles the view whenever the campaign is live, no
+  menu/modal is open and focus is not in a form field (Shift+Tab keeps native
+  focus traversal). Commander: WASD walk, mouse look under pointer lock (click
+  the view to capture; the first click only captures), left click
+  select/order, right click clears the selection, K roof, P pause and 1/2/4
+  speed as in Tactical. Esc while captured is the browser's release; Esc
+  uncaptured opens the existing Zombie menu. Tactical's own key map is
+  inactive in Commander (WASD would otherwise pan the hidden map). The menu
+  gains a mouse sensitivity slider (`canyonKeep.commander.sensitivity`).
+- **Layering.** Commander is a full-window layer (`#zombie-commander`: WebGL
+  canvas + HUD) above the Tactical app, with `body.commander-mode`. The
+  existing `#zombie-menu` and `#zombie-modal` are raised above it in that mode
+  rather than duplicated; pointer lock is released whenever one opens, on
+  switching, on blur and on returning to the title.
+- **Loading and failure.** Three.js r188 is vendored unmodified in
+  `vendor/three/` (no build step; GitHub Pages serves the repo) and the 3D
+  modules load by dynamic `import()` on first use only. Any failure (no WebGL,
+  import or context error, context loss) leaves the player in Tactical with a
+  notice and disables the Commander choice; the game is never blocked.
+  One renderer instance per page; GPU resources are kept while switching and
+  disposed when the campaign state object changes (title, load, new game).
+- **Fidelity and fog.** The 3D view shows exactly the gameplay information the
+  2D renderer shows for the same state (`fog.js`: `zombieVisible`,
+  `siteDiscovered`, `seenHeapMass`); scenery (terrain, roads, ruins) is
+  always drawn but unexplored ground is darkened and veiled by distance fog.
+  Static geometry rebuilds only when `structureRevision`, `rampRevision`,
+  `rubbleRevision` or explored fog change; units are instanced and
+  interpolated between ticks; activity poses come from real unit state.
+- **Orders** go only through the same `game.api.zombie` calls Tactical uses
+  (civilian actions/orders, soldier move, gates, drawbridges, alarm, pause).
+  Area designations, building, groups and conditional orders stay Tactical.
+- Rejected: a second campaign or a separate sim loop; a decorative
+  pre-generated 3D world; storing the camera pose in the save; making
+  Commander the default before it has been playtested.

@@ -65,6 +65,31 @@
 .commission-cards:has(.zombie-choice){grid-template-columns:repeat(4,minmax(0,1fr));gap:16px}
 .zombie-choice{border-top-color:#b8c97a!important;background:linear-gradient(145deg,#394431,#182827)!important}
 .zombie-choice .commission-mark,.zombie-choice h3{color:#c4d28d}.zombie-choice .contract-buttons{display:flex;flex-direction:column;gap:8px}
+.zombie-choice p{margin-bottom:8px}
+.zombie-perspective{display:flex;align-items:center;justify-content:center;gap:6px;font-size:11px;margin-bottom:10px}
+.zombie-perspective label{display:flex;align-items:center;gap:3px;cursor:pointer}
+.zombie-perspective input{margin:0;accent-color:#c4d28d}
+.zombie-perspective label:has(:disabled){color:var(--muted);cursor:help}
+.zombie-app .zombie-hud #zombie-commander-switch{white-space:nowrap;font-size:12px;color:var(--gold)}
+.commander-sensitivity{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-top:14px}
+.commander-sensitivity input{width:45%;accent-color:var(--gold)}
+#zombie-commander{position:fixed;inset:0;z-index:30;background:#202828}
+#zombie-commander canvas{width:100%;height:100%;cursor:default;outline-offset:-3px}
+body.commander-mode #zombie-menu,body.commander-mode #zombie-modal{position:fixed;inset:0;z-index:31}
+.commander-hud{position:absolute;inset:0;pointer-events:none;font-variant-numeric:tabular-nums}
+.commander-actions,.commander-info,.commander-hint,.commander-loading{position:absolute;display:flex;gap:8px}
+.commander-actions{top:14px;right:14px;pointer-events:auto}
+.commander-info,.commander-hint,.commander-loading{background:#141d1edb;padding:9px 12px;border:1px solid #a8ad8a66;border-radius:4px}
+.commander-info{top:14px;left:14px;gap:18px}
+.commander-info strong{color:var(--gold)}
+.commander-hint{bottom:14px;left:14px;font-size:12px}
+.commander-loading,.commander-crosshair{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%)}
+.commander-crosshair{width:16px;height:16px;filter:drop-shadow(0 1px 2px #000);background:linear-gradient(#eee,#eee) center/2px 100% no-repeat,linear-gradient(#eee,#eee) center/100% 2px no-repeat}
+.commander-hud [hidden]{display:none}
+@media(max-width:760px){
+  .commander-info{flex-direction:column;gap:3px}
+  .commander-actions{flex-direction:column}
+}
 .zombie-app {
   --gold:#d8c68b;
   --green:#b9d38f;

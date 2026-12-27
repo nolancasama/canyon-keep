@@ -569,13 +569,14 @@ export class ZombieInterface {
   }
   openMenu(){
     if(this.menuOpen||this.state.phase!=='live'||this.startReserveModal||this.personnelModal)return;
+    this.perspective?.release();
     this.menuOpen=true;this.menuState=this.state;this.menuPhase=this.state.phase;this.menuSpeed=null;
     if(this.menuSpeed!=null)this.api.setSpeed(0);this.spaceHeld=false;this.pointers.clear();this.pan=null;this.pinch=null;this.el.menu.hidden=false;this.refresh();this.el.menu.querySelector?.('[data-action="resume"]')?.focus();
   }
   closeMenu(restore=true){
     if(!this.menuOpen)return;const speed=this.menuSpeed;this.menuOpen=false;this.menuSpeed=null;this.el.menu.hidden=true;
     if(restore&&speed!=null&&this.state===this.menuState&&this.state.phase===this.menuPhase)this.api.setSpeed(speed);
-    if(restore)this.canvas.focus({preventScroll:true});
+    if(restore)(this.perspective?.commander?this.perspective.canvas:this.canvas).focus({preventScroll:true});
   }
   // Destination markers for a confirmed order, shown briefly.
   markOrder(result,kind='move'){this.orderMarks={kind,cells:(result.assignments??[]).map(p=>({x:Math.floor(p.x),y:Math.floor(p.y),ok:true})),until:performance.now()+1600};}
@@ -810,10 +811,11 @@ export class ZombieInterface {
     if(this.preparationFinish)this.el['phase-actions'].append(this.preparationFinish.indicator);
   }
   keydown(e){
-    if(this.preparationFinish){e.preventDefault();return;}
+    if(this.preparationFinish){if(e.key!=='Tab')e.preventDefault();return;}
     if(this.personnelModal){if(e.key==='Escape'){e.preventDefault();this.canvas.focus({preventScroll:true});this.action('personnelCancel');}return;}
     if(this.startReserveModal){if(e.key==='Escape'||e.key==='Enter'){e.preventDefault();this.canvas.focus({preventScroll:true});this.action(e.key==='Escape'?'continueDeployment':'confirmStart');}return;}
-    if(this.menuOpen){if(e.key==='Escape'){e.preventDefault();this.closeMenu();return;}if(e.key==='Tab'){const items=[...this.el.menu.querySelectorAll('button:not([disabled]),summary')].filter(item=>item.getClientRects().length);if(items.length){const i=items.indexOf(document.activeElement);if(e.shiftKey&&i<=0){e.preventDefault();items[items.length-1].focus();}else if(!e.shiftKey&&(i<0||i===items.length-1)){e.preventDefault();items[0].focus();}}}return;}
+    if(this.menuOpen){if(e.key==='Escape'){e.preventDefault();this.closeMenu();return;}if(e.key==='Tab'){const items=[...this.el.menu.querySelectorAll('button:not([disabled]),input[type="range"],summary')].filter(item=>item.getClientRects().length);if(items.length){const i=items.indexOf(document.activeElement);if(e.shiftKey&&i<=0){e.preventDefault();items[items.length-1].focus();}else if(!e.shiftKey&&(i<0||i===items.length-1)){e.preventDefault();items[0].focus();}}}return;}
+    if(this.perspective?.keydown(e))return;
     if(e.key==='Escape'&&this.economy.resource){this.economy.resource=null;this.refresh();return;}
     if(e.key==='Escape'&&this.command.picking){this.cancel();return;}
     if(/INPUT|TEXTAREA|SELECT/.test(e.target.tagName)||e.target.isContentEditable)return;
@@ -850,7 +852,7 @@ export class ZombieInterface {
       else if(k==='g')this.action('gate',e.shiftKey?'locked':undefined);
     }
   }
-  keyup(e){if(e.code==='Space')this.spaceHeld=false;const changed=this.pointerShift!==!!e.shiftKey;this.pointerShift=!!e.shiftKey;if(changed&&clearanceTools.has(this.tool))this.preview();this.refreshPointer();}
+  keyup(e){if(this.perspective?.commander){this.perspective.keyup(e);return;}if(e.code==='Space')this.spaceHeld=false;const changed=this.pointerShift!==!!e.shiftKey;this.pointerShift=!!e.shiftKey;if(changed&&clearanceTools.has(this.tool))this.preview();this.refreshPointer();}
   update(dt){
     this.gestureEffects=this.gestureEffects.filter(e=>performance.now()-e.at<1200);
     const on=this.active();this.root.hidden=!on;if(!on){this.closeMenu(false);this.lastPhase='';this.lastState=null;this.debug.toggle(false);return;}
@@ -1154,6 +1156,7 @@ export class ZombieInterface {
     const report=prep&&!!s.results&&!this.personnelModal;
     html(this.el.modal,over||report?this.resultsCard():this.personnelModal&&prep?this.personnelCard():'');this.el.modal.hidden=!over&&!report&&!(this.personnelModal&&prep);
     this.el.modal.classList.toggle('report',report);
+    if(!this.el.modal.hidden)this.perspective?.release();
     this.renderPending(over);
     this.el.status.textContent=performance.now()<this.messageUntil?this.message:this.statusText();
     this.el.status.classList.toggle('invalid',this.previewCells.some(cell=>!cell.ok));

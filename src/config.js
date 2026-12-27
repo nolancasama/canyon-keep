@@ -356,6 +356,7 @@ CONFIG.zombie = {
   refunds: { current: 1, earlier: 0.75 },
   civilians: { speed:1.2, contactRadius:.6, contactSeconds:1, commuteCap:40 },
   keepHp: 2200, keepDamageFactor: 0.5, keepHeight: 3.5,
+  commander: { eyeHeight: .82, walkSpeed: 1.55, parapetInset: .24, fov: 74, lookSensitivity: .0025 },
   // buildSeconds: one builder's simulation time for the upgrade to this level
   // (worker construction, DESIGN_DECISIONS 2026-12-23). No siege requirement:
   // the previous level, salvage and builders are enough (DESIGN_DECISIONS 2026-12-23, resource-based keep).
