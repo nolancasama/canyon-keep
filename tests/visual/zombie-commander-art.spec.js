@@ -10,7 +10,7 @@ test.use({ viewport: { width: 1366, height: 768 } });
 const views = {
   'gate-approach': { x: 32.5, y: 41.5, h: 0, yaw: 0, pitch: .12 },
   'aerial': { x: 40.5, y: 42.5, h: 5, yaw: -.75, pitch: -.42 },
-  'ruined-street': { x: 22.5, y: 24.5, h: 0, yaw: 2.3, pitch: .05 },
+  'ruined-street': { x: 13.5, y: 18.5, h: .3, yaw: 2.2, pitch: -.02 },
   'wall-walk': { x: 29.5, y: 36.5, h: 2, yaw: .2, pitch: -.05 },
 };
 
@@ -59,6 +59,14 @@ test('capture the fortress from outside review cameras', async ({ page }, testIn
     precondition(await readState(page, () => window.__frameErrors), 'frames rendered without errors').toEqual([]);
     await page.screenshot({ path: testInfo.outputPath(`commander-art-${name}-1366x768.png`) });
   }
+  // The fully upgraded keep (level 5) from the aerial camera.
+  await page.evaluate(view => {
+    const z = window.__game.state.zombie;
+    z.keep.level = 5; z.structureRevision++;
+    window.__zombieUi.perspective.renderer.pose = { ...view, x: z.keep.x + view.x - 31, y: z.keep.y + view.y - 31 };
+  }, views.aerial);
+  await page.evaluate(() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r))));
+  await page.screenshot({ path: testInfo.outputPath('commander-art-keep-level5-1366x768.png') });
   // Figure line-up through the models.js hierarchy contract, in front of the
   // review camera: each kind at rest, then a working/aiming/lunging pose.
   const built = await page.evaluate(async () => {
@@ -104,4 +112,33 @@ test('capture the fortress from outside review cameras', async ({ page }, testIn
   precondition(built, 'the figure line-up was built').toBe(true);
   await page.evaluate(() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r))));
   await page.screenshot({ path: testInfo.outputPath('commander-art-figures-1366x768.png') });
+});
+
+// Older saves without the urban map (no roads) must still render coherently.
+test('capture a legacy-map fortress (pre-urban terrain) from review cameras', async ({ page }, testInfo) => {
+  const { startZombie } = await import('../e2e/helpers.js');
+  await startZombie(page, {
+    siegeIndex: 3,
+    pieces: [
+      ...[28, 29, 30, 31, 32, 33, 34].map(x => ['wall', x, 35]),
+      ['gate', 31, 35], ['stairs', 29, 35], ['highwall', 28, 34], ['highwall', 28, 33],
+      ['walkway', 34, 33], ['walkway', 34, 34], ['ditch', 32, 36], ['ditch', 33, 36],
+      ['farm', 27, 37], ['house', 35, 37],
+    ],
+  });
+  await page.locator('#zombie-commander-switch').click();
+  await pollPrecondition(() => readState(page, () => window.__commander.ready && window.__commander.stats().geometries > 0),
+    'the 3D world has rendered').toBe(true);
+  const keep = await readState(page, () => ({ ...window.__game.state.zombie.keep }));
+  console.log('[art] legacy keep', JSON.stringify({ x: keep.x, y: keep.y, w: keep.w, h: keep.h, level: keep.level }));
+  for (const [name, view] of Object.entries({ aerial: views.aerial, 'gate-approach': views['gate-approach'], roof: null })) {
+    await page.evaluate(view => {
+      const r = window.__zombieUi.perspective.renderer;
+      r.pose = view ? { ...view, x: view.x, y: view.y } : { ...r.pose, pitch: -.15 };
+      if (!view) r.reset();
+    }, view);
+    await page.evaluate(() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r))));
+    precondition(await readState(page, () => window.__frameErrors), 'frames rendered without errors').toEqual([]);
+    await page.screenshot({ path: testInfo.outputPath(`commander-art-legacy-${name}-1366x768.png`) });
+  }
 });

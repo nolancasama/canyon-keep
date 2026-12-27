@@ -16,6 +16,7 @@ const roofStone = surface('roof', 0x8f9188), mortar = surface('masonry', 0x77746
 // Human scale: a person is ~0.9 tall with eyes at 0.82, so a parapet is
 // chest high and its merlons rise to the shoulder.
 const PARAPET = .42, MERLON = .3;
+const steel = surface('metal', 0x5a6461), rivet = 0xb9bca6, gunmetal = surface('metal', 0x2f3433);
 const faces = [
   { dir:'s', dx:0, dz:1, yaw:0 }, { dir:'e', dx:1, dz:0, yaw:Math.PI/2 },
   { dir:'n', dx:0, dz:-1, yaw:Math.PI }, { dir:'w', dx:-1, dz:0, yaw:-Math.PI/2 }
@@ -74,15 +75,26 @@ function keep(batch, z, nav) {
       front(0,h*.56,.505,.055,.3,.02,0x1b1c1a);
       front(0,h*.56-.17,.515,.14,.035,.04,cap);
       batch.dynamic(() => {
+        // Keep levels follow the tactical drawing (zombie-renderer.js keep()):
+        // 2 iron bands, 3 raised north screen + string course, 4 riveted
+        // steel plating and weapon mounts, 5 corner bastions. Decorative
+        // only: the roof and navigation never change.
         const level = k.level ?? 1;
-        if (level>=2) front(0,h-.1,.625,1,.075,.02,iron);
+        if (level>=2) {
+          front(0,h+PARAPET-.06,.505,1,.05,.015,iron);
+          front(0,h*.33,.504,1,.06,.012,iron);
+        }
         if (level>=3) {
-          front(0,h-.55,.53,.96,.14,.1,cap);
-          front(0,h-.89,.51,.14,.47,.04,0x303635);
+          front(0,h*.72,.52,1.02,.09,.06,cap);
+          if (f.dir==='n') {
+            front(0,h+PARAPET+MERLON+.2,.43,1,.4,.14,keepStone);
+            for (const u of [-.25,.25]) front(u,h+PARAPET+MERLON+.48,.43,.28,.16,.14,keepStone);
+            front(0,h+PARAPET+MERLON+.02,.43,1.01,.04,.17,cap);
+          }
         }
         if (level>=4) {
-          front(0,.47,.51,1,.94,.03,0x535e5b);
-          for (const u of [-.4,.4]) front(u,.79,.535,.055,.055,.03,cap);
+          front(0,.55,.508,1,1.1,.02,steel);
+          for (const u of [-.42,-.14,.14,.42]) for (const y of [.12,.98]) front(u,y,.52,.03,.03,.012,rivet);
         }
         if (z.blueprints?.some(b => b.kind === 'keep')) {
           for (const u of [-.46,.46]) front(u,h/2,.83,.09,h,.09,wood);
@@ -100,16 +112,31 @@ function keep(batch, z, nav) {
       box(.06,h+1.48,-.22,.52,.34,.018,0x7a2a22);
       box(.3,h+1.37,-.22,.1,.12,.018,0x5e211b);
     }
-    if (corner) batch.dynamic(() => {
-      if (k.level>=5) {
-        for (let i=0; i<10; i++) box(0,(i+.5)*h/10,0,1.2,h/10-.018,1.2,0x68726c);
-        box(0,h-.05,0,1.23,.1,1.23,cap);
-      }
-      if (k.level>=5 || (k.level===4 && y===k.y)) {
-        batch.cylinder(x+.5,h+.12,y+.5,.22,.3,.24,batch.tint(iron,x,y));
-        box(0,h+.27,0,.16,.1,.44,iron);
-      }
-    });
+    if (corner) {
+      const ox = x===k.x ? -1 : 1, oz = y===k.y ? -1 : 1;
+      const cx = x+.5+ox*.5, cz = y+.5+oz*.5, north = oz<0;
+      const tint = c => batch.tint(c,x,y);
+      batch.dynamic(() => {
+        const level = k.level ?? 1;
+        // Weapon mounts on the parapet corners: north pair at 4, all at 5.
+        if (level>=5 || (level===4 && north)) {
+          const mx = cx-ox*.13, mz = cz-oz*.13, top = h+PARAPET;
+          batch.cylinder(mx,top+.05,mz,.13,.16,.1,tint(iron));
+          batch.box(mx,top+.16,mz,.08,.12,.08,tint(iron));
+          batch.box(mx+ox*.1,top+.24,mz+oz*.1,.05,.05,.36,tint(gunmetal),Math.atan2(ox,oz)); // barrel aims out over the corner
+        }
+        // Citadel: squat crenellated bastions clasping each corner.
+        if (level>=5) {
+          const bx = cx+ox*.12, bz = cz+oz*.12, bh = h*.58, size = .82;
+          batch.box(bx,bh/2,bz,size,bh,size,tint(keepStone));
+          batch.box(bx,.07,bz,size+.08,.14,size+.08,tint(mortar));
+          batch.box(bx,bh+.02,bz,size+.06,.05,size+.06,tint(cap));
+          for (const [mx,mz] of [[-1,-1],[1,-1],[-1,1],[1,1]]) batch.box(bx+mx*size*.36,bh+.15,bz+mz*size*.36,.18,.22,.18,tint(keepStone));
+          batch.box(bx+ox*size*.5,bh*.55,bz,.02,.22,.05,tint(0x1b1c1a));
+          batch.box(bx,bh*.55,bz+oz*size*.5,.05,.22,.02,tint(0x1b1c1a));
+        }
+      });
+    }
     if (x===door.roofX && y===door.roofY) {
       // Timber trapdoor over the keep stair, in an iron-bound frame.
       box(0,h+.014,0,.7,.028,.72,iron);
@@ -221,8 +248,12 @@ function drawbridge(batch, p, h) {
 function building(batch,p,h,byTile) {
   const box = frame(batch,p);
   const house = p.type==='house', granary = p.type==='granary';
-  const color = house ? 0xaa906c : granary ? wood :
-    ({ factory:0x754e40, depot:0x656d56, warehouse:0x80684f, office:0x788589 })[p.variant] ?? stone;
+  // Salvage buildings are the same ruined city as the skyline: offices and
+  // factories wear the window facade, depots and warehouses corrugated metal.
+  const facade = p.type==='salvagebuilding' && (p.variant==='office' || p.variant==='factory');
+  const color = house ? surface('concrete',0xa48d6d) : granary ? wood :
+    facade ? surface('facade',({ factory:0x8a6a5a, office:0x8a9396 })[p.variant]) :
+    ({ depot:surface('metal',0x6c7560), warehouse:surface('metal',0x86705a) })[p.variant] ?? stone;
   const granarySide = byTile.get(tileOf(p)-1)?.building===p.building ? 1 : -1;
   const body = granary ? h-.43 : h;
   box(0,body/2,0,1,body,1,color);
@@ -236,7 +267,7 @@ function building(batch,p,h,byTile) {
     for (const u of [-.45,.45]) front(u,body/2,.51,.09,body,.07,house ? wood : iron);
     if (granary || p.variant==='warehouse' || p.variant==='depot') {
       for (let i=0;i<7;i++) front(0,.12+i*.2,.51,.79,.17,.04,granary ? plank : iron);
-    } else {
+    } else if (!facade) {
       for (let y=.86;y<h-.25;y+=1) {
         front(0,y,.51,.65,.53,.04,0x35434a);
         front(0,y,.54,.045,.53,.025,cap);

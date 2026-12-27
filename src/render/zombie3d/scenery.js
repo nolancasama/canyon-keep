@@ -72,7 +72,14 @@ function mound(b, state, tile, street) {
   const height = (street ? .16 : .32) + hash(tile, 0, 19) * (street ? .26 : .54);
   const angle = hash(tile, 3, 21) * Math.PI;
   const dx = (hash(tile, 1, 21) - .5) * .23, dz = (hash(tile, 2, 21) - .5) * .23;
-  b.cylinder(dx, height / 2, dz, .59, height, debrisStone, .45);
+  // A low spoil heap with broken slabs and blocks tumbled over it, so the
+  // silhouette is ragged rather than a cone.
+  b.cylinder(dx, height * .3, dz, .62, height * .6, debrisStone, .6);
+  for (let i = 0; i < 3; i++) {
+    const size = .2 + hash(tile, i, 23) * .17, ox = (hash(tile, i, 24) - .5) * .42, oz = (hash(tile, i, 25) - .5) * .42;
+    b.box(dx + ox, height * (.42 + i * .17), dz + oz, size * 1.3, size * .6, size,
+      i === 1 ? debrisStone : stone, hash(tile, i, 26) * 3, (hash(tile, i, 27) - .5) * .9, (hash(tile, i, 28) - .5) * .9);
+  }
   const slab = street && hash(tile, 4, 20) < .5;
   if (slab || variant === 0) {
     b.box(dx, height, dz, .48, .12, .34, slab ? 0x474b4b : stone, angle, .23, .14);
