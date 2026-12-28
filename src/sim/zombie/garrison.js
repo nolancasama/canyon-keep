@@ -1,6 +1,6 @@
 // Keep garrison defence (SPEC §16.46, DESIGN_DECISIONS 2026-12-24).
 // Undeployed soldiers man a limited number of firing positions on the keep's
-// parapet. Each position is held by one real reserve soldier, who fires with
+// upper windows. Each position is held by one real reserve soldier, who fires with
 // that soldier's own weapon, cooldown and rounds (combat.js tickGarrison).
 // The rest of the reserve waits inside and fills a position when one frees.
 import { CONFIG } from '../../config.js';
@@ -25,34 +25,28 @@ const cache = new Map();
 /**
  * Positions spread evenly round the keep's perimeter, starting over the door
  * on the south face and running clockwise (west, north, east). Each stands
- * `inset` inside its face on a roof tile, at roof height, facing outward
- * (`nx`, `ny`). Recomputed whenever the keep's level or footprint changes.
+ * at face-tile centres, just outside the face, facing outward (`nx`, `ny`).
  */
 export function firingPositions(state) {
-  const k = state.zombie.keep, count = garrisonCapacity(state), inset = rules().inset;
-  const key = `${k.x},${k.y},${k.w},${k.h},${count},${inset}`;
+  const k = state.zombie.keep, count = garrisonCapacity(state), out = rules().windowOut, h = rules().windowFloor;
+  const key = `${k.x},${k.y},${k.w},${k.h},${count},${out},${h}`;
   if (cache.has(key)) return cache.get(key);
-  const sides = [
-    { len: k.w, at: t => ({ x: k.x + k.w - t, y: k.y + k.h - inset }), nx: 0, ny: 1, face: 'south' },
-    { len: k.h, at: t => ({ x: k.x + inset, y: k.y + k.h - t }), nx: -1, ny: 0, face: 'west' },
-    { len: k.w, at: t => ({ x: k.x + t, y: k.y + inset }), nx: 0, ny: -1, face: 'north' },
-    { len: k.h, at: t => ({ x: k.x + k.w - inset, y: k.y + t }), nx: 1, ny: 0, face: 'east' },
-  ];
-  const perimeter = 2 * (k.w + k.h), list = [];
+  const slots = [];
+  const add = (x, y, nx, ny, face) => slots.push({ x: x + 0.5 + nx * (0.5 + out), y: y + 0.5 + ny * (0.5 + out), tile: y * W + x, nx, ny, face });
+  for (let x = k.w - 1; x >= 0; x--) add(k.x + x, k.y + k.h - 1, 0, 1, 'south');
+  for (let y = k.h - 1; y >= 0; y--) add(k.x, k.y + y, -1, 0, 'west');
+  for (let x = 0; x < k.w; x++) add(k.x + x, k.y, 0, -1, 'north');
+  for (let y = 0; y < k.h; y++) add(k.x + k.w - 1, k.y + y, 1, 0, 'east');
+  const perimeter = slots.length, start = Math.floor((k.w - 1) / 2), list = [];
   for (let i = 0; i < count; i++) {
-    // Offset by half a tile from the start of the south face: four positions
-    // sit at the middle of each face, one over the door.
-    let t = ((i * perimeter / count) + k.w / 2 + perimeter) % perimeter, side = 0;
-    while (t >= sides[side].len - 1e-9 && side < 3) { t -= sides[side].len; side++; }
-    const s = sides[side], along = Math.max(inset, Math.min(s.len - inset, t)), p = s.at(along);
-    const tile = Math.floor(p.y) * W + Math.floor(p.x);
-    list.push({ index: i, x: p.x, y: p.y, layer: 1, node: N + tile, nx: s.nx, ny: s.ny, face: s.face });
+    const p = slots[(start + Math.floor(i * perimeter / count)) % perimeter];
+    list.push({ index: i, x: p.x, y: p.y, h, layer: 1, node: N + p.tile, tile: p.tile, nx: p.nx, ny: p.ny, face: p.face, window: true });
   }
   cache.set(key, list);
   return list;
 }
 
-/** Positions standing on the keep's roof deck (all of them, on an intact keep). */
+/** Positions whose keep tile still has a roof node. */
 export function usablePositions(state) {
   const roof = graph(state).roof;
   return firingPositions(state).map(p => roof[p.node - N] ? p : null);
@@ -92,7 +86,14 @@ export function syncGarrison(state) {
 
 /** The shooter a manned position presents to the shared firing rules. */
 export function positionUnit(a, p) {
-  return { id: a.id, kind: a.kind ?? 'archer', x: p.x, y: p.y, layer: 1, node: p.node, cooldown: a.cooldown ?? 0, ammo: a.ammo, targetMode: a.targetMode, shots: a.shots, lastTargetId: a.lastTargetId, lastShot: a.lastShot };
+  return { id: a.id, kind: a.kind ?? 'archer', x: p.x, y: p.y, layer: 1, node: p.node, window: true, standHeight: p.h, cooldown: a.cooldown ?? 0, ammo: a.ammo, targetMode: a.targetMode, shots: a.shots, lastTargetId: a.lastTargetId, lastShot: a.lastShot };
+}
+
+/** Presentation-only flag derived from occupied, usable positions. */
+export function garrisonFlag(state) {
+  const positions = usablePositions(state), occupied = new Set();
+  for (const a of state.zombie.reserve) if (canMan(a) && Number.isInteger(a.loophole) && positions[a.loophole]) occupied.add(a.loophole);
+  return { raised: occupied.size > 0, manned: occupied.size };
 }
 
 /** Read model for the interface and tests. */

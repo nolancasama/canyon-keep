@@ -95,9 +95,8 @@ export function soldierGeometry(stateOrGraph, unit) {
   const left=x-(unit.kind==='flamer'?7:5)*s,right=x+(unit.kind==='sniper'?10:unit.kind==='flamer'?8:8.5)*s;
   return {x,y,centerX:x,centerY:y-7.5*s,left,right,top:y-15*s,bottom:y,radius:Math.max(right-x,x-left,7.5*s)};
 }
-// Keep firing positions stand on the keep's battlements as the keep is drawn
-// (its roof is drawn at ground level), not lifted by the roof's height.
-const garrisonFeet=p=>({x:p.x*TILE,y:p.y*TILE+2});
+// Window positions carry their standing height independently of the roof.
+const garrisonFeet=p=>({x:p.x*TILE,y:p.y*TILE-p.h*HEIGHT_PX+2});
 const climbProgress=unit=>1-Math.max(0,unit.climb.remaining)/(unit.climb.total??CONFIG.zombie.climbSeconds);
 const unitX=unit=>unit.climb?nodeX(unit.climb.from)+(nodeX(unit.climb.to)-nodeX(unit.climb.from))*climbProgress(unit):unit.x*TILE;
 const unitY=(nav,unit,base=0)=>(unit.climb?nodeY(unit.climb.from)+(nodeY(unit.climb.to)-nodeY(unit.climb.from))*climbProgress(unit):unit.y*TILE)-base-surfaceHeight(nav,unit)*HEIGHT_PX;
@@ -1944,7 +1943,7 @@ export class ZombieRenderer {
       }
       const kind = a.kind ?? 'archer', ready = (a.cooldown ?? 0) <= 1e-9;
       c.save(); c.translate(g.x, g.y); c.scale(SOLDIER_SCALE * .72, SOLDIER_SCALE * .72);
-      // Facing out over the parapet: weapon along the face's normal.
+      // Face outward from the window.
       const ax = p.nx * 7, ay = p.ny * 5 - 5;
       if (kind === 'sniper') { line(c, 0, -5, ax * 1.4, ay - 1, '#2a2a2a', 2.2); line(c, 0, -5, ax * 1.4, ay - 1, '#c9b98d', .9); }
       else { c.strokeStyle = '#eed9a4'; c.lineWidth = 1.4; c.beginPath(); c.arc(ax * .55, -5 + p.ny * 3, 3.6, Math.atan2(p.ny, p.nx) - 1.2, Math.atan2(p.ny, p.nx) + 1.2); c.stroke(); }
@@ -1968,8 +1967,7 @@ export class ZombieRenderer {
       if (!p || a.hp <= 0 || before == null || a.cooldown <= before + .1) continue;
       const target = z.zombies.find(e => e.id === a.lastTargetId);
       if (!target) continue;
-      // From the defender as drawn on the parapet, machicolation shots included.
-      const g = garrisonFeet(p), from = { x: g.x + p.nx * 5, y: g.y - 6 + p.ny * 3 }, to = unitPosition(this.nav, target, 3);
+      const from = { x: p.x * TILE, y: p.y * TILE - (p.h + .7) * HEIGHT_PX }, to = unitPosition(this.nav, target, 3);
       this.shots.push({ x: from.x, y: from.y, tx: to.x, ty: to.y, gx: target.x, gy: target.y, at: this.time });
     }
     for (const a of z.archers) {

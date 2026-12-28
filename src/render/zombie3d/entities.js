@@ -20,6 +20,7 @@ function toolFor(c) {
 
 function facing(track, target) {
   const { x, y, dx, dy, unit, type } = track;
+  if (unit.window) return Math.atan2(unit.nx, unit.ny);
   const step = unit.climb?.to ?? unit._step;
   if (unit.burst > 0) return Math.PI / 2 - unit.aim;
   if (target && (unit._act === 'melee' || track.firing)) return Math.atan2(target.x - x, target.y - y);
@@ -129,6 +130,14 @@ export class Entities {
     track.keep = state.zombie.keep;
     track.frame = this.frame;
     sampleFeet(track, nav, unit, state.tick, fraction);
+    if (unit.window) {
+      // The figure stands just inside the firing point, in the window recess.
+      track.x = unit.x - unit.nx * .12;
+      track.y = unit.y - unit.ny * .12;
+      track.h = unit.standHeight;
+      track.dx = track.dy = track.dh = 0;
+      track.position.set(track.x, track.h, track.y);
+    }
     track.tool = type === 'civilian' ? toolFor(unit) : null;
     if (type === 'soldier' && (unit.shots ?? 0) !== track.shots) {
       track.freshShot = (unit.shots ?? 0) > track.shots;

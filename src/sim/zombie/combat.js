@@ -34,7 +34,7 @@ function hidden(state, name, value) {
 // The graph owns physical surface heights; all visible transitions interpolate
 // their endpoints, including stairs between two different deck heights.
 export function heightOf(state, unit) {
-  return surfaceHeight(state, unit);
+  return Number.isFinite(unit.standHeight) ? unit.standHeight : surfaceHeight(state, unit);
 }
 
 // Cells crossed by the segment a→b, each with its entry/exit parameter in
@@ -107,15 +107,15 @@ function checkShot(state, archer, target, opening) {
   };
   const cells = cellsAlong(archer, target);
   // Walk off the archer's own surface (same deck height) toward the target.
-  let k = 1;
-  if (archer.layer === 1) while (k < cells.length && cells[k].y * W + cells[k].x !== endTile && standable(cells[k].x, cells[k].y)) k++;
+  let k = archer.window ? 0 : 1;
+  if (!archer.window && archer.layer === 1) while (k < cells.length && cells[k].y * W + cells[k].x !== endTile && standable(cells[k].x, cells[k].y)) k++;
   if (k >= cells.length) return 'ok';
   // Same-level combat along one walkway: no parapet between them.
-  if (archer.layer === 1 && target.layer === 1 && !archer.climb && !target.climb && heightOf(state, target) === standing && standable(Math.floor(target.x), Math.floor(target.y)) && cells.slice(k).every(c => c.y * W + c.x === endTile)) return 'ok';
-  const sExit = cells[k].t0 * D, origin = archer.layer === 1 ? Math.max(0, sExit - r.parapetReach) : 0;
+  if (!archer.window && archer.layer === 1 && target.layer === 1 && !archer.climb && !target.climb && heightOf(state, target) === standing && standable(Math.floor(target.x), Math.floor(target.y)) && cells.slice(k).every(c => c.y * W + c.x === endTile)) return 'ok';
+  const sExit = cells[k].t0 * D, origin = !archer.window && archer.layer === 1 ? Math.max(0, sExit - r.parapetReach) : 0;
   let heightAt = s => D - origin > 1e-9 ? eye + (aim - eye) * (Math.max(origin, s) - origin) / (D - origin) : aim;
   let shot = 'ok';
-  if (archer.layer === 1 && heightAt(sExit) < standing + r.parapetHeight - 1e-9) {
+  if (!archer.window && archer.layer === 1 && heightAt(sExit) < standing + r.parapetHeight - 1e-9) {
     const exit = cells[k];
     const adjacent = Math.abs(exit.x - Math.floor(archer.x)) + Math.abs(exit.y - Math.floor(archer.y)) === 1;
     const dropDeck = nav.roof[startTile] || (archer.kind === 'flamer' && nav.tall[startTile] && nav.decks[startTile]);
@@ -223,7 +223,8 @@ export function chooseTarget(state, archer, accept = null) {
   const nav = graph(state), field = flow(state), component = nav.components[nodeOf(archer)];
   let best = null, bestPriority = Infinity, bestFlow = Infinity, bestDistance = Infinity;
   for (const zombie of state.zombie.zombies) {
-    if (!alive(zombie) || zombie.neutralised || accept && !accept(zombie) || !canShoot(state, archer, zombie)) continue;
+    if (!alive(zombie) || zombie.neutralised || accept && !accept(zombie)) continue;
+    if (!archer.window && !canShoot(state, archer, zombie)) continue;
     const d = distance(archer, zombie);
     let priority = 3;
     if (archer.layer === 1 && zombie.layer === 1 && component >= 0 && nav.components[nodeOf(zombie)] === component && d <= rules().priorityRadius) priority = 0;
@@ -233,6 +234,9 @@ export function chooseTarget(state, archer, accept = null) {
     else if (state.zombie.archers.some(other => other !== archer && alive(other) &&
       distance(other, zombie) <= rules().rescueRadius)) priority = 2;
     const remaining = field.dist[nodeOf(zombie)];
+    // Once a better window target is visible, lesser candidates need no ray cast.
+    if (archer.window && best && !(priority < bestPriority || priority === bestPriority && (remaining < bestFlow || remaining === bestFlow && (d < bestDistance || d === bestDistance && zombie.id < best.id)))) continue;
+    if (archer.window && !canShoot(state, archer, zombie)) continue;
     if (priority < bestPriority || priority === bestPriority && (remaining < bestFlow || remaining === bestFlow &&
       (d < bestDistance || d === bestDistance && zombie.id < best.id))) {
       best = zombie; bestPriority = priority; bestFlow = remaining; bestDistance = d;
@@ -989,8 +993,8 @@ function fireWeapon(state, archer, dt, bow, melee, accept = null) {
 
 /**
  * Keep garrison defence (SPEC §16.46). Each manned firing position fires its
- * soldier's own weapon from the parapet through the shared rules: range,
- * line of sight (drop shots through the machicolations included), target
+ * soldier's own weapon from a window through the shared rules: range,
+ * line of sight, target
  * priority, cooldown and rounds. A position only covers the half-plane in
  * front of its face. Waiting reserves only reload. Nobody inside is a target.
  */

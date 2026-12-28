@@ -5,8 +5,9 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createGame } from '../src/sim/campaign.js';
 import { CONFIG } from '../src/config.js';
-import { shotCheck } from '../src/sim/zombie/combat.js';
-import { firingPositions, garrisonCapacity, positionUnit } from '../src/sim/zombie/garrison.js';
+import { dropOrigin, heightOf, shotCheck } from '../src/sim/zombie/combat.js';
+import { firingPositions, garrisonCapacity, garrisonFlag, positionUnit } from '../src/sim/zombie/garrison.js';
+import { N, W } from '../src/sim/zombie/graph.js';
 import { applyKeepLevel } from '../src/sim/zombie/blueprints.js';
 import { place, zombie, until } from './zombie-helpers.js';
 
@@ -26,7 +27,7 @@ const holder = (g, face) => {
   return g.z.reserve.find(a => a.loophole === p.index);
 };
 
-test('garrison: capacity follows the completed keep level and positions ring the parapet', () => {
+test('garrison: capacity follows the completed keep level and positions occupy evenly spaced face-tile windows', () => {
   const g = fresh();
   assert.deepEqual(R.garrison.positions, [4, 6, 8, 10, 12]);
   for (let level = 1; level <= 5; level++) {
@@ -34,20 +35,62 @@ test('garrison: capacity follows the completed keep level and positions ring the
     const list = firingPositions(g.state), k = g.z.keep;
     assert.equal(garrisonCapacity(g.state), R.garrison.positions[level - 1]);
     assert.equal(list.length, R.garrison.positions[level - 1]);
+    const perimeter = 2 * (k.w + k.h), slots = [];
     for (const p of list) {
-      assert.ok(p.x > k.x && p.x < k.x + k.w && p.y > k.y && p.y < k.y + k.h, 'inside the keep footprint');
+      const tx = p.tile % W, ty = Math.floor(p.tile / W);
+      assert.ok(tx >= k.x && tx < k.x + k.w && ty >= k.y && ty < k.y + k.h);
       assert.equal(p.layer, 1);
-      // Within the inset of its own face: on the parapet, not the middle of the roof.
-      const edge = { south: k.y + k.h - p.y, north: p.y - k.y, west: p.x - k.x, east: k.x + k.w - p.x }[p.face];
-      assert.ok(Math.abs(edge - R.garrison.inset) < 1e-9, `${p.face} position on its face`);
+      assert.equal(p.node, N + p.tile);
+      assert.equal(p.h, R.garrison.windowFloor);
+      assert.equal(p.window, true);
+      const expected = {
+        south: [tx + 0.5, k.y + k.h + R.garrison.windowOut, 0, 1, k.w - 1 - (tx - k.x)],
+        west: [k.x - R.garrison.windowOut, ty + 0.5, -1, 0, k.w + k.h - 1 - (ty - k.y)],
+        north: [tx + 0.5, k.y - R.garrison.windowOut, 0, -1, k.w + k.h + tx - k.x],
+        east: [k.x + k.w + R.garrison.windowOut, ty + 0.5, 1, 0, 2 * k.w + k.h + ty - k.y],
+      }[p.face];
+      assert.deepEqual([p.x, p.y, p.nx, p.ny], expected.slice(0, 4), `${p.face} face-tile centre`);
+      assert.equal(Math.floor(p.x - p.nx * R.garrison.windowOut * 2), tx);
+      assert.equal(Math.floor(p.y - p.ny * R.garrison.windowOut * 2), ty);
+      slots.push(expected[4]);
     }
     assert.equal(new Set(list.map(p => `${p.x},${p.y}`)).size, list.length, 'distinct positions');
     assert.deepEqual(new Set(list.map(p => p.face)), new Set(['south', 'west', 'north', 'east']), 'every direction covered');
+    const gaps = slots.map((slot, i) => (slots[(i + 1) % slots.length] - slot + perimeter) % perimeter);
+    assert.ok(gaps.every(gap => gap === Math.floor(perimeter / list.length) || gap === Math.ceil(perimeter / list.length)), 'slots are evenly spread clockwise');
   }
   // Level 1: one in the middle of each face, the first over the door.
   const g1 = fresh(), first = firingPositions(g1.state)[0];
-  assert.equal(first.face, 'south'); assert.equal(Math.floor(first.x), R.keepDoor.roofX); assert.equal(Math.floor(first.y), R.keepDoor.roofY);
+  assert.equal(first.face, 'south'); assert.equal(first.tile, R.keepDoor.roofY * W + R.keepDoor.roofX);
   assert.equal(manned(g1).length, 4, 'the starting garrison mans every position at once');
+});
+
+test('garrison: window shooters use their standing height and fire directly, without roof drop shots', () => {
+  const g = fresh(), p = firingPositions(g.state).find(q => q.face === 'south');
+  const a = positionUnit(holder(g, 'south'), p), near = dummy(g, 31, 34);
+  assert.equal(a.window, true);
+  assert.equal(a.standHeight, p.h);
+  assert.equal(heightOf(g.state, a), R.garrison.windowFloor);
+  assert.equal(shotCheck(g.state, a, near), 'ok');
+  assert.equal(dropOrigin(g.state, a, near), null);
+  assert.equal(shotCheck(g.state, a, dummy(g, 31, 28)), 'obstructed', 'keep masonry blocks the opposite side');
+});
+
+test('garrison: the flag counts only usable positions held by eligible living reserves', () => {
+  const g = fresh();
+  assert.deepEqual(garrisonFlag(g.state), { raised: true, manned: 4 });
+  const held = manned(g), waiting = g.z.reserve.find(a => a.loophole === undefined);
+  held[0].hp = 0;
+  assert.deepEqual(garrisonFlag(g.state), { raised: true, manned: 3 });
+  for (const a of held.slice(1)) delete a.loophole;
+  waiting.kind = 'flamer'; waiting.loophole = 1;
+  assert.deepEqual(garrisonFlag(g.state), { raised: false, manned: 0 });
+  waiting.kind = 'sniper'; waiting.ammo = 0;
+  assert.deepEqual(garrisonFlag(g.state), { raised: false, manned: 0 });
+  waiting.ammo = 1;
+  assert.deepEqual(garrisonFlag(g.state), { raised: true, manned: 1 });
+  g.z.reserve.splice(g.z.reserve.indexOf(waiting), 1); g.z.archers.push(waiting);
+  assert.deepEqual(garrisonFlag(g.state), { raised: false, manned: 0 }, 'deployed soldiers never raise the flag');
 });
 
 test('garrison: an undeployed archer shoots a zombie in range, with the weapon rate and damage, from its own face', () => {
