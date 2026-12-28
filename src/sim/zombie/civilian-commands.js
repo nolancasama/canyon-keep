@@ -30,7 +30,7 @@ export function civilianActions(state, ids, x, y, layer = 0) {
   const { width, height } = terrainSize(state), size = width * height, actions = [];
   const k = z.keep, onKeep = x >= k.x && y >= k.y && x < k.x + k.w && y < k.y + k.h;
   const carrying = people.some(c => (c.work?.load ?? 0) + (c.carry ?? 0) > 0 && !c.sheltered);
-  const blueprint = (z.blueprints ?? []).find(b => b.status !== 'Complete' && b.progress < 1 && b.tiles.some(p => p.x === x && p.y === y));
+  const blueprint = (z.blueprints ?? []).find(b => b.status !== 'Complete' && b.status !== 'Waiting for supports' && b.progress < 1 && b.tiles.some(p => p.x === x && p.y === y));
   if (onKeep) {
     actions.push({ kind: 'shelter', label: 'Take shelter', order: { kind: 'shelter' } });
     if (carrying) actions.push({ kind: 'deliver', label: 'Deliver salvage', order: { kind: 'deliver' } });

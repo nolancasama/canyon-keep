@@ -64,7 +64,7 @@ function workplace(state, c) {
   }
   if (c.job === 'clear') return Number(Object.keys(state.zombie.clearance ?? {})[0] ?? doorNodes().ground);
   if (c.job === 'builder') {
-    const blueprint = (state.zombie.blueprints ?? []).filter(b => b.status !== 'Complete').sort((a, b) => Number(b.priority) - Number(a.priority) || a.id - b.id)[0];
+    const blueprint = (state.zombie.blueprints ?? []).filter(b => b.status !== 'Complete' && b.status !== 'Waiting for supports').sort((a, b) => Number(b.priority) - Number(a.priority) || a.id - b.id)[0];
     if (blueprint?.tiles.length) return tileOf(blueprint.tiles[0]);
     return Number(Object.keys(state.zombie.clearance ?? {})[0] ?? doorNodes().ground);
   }

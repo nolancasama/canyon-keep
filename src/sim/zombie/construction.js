@@ -65,8 +65,8 @@ export function transact(state,kind,changed,mutate) {
     placed.push(...newPieces);
   });
   if(!result.ok||!before.length&&!placed.length&&keepHp===state.zombie.keep.hp) return result;
+  const cancelled = changed(state) ?? [];
   const salvageDelta = state.salvage-salvage;
-  changed(state);
   const after = placed.map(s=>structuredClone(s)), soldiers = [];
   for(const a of state.zombie.archers) {
     const original = positions.get(a.id), current = position(a);
@@ -75,7 +75,7 @@ export function transact(state,kind,changed,mutate) {
   if(kind==='build'&&before.length&&before.length===after.length) kind='upgrade';
   const label = result.label ?? labelFor(kind,kind==='demolish'?before:after);
   const history = historyBySiege.get(state.zombie)??{undo:[],redo:[]};
-  history.undo.push({kind,label,before,after,salvageDelta,
+  history.undo.push({kind,label,before,after,salvageDelta,cancelled:structuredClone(cancelled),
     keepHp:keepHp===state.zombie.keep.hp?null:{before:keepHp,after:state.zombie.keep.hp},soldiers});
   if(history.undo.length>historyLimit) history.undo.shift();
   history.redo.length = 0;
@@ -125,29 +125,42 @@ function checkReplay(state,transaction,direction) {
   return {ok:true};
 }
 
-// Blueprint history (DESIGN_DECISIONS 2026-12-21, D): placements, upgrades
-// and conversions are undoable only while every blueprint of the
-// transaction is still waiting with zero progress. Demolition and repairs
-// keep the ordinary before/after history below.
-export function recordBlueprintTransaction(state,kind,blueprints,label) {
+// A conversion may start with work already invested. Its before image also
+// includes any spans cancelled by the change to their supports.
+export function recordBlueprintTransaction(state,kind,blueprints,label,previous=[]) {
   const history = historyBySiege.get(state.zombie)??{undo:[],redo:[]};
-  history.undo.push({kind,label:label??labelFor(kind,blueprints.flatMap(bp=>bp.pieces)),blueprints:blueprints.map(bp=>structuredClone(bp))});
+  const total = plans => plans.reduce((sum,bp)=>sum+bp.cost,0);
+  history.undo.push({kind,label:label??labelFor(kind,blueprints.flatMap(bp=>bp.pieces)),
+    previous:structuredClone(previous),blueprints:structuredClone(blueprints),salvageDelta:total(previous)-total(blueprints)});
   if(history.undo.length>historyLimit) history.undo.shift();
   history.redo.length = 0;
   historyBySiege.set(state.zombie,history);
 }
-const untouched = (state,bp) => (state.zombie.blueprints??[]).some(b=>b.id===bp.id&&!(b.progress>0));
-export function pruneBlueprintHistory(state) {
+const untouched = (state,bp) => (state.zombie.blueprints??[]).some(b=>b.id===bp.id&&b.progress<=bp.progress);
+export function pruneBlueprintHistory(state,discardRedo=false) {
   const history = historyBySiege.get(state.zombie);
   if(!history) return;
-  history.undo = history.undo.filter(t=>!t.blueprints||t.blueprints.every(bp=>untouched(state,bp)));
+  if(discardRedo) history.redo.length=0;
+  // A cancelled span can return when the conversion or demolition is undone.
+  const restorable = new Set();
+  history.undo = history.undo.reverse().filter(t=>{
+    if(t.blueprints&&!t.blueprints.every(bp=>restorable.has(bp.id)||untouched(state,bp))) return false;
+    for(const bp of t.previous??t.cancelled??[]) restorable.add(bp.id);
+    return true;
+  }).reverse();
 }
 function checkBlueprintReplay(state,transaction,direction) {
   if(state.phase!=='live') return fail('Live campaign only');
-  if(direction==='undo') return transaction.blueprints.every(bp=>untouched(state,bp))?{ok:true}:fail('Construction has started');
-  const reserved = new Set(state.zombie.blueprints.flatMap(bp=>bp.tiles.map(tileOf)));
+  const undo = direction==='undo', source = undo?transaction.blueprints:transaction.previous;
+  const target = undo?transaction.previous:transaction.blueprints;
+  const changing = new Set(source.map(bp=>bp.id));
+  for(const bp of source) {
+    const current = state.zombie.blueprints.find(b=>b.id===bp.id);
+    if(!current||current.progress!==bp.progress||current.type!==bp.type||current.cost!==bp.cost) return fail('Construction has changed');
+  }
+  const reserved = new Set(state.zombie.blueprints.filter(bp=>!changing.has(bp.id)).flatMap(bp=>bp.tiles.map(tileOf)));
   const ids = new Set(state.zombie.structures.map(s=>s.id));
-  for(const bp of transaction.blueprints) {
+  for(const bp of target) {
     if(bp.replaces.some(id=>!ids.has(id))) return fail(`${nameOf(bp.type)} at ${bp.tiles[0].x},${bp.tiles[0].y} has changed since ${transaction.label}`);
     for(const p of bp.tiles) {
       if(reserved.has(tileOf(p))) return fail(`Tile ${p.x},${p.y} is reserved by a blueprint`);
@@ -155,19 +168,25 @@ function checkBlueprintReplay(state,transaction,direction) {
       if(s&&!bp.replaces.includes(s.id)) return fail(`Tile ${p.x},${p.y} is occupied`);
     }
   }
-  const cost = transaction.blueprints.reduce((sum,bp)=>sum+bp.cost,0);
+  const cost = undo?transaction.salvageDelta:-transaction.salvageDelta;
   if(state.salvage<cost) return fail(`Needs ${cost} salvage, you have ${state.salvage}`);
   return {ok:true};
 }
-function replayBlueprints(state,history,transaction,direction) {
-  const undo = direction==='undo', ids = new Set(transaction.blueprints.map(bp=>bp.id));
-  const salvageDelta = transaction.blueprints.reduce((sum,bp)=>sum+bp.cost,0)*(undo?1:-1);
-  if(undo) state.zombie.blueprints = state.zombie.blueprints.filter(bp=>!ids.has(bp.id));
-  else state.zombie.blueprints.push(...transaction.blueprints.map(bp=>structuredClone(bp)));
-  state.salvage += salvageDelta;
+function replayBlueprints(state,history,transaction,direction,reconcile,notify) {
+  const undo = direction==='undo', source = undo?transaction.blueprints:transaction.previous;
+  const target = undo?transaction.previous:transaction.blueprints;
+  const ids = new Set(source.map(bp=>bp.id));
+  const salvage = state.salvage;
+  state.zombie.blueprints = state.zombie.blueprints.filter(bp=>!ids.has(bp.id));
+  state.zombie.blueprints.push(...structuredClone(target));
+  state.zombie.blueprints.sort((a,b)=>a.id-b.id);
+  state.salvage += undo?-transaction.salvageDelta:transaction.salvageDelta;
+  const removed = source.filter(bp=>!target.some(b=>b.id===bp.id));
+  reconcile(state,removed.map(bp=>bp.id));
+  if(!undo) for(const bp of removed) notify(state,bp);
   history[direction].pop();
   history[undo?'redo':'undo'].push(transaction);
-  return {ok:true,label:transaction.label,salvageDelta};
+  return {ok:true,label:transaction.label,salvageDelta:state.salvage-salvage};
 }
 
 export function constructionHistory(state) {
@@ -180,14 +199,14 @@ export function constructionHistory(state) {
   return {undo:peek('undo'),redo:peek('redo')};
 }
 
-export function replayConstruction(state,direction,changed) {
+export function replayConstruction(state,direction,changed,reconcile,notify) {
   pruneBlueprintHistory(state);
   const history = historyBySiege.get(state.zombie), transaction = history?.[direction].at(-1);
   if(state.phase!=='live') return {...fail('Live campaign only'),label:transaction?.label??null,salvageDelta:0};
   if(!transaction) return {...fail(direction==='undo'?'Nothing to undo':'Nothing to redo'),label:null,salvageDelta:0};
   const check = (transaction.blueprints?checkBlueprintReplay:checkReplay)(state,transaction,direction);
   if(!check.ok) return {...check,label:transaction.label,salvageDelta:0};
-  if(transaction.blueprints) return replayBlueprints(state,history,transaction,direction);
+  if(transaction.blueprints) return replayBlueprints(state,history,transaction,direction,reconcile,notify);
   const undo = direction==='undo', {before,after,keepHp,soldiers} = transaction;
   const source = undo?after:before, target = undo?before:after;
   const footprint = replayFootprint(source,target);
@@ -217,6 +236,16 @@ export function replayConstruction(state,direction,changed) {
     if(index===-1) structures.push(s);else structures.splice(index,0,s);
   }
   state.zombie.structures = structures;
+  if(transaction.cancelled.length) {
+    if(undo) {
+      state.zombie.blueprints.push(...structuredClone(transaction.cancelled));
+      state.zombie.blueprints.sort((a,b)=>a.id-b.id);
+    } else {
+      const ids = new Set(transaction.cancelled.map(bp=>bp.id));
+      state.zombie.blueprints = state.zombie.blueprints.filter(bp=>!ids.has(bp.id));
+      for(const bp of transaction.cancelled) notify(state,bp);
+    }
+  }
   const salvageDelta = undo?-transaction.salvageDelta:transaction.salvageDelta;
   state.salvage += salvageDelta;
   if(keepHp) state.zombie.keep.hp = undo?keepHp.before:keepHp.after;

@@ -2048,9 +2048,15 @@ export class ZombieRenderer {
       if (p.reserve && p.ok && p.unit) {
         c.save(); c.globalAlpha = .5 + .12 * Math.sin(this.time * 5); this.archer(c, p.unit, false); c.restore();
       }
-      if (p.ok && (ui.tool === 'gate' || ui.tool === 'highgate')) {
+      const resultType = p.type ?? ui.tool;
+      if (p.ok && (resultType === 'gate' || resultType === 'highgate')) {
         c.save(); c.globalAlpha = .7;
-        this.gate(c, {id:-1,type:ui.tool,x:p.x,y:p.y,hp:1,maxHp:1,open:false,mode:'auto'}, ui);
+        this.gate(c, {id:-1,type:resultType,x:p.x,y:p.y,hp:1,maxHp:1,open:false,mode:'auto'}, ui);
+        c.restore();
+      }
+      if (p.ok && p.fromBlueprint && ['wall','highwall','connector','highconnector'].includes(resultType)) {
+        c.save(); c.globalAlpha = .7;
+        this.wall(c, {id:-1,type:resultType,x:p.x,y:p.y,hp:1,maxHp:1}, ui);
         c.restore();
       }
       if (SPANS.has(ui.tool) && ui.bridgePlan?.anchors?.length === 2) {
@@ -2085,7 +2091,7 @@ export class ZombieRenderer {
       if (!red && !amber) for (let i = 0; i < 3; i++) line(c, x + 3 + i * 5, y + 16, x + 7 + i * 5, y + 4, '#d9fff078', 1);
       // A connector ghost shows the charge band it will carry, raised for a high one.
       if (p.ok && ui.tool === 'walkway') { c.save(); c.globalAlpha = .7; this.walkway(c, { id: -1, type: 'walkway', x: p.x, y: p.y, hp: 1, maxHp: 1 }, ui, new Set(cells.filter(q => q.ok).map(q => q.y * ZOMBIE_SIZE + q.x))); c.restore(); }
-      if (p.ok && ui.tool === 'connector') { c.save(); c.globalAlpha = .9; this.connectorMark(c, x, y, p.type === 'highconnector' ? 4 : 0); c.restore(); }
+      if (p.ok && ui.tool === 'connector' && !p.fromBlueprint) { c.save(); c.globalAlpha = .9; this.connectorMark(c, x, y, p.type === 'highconnector' ? 4 : 0); c.restore(); }
       if (p.dir && (ui.tool === 'stairs' || ui.tool === 'highstairs')) this.entranceArrow(c,x,y,p.dir,p.ok?'#d5ffe9':'#ffd1ad');
       if (p.dir && ui.tool === 'house') {
         const origin = ui.hover, dx = ['e', 's'].includes(p.dir) ? 1 : 0, dy = ['s', 'w'].includes(p.dir) ? 1 : 0;

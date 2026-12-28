@@ -1,5 +1,20 @@
 # Design Decisions
 
+## 2026-12-28 — Zombie Siege fortress planning
+
+- The same tools convert completed pieces and their blueprints, including
+  pending upgrades. A conversion rewrites the plan in place at the catalog
+  price difference. It preserves the builder assignment, priority and work
+  in seconds. Progress becomes `min(progressCap, oldProgress × oldSeconds /
+  newSeconds)` with a cap strictly below completion.
+- Placement checks see planned geometry. Movement, combat and structural
+  support use completed geometry. Only bridges and drawbridges wait for
+  unfinished anchors. A support change rechecks the span's height and
+  landing. Losing a required support cancels the span, refunds its unworked
+  cost and alerts the player. Undo and redo include the cascade.
+- We rejected holding orphaned spans indefinitely. That would reserve tiles
+  and tie up salvage with no guarantee that a replacement would fit.
+
 ## 2026-10-25 — Frontier Commission Phase B implementation notes
 
 - Creation runs before the first Frontier contract, with identity-only migration
