@@ -4,6 +4,9 @@ import { drawNavigation } from './zombie-navigation.js';
 import { graph, surfaceHeight, isTall, rampThreshold } from '../sim/zombie/graph.js';
 import { dropOrigin, rangeOf } from '../sim/zombie/combat.js';
 import { usablePositions } from '../sim/zombie/garrison.js';
+
+// Until the garrison read model lands: any manned firing position raises it.
+const flagRaised = state => (state.zombie.reserve ?? []).some(a => a.hp > 0 && a.loophole !== undefined);
 import { pressureStatus } from '../sim/zombie/pressure.js';
 import { logistics, buildingAccess } from '../sim/zombie/logistics.js';
 import { rubbleVariant, isFertile, fertileFootprint } from '../sim/zombie/terrain.js';
@@ -168,6 +171,7 @@ export class ZombieRenderer {
     // over that crowd, then everyone standing at battlement height.
     for (const s of z.structures) if (s.type === 'walkway') this.walkwayBase(c, s); else if (s.type === 'walkwaystairs') this.walkwayStair(c, s, ui); else if (!SPANS.has(s.type)) this.wall(c, s, ui);
     this.scorches(c, z, state);
+    this.windowOpen = new Set(usablePositions(state).filter(Boolean).map(p => `${p.tile !== undefined ? p.tile % ZOMBIE_SIZE : Math.floor(p.x)},${p.face}`));
     this.keep(c, z.keep);
     this.door(c, z.keep, state.phase);
     this.economyOverlays(c, state, ui);
@@ -189,6 +193,7 @@ export class ZombieRenderer {
     this.civilians(c, state, ui, 1);
     for (const a of z.archers) if (a.hp > 0 && (a.layer === 1||a.climb)) this.archer(c, a, ui.selectedIds?.has(a.id), ui.hoverUnitId === a.id);
     this.garrison(c, state, ui.keepSelected || ui.sideTab === 'garrison');
+    this.keepFlag(c, state);
     if (garrisonOverlay) {
       this.fallbacks(c, state, ui);
       this.commandOverlay(c, ui);
@@ -1473,11 +1478,7 @@ export class ZombieRenderer {
     c.fillStyle = '#16221b80'; c.fillRect(x + 5, y + 8, w + 2, h + 2);
     const level = k.level ?? 1;
     // Extra masonry is decorative: the roof and all navigation stay in place.
-    if (level >= 3) {
-      c.fillStyle = '#69776c'; c.fillRect(x + 5, y - 12, w - 10, 12);
-      c.fillStyle = '#a1ab94'; c.fillRect(x + 7, y - 14, w - 14, 4);
-      for (let i = 0; i < 5; i++) c.fillRect(x + 8 + i * 10, y - 17, 6, 4);
-    }
+    // Nothing rises above the roof's low rim at any level (DESIGN_DECISIONS 2026-12-28).
     // Machicolations (SPEC §16.3): a corbelled gallery standing proud of all
     // four faces, its floor pierced by dark openings between the corbels.
     // North, west and east are drawn under the keep's top, so only the
@@ -1496,11 +1497,18 @@ export class ZombieRenderer {
     c.strokeStyle = '#d1d4b3'; c.lineWidth = 2; c.strokeRect(x + 5, y + 5, w - 10, h - 17);
     c.fillStyle = '#536b63'; c.fillRect(x + 9, y + 9, w - 18, h - 25);
     gallery(x - out, y + h - 4, w + 2 * out, true);
+    // A low rim round an open observation deck.
     c.fillStyle = '#d5cfaa';
-    for (let i = 0; i < 6; i++) { c.fillRect(x + i * 10, y - 2, 6, 6); c.fillRect(x + i * 10, y + h - 9, 6, 5); }
+    c.fillRect(x, y - 1, w, 3); c.fillRect(x, y + h - 9, w, 3); c.fillRect(x - 1, y - 1, 3, h - 7); c.fillRect(x + w - 2, y - 1, 3, h - 7);
+    // Firing windows in the front face: open while the keep's level provides
+    // a position there, bricked up otherwise.
+    for (let i = 0; i < k.w; i++) {
+      const open = this.windowOpen?.has(`${k.x + i},south`);
+      c.fillStyle = open ? '#121915' : '#5a665e'; c.fillRect(x + i * TILE + 7, y + h - 6, 6, 4);
+      if (level >= 3) { c.fillStyle = '#b9bea5'; c.fillRect(x + i * TILE + 6, y + h - 7, 8, 1.2); }
+    }
     if (level >= 2) {
       c.fillStyle = '#465851'; c.fillRect(x + 2, y + 2, w - 4, 2); c.fillRect(x + 2, y + h - 12, w - 4, 2);
-      for (let i = 0; i < 6; i++) { c.fillRect(x + 2 + i * 10, y - 2, 2, 6); c.fillRect(x + 2 + i * 10, y + h - 9, 2, 5); }
     }
     if (level >= 4) {
       const mounts = level >= 5 ? [[6, 6], [w - 6, 6], [6, h - 16], [w - 6, h - 16]] : [[6, 6], [w - 6, 6]];
@@ -1519,6 +1527,29 @@ export class ZombieRenderer {
         c.fillStyle = '#26302b'; c.fillRect(bx + 4, by + 6, 4, 3);
       }
     }
+  }
+
+  // Garrison flag (DESIGN_DECISIONS 2026-12-28) on the keep's north-west
+  // corner: hoisted while any firing window is manned, struck when none is.
+  // Drawn over units so it reads at normal zoom.
+  keepFlag(c, state) {
+    const k = state.zombie.keep, now = performance.now();
+    const target = flagRaised(state) ? 1 : 0;
+    // Snap on a new campaign or after a gap in drawing (e.g. the Commander
+    // view was up), so both perspectives agree the moment they are shown.
+    if (this.flagState?.state !== state || now - this.flagState.at > 500) this.flagState = { state, lift: target, at: now };
+    const f = this.flagState, step = Math.min(.1, (now - f.at) / 1000) / 1.6;
+    f.lift += Math.max(-step, Math.min(step, target - f.lift)); f.at = now;
+    const px = k.x * TILE + 5, base = k.y * TILE + 4, top = base - 30, lift = f.lift;
+    line(c, px, base, px, top, '#1b1f1d', 3.2); line(c, px, base, px, top, '#8d948c', 1.6);
+    c.fillStyle = '#c9c2a0'; c.fillRect(px - 2, top - 2, 4, 3);
+    const fy = base - 9 + (top + 2 - (base - 9)) * lift, wave = Math.sin(now / 260) * 1.6 * lift;
+    const fw = 8 + 9 * lift, fh = 5 + 3 * lift;
+    c.fillStyle = '#1c120f';
+    c.beginPath(); c.moveTo(px + 1, fy - 1); c.lineTo(px + 2 + fw, fy - 1 + wave); c.lineTo(px + 2 + fw - 2.5, fy + fh / 2 + 1); c.lineTo(px + 2 + fw, fy + fh + 1 + wave); c.lineTo(px + 1, fy + fh + 1 + (1 - lift) * 3); c.fill();
+    c.fillStyle = lift > .5 ? '#b8382b' : '#7d3a30';
+    c.beginPath(); c.moveTo(px + 1, fy); c.lineTo(px + 1 + fw, fy + wave); c.lineTo(px + 1 + fw - 2.5, fy + fh / 2); c.lineTo(px + 1 + fw, fy + fh + wave); c.lineTo(px + 1, fy + fh + (1 - lift) * 3); c.fill();
+    c.fillStyle = '#e3d6a6'; c.fillRect(px + 1 + fw * .45, fy + .5 + wave * .45, 1.6, fh - 1);
   }
 
   // The keep's own entrance on its south face, and the head of its internal

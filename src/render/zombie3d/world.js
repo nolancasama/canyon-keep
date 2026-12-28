@@ -154,6 +154,9 @@ export class World {
       for (const group of this.fixed.values()) group.recolor(state);
     }
     this.fogKey = fogKey;
+    // Real-time clock for presentation-only animation (the keep's flag).
+    this.frameSeconds = Math.min(elapsed, .1);
+    this.clock = (this.clock ?? 0) + this.frameSeconds;
     // Moving leaves, gates, construction progress and changing heap heights
     // share a small pool of instance buffers separate from the city blocks.
     this.groups = this.moving;

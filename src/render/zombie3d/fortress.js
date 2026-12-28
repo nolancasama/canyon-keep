@@ -7,6 +7,10 @@ import {
 
 const C = CONFIG.zombie;
 import { surface } from './materials.js';
+import { firingPositions } from '../../sim/zombie/garrison.js';
+
+// Until the garrison read model lands: any manned firing position raises it.
+const flagRaised = state => (state.zombie.reserve ?? []).some(a => a.hp > 0 && a.loophole !== undefined);
 
 // Surface kinds carry world-space detail (materials.js); the hex is the mean.
 const stone = surface('masonry', 0x8d8b80), cap = surface('masonry', 0xaaa595), iron = surface('metal', 0x4a4f50);
@@ -43,54 +47,118 @@ function masonry(box, height, color) {
   box(0,height-.035,0,1.015,.07,1.015,cap);
 }
 
-// Breastwork along the outer edge with two merlons per tile; the keep's
-// parapet is carried on corbels (machicolation) that overhang its face.
-function parapet(box, h, keep, color = stone) {
+// Breastwork along a wall's outer edge with two merlons per tile. The keep
+// has a low rim instead (keep(), DESIGN_DECISIONS 2026-12-28).
+function parapet(box, h, color = stone) {
   box(0,h+PARAPET/2,.43,1,PARAPET,.14,color);
   box(0,h+PARAPET+.02,.43,1.01,.04,.17,cap);
   for (const u of [-.25,.25]) {
     box(u,h+PARAPET+MERLON/2,.43,.3,MERLON,.14,color);
     box(u,h+PARAPET+MERLON+.02,.43,.32,.04,.17,cap);
-    if (keep) {
-      box(u,h-.2,.53,.15,.36,.16,cap);
-      box(u,h-.42,.53,.11,.1,.12,cap);
-    }
   }
-  if (keep) box(0,h+.01,.55,1,.06,.2,cap);
+}
+
+// Keep firing windows (DESIGN_DECISIONS 2026-12-28). Every outer face tile
+// has a recess in its upper storey; the garrison stands on an inner floor at
+// windowFloor and shows from the waist up above the sill. Slots the keep's
+// level does not yet man are bricked up flush with a darker infill.
+const WINDOW = { sill: C.garrison.windowFloor + .42, top: C.keepHeight - .2, width: .46, depth: .3 };
+const gloom = 0x1d1f1c, infill = surface('masonry', 0x6c7068);
+const FACE_DIR = { south:'s', east:'e', north:'n', west:'w' };
+
+// A keep tile with a window recess on each outer face: solid below the sill
+// and above the lintel; in the band between, a core inset by the recess
+// depth on those faces plus two jambs per window.
+function keepTile(box, h, outer) {
+  const { sill, top, depth } = WINDOW, band = top - sill;
+  const plinth = Math.min(.16, h * .25);
+  box(0,plinth/2,0,1.04,plinth,1.04,mortar);
+  box(0,sill/2,0,1,sill,1,keepStone);
+  box(0,(top+h)/2,0,1,h-top,1,keepStone);
+  box(0,h-.035,0,1.015,.07,1.015,cap);
+  const cut = d => outer.some(f => f.dir===d) ? depth : 0;
+  const west = cut('w'), east = cut('e'), north = cut('n'), south = cut('s');
+  box((west-east)/2,sill+band/2,(north-south)/2,1-west-east,band,1-north-south,keepStone);
+}
+
+// A window is open when the keep's level provides a firing position there.
+function openWindow(state, tile, dir) {
+  return firingPositions(state).some(p => (p.tile ?? Math.floor(p.y) * W + Math.floor(p.x)) === tile && FACE_DIR[p.face] === dir);
+}
+
+// The garrison flag (DESIGN_DECISIONS 2026-12-28) on the keep's north-west
+// corner: hoisted while any firing window is manned, struck when none is.
+// Presentation only. It snaps to the state on the first frame and after any
+// gap in drawing (a load, the Tactical view was up); otherwise it hoists or
+// strikes over ~1.6 s.
+function flag(batch, p, h) {
+  const box = frame(batch,p), px = -.38, pz = -.38, pole = 1.7;
+  box(px,h+pole/2,pz,.045,pole,.045,iron);
+  box(px,h+pole+.02,pz,.08,.05,.08,cap);
+  box(px,h+.05,pz,.12,.1,.12,iron);
+  batch.dynamic(state => {
+    const target = flagRaised(state) ? 1 : 0, now = performance.now();
+    if (batch.flagLift === undefined || now - batch.flagAt > 500) batch.flagLift = target;
+    batch.flagAt = now;
+    const step = (batch.frameSeconds ?? 0) / 1.6;
+    batch.flagLift += Math.max(-step, Math.min(step, target - batch.flagLift));
+    const lift = batch.flagLift, t = batch.clock ?? 0;
+    const strips = 6, length = .2 + .36 * lift, high = .34 * (.45 + .55 * lift);
+    const y = h + .32 + (pole - .5) * lift;
+    for (let i = 0; i < strips; i++) {
+      const along = (i + .5) / strips, phase = t * 2.6 - i * .7, wave = Math.sin(phase) * .035 * along * lift;
+      // Hanging limp, the cloth droops along the pole; flying, it stands out.
+      const droop = (1 - lift) * along * .14, last = i === strips - 1;
+      batch.box(p.x + .5 + px + .03 + along * length, y - droop - (last ? .03 : 0), p.y + .5 + pz + wave,
+        length / strips + .004, last ? high * .7 : high, .016, batch.tint(i === 3 ? 0xc8b98a : 0x7a2a22, p.x, p.y), Math.sin(phase) * .14 * along * lift);
+    }
+  });
 }
 
 function keep(batch, z, nav) {
   const k = z.keep, door = C.keepDoor;
   const h = nav.deckHeight[tileOf(k)];
+  const { sill, top, width, depth } = WINDOW, band = top - sill, jamb = (1 - width) / 2;
   for (let y=k.y; y<k.y+k.h; y++) for (let x=k.x; x<k.x+k.w; x++) {
     const p = {x,y}, tile = tileOf(p), box = frame(batch,p);
-    masonry(box,h,keepStone);
+    const outer = faces.filter(f => !nav.roof[tile+f.dx+f.dz*W]);
+    keepTile(box,h,outer);
     box(0,h-.004,0,.995,.02,.995,roofStone);
     const corner = (x===k.x || x===k.x+k.w-1) && (y===k.y || y===k.y+k.h-1);
-    for (const f of faces) {
-      if (nav.roof[tile+f.dx+f.dz*W]) continue;
+    for (const f of outer) {
       const front = frame(batch,p,f);
-      parapet(front,h,true,keepStone);
-      // Arrow slit with a pale sill, mid-way up each outer face.
-      front(0,h*.56,.505,.055,.3,.02,0x1b1c1a);
-      front(0,h*.56-.17,.515,.14,.035,.04,cap);
-      batch.dynamic(() => {
+      // Window recess: jambs, a dark interior back wall, a projecting sill
+      // and a lintel.
+      for (const u of [-1,1]) front(u*(.5-jamb/2),sill+band/2,.5-depth/2,jamb,band,depth,keepStone);
+      front(0,sill+band/2,.5-depth+.006,width,band,.012,gloom);
+      front(0,sill-.03,.5-depth/2+.04,width+.1,.06,depth+.08,cap);
+      front(0,top+.04,.5-.04,width+.14,.08,.1,cap);
+      // Low rim instead of a parapet: the roof is an open observation deck.
+      // Murder holes along its foot stand for the machicolations (SPEC §16.3).
+      front(0,h+.035,.455,1,.07,.09,keepStone);
+      front(0,h+.074,.455,1.01,.014,.1,cap);
+      for (const u of [-.3,.3]) front(u,h+.006,.37,.12,.006,.07,gloom);
+      // Arrow slit with a pale sill in the lower storey.
+      front(0,h*.4,.505,.055,.3,.02,0x1b1c1a);
+      front(0,h*.4-.17,.515,.14,.035,.04,cap);
+      batch.dynamic(state => {
         // Keep levels follow the tactical drawing (zombie-renderer.js keep()):
-        // 2 iron bands, 3 raised north screen + string course, 4 riveted
-        // steel plating and weapon mounts, 5 corner bastions. Decorative
-        // only: the roof and navigation never change.
+        // 2 iron bands, 3 string course and window hoods, 4 riveted steel
+        // plating and corner gun mounts, 5 corner bastions. Nothing rises
+        // above the rim. Decorative only: the roof and navigation never change.
         const level = k.level ?? 1;
+        if (!openWindow(state,tile,f.dir)) {
+          front(0,sill+band/2,.5-.05,width,band,.1,infill);
+          front(0,sill+band*.55,.5+.002,.05,.22,.012,gloom);
+        }
         if (level>=2) {
-          front(0,h+PARAPET-.06,.505,1,.05,.015,iron);
-          front(0,h*.33,.504,1,.06,.012,iron);
+          front(0,h-.09,.505,1,.05,.015,iron);
+          front(0,h*.22,.504,1,.06,.012,iron);
         }
         if (level>=3) {
-          front(0,h*.72,.52,1.02,.09,.06,cap);
-          if (f.dir==='n') {
-            front(0,h+PARAPET+MERLON+.2,.43,1,.4,.14,keepStone);
-            for (const u of [-.25,.25]) front(u,h+PARAPET+MERLON+.48,.43,.28,.16,.14,keepStone);
-            front(0,h+PARAPET+MERLON+.02,.43,1.01,.04,.17,cap);
-          }
+          front(0,sill-.16,.52,1.02,.09,.06,cap);
+          front(0,top+.13,.52,width+.24,.05,.08,cap);
+          for (const u of [-1,1]) front(u*(width/2+.1),top+.06,.53,.05,.12,.06,cap);
         }
         if (level>=4) {
           front(0,.55,.508,1,1.1,.02,steel);
@@ -105,13 +173,7 @@ function keep(batch, z, nav) {
         }
       });
     }
-    if (x===k.x && y===k.y) {
-      // The settlement's banner: an iron pole with a torn red flag.
-      box(-.22,h+.85,-.22,.045,1.7,.045,iron);
-      box(-.22,h+1.72,-.22,.08,.05,.08,cap);
-      box(.06,h+1.48,-.22,.52,.34,.018,0x7a2a22);
-      box(.3,h+1.37,-.22,.1,.12,.018,0x5e211b);
-    }
+    if (x===k.x && y===k.y) flag(batch,p,h);
     if (corner) {
       const ox = x===k.x ? -1 : 1, oz = y===k.y ? -1 : 1;
       const cx = x+.5+ox*.5, cz = y+.5+oz*.5, north = oz<0;
@@ -120,7 +182,7 @@ function keep(batch, z, nav) {
         const level = k.level ?? 1;
         // Weapon mounts on the parapet corners: north pair at 4, all at 5.
         if (level>=5 || (level===4 && north)) {
-          const mx = cx-ox*.13, mz = cz-oz*.13, top = h+PARAPET;
+          const mx = cx-ox*.13, mz = cz-oz*.13, top = h+.08;
           batch.cylinder(mx,top+.05,mz,.13,.16,.1,tint(iron));
           batch.box(mx,top+.16,mz,.08,.12,.08,tint(iron));
           batch.box(mx+ox*.1,top+.24,mz+oz*.1,.05,.05,.36,tint(gunmetal),Math.atan2(ox,oz)); // barrel aims out over the corner
@@ -430,7 +492,7 @@ export function buildFortress(state,batch) {
         const other = tile+f.dx+f.dz*W;
         if (nav.deckHeight[other]===h || nav.roof[other] || landings.has(other)) continue;
         const front = frame(batch,p,f);
-        parapet(front,h,false);
+        parapet(front,h);
         if (isConnector(p)) {
           front(0,h-.36,.52,.86,.19,.07,iron);
           for (const u of [-.25,0,.25]) front(u,h-.36,.57,.13,.14,.04,0xbb5535);
