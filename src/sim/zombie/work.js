@@ -187,8 +187,8 @@ function jobUnsafe(state, c, threats, width) {
     const site = state.zombie.sites.find(s => s.id === c.site);
     return site ? unsafe({ site }, threats, width) : false;
   }
-  if (c.job === 'builder' && (state.zombie.blueprints ?? []).some(b => b.status !== 'Complete' && b.progress < 1)) {
-    return (state.zombie.blueprints ?? []).filter(b => b.status !== 'Complete' && b.progress < 1).every(b => unsafe(b, threats, width));
+  if (c.job === 'builder' && (state.zombie.blueprints ?? []).some(buildable)) {
+    return (state.zombie.blueprints ?? []).filter(buildable).every(b => unsafe(b, threats, width));
   }
   const tiles = Object.keys(state.zombie.clearance);
   return tiles.length > 0 && tiles.every(tile => unsafe({ tile: Number(tile) }, threats, width));
@@ -224,9 +224,10 @@ export function blueprintWorkerLimit(blueprint) {
 // Builders ordered to a blueprint (DESIGN_DECISIONS 2026-12-23, direct
 // civilian control) take their places first; the automatic crew fills what is
 // left of each site's limit.
+const buildable = b => b.status !== 'Complete' && b.status !== 'Waiting for supports' && b.progress < 1;
 function builderAssignments(state) {
   const assignments = new Map(), used = new Map();
-  const blueprints = (state.zombie.blueprints ?? []).filter(b => b.status !== 'Complete' && b.progress < 1)
+  const blueprints = (state.zombie.blueprints ?? []).filter(buildable)
     .sort((a, b) => Number(b.priority) - Number(a.priority) || a.id - b.id);
   for (const c of state.zombie.civilians) if (living(c) && c.job === 'builder' && c.order?.kind === 'build') {
     const blueprint = blueprints.find(b => b.id === c.order.blueprint);
@@ -254,7 +255,7 @@ function chooseJob(state, c, threats, width, height, onlyTile = null, blueprint 
   };
   if (c.job === 'builder' && blueprint) {
     add({ kind: 'build', blueprint: blueprint.id, tiles: blueprint.tiles }, blueprintSpots(blueprint, width, height));
-  } else if (c.job === 'clear' || c.job === 'builder' && !(state.zombie.blueprints ?? []).some(b => b.status !== 'Complete')) {
+  } else if (c.job === 'clear' || c.job === 'builder' && !(state.zombie.blueprints ?? []).some(buildable)) {
     for (const key of onlyTile === null ? Object.keys(state.zombie.clearance) : [String(onlyTile)]) {
       const tile = Number(key);
       if (onlyTile !== null || !occupiedTiles.has(tile)) add({ kind: 'clear', tile }, clearSpots(tile, width, height));
@@ -353,7 +354,7 @@ export function stepWork(state, dt, { zombies = state.zombie.zombies, width, hei
   ({ width, height } = { ...terrainSize(state), ...(width === undefined ? {} : { width }), ...(height === undefined ? {} : { height }) });
   const size = width * height, z = state.zombie, r = rules(), threats = zombies.filter(a => a.hp > 0 && !a.neutralised);
   const assignments = builderAssignments(state), buildCounts = new Map(), inaccessible = new Set();
-  for (const blueprint of z.blueprints ?? []) if (blueprint.status !== 'Complete') {
+  for (const blueprint of z.blueprints ?? []) if (blueprint.status !== 'Complete' && blueprint.status !== 'Waiting for supports') {
     blueprint.workers = 0;
     if (blueprint.progress < 1) blueprint.status = 'Waiting for builders';
   }
@@ -479,7 +480,7 @@ export function stepWork(state, dt, { zombies = state.zombie.zombies, width, hei
       continue;
     }
     const site = c.job === 'salvage' ? z.sites.find(s => s.id === c.site) : null;
-    const noWork = c.job === 'builder' ? !blueprint && ((z.blueprints ?? []).some(b => b.status !== 'Complete') || clearanceCount === 0)
+    const noWork = c.job === 'builder' ? !blueprint && ((z.blueprints ?? []).some(buildable) || clearanceCount === 0)
       : c.job === 'clear' ? clearanceCount === 0 : !site || site.reserve <= 0;
     if (w.load >= r.load || noWork && w.load > 0) {
       w.target = null;
@@ -502,6 +503,8 @@ export function stepWork(state, dt, { zombies = state.zombie.zombies, width, hei
         if (choice.unreachable) { warnUnreachable(state, c); w.blockedRevision = revision(state); }
         retreat(state, c, width, size); continue;
       }
+      // A successful assignment supersedes the last idle or blocked route.
+      delete w.blockedRevision;
       w.target = choice.target; w.path = choice.path; w.index = 1; w.transition = null; w.revision = revision(state); w.goals = [choice.path.at(-1)];
       w.state = 'walking'; w.gather = 0;
     }
@@ -534,7 +537,7 @@ export function stepWork(state, dt, { zombies = state.zombie.zombies, width, hei
       if (site.reserve === 0) for (const worker of z.civilians) if (worker.job === 'salvage' && worker.site === site.id) { worker.job = 'idle'; worker.site = null; jobsChanged = true; }
     }
   }
-  for (const blueprint of z.blueprints ?? []) if (blueprint.status !== 'Complete' && blueprint.progress < 1) {
+  for (const blueprint of z.blueprints ?? []) if (buildable(blueprint)) {
     const workers = buildCounts.get(blueprint.id) ?? 0;
     blueprint.workers = workers;
     const interrupted = z.civilians.some(c => living(c) && c.job === 'builder' && c.work?.target?.blueprint === blueprint.id &&
@@ -605,7 +608,7 @@ export function orderCivilian(state, id, order = {}) {
       fresh(); restaff(); return { ok: true, id, kind: 'farm', building: farm.building };
     }
     case 'build': {
-      const blueprint = (z.blueprints ?? []).find(b => b.id === order.blueprint && b.status !== 'Complete' && b.progress < 1);
+      const blueprint = (z.blueprints ?? []).find(b => b.id === order.blueprint && buildable(b));
       if (!blueprint) return fail('Choose an unfinished blueprint');
       const pinned = z.civilians.filter(p => p !== c && living(p) && p.order?.kind === 'build' && p.order.blueprint === blueprint.id).length;
       if (pinned >= blueprintWorkerLimit(blueprint)) return fail('That site already has its most builders');

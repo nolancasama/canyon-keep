@@ -3781,8 +3781,27 @@ Demolition and repairs stay instant. A blueprint is walkable and not solid. It
 gives no elevation, firing position or blocking, and it reserves its footprint.
 
 - Salvage is paid at placement. Cancelling refunds cost × (1 − 0.25 × progress).
-  Undo applies only to a blueprint with no progress, for a full refund.
+  Undo of a new plan requires zero progress and returns the full cost.
   Completed structures refund 75% × their health fraction when demolished.
+- Every in-place conversion available on a completed piece also works on
+  its blueprint, including a pending upgrade. The tool and result unlock
+  are the same. The preview gives the resulting type and catalog price
+  difference. The plan keeps its ID, priority, builders and original
+  replacements. Its cost increases by the difference and its duration
+  becomes the result's build time. Progress is the old seconds worked
+  divided by the new duration, capped strictly below 1.
+- A conversion is one undoable gesture until further work begins. Undo
+  restores the previous plan, progress and salvage. Redo reapplies the
+  change. Both include any dependent span cancellation.
+- Placement checks use planned pieces for gate sides, stair entrances,
+  walkway joins and span anchors. Movement, routing, combat, sight, fog
+  and collapse use completed pieces only.
+- Only bridges and drawbridges depend on other plans. A span lists its
+  unfinished non-span anchors in `waitingFor` and stays at zero progress
+  until both are complete. A compatible conversion keeps the span. A lost
+  or incompatible support cancels it with a full refund and a message.
+  Version 13 saves accept the optional dependency list and validate its
+  entries against the same save.
 - The **Builders** crew (Economy stepper, default 3) works high-priority
   blueprints first, then the oldest. With no blueprints, builders clear rubble.
   Workers per site: min(4, footprint tiles + 1). With n workers the build rate
@@ -3790,7 +3809,7 @@ gives no elevation, firing position or blocking, and it reserves its footprint.
 - Builders retreat from zombies like other workers. Completion waits until
   everyone has left the footprint. An upgrade whose original structure is
   demolished first is void and refunded in full.
-- Statuses: Waiting for builders, Building (n), Interrupted by danger, Waiting
+- Statuses: Waiting for supports, Waiting for builders, Building (n), Interrupted by danger, Waiting
   for safe access, Waiting for footprint clearance, Complete. On the map a
   blueprint is a dashed footprint with a progress bar: amber when stalled,
   bright when high priority.

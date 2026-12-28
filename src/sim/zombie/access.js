@@ -18,8 +18,8 @@ const sides = tile => STEPS.map(([dir, dx, dy]) => ({ dir, x: tile % W + dx, y: 
  * `isolated`: physically sound, but the garrison cannot walk to the entrance.
  * `connected`: it can. A walkable entrance tile alone is not a connection.
  */
-export function stairStatus(state, s, dir) {
-  const entry = stairEntry(graph(state), tileOf(s), dir, pieceHeight(s), isWalkway(s) || isWalkwayStair(s)), name = DIR_NAME[dir] ?? '?';
+export function stairStatus(state, s, dir, layout = graph(state)) {
+  const entry = stairEntry(layout, tileOf(s), dir, pieceHeight(s), isWalkway(s) || isWalkwayStair(s)), name = DIR_NAME[dir] ?? '?';
   const step = STEPS.find(d => d[0] === dir), entrance = step ? { x: s.x + step[1], y: s.y + step[2] } : null;
   const distance = entry === null ? Infinity : keepReach(state).dist[entry];
   const status = entry === null ? 'blocked' : Number.isFinite(distance) ? 'connected' : 'isolated';

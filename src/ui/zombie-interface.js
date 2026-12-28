@@ -874,6 +874,11 @@ export class ZombieInterface {
       if(s.phase==='live'){this.save();this.dataKey='';if(entered||this.framedSiege!==s.siegeIndex){this.framedSiege=s.siegeIndex;this.frameEntries();}}
       this.lastPhase=s.phase;this.syncData(true);this.knownCutStairs??=new Set(this.cutStairs);this.refresh();
     }
+    const events=s.zombie.blueprintEvents??[];
+    const fresh=events.slice(events.indexOf(this.lastBlueprintEvent)+1);
+    this.lastBlueprintEvent=events.at(-1);
+    const messages=fresh.filter(e=>e.message).map(e=>e.message);
+    if(messages.length)this.notify(messages.join(' · '));
     // Hordes are events inside the live campaign, not phases (DESIGN_DECISIONS 2026-12-21).
     const hordeActive=!!s.zombie.horde?.active;
     if(!entered&&this.lastHordeActive===false&&hordeActive){
