@@ -1,5 +1,6 @@
 import { describeTarget, overview } from './commander-hud.js';
 import { isGate } from '../sim/zombie/graph.js';
+import { commanderPrompt, commanderFade } from '../render/zombie3d/space.js';
 
 const startKey = 'canyonKeep.zombie.perspective';
 const sensitivityKey = 'canyonKeep.commander.sensitivity';
@@ -33,6 +34,8 @@ export class ZombiePerspective {
     this.pause = this.layer.querySelector('#zombie-commander-pause');
     this.loading = this.layer.querySelector('.commander-loading');
     this.hint = this.layer.querySelector('.commander-hint');
+    this.prompt = this.layer.querySelector('.commander-prompt');
+    this.fade = this.layer.querySelector('.commander-fade');
     this.alarm = this.layer.querySelector('#zombie-commander-alarm');
     this.fields = Object.fromEntries([...this.layer.querySelectorAll('[data-keep],[data-stock],[data-horde],[data-population],[data-military],[data-alerts],[data-selection],[data-target],[data-command],[data-feedback]')]
       .map(el => [Object.keys(el.dataset)[0], el]));
@@ -207,8 +210,8 @@ export class ZombiePerspective {
     }
     if (!this.canSwitch() || e.ctrlKey || e.altKey || e.metaKey || formField(e.target)) return true;
     const key = e.key.toLowerCase();
-    if (['w', 'a', 's', 'd'].includes(key)) this.keys.add(key);
-    if (key === 'k') this.renderer?.reset();
+    if (['w', 'a', 's', 'd', 'shift'].includes(key)) this.keys.add(key);
+    if (!e.repeat && (key === 'e' || key === 'k')) this.renderer?.access(key === 'k');
     if (!e.repeat && key === 'p') this.ui.action('pause');
     if (['1', '2', '4'].includes(key)) this.ui.action('speed', key);
     if (!e.repeat && ['5', '6', '7', '8'].includes(key)) {
@@ -329,6 +332,10 @@ export class ZombiePerspective {
 
   updateHud() {
     const hit = this.renderer.target;
+    const prompt = commanderPrompt(this.state, this.renderer.pose);
+    if (this.prompt.textContent !== prompt) this.prompt.textContent = prompt;
+    this.prompt.hidden = !prompt;
+    this.fade.style.opacity = commanderFade(this.renderer.pose);
     const { ui } = this;
     const pause = ui.api.pauseState();
     const alarm = !!ui.state.zombie.alarm?.active;

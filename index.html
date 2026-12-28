@@ -74,7 +74,8 @@
     </main>
   </div>
   <section id="zombie-commander" aria-label="Commander view" hidden>
-    <canvas tabindex="0" aria-label="Keep rooftop. WASD to walk, K to return to spawn."></canvas>
+    <canvas tabindex="0" aria-label="Commander view. WASD to walk, Shift to sprint, E to use the hatch or door, K to return to the roof."></canvas>
+    <div class="commander-fade" aria-hidden="true"></div>
     <div class="commander-hud">
       <div class="commander-info">
         <div><strong data-keep></strong><span data-stock></span><span data-horde></span></div>
@@ -94,7 +95,8 @@
         <strong data-command></strong>
       </div>
       <span class="commander-crosshair" aria-hidden="true"></span>
-      <span class="commander-hint">Click to look around · Esc releases</span>
+      <span class="commander-hint">Click to look around · Esc releases<br>WASD walk · Shift sprint · E hatch or door · K roof</span>
+      <span class="commander-prompt" hidden></span>
       <span class="commander-loading" role="status">Loading 3D view…</span>
     </div>
   </section>

@@ -35,6 +35,9 @@ export function pick(state, camera, tracks, pointer) {
   function intersects(x, y, h, bottom, half = .5) {
     box.min.set(x - half, bottom, y - half);
     box.max.set(x + half, h, y + half);
+    // A walkable blueprint or sloping stair can enclose the eye in its
+    // coarse pick box. Its exit face would mask everything beyond it.
+    if (box.containsPoint(ray.origin)) return false;
     if (!ray.intersectBox(box, point)) return false;
     const distance = point.distanceTo(ray.origin);
     if (distance >= nearest || distance < camera.near) return false;

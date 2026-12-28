@@ -148,6 +148,77 @@ async function enterPaused(page) {
   }), 'the Commander scene has rendered').toBe(true);
 }
 
+test('the paused commander descends, keeps the ground pose across views, ascends and returns with K', async ({ page }) => {
+  await startZombie(page);
+  await pauseSiege(page);
+  await enterPaused(page);
+  const before = await snapshot(page);
+  const spawn = await pose(page);
+  const prompt = page.locator('.commander-prompt');
+  const { ground, roof } = await readState(page, async () => {
+    const { doorNodes } = await import('/src/sim/zombie/graph.js');
+    return doorNodes();
+  });
+  const arrive = node => expect.poll(async () => {
+    const current = await pose(page);
+    return current.transition ? null : current.node;
+  }).toBe(node);
+  const descend = async () => {
+    await expect(prompt).toHaveText('E — Descend');
+    await page.keyboard.press('e');
+    await expect(prompt).toBeHidden();
+    await arrive(ground);
+  };
+
+  await expect(prompt).toBeVisible();
+  await descend();
+  const outside = await pose(page);
+  expect(outside.h).toBeLessThan(spawn.h);
+  await expect(prompt).toBeHidden();
+  await page.keyboard.press('Tab');
+  await expectTactical(page);
+  await commander(page).click();
+  await expectCommander(page);
+  expect(await pose(page)).toEqual(outside);
+
+  const canvas = page.locator('#zombie-commander canvas');
+  await canvas.click();
+  await pollPrecondition(() => canvas.evaluate(el => document.pointerLockElement === el),
+    'the browser granted pointer lock').toBe(true);
+  await canvas.evaluate(async el => {
+    const { CONFIG } = await import('/src/config.js');
+    const { yaw } = window.__commander.pose();
+    const sensitivity = document.querySelector('.commander-sensitivity input').valueAsNumber;
+    el.dispatchEvent(new MouseEvent('mousemove', { bubbles: true,
+      movementX: -yaw / (CONFIG.zombie.commander.lookSensitivity * sensitivity) }));
+  });
+  await expect(prompt).toHaveText('E — Ascend');
+  await page.keyboard.press('e');
+  await arrive(roof);
+  expect((await pose(page)).h).toBe(spawn.h);
+  await page.keyboard.press('Tab');
+  await expectTactical(page);
+  await pollPrecondition(() => canvas.evaluate(el => document.pointerLockElement !== el),
+    'the browser released pointer lock').toBe(true);
+  await commander(page).click();
+  await expectCommander(page);
+  await page.keyboard.press('k');
+  await expect.poll(() => pose(page)).toEqual(spawn);
+
+  await descend();
+  await page.keyboard.down('Shift');
+  await page.keyboard.down('w');
+  try {
+    await expect.poll(async () => (await pose(page)).y).toBeGreaterThan(outside.y);
+  } finally {
+    await page.keyboard.up('w');
+    await page.keyboard.up('Shift');
+  }
+  await page.keyboard.press('k');
+  await expect.poll(() => pose(page)).toEqual(spawn);
+  expect(await snapshot(page)).toEqual(before);
+});
+
 test('wall and keep roof feet follow the graph and a raised post carries over to Tactical', async ({ page }) => {
   await startZombie(page, { pieces: [['wall', 25, 24], ['stairs', 25, 24], ['wall', 26, 24], ['wall', 27, 24]] });
   await pauseSiege(page);

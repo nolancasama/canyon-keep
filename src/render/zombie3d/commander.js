@@ -1,6 +1,7 @@
 import * as THREE from '../../../vendor/three/three.module.js';
 import { CONFIG } from '../../config.js';
-import { commanderSpawn, clampCommander, toWorld } from './space.js';
+import { graph } from '../../sim/zombie/graph.js';
+import { commanderSpawn, walkCommander, useCommanderAccess, toWorld } from './space.js';
 import { CommanderWorld } from './commander-world.js';
 import { Atmosphere } from './atmosphere.js';
 import { Entities } from './entities.js';
@@ -30,33 +31,25 @@ export class CommanderRenderer {
     this.target = null;
     this.world = null;
     this.pose = null;
+    this.nav = null;
     this.state = null;
   }
 
-  reset() {
-    if (this.state) this.pose = commanderSpawn(this.state);
+  access(returnHome) {
+    if (this.pose) this.pose = useCommanderAccess(this.state, this.pose, returnHome);
   }
 
   look(dx, dy, sensitivity) {
-    if (!this.pose) return;
+    if (!this.pose || this.pose.transition) return;
     const rate = settings.lookSensitivity * sensitivity;
     this.pose.yaw += dx * rate;
     this.pose.pitch = THREE.MathUtils.clamp(this.pose.pitch - dy * rate, -pitchLimit, pitchLimit);
   }
 
   walk(keys, elapsed) {
-    if (!this.pose || !keys.size) return;
-    const forward = Number(keys.has('w')) - Number(keys.has('s'));
-    const right = Number(keys.has('d')) - Number(keys.has('a'));
-    const length = Math.hypot(forward, right);
-    if (!length) return;
-    const distance = settings.walkSpeed * elapsed / length;
-    const { x, y, yaw } = this.pose;
-    const sin = Math.sin(yaw), cos = Math.cos(yaw);
-    this.pose = clampCommander(this.state, this.pose, {
-      x: x + distance * (forward * sin + right * cos),
-      y: y + distance * (right * sin - forward * cos)
-    });
+    if (!this.pose) return;
+    this.pose = walkCommander(this.state, this.pose, keys, elapsed, this.nav);
+    this.nav = graph(this.state);
   }
 
   setHighEffects(high) {
@@ -76,7 +69,8 @@ export class CommanderRenderer {
     if (this.state !== state) {
       this.clear();
       this.state = state;
-      this.reset();
+      this.pose = commanderSpawn(state);
+      this.nav = graph(state);
       this.world = new CommanderWorld(this.scene, this.renderer.shadowMap.enabled, this.renderer);
       this.entities = new Entities(this.scene);
       this.effects = new Effects(this.scene);
@@ -98,7 +92,7 @@ export class CommanderRenderer {
     this.entities.update(state, fraction, selected, high);
     this.effects.update(state, this.entities.tracks, high);
     this.camera.updateMatrixWorld();
-    this.target = pointer ? pick(state, this.camera, this.entities.tracks, pointer) : null;
+    this.target = pointer && !this.pose.transition ? pick(state, this.camera, this.entities.tracks, pointer) : null;
     this.renderer.render(this.scene, this.camera);
     this.frameMs = elapsed * 1000;
   }
