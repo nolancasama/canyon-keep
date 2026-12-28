@@ -109,6 +109,7 @@ export class Effects {
     const { unit, position, yaw, shotAge } = track;
     const sniper = unit.kind === 'sniper';
     const start = new THREE.Vector3(position.x + .42 * Math.sin(yaw), position.y + .7, position.z + .42 * Math.cos(yaw));
+    if (unit.window) start.set(unit.x, unit.standHeight + .7, unit.y);
     if (unit.burst > 0) {
       const { range, coneDegrees } = CONFIG.zombie.flamer;
       const end = new THREE.Vector3(unit.x + range * Math.cos(unit.aim), .25, unit.y + range * Math.sin(unit.aim));

@@ -4271,6 +4271,32 @@ flight for arrows. The shared Tactical handlers issue orders and report
 refusals. High effects enables smoke and shadows after sustained fast
 frames unless the player has set a preference in the menu.
 
+### Keep garrison firing windows (2026-12-28)
+
+- Reserve garrison positions occupy discrete face-tile windows, starting over
+  the south door and proceeding clockwise, distributed around the perimeter.
+  Their standing height is 2.4; they fire outward from the window, without a
+  parapet lip or machicolation drop shot. Existing roof nodes still determine
+  position availability, and manually deployed roof soldiers retain their rules.
+- `garrisonFlag` is a presentation-only read model derived from living,
+  eligible reserves actually occupying usable positions; it is not stored.
+- A fixed-seed headless comparison (`test/garrison-balance-comparison.js`)
+  used a level 2 keep, six reserve archers, 32 stationary zombies on a radius
+  seven ring, and ten seconds of fire. The same fixture was run against the
+  old rooftop implementation (eye 4.6) and the window implementation (eye 3.5).
+  Blocked means initially in-range, forward-facing shooter/target pairs whose
+  line of sight returned obstructed or blind; kills are after ten seconds.
+
+  | Layout | Old blocked / candidates | Window blocked / candidates | Old kills | Window kills |
+  | --- | ---: | ---: | ---: | ---: |
+  | Open ground | 0 / 78 | 0 / 78 | 20 | 20 |
+  | Standard wall ring, radius 2–3 | 28 / 78 | 78 / 78 | 19 | 0 |
+  | High wall adjacent to west face | 4 / 78 | 10 / 78 | 19 | 19 |
+
+  These are controlled static-target measurements, not a prediction of a
+  moving siege. No balance values were changed to offset the lower firing eye.
+- Rejected: adding a new navigation floor inside the keep for the windows.
+
 ### Commander art direction and presentation (Claude, 2026-12-27)
 
 - **Look:** stylized low-poly, late-afternoon overcast. One shared

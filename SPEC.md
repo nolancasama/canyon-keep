@@ -3964,21 +3964,23 @@ alarm and saves follow one set of rules.
   `build` (job builder, the blueprint exists) and may carry `resume` on move
   and shelter. Finished orders are dropped when saving.
 
-### 16.46 Keep garrison defence (2026-12-24)
+### 16.46 Keep garrison defence (2026-12-24; windows 2026-12-28)
 
 Undeployed soldiers in `state.zombie.reserve` defend the keep from a limited
 number of firing positions. This replaces §16.19's "reserves cannot fight":
 they still cannot be targeted, damaged, occupy roofs or provide coverage.
 
 - **Capacity** follows the completed keep level only:
-  `garrison.positions` = 4 / 6 / 8 / 10 / 12 for levels 1-5 (level 5's value
-  is provisional). A keep upgrade under construction adds nothing; on
+  `garrison.positions` = 4 / 6 / 8 / 10 / 12 for levels 1-5. A keep upgrade
+  under construction adds nothing; on
   completion positions are recomputed and reserves fill the new ones.
 - **Positions** (`firingPositions`) are spread evenly round the keep's
-  perimeter, starting over the door on the south face and running clockwise,
-  each `garrison.inset` (0.22) tiles inside its face on a roof tile at roof
-  height. Each covers only the half-plane in front of its face, so where a
-  soldier stands matters. A position whose tile is not roof is unusable.
+  perimeter's face-tile centres, starting over the door on the south face and
+  running clockwise (west, north, east). The 2*(w+h) discrete slots lie
+  `garrison.windowOut` (0.02) tiles outside the face, at standing height
+  `garrison.windowFloor` (2.4); level 5 uses all 12 on a 3x3 keep. Each
+  covers only the half-plane in front of its face. A position is unusable
+  when its underlying keep tile no longer has a roof node.
 - **Who mans them** (`syncGarrison`, every tick and after every API call):
   living reserves of `garrison.kinds` (archer, sniper; a sniper only with
   rounds). A holder keeps its position; vacancies go to waiting soldiers in
@@ -3989,7 +3991,8 @@ they still cannot be targeted, damaged, occupy roofs or provide coverage.
 - **Firing** (`tickGarrison`, after deployed soldiers) uses the soldier's own
   weapon through the same routine as deployed soldiers (`fireWeapon`): range
   (`rangeOf` with the elevated bonus), line of sight via `shotCheck` from the
-  position (drop shots through the machicolations included), `chooseTarget` /
+  window, without a parapet lip test or drop shot; intervening obstacles still
+  block sight), `chooseTarget` /
   `sniperTarget` priorities (zombies nearest the keep by the horde's flow
   first), the soldier's cooldown, rounds, morale fire factor and the melee
   rule. One shot per cooldown, damage once, through `damageZombie`, so kills
@@ -4010,9 +4013,12 @@ they still cannot be targeted, damaged, occupy roofs or provide coverage.
   a / c, Reserves, Deployed elsewhere (Returning), Keep level, and a Recall
   Garrison button. Reserve roster marks *defending*; returning soldiers show
   ↩. The keep inspector shows positions manned. On the map, manned positions
-  show a small figure at the parapet, their arrows leave from it, a *KEEP a/c*
+  show a small figure at the window, their arrows leave from it, a *KEEP a/c*
   label sits above the *ROOF* label, and empty positions show as dotted rings
   while the keep or Garrison tab is in view.
+- **Flag read model.** `garrisonFlag(state)` returns `{raised, manned}` from
+  usable positions held by eligible living reserves. Waiting reserves and
+  deployed soldiers do not count; the flag is presentation only.
 - **Saves** stay v13 (`loophole` on reserves; `returning`, `recallBlocked` on
   deployed soldiers). The military cap is unchanged and separate.
 
