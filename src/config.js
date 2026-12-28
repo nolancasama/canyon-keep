@@ -356,7 +356,11 @@ CONFIG.zombie = {
   refunds: { current: 1, earlier: 0.75 },
   civilians: { speed:1.2, contactRadius:.6, contactSeconds:1, commuteCap:40 },
   keepHp: 2200, keepDamageFactor: 0.5, keepHeight: 3.5,
-  commander: { eyeHeight: .82, walkSpeed: 1.55, parapetInset: .24, fov: 74, lookSensitivity: .0025 },
+  // Commander movement (DESIGN_DECISIONS 2026-12-28): bodyRadius is the
+  // collision cylinder; hatchRadius / doorRadius are the trapdoor and keep-door
+  // prompt reach; transitionSeconds is the descend/ascend move.
+  commander: { eyeHeight: .82, walkSpeed: 1.55, sprintFactor: 1.8, parapetInset: .24, bodyRadius: .2,
+    hatchRadius: .55, doorRadius: .9, transitionSeconds: 1.1, fov: 74, lookSensitivity: .0025 },
   // buildSeconds: one builder's simulation time for the upgrade to this level
   // (worker construction, DESIGN_DECISIONS 2026-12-23). No siege requirement:
   // the previous level, salvage and builders are enough (DESIGN_DECISIONS 2026-12-23, resource-based keep).
@@ -405,12 +409,13 @@ CONFIG.zombie = {
   archerRate: 1, archerSpeed: 2, meleeRadius: 0.8, priorityRadius: 3,
   eyeHeight: 1, meleeFireFactor: 0.5,
   rescueRadius: 2, roofCapacity: 6,
-  // Keep garrison defence (SPEC §16.46, DESIGN_DECISIONS 2026-12-24): undeployed
-  // soldiers of these kinds man up to positions[keepLevel-1] firing positions
-  // spread round the keep's parapet, `inset` tiles inside its outer face. Each
-  // covers the half-plane in front of its own face. Level 5's value is
-  // provisional pending the separate keep-level decision.
-  garrison: { positions: [4, 6, 8, 10, 12], kinds: ['archer', 'sniper'], inset: 0.22 },
+  // Keep garrison defence (SPEC §16.46, DESIGN_DECISIONS 2026-12-24/28): undeployed
+  // soldiers of these kinds man up to positions[keepLevel-1] firing windows in
+  // the keep's upper faces, one per outer face-tile slot. A window shooter
+  // stands on an inner floor at windowFloor (eye windowFloor + archerEye) and
+  // shoots from windowOut tiles outside its face. Each covers the half-plane in
+  // front of its own face. Level 5's value is provisional.
+  garrison: { positions: [4, 6, 8, 10, 12], kinds: ['archer', 'sniper'], inset: 0.22, windowFloor: 2.4, windowOut: 0.02 },
   zombieSpeed: 1.35, speedVariation: 0.1,
   kinds: {
     shambler: { hp: 36, speedMultiplier: 1, wallDpsMultiplier: 1, unitDpsMultiplier: 1, corpseMass: 1 },
