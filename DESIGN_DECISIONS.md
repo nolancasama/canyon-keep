@@ -4329,3 +4329,22 @@ frames unless the player has set a preference in the menu.
   Claude-authored (user instruction); Codex built the perspective system,
   instancing, animation drivers, effects, picking, orders and the HUD against
   `models.js`'s frozen hierarchy contract.
+
+### 2026-12-28 — Commander movement and keep access (§16.47)
+
+The commander stands on a graph node. Completed geometry controls collision,
+so a blueprint leaves the ground open until construction finishes. Physical
+gate and drawbridge states govern passage. The body radius keeps the camera
+clear of blocked faces and the roof retains its parapet inset at unjoined
+edges. We rejected free roaming without graph edges because it would let the
+camera cross walls and drop off decks.
+
+E at the hatch or outside door uses a short camera transition with a fade.
+This connects the two landings without modelling an interior stair. K uses
+the same fade to return from outside the roof. Shift sprints. These controls
+run on real time, including during manual pause.
+
+When construction, closure or demolition invalidates the current node, a
+breadth-first search starts from its former connections and prefers the
+nearest standable node on the same layer, then ground. The camera moves to
+that surface over about 0.3 seconds.

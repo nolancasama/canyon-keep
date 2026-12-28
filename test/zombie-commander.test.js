@@ -2,7 +2,10 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { CONFIG } from '../src/config.js';
 import { graph, keepRoofNodes, doorNodes, surfaceHeight, centerOf, W, N } from '../src/sim/zombie/graph.js';
-import { clampCommander, commanderSpawn, roofArea, toWorld } from '../src/render/zombie3d/space.js';
+import {
+  clampCommander, commanderSpawn, commanderPrompt, commanderFade, useCommanderAccess,
+  walkCommander, commanderStandable, roofArea, toWorld
+} from '../src/render/zombie3d/space.js';
 import { zombieGame, zombie } from './zombie-helpers.js';
 import { createGame } from '../src/sim/campaign.js';
 import { Scene, PerspectiveCamera } from '../vendor/three/three.module.js';
@@ -152,8 +155,121 @@ test('spawn stands on the keep roof looking outward over its door', () => {
   const eye = toWorld(pose.x, pose.y, pose.h + CONFIG.zombie.commander.eyeHeight);
   assert.equal(eye.y, deck + CONFIG.zombie.commander.eyeHeight);
   const door = doorNodes().ground;
+  assert.equal(pose.node, doorNodes().roof);
+  assert.equal(pose.x, centerOf(door).x);
   const dx = door % W + .5 - pose.x, dy = Math.floor(door / W) + .5 - pose.y;
   assert.ok(Math.sin(pose.yaw) * dx - Math.cos(pose.yaw) * dy > 0);
+});
+
+function settlement(...structures) {
+  const keep = { x: 30, y: 30, w: 3, h: 3 };
+  return { zombie: { keep, structures: structures.map(piece => ({ hp: 100, ...piece })), structureRevision: 0 } };
+}
+
+function standing(state, node) {
+  return { ...centerOf(node), node, h: surfaceHeight(state, node), yaw: 0, pitch: 0 };
+}
+
+test('physical movement slides past walls, crosses open auto gates and ignores blueprints', () => {
+  const state = settlement({ type: 'wall', x: 22, y: 20 }, { type: 'gate', x: 21, y: 20, mode: 'auto', open: true });
+  const z = state.zombie;
+  z.blueprints = [{ tiles: [{ x: 20, y: 20 }], pieces: [{ type: 'wall', x: 20, y: 20 }] }];
+  const start = standing(state, 20 * W + 20);
+  const across = clampCommander(state, start, { x: 25, y: 20.5 });
+  assert.equal(across.node, start.node + 1);
+  assert.equal(across.x, 22 - CONFIG.zombie.commander.bodyRadius);
+  const slide = clampCommander(state, across, { x: 23, y: 20.7 });
+  assert.equal(slide.x, across.x);
+  assert.ok(slide.y > across.y);
+  z.structures[1].motion = { to: 'closed' };
+  assert.equal(clampCommander(state, start, { x: 21.5, y: 20.5 }).node, start.node);
+  const relocated = walkCommander(state, across, new Set(), .3);
+  assert.ok(commanderStandable(graph(state), relocated.node));
+  assert.notEqual(relocated.node, across.node);
+  const camera = new PerspectiveCamera(74, 1, .025, 90);
+  camera.position.set(start.x, .82, start.y);
+  camera.lookAt(20.5, 0, 22.5);
+  camera.updateMatrixWorld();
+  assert.equal(pick(state, camera, new Map(), { x: 0, y: 0 }).y, 22);
+});
+
+test('stairs interpolate across the tile, join decks and only open to ground at the entrance', () => {
+  for (const type of ['stairs', 'walkwaystairs']) {
+    const state = settlement({ type, x: 20, y: 20, dir: 's' }, { type: 'walkway', x: 20, y: 19 });
+    const foot = standing(state, 21 * W + 20);
+    const middle = clampCommander(state, foot, { x: 20.5, y: 20.5 });
+    const deck = clampCommander(state, middle, { x: 20.5, y: 18 });
+    assert.equal(middle.node, N + foot.node - W);
+    assert.equal(middle.h, CONFIG.zombie.wallHeight / 2);
+    assert.equal(deck.node, middle.node - W);
+    assert.equal(deck.y, 19 + CONFIG.zombie.commander.bodyRadius);
+    assert.equal(clampCommander(state, deck, foot).node, foot.node);
+    const side = standing(state, 20 * W + 19);
+    assert.equal(clampCommander(state, side, middle).node, side.node);
+  }
+});
+
+test('keep joins and ditches follow the graph, with no walking off decks or down the keep stair', () => {
+  const state = settlement({ type: 'wall', x: 29, y: 31 }, { type: 'ditch', x: 31, y: 34 });
+  const roof = standing(state, N + 31 * W + 30);
+  const wall = clampCommander(state, roof, { x: 28, y: 31.5 });
+  assert.equal(wall.node, roof.node - 1);
+  assert.equal(clampCommander(state, wall, roof).node, roof.node);
+  const door = standing(state, doorNodes().ground);
+  assert.equal(clampCommander(state, door, commanderSpawn(state)).node, door.node);
+  const ditch = clampCommander(state, door, { x: door.x, y: door.y + 1 });
+  assert.equal(ditch.h, surfaceHeight(state, ditch.node));
+  assert.ok(ditch.h < 0);
+  assert.equal(clampCommander(state, ditch, door).h, door.h);
+});
+
+test('completion and a rising drawbridge relocate to valid surfaces even without walking input', () => {
+  const state = settlement({ type: 'drawbridge', x: 22, y: 20 }, { type: 'wall', x: 23, y: 20 });
+  const z = state.zombie, previous = graph(state);
+  const start = standing(state, 20 * W + 20);
+  const bridge = standing(state, N + start.node + 2);
+  z.structures.push({ type: 'wall', x: 20, y: 20, hp: 100 });
+  z.structures[0].motion = { to: 'raised' };
+  z.structureRevision++;
+  const moving = walkCommander(state, start, new Set(), .1, previous);
+  assert.equal(moving.transition.kind, 'relocate');
+  assert.ok(moving.h >= CONFIG.zombie.wallHeight);
+  const safe = walkCommander(state, moving, new Set(), .2);
+  assert.ok(!safe.transition && safe.node < N && commanderStandable(graph(state), safe.node));
+  const wall = walkCommander(state, bridge, new Set(), .3, previous);
+  assert.equal(wall.node, bridge.node + 1);
+  z.structures[1].destroyed = true;
+  z.structureRevision++;
+  const ground = walkCommander(state, wall, new Set(), .3);
+  assert.equal(ground.node, wall.node - N);
+});
+
+test('hatch and door transitions lock walking, fade, and restore the outward roof pose', () => {
+  const state = settlement(), spawn = commanderSpawn(state);
+  const { transitionSeconds, walkSpeed, sprintFactor } = CONFIG.zombie.commander;
+  const keys = new Set(['shift', 'w']);
+  assert.equal(commanderPrompt(state, spawn), 'E — Descend');
+  const descent = useCommanderAccess(state, spawn);
+  const sinking = walkCommander(state, descent, keys, transitionSeconds * .4);
+  assert.equal(sinking.y, centerOf(doorNodes().roof).y);
+  assert.ok(sinking.h < spawn.h);
+  assert.equal(commanderPrompt(state, sinking), '');
+  const dark = walkCommander(state, descent, keys, transitionSeconds / 2);
+  assert.equal(commanderFade(dark), 1);
+  const outside = walkCommander(state, dark, keys, transitionSeconds / 2);
+  assert.equal(outside.node, doorNodes().ground);
+  assert.equal(commanderFade(outside), 0);
+  assert.equal(commanderPrompt(state, outside), '');
+  const facing = { ...outside, yaw: outside.yaw + Math.PI };
+  assert.equal(commanderPrompt(state, facing), 'E — Ascend');
+  const ascent = useCommanderAccess(state, facing);
+  assert.deepEqual(walkCommander(state, ascent, keys, transitionSeconds), spawn);
+  const sprint = walkCommander(state, outside, keys, .5);
+  assert.ok(Math.abs(sprint.y - outside.y - walkSpeed * sprintFactor / 2) < 1e-8);
+  assert.equal(commanderPrompt(state, { ...sprint, yaw: facing.yaw }), '');
+  const home = useCommanderAccess(state, sprint, true);
+  assert.ok(home.transition);
+  assert.deepEqual(walkCommander(state, home, keys, transitionSeconds), spawn);
 });
 
 test('roof movement slides along edges and stays inside all four corners', () => {

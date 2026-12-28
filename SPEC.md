@@ -4040,12 +4040,31 @@ simulation clock and one save; only the renderer differs. DESIGN_DECISIONS
 - **The commander** is a camera, not a unit (no health, weapon or targeting).
   It spawns on the keep roof by the door-side parapet, eyes
   `CONFIG.zombie.commander.eyeHeight` above the roof's graph `deckHeight`,
-  facing out over the door. WASD walks, clamped to the roof tiles inset from
-  the parapet; the mouse looks under pointer lock (the first click captures;
-  Esc releases, a second Esc opens the menu); K returns to the spawn. The
-  pose is kept per campaign in memory, so switching back restores it; it is
-  not saved. P and 1/2/4 work as in Tactical; Tactical's map keys are off.
+  centred above the door and looking out and slightly down. WASD walks and
+  holding Shift multiplies speed by `sprintFactor`. The mouse looks under
+  pointer lock (the first click captures, Esc releases, a second Esc opens
+  the menu). K returns to the spawn instantly on the roof and with a fade
+  elsewhere. Switching views preserves the pose in memory for the current
+  campaign. The save excludes it. P and 1/2/4 work as in Tactical.
+  Tactical's map keys are off.
   The menu adds mouse sensitivity and a High effects toggle.
+- **Movement (2026-12-28).** The pose tracks a ground or deck graph node.
+  A cylinder of radius `bodyRadius` slides along blocked faces. The keep
+  uses `parapetInset` where there is no deck join. Completed geometry
+  determines passage. Blueprints leave ground walkable and supply no deck.
+  Open gates pass, closing or closed gates block. Ditches use `surfaceHeight`.
+  Equal-height decks and keep joins connect, including salvage roofs and
+  lowered drawbridges. Completed stairs and walkway stairs connect at their
+  entrance, with height interpolated across the tile. No falls, ramps,
+  vaults, climbs or automatic gate requests. If the surface becomes invalid,
+  a breadth-first search finds the nearest standable node, preferring the
+  same layer and otherwise ground. Relocation takes about 0.3 seconds.
+- **Keep access.** Within `hatchRadius` of the roof trapdoor, E descends
+  to the outside door tile. Within `doorRadius` of that tile on the ground,
+  facing the keep (dot product above 0.3), E ascends. Both end facing
+  outward. The camera approaches the entrance, fades to dark and fades
+  back in over `transitionSeconds`. Movement and look inputs are locked
+  during travel. Walking and transitions use real time even while paused.
 - **The world** is built from the current state: terrain, roads and buried
   streets, reclaimed ground, wrecks and street furniture, salvage sites and
   buildings, every structure type at its graph height, construction
@@ -4068,5 +4087,4 @@ simulation clock and one save; only the renderer differs. DESIGN_DECISIONS
   resources, population, military, horde timer, top alerts, the target's
   condition or construction progress, and Alarm / Pause / Tactical buttons.
   Building, area designations, groups and conditional orders stay Tactical.
-- **Not yet:** walking off the roof (internal stair, ground, walls), spatial
-  audio, commander combat.
+- **Not yet:** spatial audio and commander combat.
