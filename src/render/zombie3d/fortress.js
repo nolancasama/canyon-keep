@@ -7,10 +7,9 @@ import {
 
 const C = CONFIG.zombie;
 import { surface } from './materials.js';
-import { firingPositions } from '../../sim/zombie/garrison.js';
+import { firingPositions, garrisonFlag } from '../../sim/zombie/garrison.js';
 
-// Until the garrison read model lands: any manned firing position raises it.
-const flagRaised = state => (state.zombie.reserve ?? []).some(a => a.hp > 0 && a.loophole !== undefined);
+const flagRaised = state => garrisonFlag(state).raised;
 
 // Surface kinds carry world-space detail (materials.js); the hex is the mean.
 const stone = surface('masonry', 0x8d8b80), cap = surface('masonry', 0xaaa595), iron = surface('metal', 0x4a4f50);

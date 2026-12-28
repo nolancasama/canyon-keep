@@ -3,10 +3,9 @@ import { ZOMBIE_MAP, ZOMBIE_SIZE } from '../data/zombie/map.js';
 import { drawNavigation } from './zombie-navigation.js';
 import { graph, surfaceHeight, isTall, rampThreshold } from '../sim/zombie/graph.js';
 import { dropOrigin, rangeOf } from '../sim/zombie/combat.js';
-import { usablePositions } from '../sim/zombie/garrison.js';
+import { usablePositions, garrisonFlag } from '../sim/zombie/garrison.js';
 
-// Until the garrison read model lands: any manned firing position raises it.
-const flagRaised = state => (state.zombie.reserve ?? []).some(a => a.hp > 0 && a.loophole !== undefined);
+const flagRaised = state => garrisonFlag(state).raised;
 import { pressureStatus } from '../sim/zombie/pressure.js';
 import { logistics, buildingAccess } from '../sim/zombie/logistics.js';
 import { rubbleVariant, isFertile, fertileFootprint } from '../sim/zombie/terrain.js';

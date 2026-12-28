@@ -20,7 +20,14 @@ function toolFor(c) {
 
 function facing(track, target) {
   const { x, y, dx, dy, unit, type } = track;
-  if (unit.window) return Math.atan2(unit.nx, unit.ny);
+  if (unit.window) {
+    // A window shooter turns toward its target within the opening's arc.
+    const out = Math.atan2(unit.nx, unit.ny);
+    if (!target) return out;
+    let turn = Math.atan2(target.x - x, target.y - y) - out;
+    turn = Math.atan2(Math.sin(turn), Math.cos(turn));
+    return out + Math.max(-.55, Math.min(.55, turn));
+  }
   const step = unit.climb?.to ?? unit._step;
   if (unit.burst > 0) return Math.PI / 2 - unit.aim;
   if (target && (unit._act === 'melee' || track.firing)) return Math.atan2(target.x - x, target.y - y);
