@@ -1,7 +1,38 @@
 # Current State
 
 ## Status
-**Commander Mode (2026-12-27, latest).** A first-person 3D view (Three.js
+**Keep, commander and planning update (2026-12-28, latest).** The user's
+7-section plan plus mid-task art decisions (DESIGN_DECISIONS 2026-12-28, three
+entries; SPEC §16.40 area, §16.46, §16.47).
+- **Commander walks the settlement:** E at the roof hatch descends, E at the
+  door (facing the keep) ascends, K returns to the roof; Shift sprints.
+  Collision on completed geometry only (open gates pass, closed block; stairs,
+  walls, walkways, bridges, salvage roofs); relocation when the world changes
+  underfoot. Pure movement in `src/render/zombie3d/space.js`.
+- **Keep:** a fortified concrete apartment block with a low roof parapet
+  (no crenellations, no level-3 screen). The garrison fires from top-storey
+  windows (sim stand 2.4, eye 3.5); capacities 4/6/8/10/12 unchanged; unused
+  window slots are plated over. Garrison flag on the NW corner, both views.
+- **Blueprints:** every conversion of a finished piece also works on its plan
+  (catalog difference, labour carried in seconds); gates/stairs/spans can be
+  planned on unfinished supports; spans wait for supports and are cancelled
+  with a refund if one is lost; undo/redo cover it.
+- **Rifleman:** the basic soldier is shown and named Rifleman (internal kind
+  `archer`); tracers and muzzle flashes; Tactical windows show rifle barrels.
+- **Steel walls** look like junk ramparts (corrugated sheet over debris);
+  concrete walls and stairs are cast concrete.
+- Tests: `npm run test:zombie` 753/753 (one timing-budget test,
+  flamethrower ms/tick, failed once under parallel load and passed on
+  rerun); `npm run e2e` 58/58 on hardware Chromium (Apple A18 Pro, Metal);
+  screenshots from `tests/visual/zombie-keep-windows.spec.js` and
+  `zombie-commander-art.spec.js` reviewed at 1366×768. Blueprint
+  no-minting also checked by a 10 000-operation random run (not committed).
+- **Not playtested.** Questions: does the window garrison's dead ground
+  behind a close ring wall make it too weak (static test: 19 → 0 kills with a
+  ring 1-2 tiles out)? Is walking the ground useful or just scenery? Do
+  players find E at the hatch? Do conversions on plans feel natural?
+
+**Commander Mode (2026-12-27).** A first-person 3D view (Three.js
 r188, vendored in `vendor/three/`, lazy-loaded) of the same Zombie Siege
 campaign; Tab / the map's "Commander view" overlay / the HUD switch views
 without touching the clock or pause. Commander walks the keep roof, picks
@@ -1244,15 +1275,16 @@ No browser suites, controller acceptance checks or screenshots were run/produced
 UI layout at 1366×768 and final aesthetics remain for controller/Claude review.
 
 ## Known Issues / Next Steps
-- **Commander Mode next (plan stage 5):** walking off the roof (keep stair,
-  ground, walls and walkways) once roof collision has been played; spatial
-  audio; atmosphere options. Known limits: the pose is not saved; review
+- **Commander Mode next:** spatial audio; atmosphere options; fog of war is
+  not revealed by the commander walking out (by design so far: ask). Known
+  limits: the pose is not saved; walking does not collide with units or
+  rooftop props (flagpole, vents); review
   cameras in the art spec write the renderer pose directly (evidence only);
   near the camera the world-space masonry joints can line up across
   different surfaces; ground views looking north are backlit by design.
 - **2026-12-23 keep technology / buried streets need a playtest** (questions
   above). Known limits: stairs → high stairs and connector → high connector
-  in place are not offered (raise the wall first; DESIGN_DECISIONS
+  in place are not offered (also not on blueprints) (raise the wall first; DESIGN_DECISIONS
   2026-12-23). Old saves past Siege 3 with a level-1 keep lose access to
   advanced building until they upgrade (by design). Industrial production
   chains for advanced weapons are deferred (plan §21).

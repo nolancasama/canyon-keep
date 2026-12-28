@@ -937,7 +937,7 @@ test('zombie renderer: delayed hover tooltip reports the soldier without mutatin
   const texts=()=>calls.filter(c=>c.method==='fillText').map(c=>c.args[0]);
   renderer.soldierTooltip(context,state,ui);assert.deepEqual(texts(),[]);
   ui.hoverElapsed=.35;renderer.soldierTooltip(context,state,ui);
-  assert.match(texts()[0],/Archer.*HP/);assert.match(texts()[1],/Morale/);assert.match(texts()[2],/North Watch.*Post/);
+  assert.match(texts()[0],/Rifleman.*HP/);assert.match(texts()[1],/Morale/);assert.match(texts()[2],/North Watch.*Post/);
   for(const pending of ['drag','box','deploy','pan','pinch','movePending','fallbackPending']){
     calls.length=0;renderer.soldierTooltip(context,state,{...ui,[pending]:true});assert.deepEqual(texts(),[],pending);
   }

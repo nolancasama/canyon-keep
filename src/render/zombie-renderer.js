@@ -97,8 +97,11 @@ export function soldierGeometry(stateOrGraph, unit) {
   const left=x-(unit.kind==='flamer'?7:5)*s,right=x+(unit.kind==='sniper'?10:unit.kind==='flamer'?8:8.5)*s;
   return {x,y,centerX:x,centerY:y-7.5*s,left,right,top:y-15*s,bottom:y,radius:Math.max(right-x,x-left,7.5*s)};
 }
-// Window positions carry their standing height independently of the roof.
-const garrisonFeet=p=>({x:p.x*TILE,y:p.y*TILE-p.h*HEIGHT_PX+2});
+// A firing window on the keep as the Tactical view draws it (roof at ground
+// level, the south face as a strip at its foot), and its rifle's muzzle.
+const windowPoint=(k,p)=>({x:p.face==='west'?k.x*TILE+1:p.face==='east'?(k.x+k.w)*TILE-1:p.x*TILE,
+  y:p.face==='north'?k.y*TILE+1:p.face==='south'?(k.y+k.h)*TILE-7.5:p.y*TILE-3});
+const barrelTip=(k,p)=>{const g=windowPoint(k,p);return{x:g.x+p.nx*6,y:g.y+p.ny*5};};
 const climbProgress=unit=>1-Math.max(0,unit.climb.remaining)/(unit.climb.total??CONFIG.zombie.climbSeconds);
 const unitX=unit=>unit.climb?nodeX(unit.climb.from)+(nodeX(unit.climb.to)-nodeX(unit.climb.from))*climbProgress(unit):unit.x*TILE;
 const unitY=(nav,unit,base=0)=>(unit.climb?nodeY(unit.climb.from)+(nodeY(unit.climb.to)-nodeY(unit.climb.from))*climbProgress(unit):unit.y*TILE)-base-surfaceHeight(nav,unit)*HEIGHT_PX;
@@ -224,7 +227,7 @@ export class ZombieRenderer {
       c.strokeStyle = '#ffe4a0d0'; c.lineWidth = 1; c.setLineDash([5, 3]); c.strokeRect(x + .5, y + .5, w, h); c.setLineDash([]);
     }
     if (ui.selectedIds?.size > 1) {
-      const text = `${ui.selectedIds.size} ARCHERS SELECTED`;
+      const text = `${ui.selectedIds.size} SOLDIERS SELECTED`;
       c.font = '600 12px system-ui'; const w = c.measureText(text).width + 20;
       c.fillStyle = '#1b2b23e6'; c.fillRect(view.width - w - 14, 12, w, 24);
       this.label(c, text, view.width - w / 2 - 14, 28, '#ffe4a0', '600 12px system-ui');
@@ -1134,13 +1137,32 @@ export class ZombieRenderer {
     const compromised = component >= 0 && ui.observation?.compromisedComponents.includes(component);
     c.fillStyle = '#18231c80'; c.fillRect(x + 3, y + 5, TILE, TILE);
     const high=s.type==='highwall'||s.type==='highstairs'||s.type==='highconnector',lift=high?4:0,connector=s.type==='connector'||s.type==='highconnector';
-    c.fillStyle = high?'#475463':'#626c62'; c.fillRect(x, y + 4-lift, TILE, 16+lift);
-    line(c, x, y + 14, x + TILE, y + 14, '#39493e'); line(c, x + 10, y + 14, x + 10, y + 19, '#39493e');
-    c.fillStyle = compromised ? '#a35950' : connector ? (high ? '#b0a77f' : '#a1956b') : high?'#b4c2ce':'#b6b398'; c.fillRect(x, y + 1-lift, TILE, 11);
-    c.strokeStyle = high?'#2e4052':'#4b564b'; c.lineWidth = 1; c.strokeRect(x + .5, y + 1.5-lift, 19, 11);
-    c.fillStyle = compromised ? '#f1937b' : '#e0d5ad';
-    for (let i = 0; i < 4; i++) c.fillRect(x + i * 5, y-lift, 3.5, 4);
-    if(high){line(c,x,y+10,x+TILE,y+10,'#344659',2);line(c,x+2,y-3,x+18,y-3,'#e1edf0',1.5);}
+    if (high) {
+      // Concrete wall: cast slabs with a pale coping.
+      c.fillStyle = '#5d6264'; c.fillRect(x, y + 4-lift, TILE, 16+lift);
+      line(c, x, y + 14, x + TILE, y + 14, '#3f4546'); line(c, x + 10, y + 14, x + 10, y + 19, '#3f4546');
+      c.fillStyle = compromised ? '#a35950' : connector ? '#b0a77f' : '#b9bcb6'; c.fillRect(x, y + 1-lift, TILE, 11);
+      c.strokeStyle = '#41494b'; c.lineWidth = 1; c.strokeRect(x + .5, y + 1.5-lift, 19, 11);
+      c.fillStyle = compromised ? '#f1937b' : '#d9dbd2';
+      for (let i = 0; i < 4; i++) c.fillRect(x + i * 5, y-lift, 3.5, 4);
+    } else {
+      // Steel wall (DESIGN_DECISIONS 2026-12-28): an improvised rampart of
+      // packed debris behind corrugated sheets, a steel walk on top and a
+      // ragged breastwork of sheet offcuts. Variation is seeded by tile.
+      const seed = (s.x * 7 + s.y * 13) % 5;
+      for (let i = 0; i < 7; i++) { c.fillStyle = (i + seed) % 3 ? '#7d4c36' : '#7f8784'; c.fillRect(x + i * 2.9, y + 11, 2.2, 9); }
+      line(c, x, y + 11, x + TILE, y + 11, '#3a2f27', 1);
+      c.fillStyle = '#2e2a25'; c.fillRect(x + 1, y + 19, 5, 2); c.fillRect(x + 12, y + 18.5, 6, 2.5);
+      c.fillStyle = compromised ? '#a35950' : connector ? '#8e8466' : '#6a6a62'; c.fillRect(x, y + 1, TILE, 10);
+      c.fillStyle = '#56544d'; c.fillRect(x + 3 + seed, y + 4, 5, 3); c.fillRect(x + 11, y + 6 - seed % 2, 4, 2);
+      c.strokeStyle = '#2e2c28'; c.lineWidth = 1; c.strokeRect(x + .5, y + 1.5, 19, 9.5);
+      for (let i = 0; i < 3; i++) {
+        const tall = 3 + (seed + i * 2) % 3;
+        c.fillStyle = compromised ? '#f1937b' : (seed + i) % 2 ? '#9a6246' : '#a7aea9';
+        c.fillRect(x + 1 + i * 6.5, y + 2 - tall, 4.6, tall + 1);
+      }
+    }
+    if(high){line(c,x,y+10,x+TILE,y+10,'#41494b',2);line(c,x+2,y-3,x+18,y-3,'#eceee8',1.5);}
     if (s.type === 'stairs'||s.type === 'highstairs') this.stairs(c,s);
     if (connector) this.connectorMark(c, x, y, lift);
     if (s.hp < s.maxHp) { c.fillStyle = '#242e26'; c.fillRect(x + 2, y + 20, 16, 2); c.fillStyle = '#e5a479'; c.fillRect(x + 2, y + 20, 16 * s.hp / s.maxHp, 2); }
@@ -1471,59 +1493,53 @@ export class ZombieRenderer {
     for(let n=0;n<N;n++)if(this.nav.deckHeight[n]){const count=data.deckCounts[n],x=(n%ZOMBIE_SIZE)*TILE,y=Math.floor(n/ZOMBIE_SIZE)*TILE-this.nav.deckHeight[n]*HEIGHT_PX+10;c.fillStyle=count?'#75f0d7':'#f0846b';c.fillRect(x+6,y+1,8,4);c.strokeStyle='#172b29';c.lineWidth=1;c.strokeRect(x+5.5,y+.5,9,5);}
   }
 
+  // The keep as a fortified apartment block seen from above (DESIGN_DECISIONS
+  // 2026-12-28): a flat concrete roof inside a low parapet, its south face
+  // showing the storeys, and each keep level's improvised armour.
   keep(c, k) {
     const x = k.x * TILE, y = k.y * TILE, w = k.w * TILE, h = k.h * TILE;
+    const level = k.level ?? 1, front = 9;
     c.fillStyle = '#16221b80'; c.fillRect(x + 5, y + 8, w + 2, h + 2);
-    const level = k.level ?? 1;
-    // Extra masonry is decorative: the roof and all navigation stay in place.
-    // Nothing rises above the roof's low rim at any level (DESIGN_DECISIONS 2026-12-28).
-    // Machicolations (SPEC §16.3): a corbelled gallery standing proud of all
-    // four faces, its floor pierced by dark openings between the corbels.
-    // North, west and east are drawn under the keep's top, so only the
-    // projecting band shows; the south one hangs on the visible front face.
-    const out = 4;
-    const gallery = (gx, gy, len, across) => {
-      const rect = (a, b, la, lb) => across ? c.fillRect(gx + a, gy + b, la, lb) : c.fillRect(gx + b, gy + a, lb, la);
-      c.fillStyle = '#5d685f'; rect(0, 0, len, out);
-      c.fillStyle = '#121915'; for (let s = 3; s + 5 <= len - 2; s += 10) rect(s, 1, 5, out - 1);
-      c.fillStyle = '#b9bea5'; for (let s = 0; s <= len - 2; s += 10) rect(s, 0, 2, out);
-    };
-    gallery(x - out, y - out, w + 2 * out, true);
-    gallery(x - out, y - out, h - 3 + out, false); gallery(x + w, y - out, h - 3 + out, false);
-    c.fillStyle = '#69776c'; c.fillRect(x, y + 6, w, h - 3);
-    c.fillStyle = '#a1ab94'; c.fillRect(x, y, w, h - 7);
-    c.strokeStyle = '#d1d4b3'; c.lineWidth = 2; c.strokeRect(x + 5, y + 5, w - 10, h - 17);
-    c.fillStyle = '#536b63'; c.fillRect(x + 9, y + 9, w - 18, h - 25);
-    gallery(x - out, y + h - 4, w + 2 * out, true);
-    // A low rim round an open observation deck.
-    c.fillStyle = '#d5cfaa';
-    c.fillRect(x, y - 1, w, 3); c.fillRect(x, y + h - 9, w, 3); c.fillRect(x - 1, y - 1, 3, h - 7); c.fillRect(x + w - 2, y - 1, 3, h - 7);
-    // Firing windows in the front face: open while the keep's level provides
-    // a position there, bricked up otherwise.
-    for (let i = 0; i < k.w; i++) {
-      const open = this.windowOpen?.has(`${k.x + i},south`);
-      c.fillStyle = open ? '#121915' : '#5a665e'; c.fillRect(x + i * TILE + 7, y + h - 6, 6, 4);
-      if (level >= 3) { c.fillStyle = '#b9bea5'; c.fillRect(x + i * TILE + 6, y + h - 7, 8, 1.2); }
+    // Junk bastions sit behind the block at the corners (level 5).
+    if (level >= 5) {
+      for (const [bx, by] of [[x - 7, y - 7], [x + w - 7, y - 7], [x - 7, y + h - 13], [x + w - 7, y + h - 13]]) {
+        c.fillStyle = '#6f6c63'; c.fillRect(bx, by, 14, 14);
+        c.fillStyle = '#9b8a63'; c.fillRect(bx + 1, by + 3, 12, 3); c.fillRect(bx + 1, by + 7, 12, 3);
+        for (let i = 0; i < 4; i++) { c.fillStyle = i % 2 ? '#8a918e' : '#8d5a3f'; c.fillRect(bx + i * 3.5, by - 2 + (i % 2), 3, 3); }
+      }
     }
-    if (level >= 2) {
-      c.fillStyle = '#465851'; c.fillRect(x + 2, y + 2, w - 4, 2); c.fillRect(x + 2, y + h - 12, w - 4, 2);
+    // South face: three storeys of concrete, slab lines and windows.
+    c.fillStyle = '#6f6c63'; c.fillRect(x, y + h - front, w, front);
+    line(c, x, y + h - front + 3, x + w, y + h - front + 3, '#a19c8f', 1);
+    line(c, x, y + h - front + 6, x + w, y + h - front + 6, '#a19c8f', 1);
+    for (let i = 0; i < k.w; i++) {
+      const wx = x + i * TILE;
+      const open = this.windowOpen?.has(`${k.x + i},south`);
+      c.fillStyle = open ? '#121915' : '#7d4c36'; c.fillRect(wx + 7, y + h - front, 6, 3);
+      c.fillStyle = '#9a7a55'; c.fillRect(wx + 6.5, y + h - front + 4, 7, 1.2);
+      if (level >= 2) { for (let r = 0; r < 6; r++) { c.fillStyle = r % 2 ? '#8a918e' : '#7d4c36'; c.fillRect(wx + 1 + r * 3.1, y + h - 2.5, 2, 2.5); } }
+      if (level >= 4) { c.fillStyle = '#5a6461'; c.fillRect(wx + 2, y + h - front + 3.5, 3.5, 2.5); c.fillRect(wx + 14.5, y + h - front + 3.5, 3.5, 2.5); }
+    }
+    // Flat roof: concrete, tar-sealed seams, a low parapet and murder holes.
+    c.fillStyle = '#7b7972'; c.fillRect(x, y, w, h - front);
+    for (let i = 1; i < k.w; i++) line(c, x + i * TILE, y + 2, x + i * TILE, y + h - front - 1, '#2b2c2a', .8);
+    for (let i = 1; i < k.h; i++) line(c, x + 2, y + i * TILE - 3, x + w - 2, y + i * TILE - 3, '#2b2c2a', .8);
+    c.strokeStyle = '#a7a296'; c.lineWidth = 2.4; c.strokeRect(x + 1.2, y + 1.2, w - 2.4, h - front - 2.4);
+    c.fillStyle = '#1d1f1c';
+    for (let i = 0; i < k.w; i++) { c.fillRect(x + i * TILE + 4, y + 3, 3, 1.4); c.fillRect(x + i * TILE + 13, y + 3, 3, 1.4); c.fillRect(x + i * TILE + 4, y + h - front - 4.4, 3, 1.4); c.fillRect(x + i * TILE + 13, y + h - front - 4.4, 3, 1.4); }
+    // Rooftop clutter in the south-east corner: a vent box and a cowl.
+    c.fillStyle = '#8a918e'; c.fillRect(x + w - 15, y + h - front - 13, 8, 6);
+    c.fillStyle = '#5a6461'; c.fillRect(x + w - 15, y + h - front - 13, 8, 1.5);
+    circle(c, x + w - 4.5, y + h - front - 6, 1.8, '#7d4c36');
+    // Razor wire coiled along the parapet (level 3).
+    if (level >= 3) {
+      c.strokeStyle = '#c3c8c4'; c.lineWidth = .8; c.beginPath();
+      for (let i = 0; i <= w; i += 3) c.lineTo(x + i, y - .5 + (i / 3 % 2 ? 1.6 : -.6));
+      c.stroke();
     }
     if (level >= 4) {
       const mounts = level >= 5 ? [[6, 6], [w - 6, 6], [6, h - 16], [w - 6, h - 16]] : [[6, 6], [w - 6, 6]];
       for (const [mx, my] of mounts) { c.fillStyle = '#34443d'; c.beginPath(); c.arc(x + mx, y + my, 4, 0, Math.PI * 2); c.fill(); c.strokeStyle = '#c1c4a5'; c.lineWidth = 1; c.stroke(); }
-    }
-    // Industrial fortress: riveted steel plating on the front face.
-    if (level >= 4) {
-      c.fillStyle = '#4e5a58'; c.fillRect(x + 4, y + h - 7, w - 8, 4);
-      c.fillStyle = '#9aa39a'; for (let i = 0; i < 8; i++) c.fillRect(x + 7 + i * (w - 14) / 7, y + h - 6, 1.5, 1.5);
-    }
-    // Citadel: squat corner bastions (decorative; the roof is unchanged).
-    if (level >= 5) {
-      c.strokeStyle = '#d1d4b3'; c.lineWidth = 2; c.strokeRect(x + 2, y + 1, w - 4, h - 11);
-      for (const [bx, by] of [[x - 6, y - 6], [x + w - 6, y - 6], [x - 6, y + h - 14], [x + w - 6, y + h - 14]]) {
-        c.fillStyle = '#5f6d63'; c.fillRect(bx, by, 12, 12); c.fillStyle = '#b8bd9f'; c.fillRect(bx + 1, by + 1, 10, 3);
-        c.fillStyle = '#26302b'; c.fillRect(bx + 4, by + 6, 4, 3);
-      }
     }
   }
 
@@ -1815,7 +1831,7 @@ export class ZombieRenderer {
     if (ui.hoverUnitId == null || (ui.hoverElapsed ?? 0) < .35 || ui.drag || ui.box || ui.deploy || ui.pan || ui.pinch || ui.movePending || ui.fallbackPending || ui.command?.picking || ui.command?.pick) return;
     const a = state.zombie.archers.find(unit => unit.id === ui.hoverUnitId && unit.hp > 0);
     if (!a) return;
-    const kind = {archer:'Archer',sniper:'Sniper',flamer:'Flamethrower'}[a.kind] ?? 'Archer';
+    const kind = {archer:'Rifleman',sniper:'Sniper',flamer:'Flamethrower'}[a.kind] ?? 'Rifleman';
     const group = state.zombie.groups?.find(g => g.members.includes(a.id));
     const post = a.post ?? a, order = a.moraleState === 'routing' ? a.lastStand ? 'Last stand' : 'Retreating' : a.route?.length ? 'Moving to order' : `Post ${Math.floor(post.x)}, ${Math.floor(post.y)}`;
     const lines = [`${kind} ${a.id} · ${Math.ceil(a.hp)} / ${a.maxHp} HP`, `Morale ${Math.round(a.morale ?? 100)} · ${a.moraleState ?? 'steady'}`, `${group ? `${group.name} · ` : ''}${order}`];
@@ -1930,7 +1946,8 @@ export class ZombieRenderer {
       c.fillStyle = '#5b5a52'; c.fillRect(x - 6.5, y - 6, 3, 7);
       line(c, x + 2, y - 1, x + 7, y - 2, '#3b3732', 2.2);
     } else {
-      c.strokeStyle = '#eed9a4'; c.lineWidth = 1.3; c.beginPath(); c.arc(x + 4, y - 3, 4, -1.2, 1.2); c.stroke();
+      // Rifleman: a short rifle held across the body (the sniper's is longer).
+      line(c, x - 3, y, x + 6.5, y - 3.5, '#2a2a2a', 1.9); line(c, x - 3, y, x + .5, y - 1.3, '#8a6a42', 1.9);
     }
     const step=landing?Math.sin(climbProgress(a)*Math.PI*4)*1.5:0;
     line(c, x - 2, y + 2, x - 2, y + 5+step, '#d1c39d', 1.6); line(c, x + 2, y + 2, x + 2, y + 5-step, '#d1c39d', 1.6);
@@ -1956,32 +1973,27 @@ export class ZombieRenderer {
     c.restore();
   }
 
-  // Keep firing positions (SPEC §16.46): a small figure at each manned one,
-  // leaning out over its face; empty positions show only while the keep or
-  // the Garrison tab is in view. Waiting reserves are inside and not drawn.
+  // Keep firing windows (SPEC §16.46, DESIGN_DECISIONS 2026-12-28): the
+  // garrison is inside, so only a rifle barrel shows from each manned window,
+  // pointing out from its face; empty windows show only while the keep or
+  // the Garrison tab is in view. Waiting reserves are not drawn.
   garrison(c, state, showEmpty) {
     const z = state.zombie, positions = usablePositions(state), byIndex = new Map();
     for (const a of z.reserve) if (a.hp > 0 && a.loophole !== undefined) byIndex.set(a.loophole, a);
     for (const p of positions) {
       if (!p) continue;
-      const a = byIndex.get(p.index), g = garrisonFeet(p);
+      const a = byIndex.get(p.index), g = windowPoint(z.keep, p);
       if (!a) {
         if (!showEmpty) continue;
         c.strokeStyle = '#d7e8cf88'; c.lineWidth = 1; c.setLineDash([1.5, 1.5]);
-        c.beginPath(); c.arc(g.x, g.y - 3, 3.2, 0, TAU); c.stroke(); c.setLineDash([]);
+        c.beginPath(); c.arc(g.x, g.y, 2.6, 0, TAU); c.stroke(); c.setLineDash([]);
         continue;
       }
-      const kind = a.kind ?? 'archer', ready = (a.cooldown ?? 0) <= 1e-9;
-      c.save(); c.translate(g.x, g.y); c.scale(SOLDIER_SCALE * .72, SOLDIER_SCALE * .72);
-      // Face outward from the window.
-      const ax = p.nx * 7, ay = p.ny * 5 - 5;
-      if (kind === 'sniper') { line(c, 0, -5, ax * 1.4, ay - 1, '#2a2a2a', 2.2); line(c, 0, -5, ax * 1.4, ay - 1, '#c9b98d', .9); }
-      else { c.strokeStyle = '#eed9a4'; c.lineWidth = 1.4; c.beginPath(); c.arc(ax * .55, -5 + p.ny * 3, 3.6, Math.atan2(p.ny, p.nx) - 1.2, Math.atan2(p.ny, p.nx) + 1.2); c.stroke(); }
-      c.strokeStyle = '#10252b'; c.lineWidth = 1.8; c.beginPath(); c.rect(-4, -9, 8, 8); c.stroke();
-      c.fillStyle = kind === 'sniper' ? '#7f72b4' : '#4caeb7'; c.fillRect(-3.5, -9, 7, 7.5);
-      circle(c, 0, -11, 2.8, '#ecd8aa'); c.fillStyle = '#294b4c'; c.fillRect(-3, -14, 6, 2.5);
-      if (!ready) { c.fillStyle = '#ffe4a0'; c.fillRect(-3, -17, 6 * Math.min(1, a.cooldown), 1.4); }
-      c.restore();
+      const tip = barrelTip(z.keep, p), long = a.kind === 'sniper';
+      c.fillStyle = '#121915'; c.fillRect(g.x - 2.5, g.y - 2, 5, 4);
+      line(c, g.x, g.y, tip.x + (long ? p.nx * 2 : 0), tip.y + (long ? p.ny * 1.6 : 0), '#1c1d1b', 2.4);
+      line(c, g.x, g.y, tip.x + (long ? p.nx * 2 : 0), tip.y + (long ? p.ny * 1.6 : 0), long ? '#c9b98d' : '#8f9590', .9);
+      if ((a.cooldown ?? 0) > (long ? CONFIG.zombie.sniper.seconds : 1 / CONFIG.zombie.archerRate) - .08) circle(c, tip.x + p.nx * 2, tip.y + p.ny * 1.6, 2.2, '#ffe9a0');
     }
   }
 
@@ -1997,7 +2009,7 @@ export class ZombieRenderer {
       if (!p || a.hp <= 0 || before == null || a.cooldown <= before + .1) continue;
       const target = z.zombies.find(e => e.id === a.lastTargetId);
       if (!target) continue;
-      const from = { x: p.x * TILE, y: p.y * TILE - (p.h + .7) * HEIGHT_PX }, to = unitPosition(this.nav, target, 3);
+      const from = barrelTip(z.keep, p), to = unitPosition(this.nav, target, 3);
       this.shots.push({ x: from.x, y: from.y, tx: to.x, ty: to.y, gx: target.x, gy: target.y, at: this.time });
     }
     for (const a of z.archers) {
@@ -2010,12 +2022,14 @@ export class ZombieRenderer {
       if (target) {const drop=dropOrigin(state,a,target),g=soldierGeometry(this.nav,a),from=drop?{x:drop.x*TILE,y:drop.y*TILE-drop.h*HEIGHT_PX}:{x:g.x+7*SOLDIER_SCALE,y:g.y-8*SOLDIER_SCALE},to=unitPosition(this.nav,target,3);this.shots.push({x:from.x,y:from.y,tx:to.x,ty:to.y,gx:target.x,gy:target.y,at:this.time});}
     }
     for (let i = this.shots.length - 1; i >= 0; i--) {
-      const s = this.shots[i], t = (this.time - s.at) / .18;
+      const s = this.shots[i], t = (this.time - s.at) / .12;
       if (t > 1) { this.shots.splice(i, 1); continue; }
-      const p = Math.min(1, t), tail = Math.max(0, p - .15);
+      // A muzzle flash, then a short bright tracer racing to the target.
+      if (t < .35) circle(c, s.x, s.y, 2.6 * (1 - t), '#fff1b8');
+      const p = Math.min(1, t * 1.4), tail = Math.max(0, p - .22);
       // A shot can enter fog; its displayed flight ends at the visibility edge.
       if (!isVisiblePoint(state, s.x / TILE + (s.gx - s.x / TILE) * p, s.y / TILE + (s.gy - s.y / TILE) * p)) { this.shots.splice(i, 1); continue; }
-      line(c, s.x + (s.tx - s.x) * tail, s.y + (s.ty - s.y) * tail, s.x + (s.tx - s.x) * p, s.y + (s.ty - s.y) * p, '#ffebac', 1.4);
+      line(c, s.x + (s.tx - s.x) * tail, s.y + (s.ty - s.y) * tail, s.x + (s.tx - s.x) * p, s.y + (s.ty - s.y) * p, '#fff3c4', 1.2);
     }
   }
 

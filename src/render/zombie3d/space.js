@@ -212,6 +212,9 @@ function advanceTransition(nav, pose, elapsed) {
 }
 
 export function walkCommander(state, pose, keys, elapsed, previous = graph(state)) {
+  // A pose without a node is a free review camera (visual evidence specs
+  // write the pose directly); it is left exactly where it was put.
+  if (!Number.isInteger(pose.node)) return pose;
   const nav = graph(state);
   if (!commanderStandable(nav, pose.node)) pose = relocate(nav, pose, previous);
   if (pose.transition) {

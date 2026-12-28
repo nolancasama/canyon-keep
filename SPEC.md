@@ -4031,10 +4031,17 @@ they still cannot be targeted, damaged, occupy roofs or provide coverage.
 - **Interface.** Garrison tab: *Keep Garrison: N soldiers*, Active defenders
   a / c, Reserves, Deployed elsewhere (Returning), Keep level, and a Recall
   Garrison button. Reserve roster marks *defending*; returning soldiers show
-  ↩. The keep inspector shows positions manned. On the map, manned positions
-  show a small figure at the window, their shots leave from it, a *KEEP a/c*
-  label sits above the *ROOF* label, and empty positions show as dotted rings
-  while the keep or Garrison tab is in view.
+  ↩. The keep inspector shows positions manned. On the Tactical map a manned
+  window shows only a rifle barrel pointing out of its face (the soldier is
+  inside), its shots leave from the muzzle, a *KEEP a/c* label sits above the
+  *ROOF* label, and empty windows show as dotted rings while the keep or
+  Garrison tab is in view. In Commander Mode the soldier stands in the window
+  recess, visible from the waist up, and turns toward its target within the
+  opening's arc.
+- **Garrison flag.** The keep's flag (north-west roof corner) is hoisted
+  while `garrisonFlag(state).raised` and struck otherwise, in both views. It
+  animates over ~1.6 s, waves while raised, and snaps to the current state on
+  load, restart or a perspective switch. Presentation only.
 - **Flag read model.** `garrisonFlag(state)` returns `{raised, manned}` from
   usable positions held by eligible living reserves. Waiting reserves and
   deployed soldiers do not count; the flag is presentation only.

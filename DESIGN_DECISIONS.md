@@ -15,6 +15,47 @@
 - We rejected holding orphaned spans indefinitely. That would reserve tiles
   and tie up salvage with no guarantee that a replacement would fit.
 
+## 2026-12-28 — Keep, commander and garrison plan: review and art (Claude)
+
+The user's 7-section plan (commander movement, roof redesign, window
+garrison, flag, blueprint conversions, consistency, tests) was accepted with
+these amendments:
+- Blueprints stay walkable and inert for every unit, the commander included;
+  "no movement through unfinished structures" means an unfinished deck gives
+  nothing to stand on. Only spans wait for supports (entry above).
+- Descend/ascend is a camera move into the hatch with a fade, not a modelled
+  interior stair. Shift sprint added for the larger walkable area.
+- Window shooters' heights match the art (sim stand 2.4, eye 3.5, against
+  4.6 on the roof). No compensating fudge: the window garrison has dead
+  ground behind a close ring wall (measured entry "Keep garrison firing
+  windows"; a standard ring 1-2 tiles out blocks shots at targets ~4-6 tiles
+  beyond it). Rejected: a higher sim eye than the drawn window. This is the
+  main balance question for the playtest.
+- The sim's parapet lip for manual roof shooters is unchanged though the roof
+  now has a low rim (visual only), so roof balance is untouched.
+
+Mid-task user decisions (2026-12-28):
+- **Tactical garrison:** no figures in the windows, only rifle barrels.
+- **Rifleman:** the basic soldier is a Rifleman (wording and art: carbine,
+  bandolier, tracer and muzzle flash instead of bow and arrows); the internal
+  kind stays `archer`; the Sniper class is untouched.
+- **Keep art:** a fortified three-storey concrete apartment block: slab bands,
+  ground-floor windows welded shut, boarded middle storey, balconies armoured
+  with corrugated sheet, firing windows on top, flat concrete roof with a low
+  parapet, a steel door behind sandbags. Levels add corrugated cladding (2),
+  steel shutters and razor wire on the parapet (3), riveted plating and corner
+  gun mounts (4), junk bastions of concrete, sandbags and sheet (5). Nothing
+  tall stands on the roof except the flagpole and the low gun mounts.
+- **Steel walls:** improvised ramparts: a packed debris core, corrugated sheet
+  cladding on posts, a steel-plate walk and a ragged breastwork of sheet
+  offcuts (the crenellation equivalent), varied per tile. Concrete (high)
+  walls and stairs are cast concrete. Wasteland-salvage look in general; no
+  film-specific designs.
+- Flag: the existing banner moved to the north-west corner (0.12 from both
+  faces) and became the garrison flag. Rejected: a second flag.
+- Review cameras that write a pose without a graph node are left untouched by
+  commander movement (they used to throw and drop the view to Tactical).
+
 ## 2026-10-25 — Frontier Commission Phase B implementation notes
 
 - Creation runs before the first Frontier contract, with identity-only migration

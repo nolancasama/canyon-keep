@@ -152,10 +152,11 @@ test('capture a legacy-map fortress (pre-urban terrain) from review cameras', as
   const keep = await readState(page, () => ({ ...window.__game.state.zombie.keep }));
   console.log('[art] legacy keep', JSON.stringify({ x: keep.x, y: keep.y, w: keep.w, h: keep.h, level: keep.level }));
   for (const [name, view] of Object.entries({ aerial: views.aerial, 'gate-approach': views['gate-approach'], roof: null })) {
-    await page.evaluate(view => {
+    await page.evaluate(async view => {
+      const { commanderSpawn } = await import('/src/render/zombie3d/space.js');
       const r = window.__zombieUi.perspective.renderer;
       r.pose = view ? { ...view, x: view.x, y: view.y } : { ...r.pose, pitch: -.15 };
-      if (!view) r.reset();
+      if (!view) r.pose = commanderSpawn(window.__game.state);
     }, view);
     await page.evaluate(() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r))));
     precondition(await readState(page, () => window.__frameErrors), 'frames rendered without errors').toEqual([]);

@@ -14,8 +14,8 @@ const flagRaised = state => garrisonFlag(state).raised;
 // Surface kinds carry world-space detail (materials.js); the hex is the mean.
 const stone = surface('masonry', 0x8d8b80), cap = surface('masonry', 0xaaa595), iron = surface('metal', 0x4a4f50);
 const wood = surface('timber', 0x7a5638), plank = surface('timber', 0x9a7a55);
-const keepStone = surface('masonry', 0x7f857c), highStone = surface('masonry', 0x7b8188);
-const roofStone = surface('roof', 0x8f9188), mortar = surface('masonry', 0x77746b);
+// High ("Concrete") walls are cast slabs; the keep is concrete too.
+const highStone = surface('concrete', 0x8a8a84), mortar = surface('masonry', 0x77746b);
 // Human scale: a person is ~0.9 tall with eyes at 0.82, so a parapet is
 // chest high and its merlons rise to the shoulder.
 const PARAPET = .42, MERLON = .3;
@@ -58,30 +58,43 @@ function parapet(box, h, color = stone) {
 }
 
 // Keep firing windows (DESIGN_DECISIONS 2026-12-28). Every outer face tile
-// has a recess in its upper storey; the garrison stands on an inner floor at
+// has a recess in its top storey; the garrison stands on an inner floor at
 // windowFloor and shows from the waist up above the sill. Slots the keep's
-// level does not yet man are bricked up flush with a darker infill.
+// level does not yet man are plated over with a welded sheet.
 const WINDOW = { sill: C.garrison.windowFloor + .42, top: C.keepHeight - .2, width: .46, depth: .3 };
-const gloom = 0x1d1f1c, infill = surface('masonry', 0x6c7068);
+const gloom = 0x1d1f1c;
 const FACE_DIR = { south:'s', east:'e', north:'n', west:'w' };
+// The keep is a fortified three-storey apartment block (DESIGN_DECISIONS
+// 2026-12-28): poured concrete, floor slabs showing on the faces, windows
+// boarded or welded shut below and opened as firing windows on top.
+const concrete = surface('concrete', 0x8d897e), slab = surface('concrete', 0xa19c8f), footing = surface('concrete', 0x6f6c63);
+const flatRoof = surface('concrete', 0x7b7972), tar = 0x2b2c2a, sand = surface('rubble', 0x9b8a63);
+const rust = surface('metal', 0x7d4c36), galv = surface('metal', 0x8a918e), wire = 0x9da3a0;
+const STOREY = C.keepHeight / 3;
+
+// Corrugated sheet: a backing plate with raised ribs every ~0.1.
+function corrugated(front, u, y, v, width, height, color) {
+  front(u,y,v,width,height,.014,color);
+  const ribs = Math.max(2, Math.round(width / .1));
+  for (let i = 0; i < ribs; i++) front(u - width/2 + (i + .5) * width/ribs, y, v + .012, .03, height, .012, color);
+}
 
 // A keep tile with a window recess on each outer face: solid below the sill
 // and above the lintel; in the band between, a core inset by the recess
 // depth on those faces plus two jambs per window.
 function keepTile(box, h, outer) {
   const { sill, top, depth } = WINDOW, band = top - sill;
-  const plinth = Math.min(.16, h * .25);
-  box(0,plinth/2,0,1.04,plinth,1.04,mortar);
-  box(0,sill/2,0,1,sill,1,keepStone);
-  box(0,(top+h)/2,0,1,h-top,1,keepStone);
-  box(0,h-.035,0,1.015,.07,1.015,cap);
+  box(0,.06,0,1.04,.12,1.04,footing);
+  box(0,sill/2,0,1,sill,1,concrete);
+  box(0,(top+h)/2,0,1,h-top,1,concrete);
   const cut = d => outer.some(f => f.dir===d) ? depth : 0;
   const west = cut('w'), east = cut('e'), north = cut('n'), south = cut('s');
-  box((west-east)/2,sill+band/2,(north-south)/2,1-west-east,band,1-north-south,keepStone);
+  box((west-east)/2,sill+band/2,(north-south)/2,1-west-east,band,1-north-south,concrete);
 }
 
 // A window is open when the keep's level provides a firing position there.
 function openWindow(state, tile, dir) {
+
   return firingPositions(state).some(p => (p.tile ?? Math.floor(p.y) * W + Math.floor(p.x)) === tile && FACE_DIR[p.face] === dir);
 }
 
@@ -114,54 +127,105 @@ function flag(batch, p, h) {
   });
 }
 
+// Steel walls are improvised ramparts (DESIGN_DECISIONS 2026-12-28): a core
+// of packed debris faced with corrugated sheet on posts, a steel-plate walk
+// on top and a ragged breastwork of sheet offcuts with gaps for firing, the
+// wasteland's answer to crenellations. Variation is seeded by tile.
+const scrap = surface('rubble', 0x5f5b52), deckPlate = surface('metal', 0x5d5f58), post = surface('metal', 0x3d3b36);
+const hash = (x, y, i) => ((Math.imul(x + 1, 73856093) ^ Math.imul(y + 1, 19349663) ^ Math.imul(i + 1, 83492791)) >>> 0) % 1000 / 1000;
+function rampart(box, h, p) {
+  box(0,h/2-.02,0,.96,h-.04,.96,scrap);
+  box(0,h-.02,0,1,.04,1,deckPlate);
+  for (const u of [-.3,.32]) box(u,h-.004,hash(p.x,p.y,7)*.5-.25,.26,.006,.3,post);
+}
+function junkFace(front, h, p, f) {
+  const seed = f.dx * 3 + f.dz * 5;
+  // Corrugated cladding in two or three salvaged sheets, held by posts.
+  const sheets = 2 + Math.floor(hash(p.x,p.y,seed) * 2);
+  for (let i = 0; i < sheets; i++) {
+    const w = 1 / sheets, u = -.5 + w * (i + .5), sag = (hash(p.x,p.y,seed+i) - .5) * .12;
+    corrugated(front,u,h/2 - .04 + sag/2,.475,w + .02,h - .12 - Math.abs(sag),hash(p.x,p.y,seed+i*7) > .45 ? rust : galv);
+  }
+  for (const u of [-.48,.48]) front(u,h/2,.5,.06,h,.06,post);
+  // Debris spilling from the foot of the face.
+  for (let i = 0; i < 3; i++) {
+    const r = hash(p.x,p.y,seed+20+i);
+    front(-.35 + i * .35 + r * .1,.06 + r * .05,.52 + r * .06,.18 + r * .12,.12 + r * .1,.14,i % 2 ? scrap : footing,(r - .5) * .5);
+  }
+  // Ragged breastwork: three sheet offcuts of uneven height with gaps.
+  for (let i = 0; i < 3; i++) {
+    const r = hash(p.x,p.y,seed+40+i), tall = PARAPET + MERLON * (.35 + r * .65), w = .24 + r * .06;
+    front(-.33 + i * .33,h + tall/2,.45,w,tall,.025,r > .5 ? rust : galv,(r - .5) * .12);
+    front(-.33 + i * .33,h + .12,.42,.04,.24,.04,post);
+  }
+  front(0,h + PARAPET*.45,.452,1,.05,.03,post);
+}
+
 function keep(batch, z, nav) {
   const k = z.keep, door = C.keepDoor;
   const h = nav.deckHeight[tileOf(k)];
   const { sill, top, width, depth } = WINDOW, band = top - sill, jamb = (1 - width) / 2;
+  const mid = (a, lo, n) => a === lo + Math.floor(n / 2);
   for (let y=k.y; y<k.y+k.h; y++) for (let x=k.x; x<k.x+k.w; x++) {
     const p = {x,y}, tile = tileOf(p), box = frame(batch,p);
     const outer = faces.filter(f => !nav.roof[tile+f.dx+f.dz*W]);
     keepTile(box,h,outer);
-    box(0,h-.004,0,.995,.02,.995,roofStone);
+    // Flat concrete roof with tar-sealed seams.
+    box(0,h-.004,0,.995,.02,.995,flatRoof);
+    box(0,h+.007,.49,1,.004,.03,tar); box(.49,h+.007,0,.03,.004,1,tar);
     const corner = (x===k.x || x===k.x+k.w-1) && (y===k.y || y===k.y+k.h-1);
+    const doorTile = x===door.roofX && y===door.roofY;
     for (const f of outer) {
       const front = frame(batch,p,f);
-      // Window recess: jambs, a dark interior back wall, a projecting sill
-      // and a lintel.
-      for (const u of [-1,1]) front(u*(.5-jamb/2),sill+band/2,.5-depth/2,jamb,band,depth,keepStone);
+      const centre = f.dir==='n' || f.dir==='s' ? mid(x,k.x,k.w) : mid(y,k.y,k.h);
+      // Top storey: the firing window recess with a concrete sill and lintel.
+      for (const u of [-1,1]) front(u*(.5-jamb/2),sill+band/2,.5-depth/2,jamb,band,depth,concrete);
       front(0,sill+band/2,.5-depth+.006,width,band,.012,gloom);
-      front(0,sill-.03,.5-depth/2+.04,width+.1,.06,depth+.08,cap);
-      front(0,top+.04,.5-.04,width+.14,.08,.1,cap);
-      // Low rim instead of a parapet: the roof is an open observation deck.
-      // Murder holes along its foot stand for the machicolations (SPEC §16.3).
-      front(0,h+.035,.455,1,.07,.09,keepStone);
-      front(0,h+.074,.455,1.01,.014,.1,cap);
+      front(0,sill-.03,.5-depth/2+.04,width+.1,.06,depth+.08,slab);
+      front(0,top+.04,.5-.04,width+.14,.08,.1,slab);
+      // Floor slabs show as bands on the faces.
+      for (const level of [STOREY,2*STOREY]) front(0,level,.51,1.02,.07,.05,slab);
+      // Low concrete parapet: the roof is an open observation deck. Murder
+      // holes along its foot stand for the machicolations (SPEC §16.3).
+      front(0,h+.035,.455,1,.07,.09,concrete);
+      front(0,h+.074,.455,1.01,.014,.1,slab);
       for (const u of [-.3,.3]) front(u,h+.006,.37,.12,.006,.07,gloom);
-      // Arrow slit with a pale sill in the lower storey.
-      front(0,h*.4,.505,.055,.3,.02,0x1b1c1a);
-      front(0,h*.4-.17,.515,.14,.035,.04,cap);
+      if (centre && f.dir!=='s') {
+        // An old balcony, its railing armoured with corrugated sheet.
+        front(0,STOREY+.03,.63,.78,.06,.26,slab);
+        corrugated(front,0,STOREY+.28,.75,.78,.44,(x+y)%2 ? rust : galv);
+        front(0,STOREY*1.5,.505,.3,.62,.012,gloom);
+      } else {
+        // Middle storey: a window boarded up with salvaged planks.
+        front(0,STOREY*1.5,.505,.42,.5,.012,gloom);
+        for (let i=0;i<3;i++) front(0,STOREY*1.5-.15+i*.15,.517,.5,.08,.022,i%2 ? wood : plank,(i-1)*.09);
+      }
+      if (!(doorTile && f.dir==='s')) {
+        // Ground storey: the window welded shut behind a rusted plate.
+        front(0,STOREY*.55,.51,.46,.5,.018,rust);
+        for (const v of [-.21,.21]) front(v,STOREY*.55,.522,.02,.5,.008,0x3b2d24);
+      }
       batch.dynamic(state => {
         // Keep levels follow the tactical drawing (zombie-renderer.js keep()):
-        // 2 iron bands, 3 string course and window hoods, 4 riveted steel
-        // plating and corner gun mounts, 5 corner bastions. Nothing rises
-        // above the rim. Decorative only: the roof and navigation never change.
+        // 2 corrugated cladding on the ground storey, 3 armoured shutters and
+        // razor wire on the parapet, 4 riveted plating and corner gun mounts,
+        // 5 junk bastions. Nothing rises above the parapet but the low wire
+        // and gun mounts. Decorative only: roof and navigation never change.
         const level = k.level ?? 1;
         if (!openWindow(state,tile,f.dir)) {
-          front(0,sill+band/2,.5-.05,width,band,.1,infill);
-          front(0,sill+band*.55,.5+.002,.05,.22,.012,gloom);
+          front(0,sill+band/2,.5-.03,width+.04,band+.04,.06,rust);
+          front(0,sill+band*.55,.5+.002,.05,.2,.012,gloom);
         }
-        if (level>=2) {
-          front(0,h-.09,.505,1,.05,.015,iron);
-          front(0,h*.22,.504,1,.06,.012,iron);
-        }
+        if (level>=2 && !(doorTile && f.dir==='s')) corrugated(front,0,.6,.53,1,1.04,(x*3+y+f.dx)%2 ? galv : rust);
         if (level>=3) {
-          front(0,sill-.16,.52,1.02,.09,.06,cap);
-          front(0,top+.13,.52,width+.24,.05,.08,cap);
-          for (const u of [-1,1]) front(u*(width/2+.1),top+.06,.53,.05,.12,.06,cap);
+          for (const u of [-1,1]) front(u*(width/2+.1),sill+band/2,.52,.15,band+.04,.025,steel);
+          for (let i=0;i<5;i++) front(-.4+i*.2,h+.11,.455,.16,.045,.045,wire,(i%2 ? .6 : -.6));
         }
         if (level>=4) {
-          front(0,.55,.508,1,1.1,.02,steel);
-          for (const u of [-.42,-.14,.14,.42]) for (const y of [.12,.98]) front(u,y,.52,.03,.03,.012,rivet);
+          for (const u of [-1,1]) {
+            front(u*.37,STOREY*1.5,.522,.24,STOREY*.92,.02,steel);
+            for (const v of [.12,-.12]) for (const y of [-.38,.38]) front(u*.37+v*.6,STOREY*1.5+y,.535,.03,.03,.012,rivet);
+          }
         }
         if (z.blueprints?.some(b => b.kind === 'keep')) {
           for (const u of [-.46,.46]) front(u,h/2,.83,.09,h,.09,wood);
@@ -173,6 +237,12 @@ function keep(batch, z, nav) {
       });
     }
     if (x===k.x && y===k.y) flag(batch,p,h);
+    if (x===k.x+k.w-1 && y===k.y+k.h-1) {
+      // Low rooftop clutter in one corner: a vent box and a cowl.
+      box(.18,h+.1,.15,.32,.2,.24,galv);
+      box(.18,h+.205,.15,.34,.015,.26,steel);
+      batch.cylinder(x+.5-.15,h+.12,y+.5+.22,.05,.05,.24,batch.tint(rust,x,y));
+    }
     if (corner) {
       const ox = x===k.x ? -1 : 1, oz = y===k.y ? -1 : 1;
       const cx = x+.5+ox*.5, cz = y+.5+oz*.5, north = oz<0;
@@ -186,33 +256,42 @@ function keep(batch, z, nav) {
           batch.box(mx,top+.16,mz,.08,.12,.08,tint(iron));
           batch.box(mx+ox*.1,top+.24,mz+oz*.1,.05,.05,.36,tint(gunmetal),Math.atan2(ox,oz)); // barrel aims out over the corner
         }
-        // Citadel: squat crenellated bastions clasping each corner.
+        // Citadel: squat junk bastions clasping each corner: a concrete
+        // footing, sandbag courses and a ragged crown of sheet metal.
         if (level>=5) {
-          const bx = cx+ox*.12, bz = cz+oz*.12, bh = h*.58, size = .82;
-          batch.box(bx,bh/2,bz,size,bh,size,tint(keepStone));
-          batch.box(bx,.07,bz,size+.08,.14,size+.08,tint(mortar));
-          batch.box(bx,bh+.02,bz,size+.06,.05,size+.06,tint(cap));
-          for (const [mx,mz] of [[-1,-1],[1,-1],[-1,1],[1,1]]) batch.box(bx+mx*size*.36,bh+.15,bz+mz*size*.36,.18,.22,.18,tint(keepStone));
-          batch.box(bx+ox*size*.5,bh*.55,bz,.02,.22,.05,tint(0x1b1c1a));
-          batch.box(bx,bh*.55,bz+oz*size*.5,.05,.22,.02,tint(0x1b1c1a));
+          const bx = cx+ox*.12, bz = cz+oz*.12, bh = h*.5, size = .82;
+          batch.box(bx,.07,bz,size+.08,.14,size+.08,tint(footing));
+          batch.box(bx,bh*.35,bz,size,bh*.7,size,tint(concrete));
+          for (let i=0;i<3;i++) batch.box(bx,bh*.7+.06+i*.11,bz,size-.04*i,.1,size-.04*i,tint(sand),i*.2);
+          const crown = bh*.7+.33;
+          for (const [mx,mz] of [[-1,-1],[1,-1],[-1,1],[1,1],[0,-1],[-1,0],[1,0],[0,1]]) {
+            const tall = .16 + ((mx+2)*(mz+3)%3)*.06;
+            batch.box(bx+mx*size*.44,crown+tall/2,bz+mz*size*.44,mx&&mz ? .14 : .2,tall,mx&&mz ? .14 : .2,tint((mx+mz)%2 ? rust : galv),mx*.2);
+          }
+          batch.box(bx+ox*size*.5,bh*.55,bz,.02,.16,.05,tint(gloom));
+          batch.box(bx,bh*.55,bz+oz*size*.5,.05,.16,.02,tint(gloom));
         }
       });
     }
-    if (x===door.roofX && y===door.roofY) {
-      // Timber trapdoor over the keep stair, in an iron-bound frame.
+    if (doorTile) {
+      // Steel hatch over the keep stair, in a welded frame.
       box(0,h+.014,0,.7,.028,.72,iron);
-      for (let i=0;i<5;i++) box((i-2)*.122,h+.03,0,.118,.02,.64,i%2 ? wood : plank);
+      for (let i=0;i<4;i++) box((i-1.5)*.155,h+.03,0,.15,.02,.64,i%2 ? steel : galv);
       for (const v of [-.2,.2]) box(0,h+.043,v,.62,.008,.05,iron);
       box(.22,h+.05,0,.05,.02,.12,iron);
+      // The ground-floor entrance: a concrete surround and a welded steel door
+      // behind sandbag shoulders.
       box(0,.61,.51,.8,1.22,.06,0x212523);
-      box(0,1.27,.54,.94,.12,.14,cap);
-      for (const u of [-.42,.42]) box(u,.61,.54,.12,1.22,.14,cap);
+      box(0,1.27,.54,.94,.12,.14,slab);
+      for (const u of [-.42,.42]) box(u,.61,.54,.12,1.22,.14,slab);
+      for (const u of [-.66,.66]) for (let i=0;i<3;i++) box(u,.07+i*.12,.64,.28-i*.03,.11,.22,sand,u>0 ? .04 : -.04);
       batch.dynamic(state => {
         const entrance = state.zombie.keep.door;
         if (entrance?.hp<=0) return;
-        for (let i=0;i<5;i++) box((i-2)*.14,.597,.55,.135,1.194,.055,wood);
-        for (const y of [.22,.87]) box(0,y,.58,.7,.075,.035,iron);
-        if (entrance?.hp < entrance?.maxHp) box(0,.56,.581,.045,.84,.03,0x2b211c,.48);
+        for (let i=0;i<3;i++) box((i-1)*.235,.597,.55,.225,1.194,.05,i===1 ? rust : steel);
+        for (const y of [.22,.6,.98]) box(0,y,.58,.72,.05,.03,iron);
+        box(.26,.62,.585,.06,.1,.03,galv);
+        if (entrance?.hp < entrance?.maxHp) box(0,.56,.581,.045,.84,.03,0x1a1c1b,.48);
       });
     }
   }
@@ -224,11 +303,11 @@ function gate(batch, p, h, byTile) {
   const box = frame(batch,p,across ? faces[0] : faces[1]);
   const gap = h-.48;
   for (const u of [-.43,.43]) {
-    box(u,gap/2,0,.14,gap,.84,stone);
+    box(u,gap/2,0,.14,gap,.84,p.type==='highgate' ? highStone : scrap);
     box(u,gap-.08,0,.19,.16,.94,cap);
     if (p.type==='highgate') box(u,h+.12,0,.22,.24,.91,cap);
   }
-  box(0,h-.24,0,1,.48,1,stone);
+  box(0,h-.24,0,1,.48,1,p.type==='highgate' ? highStone : scrap);
   box(0,h-.05,0,1,.1,1,cap);
   batch.dynamic(() => {
     if (p.open) {
@@ -245,15 +324,17 @@ function steps(batch, p, h, nav, dir) {
   const lower = nav.deckHeight[tileOf(p)+f.dx+f.dz*W];
   const start = h-lower===1 ? lower : 0;
   const timber = p.type==='walkwaystairs';
+  // Cast concrete steps, built into steel or concrete walls alike.
+  const stairStone = p.type==='highstairs' ? highStone : footing;
   const count = Math.ceil((h-start)/.18);
-  if (start) box(0,start/2,0,1,start,1,stone);
+  if (start) box(0,start/2,0,1,start,1,stairStone);
   for (let i=0;i<count;i++) {
     const rise = (h-start)*(i+1)/count;
     const v = .5-(i+.5)/count;
-    box(0,start+rise/2,v,.88,rise,1/count,timber ? wood : stone);
+    box(0,start+rise/2,v,.88,rise,1/count,timber ? wood : stairStone);
     box(0,start+rise-.025,v,.9,.05,1/count,timber ? plank : cap);
   }
-  for (const u of [-.46,.46]) box(u,h/2,0,.08,h,1,timber ? wood : stone);
+  for (const u of [-.46,.46]) box(u,h/2,0,.08,h,1,timber ? wood : stairStone);
 }
 
 function timberDeck(batch,p,h,nav) {
@@ -485,13 +566,15 @@ export function buildFortress(state,batch) {
     else if (isStairPiece(p) || landings.has(tile)) steps(batch,p,h,nav,landings.get(tile) ?? p.dir);
     else if (p.type==='halfwall') masonry(box,C.halfWallHeight,stone);
     else {
+      const junk = !isGate(p) && h!==C.highWallHeight;
       if (isGate(p)) gate(batch,p,h,byTile);
-      else masonry(box,h,h===C.highWallHeight ? highStone : stone);
+      else if (junk) rampart(box,h,p);
+      else masonry(box,h,highStone);
       for (const f of faces) {
         const other = tile+f.dx+f.dz*W;
         if (nav.deckHeight[other]===h || nav.roof[other] || landings.has(other)) continue;
         const front = frame(batch,p,f);
-        parapet(front,h);
+        if (junk) junkFace(front,h,p,f); else parapet(front,h,isGate(p) && p.type==='gate' ? scrap : highStone);
         if (isConnector(p)) {
           front(0,h-.36,.52,.86,.19,.07,iron);
           for (const u of [-.25,0,.25]) front(u,h-.36,.57,.13,.14,.04,0xbb5535);

@@ -129,11 +129,13 @@ export class Effects {
       this.beam(this.lines, start, end, .018, 0xffefbb);
       if (shotAge < .09) this.flashes.add(start.x, start.y, start.z, .46, .46, 0xffe591, 1);
     } else {
-      const t = shotAge / .18;
+      // Rifleman: a brief muzzle flash and a short tracer racing out.
+      if (shotAge < .06) this.flashes.add(start.x, start.y, start.z, .3, .3, 0xffe591, 1);
+      const t = Math.min(1, shotAge / .11);
       const head = start.clone().lerp(end, t);
       if (!isVisiblePoint(state, head.x, head.z)) return;
-      const tail = start.clone().lerp(end, Math.max(0, t - .12));
-      this.beam(this.lines, tail, head, .025, 0xffdf9c);
+      const tail = start.clone().lerp(end, Math.max(0, t - .25));
+      this.beam(this.lines, tail, head, .016, 0xfff0c0);
     }
   }
 

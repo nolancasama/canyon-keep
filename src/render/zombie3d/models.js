@@ -167,17 +167,18 @@ function build(kind) {
     add('armR', 'torso', [-0.145, SHOULDER - 0.01, 0.03], arm(0x7c7560, ROT, { bare: true, long: 1.12 }), true);
   } else {
     // Soldiers share a padded gambeson and belt; the kit makes the type
-    // readable at a distance: hood + bow, cap + long rifle, mask + tank.
+    // readable at a distance: hood + carbine, cap + long rifle, mask + tank.
     const coat = { archer: 0x6d7a4c, sniper: 0x5c635b, flamer: 0x82694e }[kind];
     const extras = [
       block(0.25, 0.035, 0.155, 0x3a2c20, { at: [0, 0.1, 0] }),
       block(0.03, 0.03, 0.02, 0x9c8b5a, { at: [0, 0.1, 0.08] }),
       block(0.27, 0.05, 0.16, 0x3f3a31, { at: [0, TORSO - 0.015, 0] })
     ];
+    // Rifleman: a cartridge bandolier across the chest and two pouches.
     if (kind === 'archer') extras.push(
-      block(0.06, 0.22, 0.06, 0x5b4630, { at: [0.06, 0.22, -0.1], rot: [0.2, 0, -0.35] }),
-      block(0.012, 0.06, 0.012, 0xd9d2bd, { at: [0.1, 0.35, -0.12], rot: [0.2, 0, -0.35] }),
-      block(0.012, 0.06, 0.012, 0xd9d2bd, { at: [0.08, 0.36, -0.11], rot: [0.2, 0, -0.35] }));
+      block(0.05, 0.34, 0.17, 0x4a3a26, { at: [0, 0.2, 0], rot: [0, 0, 0.62] }),
+      block(0.06, 0.05, 0.035, 0x5b4630, { at: [-0.07, 0.1, 0.085] }),
+      block(0.06, 0.05, 0.035, 0x5b4630, { at: [0.07, 0.1, 0.085] }));
     if (kind === 'sniper') extras.push(
       block(0.2, 0.07, 0.03, 0x2f332f, { at: [0, 0.18, 0.08] }),
       block(0.05, 0.05, 0.03, 0x6b5a3c, { at: [0.07, 0.18, 0.095] }));
@@ -204,17 +205,13 @@ function build(kind) {
 
 // Weapons lie along the arm (hand space -y): hanging, they point at the
 // ground; with the arm raised forward (rotation.x ~ -1.45) they aim ahead.
-// The bow's limbs run across the arm so an aimed bow stands upright.
+// The rifleman's carbine is shorter than the sniper's rifle and has no scope.
 function weapon(kind) {
-  if (kind === 'archer') {
-    const limbs = [];
-    for (let i = 0; i < 5; i++) {
-      const t = (i - 2) / 2, bend = (1 - t * t) * 0.06;
-      limbs.push(block(0.024, 0.024, 0.1, 0x7a5532, { at: [0, -0.02 - bend, t * 0.2], rot: [t * 0.5, 0, 0] }));
-    }
-    limbs.push(block(0.006, 0.006, 0.43, 0xd8d0b8, { at: [0, 0.03, 0] }));
-    return merge(limbs);
-  }
+  if (kind === 'archer') return merge([
+    block(0.032, 0.3, 0.04, 0x2f2f2b, { at: [0, -0.12, 0] }),
+    block(0.038, 0.14, 0.07, 0x7a5a38, { at: [0, 0.06, -0.015] }),
+    block(0.025, 0.06, 0.05, 0x2f2f2b, { at: [0, -0.02, 0.045] })
+  ]);
   if (kind === 'sniper') return merge([
     block(0.035, 0.46, 0.045, 0x34312c, { at: [0, -0.16, 0] }),
     block(0.04, 0.16, 0.075, 0x6a4c2e, { at: [0, 0.07, -0.02] }),

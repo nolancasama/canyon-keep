@@ -55,7 +55,10 @@ test('capture the keep windows, rim and flag at every level', async ({ page }, t
   await shot('level5-windows-close');
   // The commander's own view from the roof spawn, and looking straight down
   // over the rim at the ground below the keep.
-  await page.evaluate(() => window.__zombieUi.perspective.renderer.reset());
+  await page.evaluate(async () => {
+    const { commanderSpawn } = await import('/src/render/zombie3d/space.js');
+    window.__zombieUi.perspective.renderer.pose = commanderSpawn(window.__game.state);
+  });
   await shot('roof-spawn');
   await page.evaluate(() => { const r = window.__zombieUi.perspective.renderer; r.pose = { ...r.pose, pitch: -1.2 }; });
   await shot('roof-look-down');
@@ -68,7 +71,7 @@ test('capture the keep windows, rim and flag at every level', async ({ page }, t
     for (const a of z.reserve) a.hp = 0;
     syncGarrison(state);
   });
-  await page.waitForTimeout(2200);
+  await page.waitForTimeout(2200); // timed-mechanic: the flag strikes over ~1.6 s
   await shot('flag-lowered');
   // Tactical keep, flag lowered then raised again.
   await page.locator('#zombie-tactical-switch').click();
@@ -81,6 +84,25 @@ test('capture the keep windows, rim and flag at every level', async ({ page }, t
     for (const a of z.reserve) a.hp = a.maxHp ?? 30;
     syncGarrison(state);
   });
-  await page.waitForTimeout(2200);
+  await page.waitForTimeout(2200); // timed-mechanic: the flag hoists over ~1.6 s
   await page.screenshot({ path: testInfo.outputPath('keep-tactical-flag-raised-1366x768.png') });
+  // Steel walls (junk ramparts), a gate, a stair and a concrete wall in Tactical.
+  const refused = await page.evaluate(async () => {
+    const game = window.__game, api = game.api.zombie, state = game.state, z = state.zombie, k = z.keep;
+    const { setInstantConstruction } = await import('/src/sim/zombie/zombie.js');
+    const { clearRubbleTile } = await import('/src/sim/zombie/terrain.js');
+    setInstantConstruction(state);
+    state.salvage = z.salvage = 99999;
+    for (let y = k.y - 4; y <= k.y + k.h + 4; y++) for (let x = k.x - 4; x <= k.x + k.w + 4; x++) clearRubbleTile(state, x, y);
+    z.rubbleRevision++;
+    const by = k.y + k.h + 2, out = [];
+    for (let x = k.x - 3; x <= k.x + k.w + 2; x++) if (!api.place(x === k.x + 1 ? 'gate' : 'wall', x, by).ok) out.push(x);
+    for (let y = k.y - 2; y < by; y++) { api.place('highwall', k.x - 3, y); api.place('wall', k.x + k.w + 2, y); }
+    api.place('stairs', k.x - 2, by, { dir: 'n' });
+    const ui = window.__zombieUi; ui.camera.zoom = 2.2; ui.centerOn({ x: k.x + 1.5, y: k.y + 2 }); ui.update(0); ui.refresh();
+    return out;
+  });
+  console.log('[keep] refused wall tiles', JSON.stringify(refused));
+  await frames(page, 4);
+  await page.screenshot({ path: testInfo.outputPath('keep-tactical-walls-1366x768.png') });
 });
