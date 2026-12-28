@@ -147,7 +147,7 @@ test('deployment: a drag lays a group evenly along a walkway round a corner; fai
   assert.ok(five.some(a => a.x === 24.5 && a.y > 20.5) && five.some(a => a.y === 20.5 && a.x < 24.5), 'both legs of the corner');
   // An occupied tile is skipped, not stacked.
   const other = g.z.archers[6];
-  assert.equal(g.api.post(other.id, 22, 20, 1).reason, 'Another archer is posted there');
+  assert.equal(g.api.post(other.id, 22, 20, 1).reason, 'Another rifleman is posted there');
   assert.equal(g.api.post(other.id, 21, 20, 1).ok, true);
   const again = g.api.postGroup(ids(five), 20, 20, 24, 24, 1);
   assert.equal(again.ok, true); assert.ok(five.every(a => !(a.x === 21.5 && a.y === 20.5)));

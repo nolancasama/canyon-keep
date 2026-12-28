@@ -622,14 +622,14 @@ export function deserializeZombie(text) {
       !Number.isFinite(a.hp)||a.hp<=0||a.hp>maxHpOf(a.kind??'archer')||!a.post||!validTile(Math.floor(a.post.x),Math.floor(a.post.y))||![0,1].includes(a.post.layer)||
       a.hold!==undefined&&typeof a.hold!=='boolean'||a.stance!==undefined&&!STANCES.includes(a.stance)||
       a.returning!==undefined&&typeof a.returning!=='boolean'||a.recallBlocked!==undefined&&typeof a.recallBlocked!=='boolean'||
-      a.fallback!=null&&(!Number.isFinite(a.fallback.x)||!Number.isFinite(a.fallback.y)||!validTile(Math.floor(a.fallback.x),Math.floor(a.fallback.y))||![0,1].includes(a.fallback.layer))) throw new Error('Invalid saved archer');
+      a.fallback!=null&&(!Number.isFinite(a.fallback.x)||!Number.isFinite(a.fallback.y)||!validTile(Math.floor(a.fallback.x),Math.floor(a.fallback.y))||![0,1].includes(a.fallback.layer))) throw new Error('Invalid saved rifleman');
     // Saves without standing orders still hold their ground; explicit stances
     // and fallbacks persist, independently of the default for new soldiers.
     if(a.fallback===null) delete a.fallback;
     a.kind??='archer';a.maxHp=maxHpOf(a.kind);supply(a);
     ids.add(a.id);a.route=null;delete a.climb;resetMorale(a);
   }
-  for(const a of z.archers) if(a.priorityKind!==undefined&&!Object.hasOwn(rules().kinds,a.priorityKind)) throw new Error('Invalid saved archer');
+  for(const a of z.archers) if(a.priorityKind!==undefined&&!Object.hasOwn(rules().kinds,a.priorityKind)) throw new Error('Invalid saved rifleman');
   for(const a of z.reserve) {
     if(!Number.isSafeInteger(a.id)||a.id<1||ids.has(a.id)||!SOLDIER_KINDS.includes(a.kind)||!Number.isFinite(a.hp)||a.hp<=0||a.maxHp!==maxHpOf(a.kind)||a.hp>a.maxHp||
       ['x','y','node','layer','post','fallback','route','routeRevision','climb','_moveTo','ordered','lastStand','withdrawing','withdrawKind','returning','recallBlocked'].some(key=>Object.hasOwn(a,key))||
@@ -696,7 +696,7 @@ export function deserializeZombie(text) {
   delete state.snapshot;delete state.results;
   const g=graph(state);
   for(const a of z.archers) repairGroundOccupant(state,a,g);
-  if(z.archers.some(a=>!supported(g,nodeOf(a)))||z.archers.filter(a=>isRoof(state,nodeOf(a))).length>rules().roofCapacity) throw new Error('Invalid archer location');
+  if(z.archers.some(a=>!supported(g,nodeOf(a)))||z.archers.filter(a=>isRoof(state,nodeOf(a))).length>rules().roofCapacity) throw new Error('Invalid rifleman location');
   for(const house of buildings(state,'house')) if(z.archers.filter(a=>a.layer===1&&at(state,nodeOf(a)%W,Math.floor(nodeOf(a)%N/W))?.building===house.building).length>rules().economy.roofCapacity) throw new Error('Invalid house roof occupancy');
   // Loading preserves saved work allocations (including migrated idle jobs).
   // Targets fill vacancies on the next ordinary assignment event, not reload.
@@ -1219,7 +1219,7 @@ export function zombieApi(getState,setState,returnToTitle) {
     keepUpgradeQuote:run(state=>{
       const level=state.zombie.keep.level, spec=rules().keepLevels[level], project=keepBlueprint(state);
       const next=spec?{level:level+1,cost:spec.cost,military:spec.military,hpMult:spec.hpMult,doorMult:spec.doorMult,mounts:spec.mounts,
-        seconds:spec.buildSeconds,unlocks:unlocksAtLevel(level+1).filter(key=>CAMPAIGN_UNLOCK_KEYS.has(key)).map(key=>UNLOCKS[key].name)}:null;
+        seconds:spec.buildSeconds,unlocks:unlocksAtLevel(level+1).filter(key=>CAMPAIGN_UNLOCK_KEYS.has(key)).map(key=>key==='archer'?'Rifleman':UNLOCKS[key].name)}:null;
       const quick=instant(state)||state.zombie.instantConstruction||state.zombie.debug;
       const builders=state.zombie.builderCrew>0;
       const reason=!prep(state)?'Live campaign only':!next?'Maximum level':project?'Keep upgrade under construction':
@@ -1316,7 +1316,7 @@ export function zombieApi(getState,setState,returnToTitle) {
     // A change keeps any withdrawal already under way.
     stance:run((state,ids,value)=>{
       if(!state.phase==='live') return fail('Live campaign only');
-      const archers=living(state,ids);if(!archers) return fail('Choose archers');
+      const archers=living(state,ids);if(!archers) return fail('Choose riflemen');
       if(value===undefined) value=archers.every(a=>a.stance==='distance')?'hold':'distance';
       if(!STANCES.includes(value)) return fail('Unknown stance');
       for(const a of archers) a.stance=value;
@@ -1331,7 +1331,7 @@ export function zombieApi(getState,setState,returnToTitle) {
     setFallback:run((state,ids,x0,y0,x1=x0,y1=y0,layer=0)=>fallbackPlan(state,ids,x0,y0,x1,y1,layer,false)),
     clearFallback:run((state,ids)=>{
       if(!state.phase==='live') return fail('Live campaign only');
-      const archers=living(state,ids);if(!archers) return fail('Choose archers');
+      const archers=living(state,ids);if(!archers) return fail('Choose riflemen');
       let cleared=0;for(const a of archers) if(a.fallback) {delete a.fallback;cleared++;}
       state.zombie.postingRevision++;return {ok:true,cleared};
     }),
@@ -1343,7 +1343,7 @@ export function zombieApi(getState,setState,returnToTitle) {
     // rallied once per cooldown; it does not shield them from new fear.
     rally:run((state,ids)=>{
       if(state.phase!=='live') return fail('Live campaign only');
-      const archers=living(state,ids);if(!archers) return fail('Choose archers');
+      const archers=living(state,ids);if(!archers) return fail('Choose riflemen');
       const m=rules().morale,rallied=[],refused=[];
       for(const a of archers) {
         if(state.time<a.rallyReady-1e-9) {refused.push({id:a.id,reason:`Rallied recently (${Math.ceil(a.rallyReady-state.time)} s)`});continue;}
@@ -1776,10 +1776,10 @@ function stepReturning(state) {
 }
 function order(state,ids,goalsFor,unreachable='Cannot reach destination') {
   if(state.phase!=='live') return fail('Live campaign only');
-  if(!Array.isArray(ids)||ids.length===0||new Set(ids).size!==ids.length) return fail('Choose archers');
+  if(!Array.isArray(ids)||ids.length===0||new Set(ids).size!==ids.length) return fail('Choose riflemen');
   const planned=[],refused=[];
   for(const id of ids) {
-    const a=state.zombie.archers.find(a=>a.id===id&&alive(a));if(!a) return fail('Choose living archers');
+    const a=state.zombie.archers.find(a=>a.id===id&&alive(a));if(!a) return fail('Choose living riflemen');
     let path=null,full=false;
     for(const goal of goalsFor(a,planned)) {
       if(!canStand(graph(state),goal)) continue;
@@ -1892,11 +1892,11 @@ function arrange(archers,nodes,line=null) {
 }
 function postCheck(state,id,x,y,layer) {
   if(state.phase!=='live') return fail('Live campaign only');
-  if(!state.zombie.archers.some(a=>a.id===id&&alive(a))) return fail('Choose a living archer');
+  if(!state.zombie.archers.some(a=>a.id===id&&alive(a))) return fail('Choose a living rifleman');
   const target=destination(state,x,y,layer);if(target===null) return fail(missingSurface(state,x,y,layer));
   if(!roofRoom(state,[id],target)) return fail('Keep roof is full');
   const access=accessReport(state,target);if(!access.ok) return {...fail(access.reason),access};
-  if(state.zombie.archers.some(a=>a.id!==id&&alive(a)&&nodeOf(a.post??a)===target)) return fail('Another archer is posted there');
+  if(state.zombie.archers.some(a=>a.id!==id&&alive(a)&&nodeOf(a.post??a)===target)) return fail('Another rifleman is posted there');
   return {ok:true,node:target,access};
 }
 // A posting order in preparation (SPEC §16.31): the post is set at once, and
@@ -1945,7 +1945,7 @@ function deploy(state,ids,x0,y0,x1,y1,layer,preview) {
 }
 function group(state,ids,x0,y0,x1,y1,layer,preview) {
   if(state.phase!=='live') return fail('Live campaign only');
-  const archers=living(state,ids);if(!archers) return fail('Choose living archers');
+  const archers=living(state,ids);if(!archers) return fail('Choose living riflemen');
   const start=destination(state,x0,y0,layer),end=destination(state,x1,y1,layer);
   if(start===null||end===null) return {...fail(start===null?missingSurface(state,x0,y0,layer):missingSurface(state,x1,y1,layer)),cells:[]};
   // Every position lies on one level section, so one route serves them all.
@@ -1956,7 +1956,7 @@ function group(state,ids,x0,y0,x1,y1,layer,preview) {
   const cells=nodes.map(n=>({...centerOf(n),node:n}));
   if(nodes.length<archers.length) {
     const roof=keepRoofNodes(state).includes(start);
-    return {...fail(roof?`Keep roof is full: room for ${nodes.length} of ${archers.length}`:`Room for ${nodes.length} of ${archers.length} archers here`),cells};
+    return {...fail(roof?`Keep roof is full: room for ${nodes.length} of ${archers.length}`:`Room for ${nodes.length} of ${archers.length} riflemen here`),cells};
   }
   const plan=arrange(archers,nodes,line),assignments=plan.map(({a,node})=>({id:a.id,...centerOf(node),node}));
   // Every soldier needs a route from where it stands before anyone moves.
@@ -1970,7 +1970,7 @@ function group(state,ids,x0,y0,x1,y1,layer,preview) {
 }
 function fallbackPlan(state,ids,x0,y0,x1,y1,layer,preview) {
   if(!state.phase==='live') return fail('Live campaign only');
-  const archers=living(state,ids);if(!archers) return fail('Choose living archers');
+  const archers=living(state,ids);if(!archers) return fail('Choose living riflemen');
   const start=destination(state,x0,y0,layer),end=destination(state,x1,y1,layer);
   if(start===null||end===null) return {...fail('Choose a wall top, bridge, keep roof or open ground'),cells:[]};
   const g=friendlyGraph(graph(state)),line=start===end?null:levelPath(g,start,end);
@@ -1981,7 +1981,7 @@ function fallbackPlan(state,ids,x0,y0,x1,y1,layer,preview) {
   const nodes=spread(state,start,archers.length,ids,line,reserved),cells=nodes.map(n=>({...centerOf(n),node:n}));
   if(nodes.length<archers.length) {
     const roof=keepRoofNodes(state).includes(start);
-    return {...fail(roof?`Keep roof is full: room for ${nodes.length} of ${archers.length}`:`Room for ${nodes.length} of ${archers.length} archers here`),cells};
+    return {...fail(roof?`Keep roof is full: room for ${nodes.length} of ${archers.length}`:`Room for ${nodes.length} of ${archers.length} riflemen here`),cells};
   }
   const plan=arrange(archers,nodes,line),assignments=[],refused=[];
   for(const {a,node} of plan) {
@@ -1998,7 +1998,7 @@ function fallbackPlan(state,ids,x0,y0,x1,y1,layer,preview) {
 }
 function groupMove(state,ids,x,y,layer,preview) {
   if(state.phase!=='live') return fail('Live campaign only');
-  const archers=living(state,ids);if(!archers) return fail('Choose living archers');
+  const archers=living(state,ids);if(!archers) return fail('Choose living riflemen');
   const target=destination(state,x,y,layer);if(target===null) return {...fail('Invalid destination'),cells:[]};
   // Spare positions let an archer that can't reach its first spot take another.
   const nodes=spread(state,target,archers.length*2,ids),cells=nodes.map(n=>({...centerOf(n),node:n}));

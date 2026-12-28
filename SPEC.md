@@ -1053,7 +1053,7 @@ version 2; version-1 saves migrate (villagers = old population).
 
 A fourth title-screen mode. Canyon, Frontier and Castle Builder are unchanged.
 The mode is about wall *geometry*. The player builds salients, corridors and
-rings, posts archers and watches a large horde flow through the open routes.
+rings, posts riflemen and watches a large horde flow through the open routes.
 As corpses pile against the walls, the player falls back to inner lines or
 cuts compromised battlements off with scuttle connectors. Source: the user's
 "Zombie Siege" plan (its §13 was cut off). This section is that plan as
@@ -1080,7 +1080,7 @@ river. At least eight spawn entries spread over all four edges, and room for
 three concentric rings.
 
 **Start.** 1500 G for a new campaign (raised from 1000 on 2026-11-29;
-existing saves keep their treasury) and 12 archers in the keep reserve (§16.19). Arrows are
+existing saves keep their treasury) and 12 riflemen in the keep reserve (§16.19). Rounds are
 unlimited. There are no other resources. Every number is configurable.
 
 **Construction (preparation only).**
@@ -1138,30 +1138,30 @@ Disconnected or unequal-height deck sections are separate battlement components.
 deck units on one tile never melee or aggro each other; bridge decks do not
 block sight lines, gates and walls do.
 
-**Archers.**
+**Riflemen.** The internal kind remains `archer` for save compatibility.
 - HP 40. Range 7 tiles, +2 on a battlement. Shots follow the elevation
   geometry of §16.3: dead ground under walls and the keep, masonry in the way.
 - 1 shot/s for 12 damage. Ammunition is unlimited.
 - Target priority:
-  1. zombies on the archer's own battlement component within 3 tiles;
+  1. zombies on the rifleman's own battlement component within 3 tiles;
   2. zombies climbing a ramp onto that component;
-  3. zombies within 2 tiles of another archer;
+  3. zombies within 2 tiles of another rifleman;
   4. otherwise the zombie nearest the keep (smallest flow distance).
-- An archer in melee (a zombie within 0.8 tiles) fires at half rate.
+- A rifleman in melee (a zombie within 0.8 tiles) fires at half rate.
 - *Selection:* click a soldier's visible figure or its forgiving 14 CSS-pixel
   picking radius; Shift-click adds or removes. A left-drag on open ground
   draws a selection box that takes every living soldier whose visible body
   centre lies inside it. The count is shown on the map and in the panel.
   Pointer priority, hover and camera controls are specified in §16.14.
-- *Preparation:* click one archer, then a destination, to post it exactly
+- *Preparation:* click one rifleman, then a destination, to post it exactly
   there. With several selected, a click spreads them over the nearest free
   positions on that level; a drag starting on a raised walkway or one of the
-  selected archers lays them
+  selected riflemen lays them
   evenly along that section, round corners, ends included. A tile another
-  archer holds is skipped. Every assignment is validated first; if the group
+  rifleman holds is skipped. Every assignment is validated first; if the group
   doesn't fit, nobody moves and the reason says how many fit. Destinations
   must have a route from the keep. Placement is instant: preparation isn't timed.
-- *Battle:* select archers, then:
+- *Battle:* select riflemen, then:
   - click a destination (or **Move** [E], then click) — the group spreads
     over free positions around it, keeping its formation where it can;
   - **Fall Back** [B] sends them to their designated fallback (§16.5) or
@@ -1173,35 +1173,35 @@ block sight lines, gates and walls do.
   - **Hold Ground / Keep Distance** [H], **Set Fallback** [F] (§16.5) and
     **Rally** [R] (§16.2). Orders keep the selection so the same soldiers
     can receive another command (§16.5).
-  Archers that can't go stay put and are named with the reason (for example
+  Riflemen that can't go stay put and are named with the reason (for example
   "Cut off on a walkway with no stairs", "Keep roof is full"); the rest go.
   The order fails only if nobody can go. Player orders override a rout.
-- In battle, archers walk two-layer routes, rechecked after topology changes.
-- The keep roof (height 3.5) holds up to 6 archers. It is always reachable
+- In battle, riflemen walk two-layer routes, rechecked after topology changes.
+- The keep roof (height 3.5) holds up to 6 riflemen. It is always reachable
   through the keep's own door and stair (§16.1); walls touching the keep and
   bridges are optional extra routes. Zombies must reach the roof to hurt the
-  archers on it.
+  riflemen on it.
 - *Cancel:* right-click anywhere on the map, or Escape, drops the innermost
   unfinished action: a construction, bridge or deployment drag or a selection
   box; then a pending destination; then the active tool; then the selection.
-  It never builds, refunds, moves archers, swings gates or lights fuses.
+  It never builds, refunds, moves riflemen, swings gates or lights fuses.
   Right-drag no longer pans: pan with the middle button, Space+drag, or the
   keyboard. The browser context menu is suppressed on the map.
 
 **Zombies.**
-- Shamblers have 36 HP (three arrows). Base speed is 1.35 tiles/s, varying
+- Shamblers have 36 HP (three shots). Base speed is 1.35 tiles/s, varying
   ±10% per zombie. Runners and brutes use the modifiers in §16.10.
-- Base melee: 6 damage/s against archers, 8 HP/s against walls.
+- Base melee: 6 damage/s against riflemen, 8 HP/s against walls.
 - Movement uses one shared flow field toward the keep base over the two-layer
   graph, ramps included. It is recomputed whenever the structure or ramp
   revision changes.
 - Wall and gate tiles are passable in the field at a breach cost in tiles of
   walking (§16.17), so an open corridor beats a gate and a gate beats masonry. A zombie bashes only when
   its next step is a wall.
-- Aggro: a zombie diverts to an archer only when the archer is on the same
-  layer and battlement component and within 4 tiles. Elevated archers on
+- Aggro: a zombie diverts to a rifleman only when the rifleman is on the same
+  layer and battlement component and within 4 tiles. Elevated riflemen on
   other components are ignored, which is what makes salients work. The one
-  exception: a ground zombie on or beside a corpse ramp senses archers on
+  exception: a ground zombie on or beside a corpse ramp senses riflemen on
   that ramp's battlement within 7 tiles and climbs after them.
 - Anti-idle: a zombie that cannot move on, outside a gate's crush, and has made
   no flow progress for 8 s bashes the cheapest adjacent wall along its field.
@@ -1212,7 +1212,7 @@ block sight lines, gates and walls do.
 - Crowds use light separation, not physics, updated in O(n) per tick through
   a spatial hash. Target: 600 live zombies at 60 fps on desktop.
 - At the keep base, zombies damage the keep (2200 HP; it takes 50% damage).
-  On the keep roof they attack the roof archers.
+  On the keep roof they attack the roof riflemen.
 
 **Corpses.**
 - A death on a solid wall falls to an adjacent ground tile; under a bridge it
@@ -1252,16 +1252,16 @@ any zombie is drawn **compromised** (a red tint on the parapet).
 - The rubble stays until it is rebuilt between sieges.
 
 **Neutralisation.** A zombie with no finite route to the keep or to any
-archer for 15 continuous seconds is **neutralised**. When every other zombie
+rifleman for 15 continuous seconds is **neutralised**. When every other zombie
 is dead, neutralised zombies are cleared and the siege is won, so trapping a
 salient full of zombies is a legitimate way to finish.
 
 **Coverage overlay (preparation; toggle C).**
-- It uses the bow's own geometry (`shotCheck`), tile by tile. With one archer
-  selected it shows that archer's coverage, otherwise the whole garrison's.
-- Each ground tile is shaded by how many posted archers can hit it: 0, 1, 2
+- It uses the firing geometry (`shotCheck`), tile by tile. With one rifleman
+  selected it shows that rifleman's coverage, otherwise the whole garrison's.
+- Each ground tile is shaded by how many posted riflemen can hit it: 0, 1, 2
   or 3+. Dead ground is hatched: red where nobody covers it (darker under the
-  keep), green where another archer's supporting fire covers it. Grey marks
+  keep), green where another rifleman's supporting fire covers it. Grey marks
   tiles in range but blocked by masonry for everyone.
 - Uncovered tiles on predicted zombie routes are tinted warning red.
 - Predicted routes are drawn as lines from each announced entry along the
@@ -1273,9 +1273,9 @@ salient full of zombies is a legitimate way to finish.
   (§16.10). Preparation shows the announced entry markers.
 - Victory pays 300 G plus corpse recovery (§16.8). Kills pay nothing during the
   siege (changed 2026-12-02); they are counted and listed in the results.
-- Replacement archers cost 60 G each. The roster cap is the original 12 + 2
+- Replacement riflemen cost 60 G each. The roster cap is the original 12 + 2
   per siege survived.
-- Walls, damage and the archer roster persist between sieges; corpses don't.
+- Walls, damage and the rifleman roster persist between sieges; corpses don't.
 - Save/Continue uses `localStorage` (`canyonKeep.zombie.v1`) between sieges.
 
 **Victory / defeat.** Victory: every spawned zombie is dead or neutralised and
@@ -1291,11 +1291,11 @@ it (31,32). The stair is a timed edge (`stairSeconds` 3 s, shown as a faded
 figure moving between doorway and stair head); nobody jumps floors in battle.
 Nothing can be built in the doorway. No other edge crosses the keep's walls.
 
-- Friendly archers always use the stair. Preparation posts to the roof are
+- Friendly riflemen always use the stair. Preparation posts to the roof are
   instant, with nothing built.
 - Zombies can't use it while the door holds (`doorHp` 260): it is absent
   from the horde's flow field and from hostile routes. Zombies at the keep's
-  foot, or within `doorSense` 2 tiles of the doorway, sense the archers on
+  foot, or within `doorSense` 2 tiles of the doorway, sense the riflemen on
   the roof and make for the door, battering it like a wall (8 HP/s each)
   instead of the keep. A broken door stays open for the siege. The stair
   then joins the flow field, and zombies enter it one at a time, every
@@ -1303,43 +1303,43 @@ Nothing can be built in the doorway. No other edge crosses the keep's walls.
   a while, not an instant loss. A zombie that reaches the roof by stair or by
   a joined wall is the same zombie; 8 on the roof is still defeat.
 - Units on the stair are inside the keep: they can't shoot or be shot, and
-  zombies can't reach an archer on it while the door holds.
+  zombies can't reach a rifleman on it while the door holds.
 - The door is rehung at full HP between sieges (on Continue). Saves keep its
   HP; a pre-door save gains a full door, and a piece built in the doorway is
   removed with its HP-scaled value refunded.
 
 ### 16.2 Morale, rout and retreat (2026-12-01)
 
-Each archer has morale 0–100 and a state: **steady**, **shaken** (below 60,
+Each rifleman has morale 0–100 and a state: **steady**, **shaken** (below 60,
 back to steady at 75; fires at 0.7×) or **routing** (below 25 under Keep
 Distance, 18 under Hold Ground, §16.5). Fear comes only from nearby, concrete danger, per second:
-zombies on the archer's own walkway (14 each within 3 tiles, 4 within 6),
+zombies on the rifleman's own walkway (14 each within 3 tiles, 4 within 6),
 zombies climbing onto it (7), heaps of 60%+ of a ramp leaning on it (up to
-2.5 each), zombies within 2.5 tiles of a ground archer (8), zombies on a
+2.5 each), zombies within 2.5 tiles of a ground rifleman (8), zombies on a
 neighbouring walkway (2.5), a crowd beyond 10 within 4 tiles (0.25 each, 30%
-of that for an elevated archer), and being cornered (3). An archer dying within 4 tiles
+of that for an elevated rifleman), and being cornered (3). A rifleman dying within 4 tiles
 costs 18 at once. Friends on the same level within 3 tiles damp fear
 (15% each, up to 50%), as do Hold Ground (×0.8, §16.5), a deliberate order or withdrawal while walking
 it (×0.5), Rally's calm (×0.5 for 4 s) and standing on the keep roof, the
-last stronghold (×0.5). Fixed per-archer courage (±18%, from its id) scales
+last stronghold (×0.5). Fixed per-rifleman courage (±18%, from its id) scales
 fear, so a squad doesn't break at once. Morale recovers at 5/s, or 12/s with
 no zombie within 7 tiles, minus the current fear: mild pressure alone never
-breaks an archer.
+breaks a rifleman.
 
-A routing archer stops shooting and flees by real routes to the cheapest
+A routing rifleman stops shooting and flees by real routes to the cheapest
 safe node: no zombie within 7 tiles on its level (same walkway for decks),
 roof capacity respected. Routes avoid zombie-occupied tiles completely and
 are penalised near them. This can mean another stretch of wall, across a
 bridge, down stairs to the ground, or through the keep door to the roof.
 The flight is replanned if the refuge turns dangerous. With nowhere safe to
-go, the archer makes a **last stand** where it is and fires at 0.7×. It
+go, the rifleman makes a **last stand** where it is and fires at 0.7×. It
 recovers (to shaken) once it has stopped, at least 4 s after breaking, with
-morale 55+. Player orders override a rout: the archer walks where it is sent.
+morale 55+. Player orders override a rout: the rifleman walks where it is sent.
 
-A routing archer with a free, unthreatened, reachable fallback runs there
-first. Hold Ground archers rout below 18, Keep Distance below 25. **Rally**
-[R] (battle) adds 35 morale to each selected archer not rallied in the last
-20 s. A rallied archer with 55+ stops fleeing. Rally doesn't make anyone
+A routing rifleman with a free, unthreatened, reachable fallback runs there
+first. Hold Ground riflemen rout below 18, Keep Distance below 25. **Rally**
+[R] (battle) adds 35 morale to each selected rifleman not rallied in the last
+20 s. A rallied rifleman with 55+ stops fleeing. Rally doesn't make anyone
 immune to fresh fear.
 
 ### 16.3 Firing geometry (2026-12-01)
@@ -1357,9 +1357,9 @@ the surface it stands on. The arrow flies straight and must clear:
 - the top + 0.6 parapet of every taller surface it crosses (walls, the keep);
   rock and rubble stop it outright. Failing this is 'obstructed'.
 The target's own tile is exempt from obstruction, but a shot into a ditch
-must clear the near rim. Two archers on one walkway (same height)
+must clear the near rim. Two riflemen on one walkway (same height)
 shoot each other's targets without any parapet test. A bridge deck is a thin
-span: arrows pass beneath it. Bows and rifles on ordinary walls leave dead
+span: shots pass beneath it. Rifles on ordinary walls leave dead
 ground at their foot, which a perpendicular salient can cover.
 
 **Drop shots (2026-12-06).** When the direct shot would be blind, a soldier
@@ -1424,20 +1424,20 @@ follows the pending action when relevant, and disappears when its context
 ends. Only soldier-selection and fallback hints can appear in battle.
 Hints are remembered locally by the interface, outside the game save.
 
-The roster marks shaken and fleeing archers, Hold Ground (▪) and a set
+The roster marks shaken and fleeing riflemen, Hold Ground (▪) and a set
 fallback (⚑). On the map,
-shaken archers tremble under an amber "!"; fleeing ones show a red "!!" and
+shaken riflemen tremble under an amber "!"; fleeing ones show a red "!!" and
 speed lines; a last stand has a red ring; Hold Ground shows a small square,
 and a withdrawing soldier shows a bright backward chevron. Resting Keep
 Distance soldiers have no stance mark. A morale
-bar sits under the HP pips once nerve has slipped. Arrows are drawn at the
+bar sits under the HP pips once nerve has slipped. Shots are drawn at the
 zombie actually shot.
 
 **Tests.** `test/zombie*.test.js` covers:
 - map rules, keep immovability, placement and refunds;
 - stairs, ramp and connector graph edges;
-- archer LOS, range and height;
-- the aggro rule (an elevated archer on another component is ignored);
+- rifleman LOS, range and height;
+- the aggro rule (an elevated rifleman on another component is ignored);
 - a salient corridor against a plain ring for the same gold (the salient kills
   more before the keep is touched);
 - corpse pile-up and ramp creation;
@@ -1487,7 +1487,7 @@ and result objects are defensive copies. No API method touches storage or DOM.
   defender whose supporting tile disappears/is blocked to the nearest valid
   ground tile; its saved preparation post remains the Fall Back destination.
 - `post(id,x,y,layer=0)` returns `{ok:true}` in preparation, instantly posting
-  one living archer only if reachable from the keep.
+  one living rifleman only if reachable from the keep.
   `previewGroup(ids,x0,y0,x1=x0,y1=y0,layer=0)` / `postGroup(...)` return
   `{ok,assignments:[{id,x,y,layer,node}],cells,reason?}`: a click (same
   start and end) spreads the group nearest-first on that level; a drag
@@ -1495,7 +1495,7 @@ and result objects are defensive copies. No API method touches storage or DOM.
   nothing; preview changes nothing.
   `move(ids,x,y,layer=0)`, `previewMove(...)`, `fallBack(ids)` and
   `toKeep(ids)` work in battle; `ids` is a nonempty array of distinct living
-  archer IDs. They return `{ok:true,assignments,refused:[{id,reason}]}`,
+  rifleman IDs. They return `{ok:true,assignments,refused:[{id,reason}]}`,
   or `{ok:false,reason,refused}` when nobody can go. Move spreads the group
   over distinct free positions around the target. Fall Back uses the saved
   post, or the closest reachable node to it. To Keep prefers free roof tiles
@@ -1504,7 +1504,7 @@ and result objects are defensive copies. No API method touches storage or DOM.
   until the route ends.
   `hold(ids,on?)` (preparation or battle) returns `{ok:true,hold}`, toggling
   when `on` is omitted. `rally(ids)` (battle) returns
-  `{ok:true,rallied,refused}`, or a failure when every archer was rallied
+  `{ok:true,rallied,refused}`, or a failure when every rifleman was rallied
   in the last 20 s.
   `recruit(count=1,kind)` is preparation-only and returns `{ok:true,ids,cost,food}`;
   invalid counts, insufficient resources or exceeding the
@@ -1518,15 +1518,15 @@ and result objects are defensive copies. No API method touches storage or DOM.
   preparation snapshot, and starts the scheduled groups.
 - `coverage(archerId=null)` returns `{counts:Uint8Array(4096),
   classes:Uint8Array(4096),deckCounts:Uint8Array(4096),
-  deckClasses:Uint8Array(4096),routes,archerId}` for that archer or, with null,
-  every living archer. `classes` (exported `COVER`): 0 none, 1 one archer,
+  deckClasses:Uint8Array(4096),routes,archerId}` for that rifleman or, with null,
+  every living rifleman. `classes` (exported `COVER`): 0 none, 1 one rifleman,
   2 overlapping, 3 wall dead ground, 4 dead ground covered by supporting
   fire, 5 in range but obstructed, 6 keep dead ground.
-  `shotAt(id,x,y,layer=0)` returns that archer's `'ok'|'drop'|'range'|'blind'|'obstructed'`
+  `shotAt(id,x,y,layer=0)` returns that rifleman's `'ok'|'drop'|'range'|'blind'|'obstructed'`
   for a ground or deck tile. `deckCounts` / `deckClasses` describe deck targets,
   including lower decks; the overlay draws small outlined coverage bars on
   those tiles. Ground arrays retain their existing meaning. Index arrays by
-  `y*64+x`; counts are overlapping living-archer ground coverage, saturated
+  `y*64+x`; counts are overlapping living-rifleman ground coverage, saturated
   at the array limit of 255 (display
   `Math.min(3,count)` as 3+), zero on blocked tiles. Routes contain
   `{entryId,points:[{x,y,layer}],uncovered:number[]}` from each announced entry
@@ -1552,7 +1552,7 @@ and result objects are defensive copies. No API method touches storage or DOM.
   runs. `game.api.tick()` advances one fixed simulation tick.
 - `continue()` returns `{ok:true}` only after victory, collects the pending
   300 G result payout once, increments siege/survival counts, burns corpses,
-  removes dead archers and returns to preparation. Surviving archer HP, keep
+  removes dead riflemen and returns to preparation. Surviving rifleman HP, keep
   HP, pieces, damage and gold persist. `retry()` returns `{ok:true}` only after
   defeat and restores the exact pre-siege state, including RNG and posts.
   `returnToTitle()` returns true and replaces state with the title state.
@@ -1576,7 +1576,7 @@ seconds), `tick`, `speed`, `rng`, `nextId`, optional `snapshot` and `results`.
 `spawnIndex`, `schedule` (timed entry records), `killed`, `corpseLost`,
 `archerMass`, `blasts` (`[{id,x,y,radius,t}]`, this siege's detonations),
 `keepReached`, `structureRevision`, `rampRevision` and `postingRevision`.
-Pieces contain `{id,type,x,y,hp,maxHp,cost,destroyed,rubble,fuse?,dir?}`. Archers
+Pieces contain `{id,type,x,y,hp,maxHp,cost,destroyed,rubble,fuse?,dir?}`. Riflemen
 contain `{id,x,y,layer,hp,maxHp,post:{x,y,layer},route,cooldown,node?,climb?,
 morale,moraleState:'steady'|'shaken'|'routing',fear,hold,lastStand,ordered,
 rallyReady,calmUntil,lastTargetId?}`;
@@ -1626,9 +1626,9 @@ runs on the one shared flow field: no per-zombie pathfinding.
   tile and its two neighbours either side along the map edge that are open
   and lead to the keep. No RNG is used.
 - **Ramps.** Zombies within 1 step of a corpse ramp sense its battlement's
-  archers from 7 tiles. Climbers now arrive singly, so six archers directly
+  riflemen from 7 tiles. Climbers now arrive singly, so six riflemen directly
   above shoot each one during its 1.5 s climb. 2 steps was tried: ramp
-  assaults then overran corridor archers and a corridor lost to a plain wall.
+  assaults then overran corridor riflemen and a corridor lost to a plain wall.
 
 ### 16.5 Standing orders and fallback positions (2026-12-01)
 
@@ -1646,10 +1646,10 @@ selection is kept, so a fallback can be set next):
   the door is down. Zombies below an intact wall with no stairs, ramp or
   bridge nearby are no threat. Zombies on its walkway, crossing a bridge to
   it, climbing a ramp beside it or crossing open ground toward a ground
-  archer are. A flamethrower with fuel checks its own danger within
+  rifleman are. A flamethrower with fuel checks its own danger within
   `stance.flamerThreatSteps` (2 steps), never starts withdrawing during a
   burst, and uses the usual 5 steps once out of fuel. Withdrawal destinations
-  always use the usual 5-step threat test. A threatened archer withdraws to,
+  always use the usual 5-step threat test. A threatened rifleman withdraws to,
   in order:
   1. its designated fallback, if free, unthreatened and reachable;
   2. another free, unthreatened spot on the fallback's section, nearest the
@@ -1661,22 +1661,22 @@ selection is kept, so a fallback can be set next):
   4. the keep roof, if there is room;
   5. otherwise it stands and shoots where it is.
   Routes never step onto a zombie and are costed to keep clear of them. No
-  teleporting. The bow is idle while withdrawing and for 0.75 s after
+  teleporting. The weapon is idle while withdrawing and for 0.75 s after
   arriving; another withdrawal waits 1.5 s. A withdrawal whose route is cut
   (a drawbridge raised, a connector blown) or whose goal turns dangerous is
-  replanned at once. A routing archer, or one under an explicit order, is not
+  replanned at once. A routing rifleman, or one under an explicit order, is not
   driven by its stance.
-- **Fallback positions.** Select archers, **Set Fallback** [F], then click a
+- **Fallback positions.** Select riflemen, **Set Fallback** [F], then click a
   spot or drag along a walkway. A group spreads over free positions on that
-  level, laid along the drag, avoiding positions other archers are posted to
-  or fall back to, within the keep roof's 6 places. Each archer needs a route
+  level, laid along the drag, avoiding positions other riflemen are posted to
+  or fall back to, within the keep roof's 6 places. Each rifleman needs a route
   from its post (in battle, from where it stands); unreachable ones are named
   and refused. Valid on ground, wall tops, gatehouse walkways, bridges and the
   keep roof (via its door and stair). Saved with the castle. **Fall Back** [B]
-  goes to the fallback (or its section), else the post. A breaking archer
+  goes to the fallback (or its section), else the post. A breaking rifleman
   runs to a free, safe, reachable fallback before anywhere else. **Clear
   fallback** removes them.
-- **Display.** Fallbacks show only for the selected archers: a dashed line
+- **Display.** Fallbacks show only for the selected riflemen: a dashed line
   to a flag, green when reachable, amber when cut off, red with a cross when
   the position is gone. The panel summarises "Fallback: 3 set · 1 cut off".
   A preparation change that strands more fallbacks says so.
@@ -1691,7 +1691,7 @@ API: `stance(ids, 'hold'|'distance'?)` (omitted toggles), `previewFallback`
 / `setFallback(ids, x0, y0, x1?, y1?, layer)` →
 `{ok, assignments, refused, cells}`, `clearFallback(ids)`,
 `fallbacks(ids?)` → `[{id, x, y, layer, status}]` with status `'available'`,
-`'blocked'` or `'lost'`. Archers expose `stance`, `fallback`, `withdrawing`
+`'blocked'` or `'lost'`. Riflemen expose `stance`, `fallback`, `withdrawing`
 and `withdrawKind` (`fallback|section|refuge|keep|cornered`).
 
 ### 16.6 Drawbridges (2026-12-01)
@@ -1703,15 +1703,15 @@ lowered.
 - **Lowered:** exactly a flying bridge. Both factions cross it, units stand
   on it, it joins the two walkways, and the ground beneath stays open.
 - **Raising** (3 s): the deck can be left but not entered. It is its own
-  walkway and no longer joins the walls. Idle archers on it make for the
+  walkway and no longer joins the walls. Idle riflemen on it make for the
   nearer end. When it is up, anyone still on it falls to the ground below
   (fall damage 10), and steps onto it are cancelled.
 - **Raised:** no deck and no connection; the ground beneath is unaffected.
 - **Lowering** (3 s): there is no deck until it is down; then it joins again.
-- The flow field, chase paths and archer routes update when it changes;
+- The flow field, chase paths and rifleman routes update when it changes;
   withdrawals are replanned (§16.5). A drawbridge already moving must finish
   before it can be moved again.
-- In preparation it moves instantly, and cannot be raised with archers posted
+- In preparation it moves instantly, and cannot be raised with riflemen posted
   on it. Between sieges any movement finishes; its state is saved.
 - **Damage.** Zombies standing on the lowered deck wear it by 2 HP/s each,
   shared over the span. Below 35% of its HP the winch jams (it cannot move)
@@ -1771,10 +1771,10 @@ removing the span first, to preserve its equal anchors.
 through climbs; eye is feet+1.1, aim is target feet+0.6. Shots must clear
 their own surface's parapet lip and crossed masonry at top+0.6, including
 lower surfaces. Half walls block at 0.55 without a parapet. Thin spans
-permit arrows beneath them; intersecting their deck/parapet is blocked.
+permit shots beneath them; intersecting their deck/parapet is blocked.
 The target tile never blocks, except its ditch rim (height 0) must be
 cleared on entry. Same-walkway exemption requires equal height. High
-archers can hit zombies on captured lower decks when this geometry clears.
+riflemen can hit zombies on captured lower decks when this geometry clears.
 
 **Half walls.** 4 G, 60 HP, no deck, no anchor or ramp. Ground remains
 walkable. Adjacent half walls are one obstacle: getting onto it takes a timed
@@ -1803,7 +1803,7 @@ no per-tick graph rebuild is introduced.
 Current saves are version 4 (§16.10). Legacy stairs choose the first orthogonal walkable ground side
 in n/e/s/w order with a ground route to the keep, else any walkable side.
 With none they revert to a wall and refund 5 G. Other castle pieces, treasury
-and archers persist. The storage key remains `canyonKeep.zombie.v1` so
+and riflemen persist. The storage key remains `canyonKeep.zombie.v1` so
 existing Continue slots remain discoverable. `observations()` exposes copies
 of per-tile `deckHeight` and effective `ditchDepth`; piece `dir`, unit
 `climb.transition` and countdowns expose semantic state for read-only harness
@@ -1817,7 +1817,7 @@ implementation notes after it). All numbers are in `CONFIG.zombie.charge`.
 **Explosive charge.** One piece type, `charge` (70 G, ✸ tool, single click),
 buried on open buildable ground in preparation: not on another piece, a
 ditch, the keep, its door or an entry tile. It doesn't block, carries no
-deck, never stops arrows, and zombies ignore it. Demolish refunds 70 G in
+deck, never stops shots, and zombies ignore it. Demolish refunds 70 G in
 preparation. It has a mode, `proximity` (default) or `manual`, and a
 zombie threshold (integer 5–30, default 30 = `maxThreshold`, §16.21), both changeable in preparation
 and in battle while it is armed (panel: Switch mode, − / +). Every tick each
@@ -1841,7 +1841,7 @@ nothing at f ≤ 0). In this order:
    corpse-equivalents (0.15 at the centre, 0.5 at the rim) through the
    ordinary corpse placement. Survivors are shoved outward inside their own
    tile (not while mid-step or climbing);
-3. archers take 150 × f: friendly fire;
+3. riflemen take 150 × f: friendly fire;
 4. pieces take 220 × f × resistance (wall, stairs, gate, connector, half
    wall 1; high wall and high stairs 0.65; high gate 0.8; bridge and drawbridge 1.3). The
    keep, its door and ditches are immune. A piece at 0 goes through the
@@ -1861,7 +1861,7 @@ morale all read mass. The kill count (`killed`) is separate. A death is
 processed exactly once (the first blow that takes hp to 0).
 
 **Corpse recovery economy.** There is no kill bounty in Zombie Siege. On
-victory: recoveryMass = all corpse mass on the field − fallen archers'
+victory: recoveryMass = all corpse mass on the field − fallen riflemen's
 bodies (`archerMass`, buried, never sold) + the intact mass of neutralised
 zombies still standing (the garrison finishes them off). recoveryGold =
 floor(recoveryMass) × `recoveryGold` (1 G). payout = 300 + recoveryGold,
@@ -1869,7 +1869,7 @@ collected once by Continue. A defeat pays nothing, and Retry restores the
 exact pre-siege treasury. No battle action costs or earns gold, so nothing
 in battle depended on kill income. The results card shows zombies eliminated
 (killed · neutralised), recoverable remains (1 decimal), remains destroyed
-by blasts, recovery income, victory reward, total earned, surviving archers
+by blasts, recovery income, victory reward, total earned, surviving riflemen
 and losses, defence damage (HP lost by pieces built before the siege) and
 keep damage.
 
@@ -1903,17 +1903,17 @@ entrance tile, the status and the cost: green connected, amber isolated, red
 invalid. A selected stair shows its status and entrance tile. In preparation
 an isolated stair's arrow is amber, and work that cuts stairs off says so.
 
-**Deployment.** In preparation each archer needs its own free position with a
+**Deployment.** In preparation each rifleman needs its own free position with a
 route from the keep. `post` refuses an occupied tile. Pointing at a position
-with archers selected previews it (`previewPost`,
+with riflemen selected previews it (`previewPost`,
 `previewGroup`): destination tiles, the walk from the keep over ground, stairs
 and walkways, the stairs used, and the surface's height. A refusal names the
 cause and marks the piece to change: a stair facing away, a locked gate, a
 raised drawbridge, a missing standard/high transition, no staircase, a full
 roof, an occupied or ruined tile. Existing post-group refusals move nobody;
 reserve deployment allows a partial fit (§16.19). Battle Move
-shows the route from the first archer's position. Shift-click in the roster
-adds or removes an archer.
+shows the route from the first rifleman's position. Shift-click in the roster
+adds or removes a rifleman.
 
 **Clicking wall tops.** Soldiers are drawn at their visible deck height. In
 preparation's posting flow, a free wall top takes the post even where a
@@ -1934,7 +1934,7 @@ configured mix supplies a seeded distribution of kinds across its spawns.
 
 | Siege | Horde | Featured attack | Construction and garrison unlocks |
 |---|---:|---|---|
-| 1 | 180 | Original three-entry schedule and shamblers | Wall, gate, stairs, archer, stances, basic fallback, corpse recovery |
+| 1 | 180 | Original three-entry schedule and shamblers | Wall, gate, stairs, rifleman, stances, basic fallback, corpse recovery |
 | 2 | 250 | Corpse piles against a concentrated northern line | Half wall |
 | 3 | 330 | Three directions and runners | Ditch |
 | 4 | 420 | A heavier second wave from the west | High wall, high stairs |
@@ -1970,7 +1970,7 @@ the Unlocks button reopens the available briefing.
 Multipliers apply to base movement speed (with the usual ±10% variation)
 and direct damage. Structure damage includes the keep and its door.
 
-| Kind | HP | Speed | Wall/gate damage | Archer damage | Intact corpse mass |
+| Kind | HP | Speed | Wall/gate damage | Rifleman damage | Intact corpse mass |
 |---|---:|---:|---:|---:|---:|
 | Shambler | 36 | ×1 | ×1 | ×1 | 1.0 |
 | Runner | 22 | ×1.6 | ×0.5 | ×1 | 0.8 |
@@ -2003,7 +2003,7 @@ increases by 4% per endless siege, up to 40% above base.
 **Saves.** Version 4 persists leadership, the last seen unlock briefing and
 the encounter seed. Versions 1–3 start with XP of 150 × sieges survived,
 `rewarded` equal to sieges survived, and `seenUnlocks` equal to the
-current siege minus one. Rank derives from migrated XP. Existing archers
+current siege minus one. Rank derives from migrated XP. Existing riflemen
 get `kind:'archer'`. Existing pieces retain their saved state. Retry restores
 the entire pre-siege snapshot, including leadership and the encounter seed.
 
@@ -2074,7 +2074,7 @@ target: prioritize; routine: soundAlarm, stance), then move freely.
 
 Actions: stance, moveTo (point; "reinforce"), toKeep, fallbackTo A (S2; other
 letters S4), fallbackNext (S4), soundAlarm (S3), prioritize kind (S5; sets
-`priorityKind` on the group and its members, which archers rank just below
+`priorityKind` on the group and its members, which riflemen rank just below
 own-walkway and climbing threats), detonate charge/connector (S6),
 raise/lowerDrawbridge (S7). Pieces must exist when the order is saved.
 
@@ -2133,7 +2133,7 @@ Design: DESIGN_DECISIONS 2026-12-03 (campaign frozen design, and the order 3
 notes) and 2026-12-06 (downward fire). Values in `CONFIG.zombie.sniper`,
 `.flamer` and `.fire`.
 
-**One soldier model.** Archers, snipers and flamethrowers are entries in
+**One soldier model.** Riflemen, snipers and flamethrowers are entries in
 `state.zombie.archers` when deployed and `state.zombie.reserve` otherwise,
 with `kind: 'archer'|'sniper'|'flamer'`. Selection,
 groups, stances, fallbacks, morale, routes, roof capacity, death and saves are
@@ -2160,7 +2160,7 @@ reaches during a burst takes 10 and ignites (once per burst). A friendly unit
 in the cone takes 10 and 12 morale; with more than one friend in the cone it
 holds fire ("holding fire: friends in the flame").
 
-Selected soldiers show their own weapon range (§16.14): archers 7 / 9 tiles
+Selected soldiers show their own weapon range (§16.14): riflemen 7 / 9 tiles
 on ground / elevated, snipers 12 / 14, flamethrowers 2.5 / 2.5. A selected
 flamethrower also shows its real aimed cone only during a burst or its
 subsequent cooldown, and only when an aim is defined.
@@ -2248,7 +2248,7 @@ previews, keep reachability, stair/access reports, Move, To Keep, Fall Back,
 conditional commands, withdrawals, rout and refuge searches. Two ground
 areas connected through an Automatic gate form one reachable friendly
 area. Its ground passage is a route, never a post, spread destination,
-stance refuge, morale refuge or fallback. Archers, snipers and flamethrowers
+stance refuge, morale refuge or fallback. Riflemen, snipers and flamethrowers
 all wait for physical opening during actual travel; nothing teleports.
 Unrelated gate revisions preserve an in-progress climb/vault or committed
 walking step when its target and edge remain valid.
@@ -2299,7 +2299,7 @@ change alarm timing or combat effects.
 The final 2026-12-04 frozen design in DESIGN_DECISIONS governs this UI.
 Simulation, firing geometry, movement and balance remain unchanged.
 
-**Soldiers and picking.** Archers, snipers and flamethrowers draw at 1.3×
+**Soldiers and picking.** Riflemen, snipers and flamethrowers draw at 1.3×
 their previous figure size through one render scale; zombies keep their
 size. Feet stay at the same world point on ground, decks and climbs. Bow,
 rifle and tank/nozzle silhouettes remain distinct, with dark edging against
@@ -2513,7 +2513,7 @@ All are pure and deterministic like the rest of `src/sim/`.
   No water, power, morale upkeep, ammunition industry, food upkeep or starvation.
 
 #### Starting values (new campaign)
-1500 salvage, 40 food (in the keep), 12 reserve archers and 6 civilians living
+1500 salvage, 40 food (in the keep), 12 reserve riflemen and 6 civilians living
 in the keep. A seeded New campaign also has one free House and one free 4×4
 Farm (§16.23); two civilians work that farm, two work the discovered near
 salvage site (§16.29), and the other two are idle until clearance is designated.
@@ -2522,7 +2522,7 @@ The starting disc is cleared of rubble (§16.28).
 #### Costs
 | Thing | Salvage | Food |
 |---|---:|---:|
-| Archer / Sniper / Flamethrower recruit | 0 / existing price / existing price | 20 / 15 / 15 |
+| Rifleman / Sniper / Flamethrower recruit | 0 / existing price / existing price | 20 / 15 / 15 |
 | Take in a civilian | — | 8 |
 | Pallet barricade (`halfwall`) / Trench (`ditch`) | 4 / 6 | — |
 | Steel wall (`wall`) / Stairs | 10 / 15 | — |
@@ -2774,7 +2774,7 @@ from the pre-siege snapshot.
 Save version 6 introduced both arrays, which v7 retains. Reserve IDs must be
 unique across soldiers and civilians and below `nextId`. Reserve soldiers
 require valid kind and health and have no location fields. Versions 1–5 migrate
-with an empty reserve and retain their saved archers deployed in place.
+with an empty reserve and retain their saved riflemen deployed in place.
 
 ### 16.20 Dismissal, conversion and Repair All (2026-12-16)
 
@@ -2928,7 +2928,7 @@ A soldier replanning on a revision now plans from the transition's
 destination instead of dropping a half-done climb.
 
 **Crossing congestion.** Investigation (headless `test/zombie-trench-probe.js`,
-nine layouts, with and without archers): no zombie stalled indefinitely in a
+nine layouts, with and without riflemen): no zombie stalled indefinitely in a
 trench, before or after the change; the longest stall beside a trench was
 2–4.5 s. Two things made kill zones look stuck. Full trenches kept their
 0.6 s entry and 60% speed. Steering only spread zombies over exactly
@@ -3021,7 +3021,7 @@ Saves: no format change (still v7).
 
 A New campaign starts with one House and one Farm. Both are complete, at full
 HP, with crops planted, and free. Starting salvage, food, civilians and
-archers are unchanged, and nothing is walled in. Two starting civilians
+riflemen are unchanged, and nothing is walled in. Two starting civilians
 automatically work the Farm when it is placed.
 
 Placement (`placeStartingSettlement`, config `economy.startingSettlement`):
@@ -3059,7 +3059,7 @@ undo treat each tile as an ordinary single piece.
 - **Layers.** It carries a deck at `wallHeight` (2), does not block the
   ground and is not tall. Ground units walk beneath it with the ground's rubble
   speed modifier (§16.28), and
-  ditches and corpse mass under it keep their effects. Arrows and sight lines
+  ditches and corpse mass under it keep their effects. Shots and sight lines
   pass beneath, as with bridges (§16.7 firing geometry). A death on it lands
   on the ground beneath. No corpse ramp forms against its side; a heap
   beneath it ramps onto its deck instead (§16.26).
@@ -3412,7 +3412,7 @@ and rebuilds only when the fog revision changes. One smoothed, scaled draw per
 frame darkens unexplored terrain and rubble and gives explored ground a muted
 veil; visible tiles retain their ordinary appearance. Undiscovered sites stay
 absent. Zombies, health bars, flames, impacts, blood, hover/selection marks and
-targeting lines to hidden enemies are filtered by visibility. Flying arrows
+targeting lines to hidden enemies are filtered by visibility. Flying shots
 stop drawing when they enter hidden tiles. Hidden heaps use `seenHeapMass`
 memory instead of live corpse mass. DOM counts, zone readouts, debug zombie
 picking and live enemy edge indicators use `visibleZombies`; announced entry
@@ -3528,7 +3528,7 @@ office (seeded; existing campaigns keep their sites). Buildings block ground
 movement; their roofs are decks that join adjacent walls, walkways and decks
 of the same height and take stairs, bridges and corpse ramps like walls, so
 soldiers and civilians reach them through the ordinary elevated graph and
-archers fight from them with the usual deck vision and range bonus. Zombies
+riflemen fight from them with the usual deck vision and range bonus. Zombies
 reach a roof only by a ramp or a compromised connected structure. A building
 loses HP like a house: at zero it collapses, its roof deck goes, occupants
 drop to the ground and navigation rebuilds. A collapsed building stays a work
@@ -3848,7 +3848,7 @@ siege number only and never reads the keep level.
 
 | Keep level | Requires | Scrap | Build time (1 builder) | Military cap | New technology |
 |---|---:|---:|---:|---:|---|
-| 1 | start | 0 | — | 12 | Walls, gates, stairs, half walls, trenches, walkways (and walkway stairs), houses, farms, granaries, archers; every ordinary command |
+| 1 | start | 0 | — | 12 | Walls, gates, stairs, half walls, trenches, walkways (and walkway stairs), houses, farms, granaries, riflemen; every ordinary command |
 | 2 | Level 1 | 350 | 30 s | 16 | High walls, high gates, high stairs (and raising walls and gates in place) |
 | 3 | Level 2 | 600 | 45 s | 20 | Snipers, explosive charges, scuttle and high scuttle connectors, the Detonate action |
 | 4 | Level 3 | 900 | 60 s | 24 | Flying bridges, drawbridges, flamethrowers, Raise/Lower Drawbridge actions, Fire conditions |
@@ -4032,7 +4032,7 @@ they still cannot be targeted, damaged, occupy roofs or provide coverage.
   a / c, Reserves, Deployed elsewhere (Returning), Keep level, and a Recall
   Garrison button. Reserve roster marks *defending*; returning soldiers show
   ↩. The keep inspector shows positions manned. On the map, manned positions
-  show a small figure at the window, their arrows leave from it, a *KEEP a/c*
+  show a small figure at the window, their shots leave from it, a *KEEP a/c*
   label sits above the *ROOF* label, and empty positions show as dotted rings
   while the keep or Garrison tab is in view.
 - **Flag read model.** `garrisonFlag(state)` returns `{raised, manned}` from

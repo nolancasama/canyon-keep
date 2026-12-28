@@ -4363,3 +4363,7 @@ When construction, closure or demolition invalidates the current node, a
 breadth-first search starts from its former connections and prefers the
 nearest standable node on the same layer, then ground. The camera moves to
 that surface over about 0.3 seconds.
+
+### 2026-12-28 — Rifleman name
+
+Zombie Siege's basic soldier is called Rifleman. Its internal kind remains `archer` for save compatibility. Rejected: merging the unit into Sniper.

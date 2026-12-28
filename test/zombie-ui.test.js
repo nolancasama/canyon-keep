@@ -166,6 +166,9 @@ test('zombie UI: preparation resource details and views preserve camera and sold
 test('zombie UI: repeated recruitment adds soldiers to the reserve selection',t=>{
   const {game,ui}=interfaceFixture(t),api=game.api.zombie;
   game.state.zombie.archers.splice(0,2); // Make room under the level-one military cap.
+  assert.match(ui.recruitButton('archer'),/Recruit Rifleman/);
+  assert.match(ui.recruitButton('archer'),/Reliable rifle/);
+  assert.match(ui.archerInfo(game.state.zombie.archers.slice(0,2),true,false),/2 riflemen/);
   assert.equal(api.recruitQuote('archer').ok,true);
   ui.action('recruit','archer');
   const first=[...ui.reserveSelection];
@@ -653,7 +656,7 @@ test('zombie UI: box selection spans heights; a drag deploys a group; a battle c
   // A box over the wall and the ground below picks wall-top and ground archers alike.
   ui.pointerDown(event(21,19));ui.pointerMove(event(25,24));assert.ok(ui.box);ui.pointerUp(event(25,24));
   assert.deepEqual([...ui.selectedIds].sort((p,q)=>p-q),[a.id,b.id,c.id,d.id].sort((p,q)=>p-q));
-  assert.match(ui.toast.text,/4 archers selected/);
+  assert.match(ui.toast.text,/4 riflemen selected/);
   // A raised start automatically lays the selected soldiers along the wall.
   ui.selectedIds=new Set([a.id,b.id,c.id,d.id]);
   ui.pointerDown(event(20,20));ui.pointerMove(event(26,20));

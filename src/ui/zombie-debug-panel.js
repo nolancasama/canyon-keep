@@ -15,7 +15,7 @@ const LAYERS = { routes: ['Keep routes', 'The shared route every zombie follows 
 const ECONOMY_LAYERS = { workers: ['Worker commutes', 'Dotted routes between homes and workplaces.'],
   supply: ['Food supply routes', 'Solid farm-to-store and dashed store-to-house routes.'] };
 const PIECE = { wall: 'Wall', highwall: 'High Wall', gate: 'Gate', highgate: 'High Gate', stairs: 'Stairs', highstairs: 'High Stairs', walkwaystairs: 'Walkway Stair', walkway: 'Walkway', connector: 'Scuttle Connector', highconnector: 'High Scuttle Connector', keep: 'Keep', keepdoor: 'Keep door' };
-const KIND = { shambler: 'Shambler', runner: 'Runner', brute: 'Brute' }, SOLDIER = { archer: 'Archer', sniper: 'Sniper', flamer: 'Flamethrower' };
+const KIND = { shambler: 'Shambler', runner: 'Runner', brute: 'Brute' }, SOLDIER = { archer: 'Rifleman', sniper: 'Sniper', flamer: 'Flamethrower' };
 const DOING = {
   move: 'Walking', crowd: 'Waiting: the next tile is full', queue: 'Waiting its turn on the keep stair', stuck: 'Nowhere to go',
   melee: 'Attacking a soldier', keep: 'Attacking the keep', door: 'Battering the keep door', breach: 'Breaking through', push: 'Pushing with the crowd',
@@ -148,7 +148,7 @@ export class DebugPanel {
     const i = this.zombie;
     if (!i) return `<p class="zombie-hint">${this.zombieId != null ? `Zombie ${this.zombieId} is dead.` : this.ui.state.phase === 'live' ? 'Click a zombie to see its decision. Deselect soldiers first; pausing helps.' : 'Start the siege, then click a zombie to see its decision.'}</p>`;
     const row = (label, value, bad) => `<div class="debug-row${bad ? ' bad' : ''}"><dt>${label}</dt><dd>${value}</dd></div>`;
-    const prey = i.prey && `${SOLDIER[i.prey.kind] ?? 'Archer'} ${i.prey.id}`, building = i.attacking ?? i.breach;
+    const prey = i.prey && `${SOLDIER[i.prey.kind] ?? 'Rifleman'} ${i.prey.id}`, building = i.attacking ?? i.breach;
     const target = i.decision === 'melee' || i.chasing ? prey : i.decision === 'keep' || i.via === 'keep' ? 'The keep' : 'None';
     const order = i.decision === 'keep' ? 'Arrived at the keep' : i.chasing ? `Chasing ${prey}` : i.via === 'keep' ? `Keep route${prey ? ` · senses ${prey}, no path to them` : ''}` : i.via === 'mill' ? 'Pacing a cut-off walkway' : 'None yet';
     return `<h3>${KIND[i.kind] ?? i.kind} ${i.id} <button class="quiet" data-debug="clear" aria-label="Stop inspecting this zombie">×</button></h3><dl>

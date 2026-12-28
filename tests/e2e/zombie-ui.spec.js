@@ -474,7 +474,7 @@ test('personnel: convert and dismiss ask first and update the roster and populat
   await reserve.nth(1).click({ modifiers: ['Shift'] });
   await page.locator('#zombie-side [data-action="personnel"][data-value="convert"]').click();
   await expect(page.locator('#zombie-modal')).toContainText('Convert 2 soldiers to civilians?');
-  await expect(page.locator('#zombie-modal')).toContainText('2 archers');
+  await expect(page.locator('#zombie-modal')).toContainText('2 riflemen');
   await page.keyboard.press('Escape');
   await expect(page.locator('#zombie-modal')).toBeHidden();
   expect(await counts()).toEqual(start);

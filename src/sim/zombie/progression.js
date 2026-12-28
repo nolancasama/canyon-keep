@@ -23,7 +23,7 @@ export function lockReason(state, key) {
   const building = (state.zombie?.blueprints ?? []).some(bp => bp.kind === 'keep' && bp.level === keep);
   const when = building ? 'keep upgrade under construction' : keepLevel(state) + 1 < keep ? `reach Keep Level ${keep - 1} first`
     : 'upgrade the keep';
-  return `Locked: ${name} requires Keep Level ${keep} (${when})`;
+  return `Locked: ${key === 'archer' ? 'Rifleman' : name} requires Keep Level ${keep} (${when})`;
 }
 
 export function lockedTool(state, key) {

@@ -145,7 +145,7 @@ test('deployment A: six archers on six segments of a wall with one south stair',
     assert.equal(g.api.post(g.z.archers[i].id, 24 + i, 38, 1).ok, true);
   }
   assert.equal(spots(g), 6);
-  assert.equal(g.api.post(g.z.archers[6].id, 24, 38, 1).reason, 'Another archer is posted there');
+  assert.equal(g.api.post(g.z.archers[6].id, 24, 38, 1).reason, 'Another rifleman is posted there');
   assert.equal(g.api.post(g.z.archers[0].id, 24, 38, 1).ok, true, 'its own place is not occupied');
 });
 
