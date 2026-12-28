@@ -359,7 +359,7 @@ CONFIG.zombie = {
   // Commander movement (DESIGN_DECISIONS 2026-12-28): bodyRadius is the
   // collision cylinder; hatchRadius / doorRadius are the trapdoor and keep-door
   // prompt reach; transitionSeconds is the descend/ascend move.
-  commander: { eyeHeight: .82, walkSpeed: 1.55, sprintFactor: 1.8, parapetInset: .24, bodyRadius: .2,
+  commander: { eyeHeight: .82, walkSpeed: 1.55, sprintFactor: 1.8, parapetInset: .1, bodyRadius: .2,
     hatchRadius: .55, doorRadius: .9, transitionSeconds: 1.1, fov: 74, lookSensitivity: .0025 },
   // buildSeconds: one builder's simulation time for the upgrade to this level
   // (worker construction, DESIGN_DECISIONS 2026-12-23). No siege requirement:
