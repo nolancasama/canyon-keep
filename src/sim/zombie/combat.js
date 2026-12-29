@@ -12,6 +12,8 @@ import { unsupportedWalkways } from './walkways.js';
 import { rubbleSpeedAt } from './terrain.js';
 import { scentedAssets, investigationAsset, consumeAssetScent } from './scent.js';
 import { positionUnit, syncGarrison, usablePositions } from './garrison.js';
+import { damagePlayer } from './player.js';
+import { damageFollower } from './survival.js';
 
 const directions = [[1, 0], [0, 1], [-1, 0], [0, -1]];
 const rules = () => CONFIG.zombie;
@@ -199,7 +201,7 @@ export function aggroTarget(state, zombie) {
   const nav = graph(state), scalable = zombie.layer === 0 ? rampComponents(nav, nodeOf(zombie) % N) : null;
   // Zombies at the keep's foot or near its doorway sense the defenders on its
   // roof and make for the door.
-  const door = doorNodes(), atDoor = zombie.layer === 0 && (distance(zombie, centerOf(door.ground)) <= rules().doorSense ||
+  const door = doorNodes(state), atDoor = zombie.layer === 0 && (distance(zombie, centerOf(door.ground)) <= rules().doorSense ||
     neighbourIndices(nodeOf(zombie) % N).some(i => onKeep(state, i)));
   const roofComponent = nav.components[door.roof];
   let best = null, bestDistance = rules().aggroRange + (scalable || atDoor ? rules().rampAggroBonus : 0);
@@ -1087,7 +1089,9 @@ export function chasePath(state, zombie, target, avoidEdge = null) {
   let cache = state.zombieChaseCache;
   if (!cache || cache.revision !== revision(state)) cache = hidden(state, 'zombieChaseCache', { revision: revision(state), paths: new Map() });
   // The keep stair stays in the plan: a hunter that reaches the secure door bashes it.
-  if (!cache.paths.has(key)) cache.paths.set(key, route(state, nodeOf(zombie), [nodeOf(target)], { physical: true, avoidEdge }));
+  if (!cache.paths.has(key)) cache.paths.set(key, route(state, nodeOf(zombie), [nodeOf(target)], {
+    physical: true, hostile: state.zombie.campaign === 'survival', avoidEdge
+  }));
   return cache.paths.get(key);
 }
 
@@ -1344,7 +1348,111 @@ export function investigationStatus(state) {
       exhausted: [...u.investigationExhausted ?? []], nextEvaluation: u.investigationNext ?? null })) };
 }
 
-function tickZombie(state, zombie, dt, investigations) {
+// Pursuit uses one reverse search per last-known tile, shared by all hunters.
+// Expand only as far as needed and never use the horde's breach edges.
+const pursuitFields = new WeakMap();
+function pursuitStep(field, source, goal, tick) {
+  let fields = pursuitFields.get(field);
+  if (!fields) pursuitFields.set(field, fields = new Map());
+  if (!fields.has(goal)) fields.set(goal, { next: new Map([[goal, goal]]), queue: [goal], head: 0 });
+  const search = fields.get(goal);
+  search.usedAt = tick;
+  while (!search.next.has(source) && search.head < search.queue.length) {
+    const node = search.queue[search.head++];
+    for (const edge of field.incoming[node]) {
+      const from = edge.node;
+      if (search.next.has(from) || from < N && !field.graph.walk[from]) continue;
+      search.next.set(from, node);
+      search.queue.push(from);
+    }
+  }
+  return search.next.get(source);
+}
+
+function notices(state, zombie, unit, d) {
+  const r = rules().survival;
+  if (d <= (unit.sprinting ? r.sprintHearingRange : r.hearingRange)) return true;
+  return d <= r.noticeRange && canShoot(state, zombie, unit);
+}
+
+function tickPursuit(state, zombie, dt, field, people, investigations) {
+  const r = rules().survival, current = nodeOf(zombie);
+  let target = null, nearest = Infinity;
+  for (const person of people) {
+    if (person === state.zombie.player ? !person.alive : person.state !== 'following') continue;
+    const d = distance(zombie, person);
+    if (d >= nearest || !notices(state, zombie, person, d)) continue;
+    if (pursuitStep(field, current, nodeOf(person), state.tick) == null) continue;
+    target = person;
+    nearest = d;
+  }
+  let memory = zombie.survivalTarget;
+  if (target) {
+    const id = target === state.zombie.player ? null : target.id;
+    if (!memory || memory.id !== id) {
+      memory = zombie.survivalTarget = { id, since: null };
+      delete zombie.roam;
+      if (zombie.investigation) endInvestigation(state, zombie, investigations, false);
+    }
+    memory.lastContact = state.time;
+    memory.node = nodeOf(target);
+  } else if (!memory || state.time - memory.lastContact >= r.giveUpSeconds - 1e-9) {
+    delete zombie.survivalTarget;
+    return false;
+  }
+  zombie._via = 'pursuit';
+  zombie.idleSeconds = 0;
+  const inReach = target && !zombie.climb && nearest <= r.attackRange &&
+    sameLayerComponent(field.graph, zombie, target) && canShoot(state, zombie, target);
+  if (inReach) {
+    note(zombie, 'attack', memory.node);
+    if (state.time - dt < (zombie.attackReadyAt ?? 0) - 1e-9) return true;
+    memory.since ??= state.time - dt;
+    if (state.time - memory.since >= r.attackWindup - 1e-9) {
+      const damage = r.attackDamage * kindOf(zombie).unitDpsMultiplier;
+      if (target === state.zombie.player) damagePlayer(state, damage, zombie);
+      else damageFollower(state, target, damage, zombie);
+      zombie.attackReadyAt = memory.since + r.attackInterval;
+      memory.since = null;
+    }
+    return true;
+  }
+  memory.since = null;
+  const next = zombie.climb?.to ?? zombie._moveTo ?? pursuitStep(field, current, memory.node, state.tick);
+  note(zombie, 'chase', next);
+  if (next != null && next !== current) {
+    travel(state, zombie, next, zombie.speed * dt, dt, true);
+  } else if (target && next === current) {
+    // Two occupants of opposite corners of a tile can still be out of reach.
+    const step = Math.min(1, zombie.speed * dt / nearest);
+    zombie.x += (target.x - zombie.x) * step;
+    zombie.y += (target.y - zombie.y) * step;
+  }
+  return true;
+}
+
+function roam(state, zombie, dt, nav) {
+  const current = nodeOf(zombie);
+  if (!zombie.roam?.length || !edgeExists(nav, current, zombie.roam[0])) {
+    // Sample a short, non-repeating walk on physical ground. A changing
+    // gate or wall invalidates only the blocked step, never the whole crowd.
+    const path = zombie.roam = [], seen = new Set([current]);
+    let node = current;
+    for (let i = 0; i < rules().survival.roamDistance; i++) {
+      const choices = nav.adj[node].filter(edge => edge.node < N && !seen.has(edge.node));
+      if (!choices.length) break;
+      node = choices[Math.floor(random(state) * choices.length)].node;
+      seen.add(node);
+      path.push(node);
+    }
+  }
+  const next = zombie.roam[0];
+  zombie._via = 'roam';
+  note(zombie, 'roam', next);
+  if (next != null && travel(state, zombie, next, zombie.speed * dt, dt, true)) zombie.roam.shift();
+}
+
+function tickZombie(state, zombie, dt, investigations, people) {
   zombie._push = false;
   if (!alive(zombie)) return;
   let field = flow(state), nav = field.graph, current = nodeOf(zombie);
@@ -1354,7 +1462,18 @@ function tickZombie(state, zombie, dt, investigations) {
     zombie._rampMemory.reevaluate = false;
     zombie._moveTo = null; zombie._via = null;
   }
-  const finite = Number.isFinite(field.dist[current]) || canReachArcher(state, zombie);
+  if (people && (zombie.stagger > 0 || stagger(state, zombie, dt))) {
+    if (zombie.stagger > 0) zombie.stagger = Math.max(0, zombie.stagger - dt);
+    if (zombie.survivalTarget) zombie.survivalTarget.since = null;
+    note(zombie, 'stagger');
+    return;
+  }
+  if (people && !zombie.neutralised && tickPursuit(state, zombie, dt, field, people, investigations)) {
+    zombie.noRouteSeconds = 0;
+    return;
+  }
+  const wandering = people && zombie.ambient === 'wanderer';
+  const finite = wandering || Number.isFinite(field.dist[current]) || canReachArcher(state, zombie);
   zombie.noRouteSeconds = finite ? 0 : (zombie.noRouteSeconds ?? 0) + dt;
   zombie.neutralised = zombie.noRouteSeconds >= rules().neutralSeconds - 1e-9;
   if (zombie.neutralised) { endInvestigation(state, zombie, investigations, false); note(zombie, 'neutralised'); return; }
@@ -1365,13 +1484,15 @@ function tickZombie(state, zombie, dt, investigations) {
     else if (zombie.investigation.elapsed >= rules().investigation.maxSeconds - 1e-9) endInvestigation(state, zombie, investigations);
   }
   // Burning zombies may stagger, and a screaming one stops attacking (SPEC §16.12).
-  if (stagger(state, zombie, dt)) { note(zombie, 'stagger'); return; }
+  if (!people && stagger(state, zombie, dt)) { note(zombie, 'stagger'); return; }
   const stats = kindOf(zombie), keepDamage = rules().wallDps * stats.wallDpsMultiplier * dt;
   zombie._prey = target?.id ?? null;
   if (target && !zombie.climb && distance(zombie, target) <= rules().meleeRadius && sameLayerComponent(nav, zombie, target)) {
     note(zombie, 'melee');
     damageArcher(state, target, rules().unitDps * stats.unitDpsMultiplier * dt); zombie.idleSeconds = (zombie.idleSeconds ?? 0) + dt; return;
   }
+  if (wandering && !target) { roam(state, zombie, dt, nav); return; }
+  if (wandering) delete zombie.roam;
   if (!target && tickInvestigation(state, zombie, dt, investigations)) return;
   // A zombie hunting the roof's defenders makes for the door, not the masonry.
   const huntingRoof = target && target.layer === 1 && zombie.layer === 0 && onKeep(state, nodeOf(target) % N);
@@ -1404,7 +1525,7 @@ function tickZombie(state, zombie, dt, investigations) {
   if (next != null && next < N && activeWall(nav.walls[next])) {
     strike(state, zombie, nav.walls[next], 'breach', next, dt); return;
   }
-  if (next != null && !zombie.climb && isDoorEdge(current, next)) {
+  if (next != null && !zombie.climb && isDoorEdge(current, next, state)) {
     if (doorSecure(state)) { note(zombie, 'door', next); bashDoor(state, keepDamage); return; }
     // The narrow stair takes one zombie at a time.
     const door = state.zombie.keep.door;
@@ -1537,6 +1658,7 @@ function separate(state, dt) {
   const maxStep = r.separationStep, scale = r.separationStrength * dt;
   for (const i of live) {
     const unit = zombies[i], layer = unit.layer === 1 ? N : 0;
+    if (unit._act === 'stagger' && state.zombie.campaign === 'survival') continue;
     let pushX = 0, pushY = 0;
     const bx = Math.floor(unit.x), by = Math.floor(unit.y);
     for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) {
@@ -1582,7 +1704,13 @@ export function stepCombat(state, dt) {
   tickArchers(state, dt);
   tickGarrison(state, dt);
   const investigations = investigationFrame(state);
-  for (const zombie of state.zombie.zombies) tickZombie(state, zombie, dt, investigations);
+  const z = state.zombie;
+  const people = z.campaign === 'survival' ? [z.player, ...z.survivors.filter(group => group.state === 'following')] : null;
+  for (const zombie of z.zombies) tickZombie(state, zombie, dt, investigations, people);
+  if (people) {
+    const fields = pursuitFields.get(flow(state));
+    if (fields) for (const [goal, search] of fields) if (search.usedAt !== state.tick) fields.delete(goal);
+  }
   trampleFarms(state, dt);
   tickFire(state, dt, damageZombie, destroyPiece);
   // After every death of the tick, so the fallen no longer push.

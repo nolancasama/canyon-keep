@@ -1,7 +1,7 @@
 import { CONFIG } from '../../config.js';
 import { seenHeapMass } from '../../sim/zombie/fog.js';
 import {
-  graph, W, N, pieceHeight, isGate, isStairPiece, isConnector,
+  keepDoor, graph, W, N, pieceHeight, isGate, isStairPiece, isConnector,
   ditchDepth, rampHeight, rampThreshold
 } from '../../sim/zombie/graph.js';
 
@@ -162,7 +162,7 @@ function junkFace(front, h, p, f) {
 }
 
 function keep(batch, z, nav) {
-  const k = z.keep, door = C.keepDoor;
+  const k = z.keep, door = keepDoor(k);
   const h = nav.deckHeight[tileOf(k)];
   const { sill, top, width, depth } = WINDOW, band = top - sill, jamb = (1 - width) / 2;
   const mid = (a, lo, n) => a === lo + Math.floor(n / 2);

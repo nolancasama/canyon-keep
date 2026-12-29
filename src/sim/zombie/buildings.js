@@ -1,6 +1,6 @@
 import { CONFIG } from '../../config.js';
 import { ZOMBIE_MAP } from '../../data/zombie/map.js';
-import { W, N, graph, groundLayout, stairEntry } from './graph.js';
+import { keepDoor, W, N, graph, groundLayout, stairEntry } from './graph.js';
 import { buildingAccess } from './logistics.js';
 import { random } from '../rng.js';
 import { isRubble } from './terrain.js';
@@ -35,7 +35,7 @@ export function previewBuilding(state,type,x,y,options={}) {
   if(state.phase!=='live') return fail('Live campaign only');
   if(!isBuilding({type})) return fail('Choose a settlement building');
   if(!Number.isInteger(x)||!Number.isInteger(y)) return fail('Unbuildable ground');
-  const k=state.zombie.keep,d=CONFIG.zombie.keepDoor,size=buildingSize(type);
+  const k=state.zombie.keep,d=keepDoor(k),size=buildingSize(type);
   for(let dy=0;dy<size;dy++) for(let dx=0;dx<size;dx++) if(isRubble(state,x+dx,y+dy)) return fail('Rubble: clear it first');
   for(let dy=0;dy<size;dy++) for(let dx=0;dx<size;dx++) {
     const a=x+dx,b=y+dy;
@@ -81,7 +81,7 @@ function shuffled(list,rng) {
 // The one-tile ring keeps room for future walls after any rubble is cleared;
 // nothing is wedged against a rock, a forest, an entry or the map edge.
 function ringClear(state,x,y,size) {
-  const k=state.zombie.keep,d=CONFIG.zombie.keepDoor;
+  const k=state.zombie.keep,d=keepDoor(k);
   for(let b=y-1;b<=y+size;b++) for(let a=x-1;a<=x+size;a++) {
     if(a<0||b<0||a>=W||b>=W||ZOMBIE_MAP.map[b][a]!=='.'||a>=k.x&&a<k.x+k.w&&b>=k.y&&b<k.y+k.h||a===d.x&&b===d.y) return false;
     if(a>=x&&a<x+size&&b>=y&&b<y+size&&isRubble(state,a,b)) return false;

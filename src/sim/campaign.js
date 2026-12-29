@@ -81,7 +81,7 @@ export function createCampaignState(seed = CONFIG.seed) {
 export function createGame(seed = CONFIG.seed) {
   const options=typeof seed==='object'?seed:{};
   seed=options.seed??(typeof seed==='number'?seed:CONFIG.seed);
-  let frontierOptions={...options},frontierSession=options.stage==='frontier'?1:0,castleOptions={...options},zombieOptions={settlementSeed:options.settlementSeed};
+  let frontierOptions={...options},frontierSession=options.stage==='frontier'?1:0,castleOptions={...options},zombieOptions={settlementSeed:options.settlementSeed,campaign:options.campaign};
   const makeState = stageId => {
     if(stageId==='zombie') return createZombieState(seed,zombieOptions);
     const next=createCampaignState(stageId==='frontier'?frontierSeed(frontierOptions.seed??seed):seed);
@@ -104,7 +104,7 @@ export function createGame(seed = CONFIG.seed) {
     selectStage(id,contractOptions={}) {
       if(!STAGES[id]) return false;
       if(id==='frontier') {frontierOptions={...contractOptions,seed:contractOptions.seed??seed};frontierSession++;}
-      if(id==='zombie') zombieOptions={settlementSeed:contractOptions.settlementSeed};
+      if(id==='zombie') zombieOptions={settlementSeed:contractOptions.settlementSeed,campaign:contractOptions.campaign};
       state=makeState(id);return true;
     },
     startFrontier: (contractOptions={}) => api.selectStage('frontier',contractOptions),

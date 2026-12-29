@@ -1,4 +1,5 @@
 import { CONFIG } from '../../config.js';
+import { keepDoor } from './graph.js';
 import { terrainSize } from './terrain.js';
 
 const rules = () => CONFIG.zombie.scent;
@@ -61,7 +62,7 @@ export function stepScent(state, dt) {
     for (const civilian of z.civilians) {
       if (civilian.alive === false) continue;
       const shelter = civilian.sheltered ? shelters.get(civilian.home) : null;
-      const position = civilian.sheltered ? shelter ?? CONFIG.zombie.keepDoor : civilian;
+      const position = civilian.sheltered ? shelter ?? keepDoor(z.keep) : civilian;
       const cell = cellIndex(state, position.x, position.y);
       if (cell === null) continue;
       const gain = civilian.sheltered ? cfg.shelterGain : ['working', 'farming'].includes(civilian.work?.state) ? cfg.workGain : cfg.walkGain;

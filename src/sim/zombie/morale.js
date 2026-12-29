@@ -70,7 +70,7 @@ export function isSafe(state, node) {
   if (threatsNear(state, nav, counts, node, M().safeRadius)) return false;
   // With the door down, the horde at the doorway threatens the whole roof.
   if (node >= N && !doorSecure(state) && roofSet(state).has(node)) {
-    if (threatsNear(state, nav, counts, doorNodes().ground, 3)) return false;
+    if (threatsNear(state, nav, counts, doorNodes(state).ground, 3)) return false;
   }
   return true;
 }

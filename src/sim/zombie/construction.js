@@ -1,6 +1,6 @@
 import { CONFIG } from '../../config.js';
 import { UNLOCKS } from '../../data/zombie/progression.js';
-import { W, N, fromKeep, nodeOf, isGate, isSpan } from './graph.js';
+import { keepDoor, W, N, fromKeep, nodeOf, isGate, isSpan } from './graph.js';
 import { buildings, buildingPieces, isBuilding, standing } from './buildings.js';
 import { buildingAccess } from './logistics.js';
 import { footprintOccupancy, applyFootprintMoves } from './occupancy.js';
@@ -330,7 +330,7 @@ export function selectDemolition(state,tiles,warn=true) {
   if(!Array.isArray(tiles)) return {...none,reason:'Choose tiles to demolish'};
   const structures = state.zombie.structures, selected = new Map(), visited = new Set(), excluded = [];
   const byTile = new Map(structures.map(s=>[`${s.x},${s.y}`,s]));
-  const spansByAnchor = new Map(), keep = state.zombie.keep, door = CONFIG.zombie.keepDoor;
+  const spansByAnchor = new Map(), keep = state.zombie.keep, door = keepDoor(keep);
   for(const s of structures) if(isSpan(s)) for(const p of s.anchors) {
     const key = tileOf(p), spans = spansByAnchor.get(key)??new Map();
     spans.set(s.span,s);

@@ -23,7 +23,15 @@ export const seenHeapMass = (state, tile) => zOf(state).debug?.fogOff ? (zOf(sta
 
 function sources(state) {
   const z = zOf(state), r = CONFIG.zombie.fog, k = z.keep;
-  const result = [{ id: 'keep', x: k.x + k.w / 2, y: k.y + k.h / 2, radius: r.keep }];
+  const result = [], survival = CONFIG.zombie.survival;
+  if (!z.hq || z.hq.established) {
+    const bonus = z.hq ? survival.hq[z.hq.archetype].vision : 0;
+    result.push({ id: 'keep', x: k.x + k.w / 2, y: k.y + k.h / 2, radius: r.keep + bonus });
+  }
+  if (z.player?.alive) {
+    const p = z.player;
+    result.push({ id: 'player', x: p.x, y: p.y, radius: p.layer === 1 ? survival.elevatedVision : survival.vision });
+  }
   for (const a of z.archers ?? []) if (a.hp > 0 && Number.isFinite(a.x) && Number.isFinite(a.y))
     result.push({ id: `soldier:${a.id}`, x: Math.floor(a.x) + .5, y: Math.floor(a.y) + .5, radius: (a.kind === 'sniper' ? r.sniper : r.soldier) + (a.layer === 1 ? r.elevationBonus : 0) });
   for (const c of z.civilians ?? []) if (c.alive !== false && !c.sheltered && Number.isFinite(c.x) && Number.isFinite(c.y))

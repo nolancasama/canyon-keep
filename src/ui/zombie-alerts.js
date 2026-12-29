@@ -172,7 +172,7 @@ export function deriveZombieAlerts(state, observation, previous) {
   const keepTarget = { x: keep.x, y: keep.y, w: keep.w, h: keep.h };
   const horde = visibleZombies(state);
   if (keep.hp < .35 * keep.maxHp) add('keep-health', 'critical', '✚', 'Keep health below 35%', keepTarget, { keep: true });
-  const door = observation?.door ?? { ...doorNodes(), secure: keep.door?.hp > 0 };
+  const door = observation?.door ?? { ...doorNodes(state), secure: keep.door?.hp > 0 };
   const doorBroken = !door.secure, doorAttacked = horde.some(zombie => zombie._act === 'door');
   if (doorBroken || doorAttacked) {
     add('keep-door', 'critical', '⚠', `Keep door ${doorBroken ? 'broken' : 'under attack'}`, tileTarget(door.ground), { keep: true });

@@ -1,7 +1,7 @@
 import { CONFIG } from '../config.js';
 import { ZOMBIE_MAP, ZOMBIE_SIZE } from '../data/zombie/map.js';
 import { drawNavigation } from './zombie-navigation.js';
-import { graph, surfaceHeight, isTall, rampThreshold } from '../sim/zombie/graph.js';
+import { keepDoor, graph, surfaceHeight, isTall, rampThreshold } from '../sim/zombie/graph.js';
 import { dropOrigin, rangeOf } from '../sim/zombie/combat.js';
 import { usablePositions, garrisonFlag } from '../sim/zombie/garrison.js';
 
@@ -1570,7 +1570,7 @@ export class ZombieRenderer {
   // stair on the roof tile above. A battered door shows splits and an HP bar;
   // a broken one is a dark, splintered opening.
   door(c, k, phase) {
-    const d = CONFIG.zombie.keepDoor, door = k.door ?? { hp: 1, maxHp: 1 };
+    const d = keepDoor(k), door = k.door ?? { hp: 1, maxHp: 1 };
     const cx = (d.x + .5) * TILE, face = (d.roofY + 1) * TILE - 7;
     c.fillStyle = '#3d463f'; c.beginPath(); c.moveTo(cx - 8, face + 9); c.lineTo(cx - 8, face - 4); c.arc(cx, face - 4, 8, Math.PI, 0); c.lineTo(cx + 8, face + 9); c.fill();
     if (door.hp > 0) {

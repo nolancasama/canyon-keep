@@ -14,12 +14,19 @@ export function houseHousing(state,house) {
   return house.hp/house.maxHp<CONFIG.zombie.condition.houseHalfBelow?Math.floor(capacity/2):capacity;
 }
 export function housing(state) {
-  return E().keepCivilianHousing+state.zombie.legacyHousing+buildings(state,'house').reduce((n,s)=>n+houseHousing(state,s),0);
+  const hq=state.zombie.hq;
+  const base=hq ? CONFIG.zombie.survival.hq[hq.established ? hq.archetype : 'refuge'].housing : E().keepCivilianHousing;
+  return base+state.zombie.legacyHousing+buildings(state,'house').reduce((n,s)=>n+houseHousing(state,s),0);
 }
+export function stockCapacity(state) {
+  const hq=state.zombie.hq;
+  return hq ? CONFIG.zombie.survival.hq[hq.established ? hq.archetype : 'refuge'].storage : Infinity;
+}
+
 export function foodStores(state) {
   return logistics(state).stores.map(store=>({...store,
     holder:store.id==='keep'?state.zombie.keep:state.zombie.structures.find(s=>s.building===store.id&&s.food!==undefined),
-    capacity:store.id==='keep'?E().keepCapacity:E().granaryCapacity}));
+    capacity:store.id==='keep' ? (state.zombie.hq ? stockCapacity(state)-state.salvage : E().keepCapacity) : E().granaryCapacity}));
 }
 export const totalFood=state=>foodStores(state).reduce((n,s)=>n+s.holder.food,0);
 export function spendFood(state,amount) {
@@ -27,11 +34,18 @@ export function spendFood(state,amount) {
   if(state.zombie.debug?.unlimitedFood??state.zombie.debug?.unlimitedSalvage) return true;
   const stores=foodStores(state);
   if(stores.reduce((n,s)=>n+s.holder.food,0)<amount) return false;
-  stores.sort((a,b)=>(a.id==='keep')-(b.id==='keep')||a.dist[doorNodes().ground]-b.dist[doorNodes().ground]||a.id-b.id);
+  const door=doorNodes(state).ground;
+  stores.sort((a,b)=>(a.id==='keep')-(b.id==='keep')||a.dist[door]-b.dist[door]||a.id-b.id);
   for(const s of stores) {const used=Math.min(amount,s.holder.food);s.holder.food-=used;amount-=used;}
   return true;
 }
 export function recruitmentCheck(state,count,kind,salvageCost,cap=housing(state)) {
+  if(state.zombie.hq) {
+    if(kind==='survivor') return {ok:false,reason:'Find survivors in the city'};
+    if(state.zombie.civilians.filter(c=>c.alive!==false && c.job==='idle' && !c.order).length<count) return {ok:false,reason:'Not enough idle civilians'};
+    if(state.salvage<salvageCost) return {ok:false,reason:'Not enough salvage'};
+    return {ok:true,food:0};
+  }
   if(kind==='survivor' ? civilianPopulation(state)+count>housing(state) : militaryPopulation(state)+count>cap)
     return {ok:false,reason:kind==='survivor'?'Housing capacity reached':state.zombie.keep.level===5?'Military capacity reached':'Military capacity reached - upgrade the keep'};
   if(state.salvage<salvageCost) return {ok:false,reason:'Not enough salvage'};
@@ -77,7 +91,7 @@ export function initializeEconomy(state,{legacy=false}={}) {
 }
 export function validateEconomy(state,ids) {
   const z=state.zombie,integer=n=>Number.isSafeInteger(n)&&n>=0;
-  if(!Number.isFinite(z.keep.food)||z.keep.food<0||z.keep.food>E().keepCapacity||!integer(z.legacyHousing)||
+  if(!Number.isFinite(z.keep.food)||z.keep.food<0||z.keep.food>(z.hq?stockCapacity(state)-state.salvage:E().keepCapacity)||!integer(z.legacyHousing)||
     !integer(z.harvested)||z.harvested>z.survived||!Array.isArray(z.civilians)) throw new Error('Invalid settlement economy');
   const groups=new Map();
   for(const s of z.structures) if(!['house','farm','granary','salvagebuilding'].includes(s.type)&&s.building!==undefined) throw new Error('Invalid building identifier');

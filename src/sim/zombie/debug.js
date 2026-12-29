@@ -192,7 +192,7 @@ export function debugApi({ getState, setState, returnToTitle, run, prepareEncoun
       const site = state.zombie.sites.find(s => s.id === siteId), pieces = state.zombie.structures.filter(s => isSalvageBuilding(s) && s.site === siteId);
       if (!site || !pieces.length) return fail('Choose a site with a building');
       const roof = pieces.filter(p => !p.destroyed && p.hp > 0).map(p => N + p.y * W + p.x);
-      const path = roof.length ? route(state, doorNodes().ground, roof) : null;
+      const path = roof.length ? route(state, doorNodes(state).ground, roof) : null;
       return { ok: true, standing: roof.length > 0, connected: !!path, steps: path ? path.length - 1 : null, height: pieces[0].high ? CONFIG.zombie.highWallHeight : CONFIG.zombie.wallHeight };
     }),
     fogAt: sandbox((state, x, y) => ({ ok: true, state: ['unexplored', 'explored', 'visible'][visibility(state, x, y)] })),

@@ -141,13 +141,19 @@ export function invalidateTerrainTile(state, tile) {
 // The keep's own doorway: a ground tile outside it and the roof tile its
 // internal stair lands on. The stair is a timed edge between them. Friendly
 // units always use it; hostile movement needs the door battered down first.
-export function doorNodes() {
-  const d = CONFIG.zombie.keepDoor;
+export function keepDoor(keep) {
+  if (!keep) return CONFIG.zombie.keepDoor;
+  const x = keep.x + Math.floor(keep.w / 2), y = keep.y + keep.h;
+  return { x, y, roofX: x, roofY: y - 1 };
+}
+
+export function doorNodes(state) {
+  const d = keepDoor(state?.zombie?.keep ?? state?.keep);
   return { ground: d.y * W + d.x, roof: N + d.roofY * W + d.roofX };
 }
 export const doorSecure = state => (branch(state).keep?.door?.hp ?? 1) > 0;
-export const isDoorEdge = (from, to) => {
-  const d = doorNodes();
+export const isDoorEdge = (from, to, state) => {
+  const d = doorNodes(state);
   return from === d.ground && to === d.roof || from === d.roof && to === d.ground;
 };
 // A timed edge with `walk` also walks its step: its time is the delay plus
@@ -371,13 +377,13 @@ export function graph(state) {
     componentCount++;
   }
   // Internal stair: built into the keep, so it never depends on walls.
-  const door = doorNodes();
+  const door = doorNodes(state);
   if (walk[door.ground] && roof[door.roof - N]) {
     const seconds = CONFIG.zombie.stairSeconds, cost = seconds * CONFIG.zombie.zombieSpeed;
     adj[door.ground].push({ node: door.roof, cost, seconds, stair: true });
     adj[door.roof].push({ node: door.ground, cost, seconds, stair: true });
   }
-  const result = { adj, components, componentCount, doorSecure: doorSecure(state), walk, walls, decks, deckHeight, halfwalls, ditches, corpses: zombie.corpses, tall, ramps, landings, rubble, terrainRubble, roof, terrain, unstable,
+  const result = { adj, components, componentCount, doorSecure: doorSecure(state) || zombie.campaign === 'survival', walk, walls, decks, deckHeight, halfwalls, ditches, corpses: zombie.corpses, tall, ramps, landings, rubble, terrainRubble, roof, terrain, unstable,
     structureRevision: zombie.structureRevision, rampRevision: zombie.rampRevision, rubbleRevision: zombie.rubbleRevision };
   cache.set(zombie, result);
   return result;
@@ -419,7 +425,7 @@ export function keepRoofNodes(state) {
 export function keepReach(state) {
   const g = graph(state);
   if (g.keepReach) return g.keepReach;
-  const start = doorNodes().ground, dist = new Float64Array(N * 2).fill(Infinity), previous = new Int32Array(N * 2).fill(-1), heap = [[0, start]];
+  const start = doorNodes(state).ground, dist = new Float64Array(N * 2).fill(Infinity), previous = new Int32Array(N * 2).fill(-1), heap = [[0, start]];
   dist[start] = 0;
   while (heap.length) {
     const [cost, node] = heapPop(heap);

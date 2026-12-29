@@ -11,6 +11,8 @@ const alive = unit => unit.hp > 0;
 
 /** Firing positions the completed keep level provides. A keep upgrade under construction adds none. */
 export function garrisonCapacity(state) {
+  const hq = state.zombie.hq;
+  if (hq) return hq.established ? CONFIG.zombie.survival.hq[hq.archetype].windowPosts : 0;
   const list = rules().positions, level = state.zombie.keep?.level ?? 1;
   return list[Math.max(1, Math.min(list.length, level)) - 1] ?? 0;
 }

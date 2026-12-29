@@ -1,7 +1,28 @@
 # Current State
 
 ## Status
-**Keep, commander and planning update (2026-12-28, latest).** The user's
+**Survival Campaign simulation (2026-12-28, latest).** SPEC §17.1–17.9 and
+§17.11. Start with `createGame({ stage: 'zombie', campaign: 'survival', seed })`
+or pass `campaign: 'survival'` to the Zombie stage selector. The default
+remains Classic. Survival uses v14 saves and Classic retains v13.
+- The simulation owns movement, door transitions, crowbar combat, stamina,
+  damage, work, fog, survivor groups, a movable HQ, entrance securing,
+  recruitment, objectives, scaled hordes and checkpoints. Typed buildings
+  and caches are seeded. The player and Commander share collision rules.
+- Read `api.zombie.survivalStatus()` for a detached snapshot, including
+  the visible groups, caches, player, HQ, objectives and horde clock.
+  `playerInteraction()` supplies the current prompt. The simulation exposes
+  input, view, work, melee and candidate inspection commands.
+- Simulation only. The title selector, WebGL fallback, first-person controls
+  and HUD, Tactical markers and other §17.10 presentation await the view
+  order. No browser checks or visual evidence for this slice.
+- Tests: `npm run test:zombie` passed 782/782. The subsequent `npm test`
+  included the added first-horde schedule test and passed all 783 Zombie
+  tests, including 30 new headless cases. Overall 1075/1088 passed, with
+  the 13 known Frontier failures. The 60-zombie Survival test averaged
+  approximately 0.19 ms per tick in the full run on this machine.
+
+**Keep, commander and planning update (2026-12-28).** The user's
 7-section plan plus mid-task art decisions (DESIGN_DECISIONS 2026-12-28, three
 entries; SPEC §16.40 area, §16.46, §16.47).
 - **Commander walks the settlement:** E at the roof hatch descends, E at the

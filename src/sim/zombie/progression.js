@@ -11,7 +11,7 @@ export const allUnlocked = state => !!state.zombie?.debug?.unlockAll;
 // Technology follows the completed keep level, never siege progression alone
 // (DESIGN_DECISIONS 2026-12-23). A keep upgrade still under construction
 // unlocks nothing.
-export const keepLevel = state => state.zombie?.keep?.level ?? 1;
+export const keepLevel = state => state.zombie?.hq?.established === false ? 0 : state.zombie?.keep?.level ?? 1;
 export function unlocked(state, key) {
   return Object.hasOwn(UNLOCKS, key) && (allUnlocked(state) || keepLevel(state) >= UNLOCKS[key].keep);
 }
@@ -27,6 +27,7 @@ export function lockReason(state, key) {
 }
 
 export function lockedTool(state, key) {
+  if (state.zombie?.hq?.established === false) return { ok: false, locked: true, reason: 'Establish headquarters first', keepLevel: 1 };
   if (!Object.hasOwn(UNLOCKS, key) || unlocked(state, key)) return null;
   return { ok: false, locked: true, reason: lockReason(state, key), keepLevel: UNLOCKS[key].keep };
 }

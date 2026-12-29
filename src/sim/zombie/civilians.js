@@ -48,7 +48,7 @@ function house(state, id) {
 }
 
 export function shelterTiles(state, home) {
-  if (home === 'keep') return [doorNodes().ground];
+  if (home === 'keep') return [doorNodes(state).ground];
   const s = house(state, home);
   return s ? perimeter(buildingPieces(state, s), logistics(state).walk) : [];
 }
@@ -62,14 +62,14 @@ function workplace(state, c) {
     const site = state.zombie.sites?.find(s => s.id === c.site);
     if (site) return tileOf(site);
   }
-  if (c.job === 'clear') return Number(Object.keys(state.zombie.clearance ?? {})[0] ?? doorNodes().ground);
+  if (c.job === 'clear') return Number(Object.keys(state.zombie.clearance ?? {})[0] ?? doorNodes(state).ground);
   if (c.job === 'builder') {
     const blueprint = (state.zombie.blueprints ?? []).filter(b => b.status !== 'Complete' && b.status !== 'Waiting for supports').sort((a, b) => Number(b.priority) - Number(a.priority) || a.id - b.id)[0];
     if (blueprint?.tiles.length) return tileOf(blueprint.tiles[0]);
-    return Number(Object.keys(state.zombie.clearance ?? {})[0] ?? doorNodes().ground);
+    return Number(Object.keys(state.zombie.clearance ?? {})[0] ?? doorNodes(state).ground);
   }
-  if (c.job === 'idle') return shelterTiles(state, c.home)[0] ?? doorNodes().ground;
-  return doorNodes().ground;
+  if (c.job === 'idle') return shelterTiles(state, c.home)[0] ?? doorNodes(state).ground;
+  return doorNodes(state).ground;
 }
 
 /** Counts refer to living people, never the preparation animation cap. */
@@ -195,7 +195,7 @@ export function assignHomes(state) {
       tiles: perimeter(pieces, logistics(state).walk) };
   }).sort((a, b) => a.id - b.id);
   for (const c of state.zombie.civilians.filter(living).sort(byId)) {
-    const start = c.job === 'idle' ? doorNodes().ground : workplace(state, c);
+    const start = c.job === 'idle' ? doorNodes(state).ground : workplace(state, c);
     let best = null, steps = Infinity;
     for (const h of homes) if (h.room > 0) {
       const path = groundRoute(state, start, h.tiles), distance = path ? path.length - 1 : Infinity;
@@ -268,7 +268,7 @@ export function standingHouseIds(state) {
 
 export function nearestGround(state, x, y) {
   const walk = logistics(state).walk;
-  let best = doorNodes().ground, distance = Infinity;
+  let best = doorNodes(state).ground, distance = Infinity;
   for (let tile = 0; tile < N; tile++) if (walk[tile]) {
     const p = centerOf(tile), d = (p.x - x) ** 2 + (p.y - y) ** 2;
     if (d < distance) { best = tile; distance = d; }

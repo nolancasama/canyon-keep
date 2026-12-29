@@ -39,6 +39,21 @@ authoritative sim, the five-phase progression, the scope limits.
   never blocks an emergent order of events.
 - Already done before this plan: blueprints convert to gates and stairs
   before completion (2026-12-28 fortress planning).
+- **Survival simulation decisions.** The urban generator reserves nine
+  elevated sites. Five house separate survivor groups and four offer the
+  non-refuge HQ choices. The anchor holds the original site and its pieces
+  together so a second claim restores the old building. Provisional housing
+  and storage use the refuge limits until all entrances are secure.
+- **Interaction and labour.** The sim queues input for the next running tick.
+  The same interaction descriptor supports a default action and an explicit
+  choice at shared doors. Personal building counts as one worker in the civilian
+  labour calculation. Survivors secure entrances through move orders. An
+  injured group needs five salvage and walks at half speed. HQ repair spends
+  one salvage per second at the existing HP rate.
+- **Threats and saves.** Wanderers start after 15 seconds and use the lower
+  of the Classic cap and the Survival allowance. Hunters share a reverse
+  search for each target tile. Survival uses v14 with the player, groups,
+  sites, caches, HQ and ambient pursuit state. Classic keeps its v13 format.
 
 ## 2026-12-28 — Zombie Siege fortress planning
 

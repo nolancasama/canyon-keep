@@ -4,7 +4,7 @@
 // debris on the road. Wrecks are rubble tiles with a wreck attribute.
 import { CONFIG } from '../../config.js';
 import { ZOMBIE_MAP } from '../../data/zombie/map.js';
-import { invalidate } from './graph.js';
+import { invalidate, keepDoor } from './graph.js';
 import { generateSites } from './terrain.js';
 
 const SALT = 0x5ce1a7d3;
@@ -97,7 +97,8 @@ export function reclaimedDepth(state, x, y) {
 export function generateUrban(state, seed, options = {}) {
   const z = state.zombie, map = options.map ?? z.map?.map ?? ZOMBIE_MAP.map;
   const width = map[0].length, height = map.length, size = width * height;
-  const keep = z.keep ?? ZOMBIE_MAP.keep, entries = ZOMBIE_MAP.entries, door = CONFIG.zombie.keepDoor;
+  const keep = z.keep ?? ZOMBIE_MAP.keep, entries = ZOMBIE_MAP.entries;
+  const door = keepDoor(keep);
   const t = CONFIG.zombie.terrain, u = rules(), S = u.streetSpacing;
   const ox = Math.floor(noise(seed, 0, 0x11) * S), oy = Math.floor(noise(seed, 1, 0x11) * S);
   const band = v => (((v % S) + S) % S); // 0 sidewalk, 1-2 asphalt, 3 sidewalk; 4+ block

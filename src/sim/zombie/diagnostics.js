@@ -45,7 +45,7 @@ export function inspectZombie(state, id) {
   let breach = null;
   for (let i = 1; i < path.length && !breach; i++) {
     if (path[i] < N && nav.walls[path[i]]) breach = structureInfo(nav.walls[path[i]]);
-    else if (isDoorEdge(path[i - 1], path[i]) && doorSecure(state)) breach = { type: 'keepdoor', ...centerOf(doorNodes().ground), hp: z.keep.door.hp, maxHp: z.keep.door.maxHp };
+    else if (isDoorEdge(path[i - 1], path[i], state) && doorSecure(state)) breach = { type: 'keepdoor', ...centerOf(doorNodes(state).ground), hp: z.keep.door.hp, maxHp: z.keep.door.maxHp };
   }
   const attacking = zombie._act === 'keep' ? { type: 'keep', hp: z.keep.hp, maxHp: z.keep.maxHp }
     : zombie._act === 'door' ? { type: 'keepdoor', hp: z.keep.door.hp, maxHp: z.keep.door.maxHp }
@@ -92,7 +92,7 @@ export function navigationOverlay(state) {
   }
   return {
     next: field.next, dist: field.dist, walk: nav.walk, walls: nav.walls, breaches, stairs, ramps: nav.ramps, landings: nav.landings,
-    door: { ...doorNodes(), secure: doorSecure(state) },
+    door: { ...doorNodes(state), secure: doorSecure(state) },
     crowds: [...crowds.values()].filter(c => c.count >= rules().diagnostics.crowdTile || c.stuck > 0),
   };
 }

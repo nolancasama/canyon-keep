@@ -56,7 +56,7 @@ export function logistics(state) {
     const tile = tileOf(gate), mode = gate.mode ?? (gate.open ? 'open' : 'auto');
     walk[tile] = mode !== 'locked' && nav.terrain[tile] && !nav.roof[tile] && !nav.rubble[tile] ? 1 : 0;
   }
-  const door = doorNodes().ground;
+  const door = doorNodes(state).ground;
   const stores = [{ id: 'keep', tiles: walk[door] ? [door] : [] }];
   const granaries = new Map();
   for (const piece of z.structures) if (piece.type === 'granary' && standing(piece)) {

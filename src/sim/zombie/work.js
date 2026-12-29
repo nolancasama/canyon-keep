@@ -1,4 +1,5 @@
 import { CONFIG } from '../../config.js';
+import { stockCapacity } from './economy.js';
 import { graph, friendlyGraph, route, doorNodes, keepRoofNodes, isGate } from './graph.js';
 import { requestGateOpening, tickGates } from './gates.js';
 import { terrainSize, rubbleAt, rubbleSpeedAt, clearRubbleTile, siteAt, SITE_VARIANTS } from './terrain.js';
@@ -87,7 +88,7 @@ export function discoverSite(state, id) {
 
 /** Drop-offs are graph nodes, rather than a distance/radius around the keep. */
 export function dropOffPoints(state) {
-  return state.zombie.dropOffPoints ?? [doorNodes().ground, ...keepRoofNodes(state)];
+  return state.zombie.dropOffPoints ?? [doorNodes(state).ground, ...keepRoofNodes(state)];
 }
 
 function cachedRoute(state, start, goals) {
@@ -110,7 +111,7 @@ function warnUnreachable(state, c) {
   if (command.feed.length > 20) command.feed.splice(0, command.feed.length - 20);
 }
 
-function setPath(state, c, goals, status, width, size) {
+export function setPath(state, c, goals, status, width, size) {
   const w = c.work, path = cachedRoute(state, nodeOf(c, width, size), goals);
   w.path = path; w.index = 1; w.transition = null; w.revision = revision(state); w.state = status; w.goals = goals;
   if (path && (status === 'retreating' || status === 'evacuating')) delete w.cutOffCause;
@@ -132,13 +133,14 @@ function shelterCutOff(state, c) {
 
 function deliver(state, c) {
   const w = c.work;
-  state.salvage += w.load;
-  state.zombie.workTotals.salvageDelivered += w.load;
+  const delivered = Math.min(w.load, Math.max(0, stockCapacity(state) - state.salvage - state.zombie.keep.food));
+  state.salvage += delivered;
+  state.zombie.workTotals.salvageDelivered += delivered;
   w.load = 0;
 }
 
 /** No searches while following a valid cached route; timed graph edges retain their cost. */
-function walk(state, c, dt, width, size) {
+export function walk(state, c, dt, width, size) {
   const w = c.work;
   if (w.revision !== revision(state)) {
     // Gates toggling or rubble clearing bump the revision often; a step in
@@ -283,7 +285,7 @@ export function startWork(state, { width, height } = terrainSize(state), { reset
   const z = state.zombie, size = width * height;
   if (resetTotals) z.workTotals = { salvageDelivered: 0, rubbleCleared: 0, aftermathSalvage: 0, aftermathCleared: 0 };
   for (const c of z.civilians) if (living(c) && (workJob(c) || c.order)) {
-    const load = (c.work?.load ?? 0) + takeCarry(c), warned = !resetTotals && c.work?.warned, home = shelterTiles(state, c.home)[0] ?? doorNodes().ground;
+    const load = (c.work?.load ?? 0) + takeCarry(c), warned = !resetTotals && c.work?.warned, home = shelterTiles(state, c.home)[0] ?? doorNodes(state).ground;
     if (!(fromPrep && Number.isFinite(c.x))) { Object.assign(c, point(home, width, size)); c.node = home; c.sheltered = false; }
     if (resetTotals) c.contactSeconds = 0;
     delete c.evacuation;
@@ -299,7 +301,7 @@ export function startPrepWork(state, { width, height } = terrainSize(state)) {
   const size = width * height;
   for (const c of state.zombie.civilians) if (living(c) && !c.work) {
     if (!Number.isFinite(c.x) || !Number.isFinite(c.y)) {
-      const home = shelterTiles(state, c.home)[0] ?? doorNodes().ground;
+      const home = shelterTiles(state, c.home)[0] ?? doorNodes(state).ground;
       Object.assign(c, point(home, width, size)); c.node = home; c.sheltered = false;
     }
     c.contactSeconds ??= 0;
@@ -314,7 +316,7 @@ export function startSiegeEvacuation(state) {
   state.zombie.workTotals ??= { salvageDelivered: 0, rubbleCleared: 0, aftermathSalvage: 0, aftermathCleared: 0 };
   for (const c of state.zombie.civilians) if (living(c)) {
     if (!Number.isFinite(c.x) || !Number.isFinite(c.y)) {
-      const home = shelterTiles(state, c.home)[0] ?? doorNodes().ground;
+      const home = shelterTiles(state, c.home)[0] ?? doorNodes(state).ground;
       Object.assign(c, point(home, width, size)); c.node = home;
     }
     c.work ??= { load: 0, warned: false };
@@ -337,7 +339,7 @@ function restGoals(state, c, width) {
     const tiles = state.zombie.structures.filter(s => s.type === 'farm' && s.building === c.site && !s.destroyed && s.hp > 0).map(s => s.y * width + s.x);
     if (tiles.length) return tiles;
   }
-  return shelterTiles(state, c.home).length ? shelterTiles(state, c.home) : [doorNodes().ground];
+  return shelterTiles(state, c.home).length ? shelterTiles(state, c.home) : [doorNodes(state).ground];
 }
 
 /**
@@ -354,6 +356,11 @@ export function stepWork(state, dt, { zombies = state.zombie.zombies, width, hei
   ({ width, height } = { ...terrainSize(state), ...(width === undefined ? {} : { width }), ...(height === undefined ? {} : { height }) });
   const size = width * height, z = state.zombie, r = rules(), threats = zombies.filter(a => a.hp > 0 && !a.neutralised);
   const assignments = builderAssignments(state), buildCounts = new Map(), inaccessible = new Set();
+  const personal = z.player?.work;
+  if (!alarm && personal?.type === 'build') {
+    const bp = z.blueprints.find(b => b.id === personal.id && buildable(b));
+    if (bp) buildCounts.set(bp.id, 1);
+  }
   for (const blueprint of z.blueprints ?? []) if (blueprint.status !== 'Complete' && blueprint.status !== 'Waiting for supports') {
     blueprint.workers = 0;
     if (blueprint.progress < 1) blueprint.status = 'Waiting for builders';
@@ -576,7 +583,7 @@ export function orderCivilian(state, id, order = {}) {
   const restaff = () => { if (state.phase === 'live') assignHomes(state); };
   // A civilian without a body yet takes orders from where it stands (or its shelter).
   if (!c.work && order.kind !== 'auto') {
-    const start = Number.isFinite(c.x) ? Math.floor(c.y) * width + Math.floor(c.x) : shelterTiles(state, c.home)[0] ?? doorNodes().ground;
+    const start = Number.isFinite(c.x) ? Math.floor(c.y) * width + Math.floor(c.x) : shelterTiles(state, c.home)[0] ?? doorNodes(state).ground;
     Object.assign(c, point(start, width, size)); c.node = start; delete c.evacuation;
     c.work = { state: c.sheltered ? 'sheltered' : 'walking', target: null, load: 0, path: null, index: 1, safeFor: 0, gather: 0, warned: false };
   }
@@ -630,7 +637,7 @@ export function orderCivilian(state, id, order = {}) {
       if (!inside(order.x, order.y)) return fail('Choose a map tile');
       const node = layer * size + order.y * width + order.x, nav = friendlyGraph(graph(state));
       if (layer === 0 ? !nav.walk[node] : !nav.decks[node - size] && !nav.roof[node - size]) return fail('Civilians can only go to open ground, walkways and roofs');
-      const from = c.work ? nodeOf(c, width, size) : doorNodes().ground;
+      const from = c.work ? nodeOf(c, width, size) : doorNodes(state).ground;
       if (from !== node && !route(state, from, [node])) return fail('No route there');
       const back = resume();
       c.order = { kind: 'move', node, ...(back ? { resume: back } : {}) }; if (c.job !== 'idle') { c.job = 'idle'; c.site = null; }

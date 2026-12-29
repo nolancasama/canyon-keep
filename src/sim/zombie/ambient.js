@@ -6,6 +6,7 @@ import { spawnZombie } from './combat.js';
 import { isVisiblePoint, visibleZombies } from './fog.js';
 
 const rules = () => CONFIG.zombie.ambient;
+const grace = state => state.zombie.campaign === 'survival' ? CONFIG.zombie.survival.wandererGrace : rules().grace;
 // Static terrain candidates only; dynamic occupancy, distance and vision are
 // checked at a spawn event, never by a per-tick map scan.
 const edgeTiles = [];
@@ -15,8 +16,8 @@ for (let y = 0; y < W; y++) for (let x = 0; x < W; x++) {
 }
 const groupInterval = state => rules().groupMinInterval + random(state) * (rules().groupMaxInterval - rules().groupMinInterval);
 export function initializeAmbient(state) {
-  return state.zombie.ambient ??= { wandererCountdown: rules().grace,
-    groupCountdown: rules().grace + groupInterval(state), nextGroup: 1 };
+  return state.zombie.ambient ??= { wandererCountdown: grace(state),
+    groupCountdown: (state.zombie.campaign === 'survival' ? 0 : rules().grace) + groupInterval(state), nextGroup: 1 };
 }
 function candidates(state) {
   const z = state.zombie, nav = graph(state), distance = rules().structureDistance;
@@ -42,16 +43,20 @@ function spawn(state, count, group = null) {
 }
 export function stepAmbient(state, dt) {
   const z = state.zombie, a = initializeAmbient(state), r = rules();
-  a.wandererCountdown -= dt; a.groupCountdown -= dt;
-  if (state.time + 1e-9 < r.grace) return;
+  const survival = z.campaign === 'survival';
+  a.wandererCountdown -= dt;
+  if (!survival || z.hq.established) a.groupCountdown -= dt;
+  if (state.time + 1e-9 < grace(state)) return;
   if (a.wandererCountdown <= 1e-9) {
     a.wandererCountdown = r.wandererInterval;
     const alive = z.zombies.filter(a => a.hp > 0 && !a.neutralised && a.ambient === 'wanderer').length;
-    const count = Math.min(r.wandererCap + r.capPerHorde * z.survived - alive,
+    const classicCap = r.wandererCap + r.capPerHorde * z.survived;
+    const cap = survival ? Math.min(classicCap, CONFIG.zombie.survival.wandererCap + (z.joinedSurvivors ?? 0)) : classicCap;
+    const count = Math.min(cap - alive,
       r.wandererMin + Math.floor(random(state) * (r.wandererMax - r.wandererMin + 1)));
     if (count > 0) spawn(state, count);
   }
-  if (a.groupCountdown <= 1e-9) {
+  if ((!survival || z.hq.established) && a.groupCountdown <= 1e-9) {
     // Recheck after the exclusion window rather than accumulating missed waves.
     a.groupCountdown = groupInterval(state);
     if (z.horde.active || z.horde.countdown > r.hordeExclusion)

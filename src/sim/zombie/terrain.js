@@ -1,6 +1,6 @@
 import { CONFIG } from '../../config.js';
 import { ZOMBIE_MAP, ZOMBIE_SIZE } from '../../data/zombie/map.js';
-import { invalidate, invalidateTerrainTile } from './graph.js';
+import { invalidate, invalidateTerrainTile, keepDoor } from './graph.js';
 
 const branch = state => state.zombie ?? state;
 const terrainMap = state => branch(state).map?.map ?? ZOMBIE_MAP.map;
@@ -156,8 +156,9 @@ export function generateSites(state, seed, options = {}) {
   const z = branch(state), map = options.map ?? terrainMap(state);
   const width = options.width ?? map[0].length, height = options.height ?? map.length;
   const keep = options.keep ?? z.keep ?? ZOMBIE_MAP.keep;
-  const entries = options.entries ?? ZOMBIE_MAP.entries, door = options.door ?? CONFIG.zombie.keepDoor;
+  const entries = options.entries ?? ZOMBIE_MAP.entries, door = options.door ?? keepDoor(keep);
   const r = CONFIG.zombie.sites, size = 3, cx = keep.x + keep.w / 2, cy = keep.y + keep.h / 2;
+  const survival = z.campaign === 'survival' ? CONFIG.zombie.survival : null;
   const variants = SITE_VARIANTS, sites = [];
   const phase = noise(seed, 0, 0x2af31ec7) * Math.PI * 2;
   const candidates = [];
@@ -181,16 +182,20 @@ export function generateSites(state, seed, options = {}) {
     const dy = Math.max(y + 0.5 - cy, 0, cy - (y + size - 0.5));
     candidates.push({ x, y, distance: Math.hypot(dx, dy), angle: Math.atan2(y + size / 2 - cy, x + size / 2 - cx), jitter: noise(seed, y * width + x, 0x51bc02a9) });
   }
-  for (let i = 0; i < r.count; i++) {
-    const near = i === 0, min = near ? r.nearMin : r.farMin, max = near ? r.nearMax : r.farMax;
-    const angle = phase + (near ? 0 : (i - 1) * Math.PI * 2 / Math.max(1, r.count - 1));
+  const count = survival?.siteCount ?? r.count;
+  for (let i = 0; i < count; i++) {
+    const near = i === 0, min = near ? survival?.firstMin ?? r.nearMin : r.farMin;
+    const max = near ? survival ? survival.firstMax - size : r.nearMax : r.farMax;
+    const angle = phase + (near ? 0 : (i - 1) * Math.PI * 2 / Math.max(1, count - 1));
     const angleGap = a => Math.abs(Math.atan2(Math.sin(a - angle), Math.cos(a - angle)));
     const choices = candidates.filter(p => p.distance >= min && p.distance <= max && !sites.some(s => p.x < s.x + s.w + r.margin && p.x + size + r.margin > s.x && p.y < s.y + s.h + r.margin && p.y + size + r.margin > s.y));
     choices.sort((a, b) => (angleGap(a.angle) + a.jitter * r.angleJitter) - (angleGap(b.angle) + b.jitter * r.angleJitter) || a.y - b.y || a.x - b.x);
     const choice = choices[0];
     if (!choice) continue; // Smaller custom maps can have no eligible annulus.
-    sites.push({ id: i + 1, variant: variants[Math.floor(noise(seed, i, 0x187ef639) * variants.length)], x: choice.x, y: choice.y, w: size, h: size,
-      slots: r.slots, reserve: near ? r.nearReserve : r.farReserve, startingReserve: near ? r.nearReserve : r.farReserve, discovered: near, target: near ? r.nearTarget : 0 });
+    const available = survival ? Object.keys(r.buildings) : variants;
+    const variant = available[Math.floor(noise(seed, i, 0x187ef639) * available.length)];
+    sites.push({ id: i + 1, variant, x: choice.x, y: choice.y, w: size, h: size,
+      slots: r.slots, reserve: near ? r.nearReserve : r.farReserve, startingReserve: near ? r.nearReserve : r.farReserve, discovered: near, target: near && !survival ? r.nearTarget : 0 });
   }
   z.sites = sites;
   z.rubble ??= new Uint8Array(width * height);
@@ -205,7 +210,7 @@ export function generateRubble(state, seed, options = {}) {
   const z = branch(state), map = options.map ?? terrainMap(state);
   const width = options.width ?? map[0].length, height = options.height ?? map.length;
   const keep = options.keep ?? z.keep ?? ZOMBIE_MAP.keep;
-  const entries = options.entries ?? ZOMBIE_MAP.entries, door = options.door ?? CONFIG.zombie.keepDoor;
+  const entries = options.entries ?? ZOMBIE_MAP.entries, door = options.door ?? keepDoor(keep);
   const rubble = new Uint8Array(width * height), r = rules();
   const cx = keep.x + keep.w / 2, cy = keep.y + keep.h / 2;
   const phase = noise(seed, 0, 0x73db90ac) * 2 * Math.PI;
