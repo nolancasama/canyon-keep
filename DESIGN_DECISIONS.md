@@ -1,5 +1,45 @@
 # Design Decisions
 
+## 2026-12-28 — Survival Campaign: plan assessment and first slice (SPEC §17)
+
+The user's 20-section "Survival to Civilization" plan, reviewed by Claude.
+**Accepted:** the fantasy, the loop, Classic Siege kept selectable, survivors
+who physically exist, a chosen headquarters, a player that lives in the
+authoritative sim, the five-phase progression, the scope limits.
+**Amendments:**
+- **Build the plan's §19 demonstration first, not six milestones at once.**
+  This slice covers Milestones 1–3 and the parts of 4–5 the demonstration
+  needs (entrance securing, soldiers drawn from civilians, small first horde).
+  Secure territory, demolition, occupations, skills, machinery and outposts are
+  roadmap (§17.12) until the slice is playtested. Why: the plan itself asks to
+  prove the transition is fun before expanding, and every later milestone
+  depends on the dynamic HQ and the physical player.
+- **The keep record becomes the HQ anchor instead of a second system.**
+  `zombie.keep` keeps its 3×3 footprint and every system that reads it, and
+  only its position becomes state-driven (`relocateKeep`). Candidates are 3×3
+  buildings; archetypes differ by stats, not footprint. Rejected: variable
+  footprints (garrison windows, roof, door and graph code all assume 3×3; it
+  would multiply risk for little early gain) and a parallel HQ model (the plan
+  forbids duplicating the simulation).
+- **The refuge is the provisional anchor and a weak candidate.** The player
+  can stay but is nudged out by its 4 housing and single window pair.
+- **The physical player exists in Survival only.** Classic keeps the
+  render-only Commander observer. Rejected: retrofitting vulnerability into
+  Classic, which would change a balanced, tested mode for no requested gain.
+- **First-person runs at 1×;** Tactical keeps speed control. Rejected:
+  letting speed scale walking and swinging (unplayable at 4×).
+- **Entrances are the first fortification of existing architecture.**
+  Securing every entrance establishes the HQ; wall building and the horde
+  clock come after. That makes the first defensive work protect someone.
+- **Skills are deferred.** A label that did nothing would mislead; the
+  population trade-off comes from soldiers being converted civilians.
+- **Medicine and fuel are deferred;** salvage and food only. Fewer resource
+  types was an explicit plan constraint.
+- **Objectives are derived from state, not scripted,** so the guided start
+  never blocks an emergent order of events.
+- Already done before this plan: blueprints convert to gates and stairs
+  before completion (2026-12-28 fortress planning).
+
 ## 2026-12-28 — Zombie Siege fortress planning
 
 - The same tools convert completed pieces and their blueprints, including

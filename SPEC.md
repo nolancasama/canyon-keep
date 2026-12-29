@@ -4114,3 +4114,181 @@ simulation clock and one save; only the renderer differs. DESIGN_DECISIONS
   condition or construction progress, and Alarm / Pause / Tactical buttons.
   Building, area designations, groups and conditional orders stay Tactical.
 - **Not yet:** spatial audio and commander combat.
+
+## 17. Survival Campaign (2026-12-28)
+
+The primary Zombie Siege mode. The existing campaign stays selectable as
+**Classic Siege** and must behave exactly as before (save v13 games load as
+Classic). `state.zombie.campaign` is `'survival'` or `'classic'` (absent =
+classic). Balance numbers live in `CONFIG.zombie.survival`. The full plan
+(user, 2026-12-28) has six milestones; this section specifies the **first
+playable slice** — the plan's §19 demonstration — and lists the rest as
+roadmap (§17.12). DESIGN_DECISIONS 2026-12-28 "Survival Campaign" records the
+assessment and amendments.
+
+### 17.1 Start
+- Same 64×64 urban v2 map generator. No keep fortress, no starting House or
+  Farm, no civilians, no soldiers. Stock: 40 salvage, 20 food.
+- A seeded **refuge** (a small intact building near the map centre) is the
+  provisional headquarters anchor: the sim's `zombie.keep` record sits on its
+  footprint with `zombie.hq = {archetype:'refuge', candidateId, established:false,
+  entrances:[...]}`. It is drawn as a shop, not as the keep fortress.
+- The player starts on the refuge roof, alone, holding a crowbar. The default
+  view is first-person. Survival needs WebGL; without it the title offers
+  Classic Siege instead.
+- No horde countdown and no roaming groups until the headquarters is
+  established (§17.7). Wanderers are sparse (cap 6, +1 per joined survivor,
+  never above Classic's cap) and **roam**: each walks between seeded walkable
+  destinations instead of homing on the keep.
+
+### 17.2 The player (authoritative)
+- `zombie.player = {x, y, node, layer, yaw, pitch, hp, maxHp, stamina,
+  maxStamina, alive, swing, hurt, transition, carry:{salvage, food}, work}`.
+  Saved. One per Survival game; Classic has none (its Commander stays the
+  render-only observer of §16.47).
+- Movement is simulated: the view sends `setPlayerInput({forward, strafe,
+  sprint, yaw, pitch})`; each sim tick integrates it with the §16.47 collision
+  rules (completed geometry, gates, stairs, decks, salvage roofs), which move
+  from `src/render/zombie3d/space.js` into `src/sim/zombie/player.js` (the
+  render module reuses them). Walk 1.55 tiles/s, sprint ×1.8 draining 20
+  stamina/s (regen 15/s after 1 s). Pause stops the player. Input is cleared
+  when the view switches to Tactical: the body stays where it is, exposed.
+- Doors: E at a claimable building's door (the refuge, candidates, the HQ)
+  climbs to its roof; E at that roof's hatch climbs down. A 1.1 s transition
+  during which the player can be hit. **K (return to roof) does not exist in
+  Survival.** Building roofs are reachable by zombies only through the graph
+  (stairs, ramps), so a roof is safe but not a fortress.
+- First-person runs at 1×: entering the first-person view sets speed 1 and
+  Tactical restores the chosen speed. Manual pause works in both views.
+- Fog: the player is a vision source (8 tiles; 12 on a roof or deck), so
+  walking out explores the map.
+
+### 17.3 Melee
+- Crowbar: left click swings (0.15 s wind-up, 0.75 s cooldown, 12 stamina).
+  The hit resolves at the end of the wind-up against up to two living zombies
+  on the player's layer within 1.4 tiles and ±40° of the yaw. 13 damage
+  (shambler 36 hp = 3 hits, runner 22 = 2, brute 160 = 13). Below 12 stamina
+  the swing does half damage. A hit knocks the zombie back 0.4 tiles (never
+  through blocked geometry) and staggers it 0.6 s (no moving, no attacking).
+- Zombies notice the player within 7 tiles with line of sight, or 3 tiles
+  (5 while sprinting) without; they then chase by graph route and give up
+  10 s after losing contact. Within 0.8 tiles a zombie attacks: 0.5 s wind-up,
+  8 damage, 1.2 s interval (runner and brute use their unit multipliers).
+- Player 100 hp; regenerates 2 hp/s after 6 s without damage. One shambler is
+  a fair fight; three at once kill an idle player in about 5 s.
+- At 0 hp the player is down: the sim stops the player, the game shows a
+  defeat card with **Restart from checkpoint**. Survival checkpoints: campaign
+  start, each survivor group joining, HQ established, each horde defeated.
+
+### 17.4 Personal work (E, hold)
+Contextual on what the player faces within reach; moving, attacking or taking
+damage interrupts. One target descriptor (`playerInteraction()`) drives the
+prompt in both views.
+- **Search a cache** (3 s): caches sit at typed buildings (§17.5); contents go
+  to `carry`. Carry holds 30 units in total.
+- **Deliver** (instant): at the refuge or HQ door, carry goes into stock.
+- **Clear rubble** (4 s per tile): the faced rubble tile clears exactly as a
+  civilian's clearance does; its payout goes into carry (or is lost if full).
+- **Build**: next to a blueprint, holding E adds one builder's labour.
+- **Repair**: a damaged structure or the HQ repairs at the existing
+  salvage-per-hp rate from stock.
+- **Secure entrance** (5 s, 10 salvage): see §17.6.
+- **Give** (instant): carried food or salvage to a survivor who needs it.
+
+### 17.5 Typed buildings and resources
+Urban salvage buildings receive a seeded use: apartment, supermarket,
+hardware store, warehouse, office. Each has a sign readable in both views and
+caches: supermarket 2×food 15; hardware 2×salvage 25; warehouse 3×salvage 15;
+apartment 1×food 8 + 1×salvage 8; office 1×salvage 10. Fertile ground stays the
+farming resource. Medicine, fuel and machinery are roadmap.
+
+### 17.6 Headquarters
+- At least four seeded candidates (3×3 buildings, the keep's footprint) plus
+  the refuge, chosen so archetypes differ and none is far from everything.
+  Archetype stats (`CONFIG.zombie.survival.hq`):
+
+  | Archetype | Housing | Storage | Entrances | Window posts | Vision | Other |
+  |---|---|---|---|---|---|---|
+  | Refuge (corner shop) | 4 | 150 | 1 | 2 | +0 | — |
+  | Apartment block | 10 | 200 | 3 | 6 | +2 | — |
+  | Warehouse | 5 | 500 | 2 | 2 | −2 | — |
+  | Office tower | 6 | 200 | 2 | 4 | +6 | — |
+  | Supermarket | 6 | 300 | 4 | 4 | +0 | +60 food when claimed |
+
+  Each candidate also has a seeded condition (50–90 % of keep hp when
+  claimed). Storage caps stored salvage + food.
+- **Inspect**: looking at a candidate (first-person, key I or the prompt) or
+  clicking it in Tactical opens a card: archetype, condition, entrances,
+  housing, storage, window posts, vision, nearby resources (caches, fertile
+  tiles and salvage sites within 12 tiles) and nearby zombie activity, with a
+  one-line strength and weakness. Inspected candidates are remembered.
+- **Claim** (at the candidate's door): the keep anchor moves to that
+  footprint (`relocateKeep`); the old refuge becomes an ordinary building.
+  Door, roof and hatch nodes, garrison windows, civilian shelter, drop-off
+  points and horde targets all follow `zombie.keep`, never a constant.
+  Classic keeps (30, 30). Before establishment the claim may move again
+  (entrance work done is lost); after it, the HQ is permanent.
+- **Secure**: every entrance needs securing (player or survivors, 5 s and
+  10 salvage each). When all are secure the HQ is **established**: housing,
+  storage and window posts take effect, keep level 1 technology and the
+  Tactical build palette unlock, the horde clock starts (first horde 360 s
+  later), roaming groups begin. Checkpoint "Headquarters established".
+- Before establishment the Tactical palette offers no building; survivors can
+  still clear, gather and carry.
+
+### 17.7 Hordes in Survival
+Same horde machinery as Classic, sizes × 0.25, 0.4, 0.6, 0.8 for hordes 1–4
+and × 1 from horde 5; the countdown starts only at establishment. The first
+horde is therefore about a dozen zombies: the "small encounter" that tests the
+new shelter.
+
+### 17.8 Survivors
+- Five seeded groups per map (`zombie.survivors`), in typed buildings, each
+  `{id, name, size, x, y, buildingId, situation, need, clue, state, brings}`
+  with state hidden → spotted → contacted → following → joined (or dead).
+- Clues: **SOS** sheet on a roof, **flashlight** blinking in a window,
+  **smoke** from a roof, **radio** (E at the refuge or HQ radio reveals the
+  nearest unspotted group's area), and **word of mouth** (a joined group
+  reveals one more). A clue within the player's vision spots the group: a
+  Tactical marker and a toast with a compass direction.
+- Fixed first group: within 8–12 tiles of the refuge, trapped behind 2–4
+  rubble tiles at its door, SOS clue. Second: hungry (needs 10 food),
+  flashlight, revealed by the first group. The others: injured (follows at half
+  speed), trapped or hungry at random, and one **holdout** group of three that
+  joins only once an HQ is established.
+- Contact (E within 1.5 tiles) shows the need. When it is met, E again: "Come
+  with me" — they follow the player by graph route (40 hp each; zombies attack
+  them like the player). Within 2 tiles of the refuge or HQ door they **join**:
+  they become ordinary civilians (existing civilian system, home = refuge/HQ)
+  and their possessions (`brings`) go into stock.
+- Population is precious: a Rifleman (or Sniper/Flamer) in Survival is
+  recruited by converting an idle civilian, plus the usual salvage cost.
+  Nobody appears from nowhere.
+
+### 17.9 Objectives strip
+A pure read model `survivalObjectives(state)` derives the current advice from
+state (no script): find supplies → find someone (follow the signal) → bring
+them home → inspect three possible headquarters → claim one → secure its
+entrances → give your survivor a job (Tactical) → plan a wall → survive the
+first horde. Shown in the first-person HUD and the Tactical sidebar.
+
+### 17.10 Views
+Tactical draws the player (distinct marker with facing), followers, spotted
+survivor markers, cache markers once seen, HQ candidates with archetype
+icons, and the player's hp when hurt ("You are under attack" alert while in
+Tactical). First-person draws hands and a crowbar with idle sway and swing,
+hit flashes on zombies, a damage vignette towards the attacker, hp and
+stamina bars, the interaction prompt with progress, and the objective strip.
+
+### 17.11 Save
+Save v14 adds `campaign`, `player`, `hq`, `survivors`, `caches`, building
+uses and candidate data. v13 and older load as Classic unchanged.
+
+### 17.12 Roadmap (not in this slice)
+Secure-territory overlay from navigation; demolition (manual, machinery,
+controlled) with the rubble → clearance → reclaimed sequence; reinforcing
+existing buildings beyond entrances and rooftop links between buildings;
+occupations and survivor skills (medic, mechanic, scout); medicine and fuel;
+heavy machinery; moving or expanding the HQ after establishment; outposts and
+other communities; day/night, binoculars, interiors; a physical Commander in
+Classic.
