@@ -3,6 +3,7 @@ import { terrainSize, decodeRubble } from './terrain.js';
 import { discoverSite } from './work.js';
 import { citySight } from './city-edges.js';
 import { centerOf, N } from './graph.js';
+import { markSeen, settlementFunctions } from './clearance.js';
 
 const zOf = state => state.zombie ?? state;
 const indexAt = (state, x, y) => {
@@ -42,6 +43,7 @@ function sources(state) {
   for (const a of z.archers ?? []) if (a.hp > 0 && Number.isFinite(a.x) && Number.isFinite(a.y))
     result.push({ id: `soldier:${a.id}`, x: Math.floor(a.x) + .5, y: Math.floor(a.y) + .5,
       ...(z.city && { layer: a.layer }), radius: (a.kind === 'sniper' ? r.sniper : r.soldier) + (a.layer === 1 ? r.elevationBonus : 0) });
+  if (z.city) for (const lookout of settlementFunctions(state).lookouts) result.push(lookout);
   for (const c of z.civilians ?? []) if (c.alive !== false && !c.sheltered && Number.isFinite(c.x) && Number.isFinite(c.y))
     result.push({ id: `civilian:${c.id}`, x: Math.floor(c.x) + .5, y: Math.floor(c.y) + .5,
       ...(z.city && { layer: c.layer }), radius: r.civilian + (c.layer === 1 ? r.elevationBonus : 0) });
@@ -77,7 +79,10 @@ export function recomputeFog(state, reveal = true) {
           const b = z.city.buildings[z.buildingAt[tile] - 1];
           if (s.layer === 1 && b?.claimable) fog.roofVisible[tile] = 1;
           if (!citySight(state, s, { x: x + .5, y: y + .5, layer: 0 })) continue;
-          if (reveal && b) b.explored = true;
+          if (reveal && b) {
+            b.explored = true;
+            if (s.layer !== 1 && (s.id === 'player' || s.id.startsWith('soldier:'))) markSeen(state, b, tile);
+          }
         }
         if (!reveal && !fog.explored[tile]) continue;
         if (!next[tile]) { next[tile] = 1; tiles.push(tile); }

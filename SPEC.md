@@ -4604,8 +4604,8 @@ status (compromise) suspends the function until it is restored.
 Claiming (§18.7) now requires the building to be **Cleared** (not merely
 "no zombie inside", which leaked hidden zombies): reason "Clear the building
 first — unexplored rooms remain" or "… hostile activity detected". The
-rest of §18.7 stands. The refuge must be swept like any building (it starts
-empty, so one walk through suffices).
+rest of §18.7 stands. The refuge starts Cleared: the survivor has been living
+in it (it holds no zombies).
 
 ### 19.8 Delegated clearance
 - **Soldiers:** a "Clear building" order makes a soldier (or a selected

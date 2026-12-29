@@ -16,6 +16,7 @@ import { dropOffPoints } from '../src/sim/zombie/work.js';
 import { clearRubbleTile } from '../src/sim/zombie/terrain.js';
 import { housing, population, stockCapacity } from '../src/sim/zombie/economy.js';
 import { unlocked } from '../src/sim/zombie/progression.js';
+import { sweep } from './zombie-survival-sweep.js';
 
 const cfg = CONFIG.zombie.survival;
 const start = (seed = 42) => createZombieState(seed, { campaign: 'survival' });
@@ -84,6 +85,7 @@ test('Claims move the anchor and all its graph clients, restore the shop and res
     z.city.buildings[c.id - 1].doors.filter(d => d.kind !== 'interior').length > 1 &&
     !z.zombies.some(a => z.buildingAt[a.node] === c.id));
   assert.equal(claimHQ(state, choice.id).ok, false);
+  sweep(state, choice.id);
   stand(state, choice.door.node);
   ok(claimHQ(state, choice.id));
   assert.deepEqual(doorNodes(state), { ground: choice.door.node, roof: choice.hatch.node });
@@ -98,8 +100,8 @@ test('Claims move the anchor and all its graph clients, restore the shop and res
   ok(secureEntrance(state, 0, cfg.secureSeconds));
   assert.equal(z.horde.countdown, null);
   assert.equal(z.hq.established, false);
-  const other = z.candidates.find(c => c.archetype === 'warehouse' &&
-    !z.zombies.some(a => z.buildingAt[a.node] === c.id));
+  const other = z.candidates.find(c => c.archetype === 'warehouse');
+  sweep(state, other.id, { vacate: true });
   ok(relocateKeep(state, other.id));
   assert.ok(z.hq.entrances.every(e => !e.secured && !e.progress));
   for (const e of z.hq.entrances) ok(secureEntrance(state, e.index, cfg.secureSeconds));
@@ -177,8 +179,8 @@ test('Survival objectives react to the rescue, inspection, claim, staffing and f
   objective('Inspect three possible headquarters');
   for (const choice of z.candidates.slice(1, 4)) ok(inspectCandidate(state, choice.id));
   objective('Claim one (or secure the refuge)');
-  const choice = z.candidates.find(c => c.archetype === 'warehouse' &&
-    !z.zombies.some(a => z.buildingAt[a.node] === c.id));
+  const choice = z.candidates.find(c => c.archetype === 'warehouse');
+  sweep(state, choice.id, { vacate: true });
   stand(state, choice.door.node);
   ok(claimHQ(state, choice.id));
   objective('Secure its entrances');

@@ -8,9 +8,12 @@ import { setRubbleTile } from '../src/sim/zombie/terrain.js';
 import { clearPayout } from '../src/sim/zombie/urban.js';
 import { damagePlayer } from '../src/sim/zombie/player.js';
 
-function campaign() {
+function campaign({ calm = false } = {}) {
   const game = createGame({ stage: 'zombie', seed: 123, campaign: 'survival' });
   const { state } = game;
+  // SPEC §19.2 seeds indoor zombies near most streets; tests of stamina, work
+  // and building remove them so a waking zombie cannot interrupt the subject.
+  if (calm) state.zombie.zombies = [];
   return { game, state, z: state.zombie, p: state.zombie.player, api: game.api.zombie };
 }
 
@@ -78,7 +81,7 @@ test('Perspective switches preserve the body and restore Tactical speed', () => 
 });
 
 test('Sprinting spends stamina and recovery waits for the configured quiet periods', () => {
-  const { api, state, p } = campaign();
+  const { api, state, p } = campaign({ calm: true });
   stand(state, field(state));
   damagePlayer(state, 10, p);
   api.setPlayerInput({ forward: 1, sprint: true });
@@ -200,7 +203,7 @@ test('Search fills the shared carry cap, survives a save mid-work and delivers t
 });
 
 test('Personal clearance pays into carry and moving, taking damage or swinging interrupts it', () => {
-  const { api, state, z, p } = campaign();
+  const { api, state, z, p } = campaign({ calm: true });
   const tile = field(state, t => clearPayout(state, t - W) > 0);
   stand(state, tile);
   const target = tile - W;
@@ -224,7 +227,7 @@ test('Personal clearance pays into carry and moving, taking damage or swinging i
 });
 
 test('Holding E secures the refuge, builds a wall with one builder’s labour and repairs it from stock', () => {
-  const { api, state, z } = campaign();
+  const { api, state, z } = campaign({ calm: true });
   const entry = z.hq.entrances[0];
   stand(state, entry.node);
   api.usePlayer('secure');

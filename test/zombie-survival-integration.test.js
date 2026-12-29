@@ -10,6 +10,7 @@ import { shelterTiles } from '../src/sim/zombie/civilians.js';
 import { dropOffPoints } from '../src/sim/zombie/work.js';
 import { clearRubbleTile } from '../src/sim/zombie/terrain.js';
 import { firingPositions } from '../src/sim/zombie/garrison.js';
+import { sweep } from './zombie-survival-sweep.js';
 
 const { survival: cfg, dt } = CONFIG.zombie;
 const game = () => createGame({ stage: 'zombie', campaign: 'survival', seed: 42 });
@@ -65,6 +66,7 @@ test('survival: relocation moves the graph, shelter and windows and preserves th
   const old = z.hq.candidateId, choice = z.candidates.find(c => c.archetype === 'office' && c.condition === 'intact' &&
     !z.zombies.some(a => z.buildingAt[a.node] === c.id));
   const before = doorNodes(state);
+  sweep(state, choice.id);
   assert.ok(relocateKeep(state, choice.id).ok);
   assert.notEqual(doorNodes(state).ground, before.ground);
   assert.ok(shelterTiles(state, 'keep').every(n => z.buildingAt[n] === choice.id));

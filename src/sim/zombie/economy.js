@@ -3,6 +3,7 @@ import { buildings, buildingPieces, standing } from './buildings.js';
 import { logistics, buildingAccess } from './logistics.js';
 import { doorNodes } from './graph.js';
 import { fertileFootprint } from './terrain.js';
+import { settlementFunctions } from './clearance.js';
 
 const E=()=>CONFIG.zombie.economy;
 export const population=state=>state.zombie.archers.filter(a=>a.hp>0).length+state.zombie.reserve.filter(a=>a.hp>0).length+state.zombie.civilians.filter(c=>c.alive!==false).length;
@@ -16,11 +17,13 @@ export function houseHousing(state,house) {
 export function housing(state) {
   const hq=state.zombie.hq;
   const base=hq ? hq.established ? hq.housing : CONFIG.zombie.survival.city.hq.shop.housing : E().keepCivilianHousing;
-  return base+state.zombie.legacyHousing+buildings(state,'house').reduce((n,s)=>n+houseHousing(state,s),0);
+  return base+(hq?settlementFunctions(state).housing:0)+state.zombie.legacyHousing+buildings(state,'house').reduce((n,s)=>n+houseHousing(state,s),0);
 }
 export function stockCapacity(state) {
   const hq=state.zombie.hq;
-  return hq ? hq.established ? hq.storage : state.zombie.candidates[0].w * state.zombie.candidates[0].h * CONFIG.zombie.survival.city.hq.shop.storage : Infinity;
+  if(!hq) return Infinity;
+  const base=hq.established ? hq.storage : state.zombie.candidates[0].w * state.zombie.candidates[0].h * CONFIG.zombie.survival.city.hq.shop.storage;
+  return base+settlementFunctions(state).storage;
 }
 
 export function foodStores(state) {

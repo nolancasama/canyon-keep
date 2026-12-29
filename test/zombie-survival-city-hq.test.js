@@ -11,6 +11,7 @@ import { firingPositions } from '../src/sim/zombie/garrison.js';
 import { clearRubbleTile } from '../src/sim/zombie/terrain.js';
 import { refreshEdges } from '../src/sim/zombie/city.js';
 import { usePlayer, stepPlayer } from '../src/sim/zombie/player.js';
+import { sweep } from './zombie-survival-sweep.js';
 
 const cfg = CONFIG.zombie.survival;
 const start = () => createZombieState(42, { campaign: 'survival' });
@@ -23,11 +24,15 @@ test('claim checks both levels, preserves the building and inventory, and secure
   const door = b.doors[0];
   stand(z.player, b.layout.stair);
   const a = spawnZombie(state, { x: door.x, y: door.y, exact: true, ambient: 'wanderer' });
+  // SPEC §19.7: a swept building with a zombie inside (ground or roof) is not
+  // Cleared, and the reason names no position or count.
   for (const node of [door.node, door.node + N]) {
     stand(a, node);
-    assert.deepEqual(claimHQ(state, b.id), { ok: false, reason: 'Zombies inside — clear the building first' });
+    sweep(state, b.id);
+    assert.deepEqual(claimHQ(state, b.id), { ok: false, reason: 'Clear the building first — hostile activity detected' });
   }
   stand(a, door.outside);
+  sweep(state, b.id);
   const before = { food: z.keep.food, salvage: state.salvage, hp: a.hp, killed: z.killed, rubble: z.rubble.slice() };
   assert.ok(claimHQ(state, b.id).ok);
   assert.deepEqual([z.keep.x, z.keep.y, z.keep.w, z.keep.h], [b.x, b.y, b.w, b.h]);
@@ -70,6 +75,7 @@ test('supermarket claims grant no food and moving the anchor preserves damage', 
   const market = z.candidates.find(c => c.archetype === 'supermarket' && !z.zombies.some(a => z.buildingAt[a.node] === c.id));
   const food = z.keep.food;
   z.keep.hp -= 100;
+  sweep(state, market.id);
   stand(z.player, market.door.node);
   assert.ok(claimHQ(state, market.id).ok);
   assert.equal(z.keep.food, food);

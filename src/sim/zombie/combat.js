@@ -15,6 +15,7 @@ import { positionUnit, syncGarrison, usablePositions } from './garrison.js';
 import { damagePlayer } from './player.js';
 import { damageFollower } from './survival.js';
 import { citySight } from './city-edges.js';
+import { noise, damageBarricade, buildingById } from './clearance.js';
 
 const directions = [[1, 0], [0, 1], [-1, 0], [0, -1]];
 const rules = () => CONFIG.zombie;
@@ -326,6 +327,7 @@ export function damageZombie(state, zombie, damage, mass = kindOf(zombie).corpse
   addCorpse(state, zombie, mass * burnFactor(zombie));
   state.zombie.killed = (state.zombie.killed ?? 0) + 1;
   zombie.climb = null;
+  if (state.zombie.city) noise(state, zombie.x, zombie.y);
   return true;
 }
 
@@ -1377,18 +1379,24 @@ function pursuitStep(field, source, goal, tick) {
 
 function notices(state, zombie, unit, d) {
   const r = rules().survival;
-  if (d <= (unit.sprinting ? r.sprintHearingRange : r.hearingRange)) return true;
+  // A sleeping indoor zombie hears only people inside its own building; the
+  // street wakes it by sight or a noise event (SPEC §19.2).
+  const hears = !zombie.dormant || state.zombie.buildingAt?.[nodeOf(unit) % N] === zombie.home;
+  if (hears && d <= (unit.sprinting ? r.sprintHearingRange : r.hearingRange)) return true;
   return d <= r.noticeRange && citySight(state, zombie, unit) && canShoot(state, zombie, unit);
 }
 
 function tickPursuit(state, zombie, dt, field, people, investigations) {
   const r = rules().survival, current = nodeOf(zombie);
-  let target = null, nearest = Infinity;
+  let target = null, nearest = Infinity, shut = null;
   for (const person of people) {
     if (person === state.zombie.player ? !person.alive : person.state !== 'following') continue;
     const d = distance(zombie, person);
     if (d >= nearest || !notices(state, zombie, person, d)) continue;
-    if (pursuitStep(field, current, nodeOf(person), state.tick) == null) continue;
+    if (pursuitStep(field, current, nodeOf(person), state.tick) == null) {
+      shut ??= person;
+      continue;
+    }
     target = person;
     nearest = d;
   }
@@ -1403,12 +1411,15 @@ function tickPursuit(state, zombie, dt, field, people, investigations) {
     }
     memory.lastContact = state.time;
     memory.node = nodeOf(target);
+  } else if (shut && state.zombie.city && breakIn(state, zombie, dt, field, shut)) {
+    return true;
   } else if (!memory || state.time - memory.lastContact >= r.giveUpSeconds - 1e-9) {
     delete zombie.survivalTarget;
     return false;
   }
   zombie._via = 'pursuit';
   zombie.idleSeconds = 0;
+  delete zombie.idleSince;
   const inReach = target && !zombie.climb && nearest <= r.attackRange && citySight(state, zombie, target, false) &&
     sameLayerComponent(field.graph, zombie, target) && canShoot(state, zombie, target);
   if (inReach) {
@@ -1438,7 +1449,62 @@ function tickPursuit(state, zombie, dt, field, people, investigations) {
   return true;
 }
 
-function roam(state, zombie, dt, nav) {
+// SPEC §19.5: a zombie that noticed a human it cannot reach because the
+// building's doors are barricaded goes to the nearest barricade and wears it.
+function breakIn(state, zombie, dt, field, person) {
+  const z = state.zombie, id = z.buildingAt[nodeOf(person) % N], b = id ? buildingById(z, id) : null;
+  // The established HQ keeps §18.7: attacks at its entrances wear its hp.
+  if (!b?.claimable || zombie.layer !== 0 || z.buildingAt[nodeOf(zombie) % N] === id ||
+      z.hq?.established && z.hq.candidateId === id) return false;
+  const doors = b.doors.filter(d => d.kind !== 'interior' && d.state === 'barricaded');
+  if (!doors.length) return false;
+  const current = nodeOf(zombie);
+  const door = doors.sort((p, q) => distance(zombie, centerOf(p.outside)) - distance(zombie, centerOf(q.outside)) || p.node - q.node)[0];
+  delete zombie.dormant;
+  zombie._via = 'barricade';
+  zombie.idleSeconds = 0;
+  const gate = { x: (centerOf(door.node).x + centerOf(door.outside).x) / 2, y: (centerOf(door.node).y + centerOf(door.outside).y) / 2 };
+  if (current === door.outside && distance(zombie, gate) <= .9) {
+    note(zombie, 'barricade', door.node);
+    damageBarricade(state, b, door, CONFIG.zombie.survival.city.clearance.barricadeDps * kindOf(zombie).wallDpsMultiplier * dt);
+    return true;
+  }
+  const next = zombie.climb?.to ?? zombie._moveTo ?? pursuitStep(field, current, door.outside, state.tick);
+  if (next == null) return false;
+  note(zombie, 'chase', next);
+  if (next !== current) travel(state, zombie, next, zombie.speed * dt, dt, true);
+  else {
+    const step = Math.min(1, zombie.speed * dt / Math.max(distance(zombie, gate), 1e-6));
+    zombie.x += (gate.x - zombie.x) * step;
+    zombie.y += (gate.y - zombie.y) * step;
+  }
+  return true;
+}
+
+// SPEC §19.2: an awake indoor zombie with nothing to chase walks back into its
+// building, mills there, and sleeps again after leashSeconds.
+function leash(state, zombie, dt, field) {
+  const z = state.zombie, nav = field.graph, current = nodeOf(zombie);
+  zombie.idleSince ??= state.time;
+  if (z.buildingAt[current % N] !== zombie.home || current >= N) {
+    const next = zombie.climb?.to ?? zombie._moveTo ?? pursuitStep(field, current, zombie.homeNode, state.tick);
+    if (next == null) { roam(state, zombie, dt, nav); return; }
+    zombie._via = 'home';
+    note(zombie, 'home', next);
+    if (next !== current) travel(state, zombie, next, zombie.speed * dt, dt, true);
+    return;
+  }
+  if (state.time - zombie.idleSince >= CONFIG.zombie.survival.city.clearance.leashSeconds - 1e-9) {
+    zombie.dormant = true;
+    delete zombie.idleSince;
+    delete zombie.roam;
+    note(zombie, 'dormant');
+    return;
+  }
+  roam(state, zombie, dt, nav, node => z.buildingAt[node] === zombie.home);
+}
+
+function roam(state, zombie, dt, nav, allowed = null) {
   const current = nodeOf(zombie);
   if (!zombie.roam?.length || !edgeExists(nav, current, zombie.roam[0])) {
     // Sample a short, non-repeating walk on physical ground. A changing
@@ -1446,7 +1512,7 @@ function roam(state, zombie, dt, nav) {
     const path = zombie.roam = [], seen = new Set([current]);
     let node = current;
     for (let i = 0; i < rules().survival.roamDistance; i++) {
-      const choices = nav.adj[node].filter(edge => edge.node < N && !seen.has(edge.node));
+      const choices = nav.adj[node].filter(edge => edge.node < N && !seen.has(edge.node) && (!allowed || allowed(edge.node)));
       if (!choices.length) break;
       node = choices[Math.floor(random(state) * choices.length)].node;
       seen.add(node);
@@ -1480,6 +1546,7 @@ function tickZombie(state, zombie, dt, investigations, people) {
     return;
   }
   if (zombie.dormant) { note(zombie, 'dormant'); return; }
+  if (people && zombie.home) { delete zombie.survivalTarget; leash(state, zombie, dt, field); return; }
   const wandering = people && ['wanderer', 'dormant'].includes(zombie.ambient);
   const finite = wandering || Number.isFinite(field.dist[current]) || canReachArcher(state, zombie);
   zombie.noRouteSeconds = finite ? 0 : (zombie.noRouteSeconds ?? 0) + dt;

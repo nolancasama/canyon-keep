@@ -8,6 +8,7 @@ import { isFertile } from './terrain.js';
 import { syncGarrison } from './garrison.js';
 import { orderCivilian, setPath, walk } from './work.js';
 import { stockCapacity } from './economy.js';
+import { secureDoor, stepClearance } from './clearance.js';
 
 const rules = () => CONFIG.zombie.survival;
 const fail = reason => ({ ok: false, reason });
@@ -40,7 +41,8 @@ function candidate(building) {
 function anchor(state, choice) {
   const z = state.zombie, building = buildingOf(z, choice.id), k = z.keep;
   const doors = entrances(building);
-  doors.forEach((door, index) => Object.assign(door, { index, progress: 0, secured: door.state === 'blocked' }));
+  doors.forEach((door, index) => Object.assign(door, { index, progress: door.progress ?? 0,
+    secured: door.state === 'blocked' || door.state === 'barricaded' }));
   const { x, y, w, h } = building;
   const share = building.condition === 'damaged' ? cityRules().inspection.damagedHpShare : 1;
   Object.assign(k, { x, y, w, h, hp: choice.hp ?? Math.round(k.maxHp * share),
@@ -75,6 +77,12 @@ export function startSurvival(state, seed) {
   const home = z.candidates.find(c => c.id === refuge.id);
   z.candidates = [home, ...z.candidates.filter(c => c !== home)];
   anchor(state, home);
+  // The survivor has been living in the refuge: it starts Cleared (SPEC §19.7).
+  Object.assign(refuge, { seen: refuge.layout.rooms.flatMap(room => {
+    const out = [];
+    for (let y = room.y; y < room.y + room.h; y++) for (let x = room.x; x < room.x + room.w; x++) out.push(y * W + x);
+    return out;
+  }), cleared: true, hostileSeen: false, compromised: false, status: 'cleared' });
   z.survivors = groups.map((placement, index) => groupAt(state, placement, index, rng));
   z.joinedSurvivors = 0;
   z.secureOrders = [];
@@ -191,8 +199,11 @@ export function claimReason(state, id) {
   const z = state.zombie;
   if (!z.candidates?.some(c => c.id === id) || z.hq.established || z.hq.candidateId === id)
     return 'Choose another available headquarters';
-  if (z.zombies.some(a => a.hp > 0 && z.buildingAt[nodeOf(a) % N] === id))
-    return 'Zombies inside — clear the building first';
+  // SPEC §19.7: the building must be Cleared; the reason never reveals zombies
+  // the player has not seen.
+  const b = buildingOf(z, id);
+  if (!b.cleared) return b.hostileSeen ? 'Clear the building first — hostile activity detected'
+    : 'Clear the building first — unexplored rooms remain';
   return null;
 }
 
@@ -202,14 +213,11 @@ export function relocateKeep(state, id) {
   const choice = z.candidates.find(c => c.id === id);
   const previous = z.candidates.find(c => c.id === z.hq.candidateId);
   previous.hp = z.keep.hp;
-  for (const door of z.hq.entrances) {
-    if (door.state === 'barricaded') door.state = 'open';
-    delete door.index;
-    delete door.progress;
-    delete door.secured;
-  }
+  // Barricades stay: the old HQ remains an ordinary secured building.
+  for (const door of z.hq.entrances) delete door.index;
   anchor(state, choice);
   refreshEdges(state);
+  if (z.hq.entrances.every(e => e.secured)) establish(state);
   delete z.keepHitAt;
   for (const task of z.secureOrders) orderCivilian(state, task.id, { kind: 'auto' });
   z.secureOrders = [];
@@ -237,28 +245,21 @@ export function claimHQ(state, id) {
   return relocateKeep(state, id);
 }
 
+function establish(state) {
+  const z = state.zombie, r = rules();
+  if (z.hq.established) return;
+  z.hq.established = true;
+  z.horde.countdown = r.firstHorde;
+  z.checkpointRequest = 'Headquarters established';
+  syncGarrison(state);
+}
+
 export function secureEntrance(state, index, dt) {
-  const z = state.zombie, r = rules(), entrance = z.hq?.entrances[index];
+  const z = state.zombie, entrance = z.hq?.entrances[index];
   if (!entrance || entrance.secured || !Number.isFinite(dt) || dt <= 0) return fail('Choose an unsecured entrance');
-  if (entrance.state === 'jammed') return fail('Force the jammed door first');
-  if (state.salvage < r.secureCost) return fail('Not enough salvage');
-  entrance.progress = Math.min(r.secureSeconds, entrance.progress + dt);
-  if (entrance.progress + 1e-9 >= r.secureSeconds) {
-    entrance.secured = true;
-    entrance.state = 'barricaded';
-    refreshEdges(state);
-    z.structureRevision++;
-    invalidate(state);
-    if (z.fog) z.fog.signature = null;
-    entrance.progress = r.secureSeconds;
-    state.salvage -= r.secureCost;
-    if (z.hq.entrances.every(e => e.secured)) {
-      z.hq.established = true;
-      z.horde.countdown = r.firstHorde;
-      z.checkpointRequest = 'Headquarters established';
-      syncGarrison(state);
-    }
-  }
+  const result = secureDoor(state, buildingOf(z, z.hq.candidateId), entrance, dt);
+  if (!result.ok) return result;
+  if (entrance.secured && z.hq.entrances.every(e => e.secured)) establish(state);
   return { ok: true, secured: entrance.secured, progress: entrance.progress };
 }
 
@@ -266,6 +267,7 @@ export function orderSecureEntrance(state, id, index) {
   const z = state.zombie, entrance = z.hq?.entrances[index];
   if (!entrance || entrance.secured) return fail('Choose an unsecured entrance');
   if (entrance.state === 'jammed') return fail('Force the jammed door first');
+  if (!buildingOf(z, z.hq.candidateId).cleared) return fail('Clear the building first');
   const result = orderCivilian(state, id, { kind: 'move', x: entrance.x, y: entrance.y });
   if (!result.ok) return result;
   z.secureOrders = z.secureOrders.filter(task => task.id !== id);
@@ -277,11 +279,15 @@ function workEntrances(state, dt) {
   const z = state.zombie;
   z.secureOrders = z.secureOrders.filter(task => {
     const c = z.civilians.find(c => c.id === task.id && c.alive !== false);
-    const entrance = z.hq.entrances[task.index];
-    if (!c || c.order?.kind !== 'move' || c.order.node !== entrance.node) return false;
+    const b = task.buildingId ? buildingOf(z, task.buildingId) : null;
+    const entrance = b ? entrances(b)[task.index] : z.hq.entrances[task.index];
+    const goal = b ? entrance?.outside : entrance?.node;
+    if (!c || !entrance || c.order?.kind !== 'move' || c.order.node !== goal) return false;
     if (!entrance.secured && c.work?.state === 'holding' && !c.sheltered && !z.alarm?.active) {
-      secureEntrance(state, task.index, dt);
+      if (b && b.id !== z.hq.candidateId) secureDoor(state, b, entrance, dt);
+      else secureEntrance(state, b ? entrance.index : task.index, dt);
     }
+    if (!entrance.secured && (!b ? false : !b.cleared)) return false;
     if (!entrance.secured) return true;
     orderCivilian(state, c.id, { kind: 'auto' });
     return false;
@@ -398,6 +404,7 @@ export function stepSurvival(state, dt) {
     }
   }
   if (z.secureOrders.length) workEntrances(state, dt);
+  stepClearance(state, dt);
   if (p.carry.food || p.carry.salvage) z.suppliesFound = true;
   if (z.hq.established && !z.fortifiedWall &&
       (z.structures.some(s => s.type === 'wall' && s.hp > 0) || z.blueprints.some(b => b.type === 'wall'))) z.fortifiedWall = true;
@@ -413,7 +420,9 @@ export function survivalObjectives(state) {
   }
   if (!z.hq.established) {
     // Staying at the refuge is allowed: starting its entrance work commits to it.
-    if (z.hq.candidateId !== z.city.refugeId || z.hq.entrances.some(e => e.progress > 0)) return ['Secure its entrances'];
+    if (z.hq.candidateId !== z.city.refugeId || z.hq.entrances.some(e => e.progress > 0)) {
+      return [buildingOf(z, z.hq.candidateId).cleared ? 'Secure its entrances' : 'Check every room'];
+    }
     if (z.candidates.filter(c => c.id !== z.city.refugeId && c.inspected).length < rules().inspectionCount) return ['Inspect three possible headquarters'];
     return ['Claim one (or secure the refuge)'];
   }

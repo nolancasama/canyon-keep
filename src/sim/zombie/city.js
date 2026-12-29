@@ -264,6 +264,14 @@ export function restoreCity(state) {
       if (!['open', 'jammed', 'blocked', 'barricaded'].includes(saved.state) ||
           ['node', 'outside', 'kind', 'side', 'x', 'y'].some(k => saved[k] !== door[k])) invalid();
     }
+    // SPEC §19.10 clearance fields (absent in saves made before §19).
+    const footprint = new Set(tiles(b));
+    if (b.seen !== undefined && (!Array.isArray(b.seen) || b.seen.some(t => !footprint.has(t))) ||
+        b.infestation !== undefined && !TIERS.includes(b.infestation) ||
+        b.status !== undefined && !['unexplored', 'investigating', 'infested', 'cleared', 'secured', 'habitable', 'compromised'].includes(b.status) ||
+        ['hostileSeen', 'cleared', 'compromised'].some(k => b[k] !== undefined && typeof b[k] !== 'boolean') ||
+        b.doors.some(d => d.hp !== undefined && (d.state !== 'barricaded' || !Number.isFinite(d.hp) || !(d.hp > 0) || !(d.hp <= d.maxHp))))
+      invalid();
     for (const container of layout.containers) {
       const saved = z.caches[cacheIndex++];
       if (!saved || saved.buildingId !== b.id || !Number.isSafeInteger(saved.id) ||
@@ -329,29 +337,53 @@ function residents(state, refuge, rng) {
   return groups;
 }
 
+// SPEC §19.2: each enterable building gets a seeded infestation tier. The
+// nearest building of each archetype (by route from the refuge) is capped at
+// `isolated`, so a lone survivor always has an achievable first clearance, and
+// one survivor building also holds zombies outside the group's own room.
+const TIERS = ['none', 'isolated', 'infested', 'heavy'];
+function roomOf(b, node) {
+  return b.layout.rooms.find(room => tiles(room).includes(node));
+}
+
 function dormantAt(state, refuge, groups, rng) {
-  const z = state.zombie, cfg = rules(), nav = graph(state);
+  const z = state.zombie, cfg = rules(), inf = cfg.infestation, nav = graph(state);
   // A zombie spawns at a lane offset from the tile centre.
   const safe = cfg.refuge.safeRadius + Math.SQRT2 * CONFIG.zombie.laneGround;
-  const nodes = [], protectedTypes = new Set();
-  let fallback;
+  const dist = routeDistances(state, refuge.doors[0].node);
+  const reach = b => Math.min(...b.doors.filter(d => d.kind !== 'interior').map(d => dist[d.node]));
+  const placed = [], nearest = new Set(), seenTypes = new Set();
+  const ordered = z.city.buildings.filter(b => b.claimable && b !== refuge)
+    .sort((a, b) => reach(a) - reach(b) || a.id - b.id);
+  for (const b of ordered) if (!seenTypes.has(b.archetype)) { seenTypes.add(b.archetype); nearest.add(b.id); }
+  let shared = false;
   for (const b of z.city.buildings) {
-    if (!b.claimable || b === refuge || groups.some(g => g.buildingId === b.id)) continue;
-    // Keep at least one clear example of each use for early comparisons.
-    if (!protectedTypes.has(b.archetype)) {
-      protectedTypes.add(b.archetype);
-      continue;
-    }
-    const free = tiles(b).filter(t => nav.walk[t] && t !== b.layout.stair && t !== b.layout.ramp &&
-      !b.doors.some(d => d.node === t) && distance(centerOf(t), centerOf(refuge.doors[0].node)) > safe &&
-      distance(centerOf(t), center(refuge)) > safe);
+    if (!b.claimable) continue;
+    b.infestation = 'none';
+    if (b === refuge) continue;
+    const group = groups.find(g => g.buildingId === b.id);
+    const excluded = new Set(group ? tiles(roomOf(b, group.node) ?? { x: 0, y: 0, w: 0, h: 0 }) : []);
+    if (group) for (const t of group.tiles) excluded.add(t);
+    const free = b.layout.rooms.filter(room => !room.cutOff).flatMap(tiles).filter(t => nav.walk[t] &&
+      !excluded.has(t) && t !== b.layout.stair && t !== b.layout.ramp && !b.doors.some(d => d.node === t) &&
+      distance(centerOf(t), centerOf(refuge.doors[0].node)) > safe && distance(centerOf(t), center(refuge)) > safe);
     if (!free.length) continue;
-    fallback ??= free[0];
-    if (random(rng) > cfg.dormant[b.condition]) continue;
-    nodes.push(...shuffled(rng, free).slice(0, integer(rng, cfg.dormant.min, cfg.dormant.max)));
+    const odds = inf.odds[b.condition] ?? inf.odds.intact;
+    let roll = random(rng), tier = 0;
+    while (tier < odds.length - 1 && roll >= odds[tier]) roll -= odds[tier++];
+    if (area(b) >= inf.largeArea && tier < TIERS.length - 1 && random(rng) < inf.largeBump) tier++;
+    if (tier === 3 && area(b) < inf.heavyArea) tier = 2;
+    if (nearest.has(b.id)) tier = Math.min(tier, 1);
+    if (group && !shared && tier === 0) tier = 1;
+    if (!tier) continue;
+    const [min, max] = inf.counts[TIERS[tier]];
+    const count = Math.min(free.length, integer(rng, min, max));
+    if (!count) continue;
+    b.infestation = TIERS[tier];
+    if (group) shared = true;
+    for (const node of shuffled(rng, free).slice(0, count)) placed.push({ node, home: b.id });
   }
-  if (!nodes.length && fallback !== undefined) nodes.push(fallback);
-  return nodes;
+  return placed;
 }
 
 export function generateCity(state, seed) {

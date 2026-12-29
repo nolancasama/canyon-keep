@@ -339,7 +339,22 @@ CONFIG.zombie = {
       forceSeconds: 3, stairSeconds: 1.2, rampSeconds: 3,
       landingReason: 'Upper floors: landing collapsed — roof only',
       refuge: { cacheRange: 15, caches: 2, candidateRange: 30, archetypes: 3, safeRadius: 8 },
-      dormant: { intact: 0.12, damaged: 0.36, min: 1, max: 3 },
+      // SPEC §19.2 infestation tiers: odds of none/isolated/infested/heavy by
+      // condition; footprints ≥ largeArea roll one tier up with largeBump;
+      // heavy needs ≥ heavyArea tiles.
+      infestation: {
+        odds: { intact: [0.5, 0.32, 0.15, 0.03], damaged: [0.22, 0.36, 0.3, 0.12] },
+        counts: { isolated: [1, 2], infested: [3, 5], heavy: [6, 9] },
+        largeArea: 48, largeBump: 0.3, heavyArea: 36,
+      },
+      // SPEC §19.2-19.5: noise wakes dormant zombies of the same building within
+      // noiseRadius tiles; an awake indoor zombie with nothing to chase returns
+      // home and sleeps after leashSeconds; rooms count as seen at roomSeenShare.
+      clearance: {
+        noiseRadius: 6, leashSeconds: 20, roomSeenShare: 0.5, statusSeconds: 0.5,
+        barricadeHp: 120, barricadeDps: 6, repairSeconds: 2, repairCost: 3,
+        lookoutRadius: 10, lookoutPerStorey: 1.5,
+      },
       // Land use (DESIGN_DECISIONS 2026-12-29): lots ranked by smooth seeded
       // noise; the lowest `industrialShare` and the highest `commercialShare`
       // share form those districts. Weights choose among archetypes that fit.

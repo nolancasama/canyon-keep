@@ -1,6 +1,7 @@
 import { CONFIG } from '../../config.js';
 import { createPlayer, stepPlayer, setPlayerInput, playerInteraction, usePlayer, swingPlayer } from './player.js';
 import { startSurvival, stepSurvival, survivalObjectives, inspectCandidate, orderSecureEntrance, restoreHeadquarters } from './survival.js';
+import { buildingStatus, secureBuildingEntrance, orderSecureBuildingEntrance, repairBarricade, orderClearBuilding, pendingClearMoves, refreshStatuses } from './clearance.js';
 import { restoreCity } from './city.js';
 import { encounterAnnouncement } from '../../data/zombie/sieges.js';
 import { ZOMBIE_MAP } from '../../data/zombie/map.js';
@@ -135,10 +136,12 @@ export function createZombieState(seed=CONFIG.seed,{settlementSeed,mapStyle="urb
     z.horde.countdown=null;
     const { spawn, dormant } = startSurvival(state,z.settlementSeed);
     createPlayer(state,spawn);
-    for(const node of dormant) {
+    for(const {node,home} of dormant) {
       const zombie=spawnZombie(state,{x:node%W,y:Math.floor(node/W),ambient:'dormant',exact:true});
       zombie.node=node;
       zombie.dormant=true;
+      zombie.home=home;
+      zombie.homeNode=node;
     }
   } else if(Number.isInteger(settlementSeed)) {
     state.zombie.settlementSeed=settlementSeed>>>0;
@@ -380,7 +383,7 @@ function reserveInvalidPosts(state) {
 // checkpoint travel with the save. Zombies on decks or mid-climb are not
 // saved (they cannot be revalidated), a rare loss for the wasteland.
 const ZOMBIE_SAVED=['id','kind','x','y','hp','maxHp','speed','ambient','group','lane'];
-const SURVIVAL_ZOMBIE_SAVED=[...ZOMBIE_SAVED,'layer','node','climb','_moveTo','survivalTarget','attackReadyAt','roam','stagger','dormant'];
+const SURVIVAL_ZOMBIE_SAVED=[...ZOMBIE_SAVED,'layer','node','climb','_moveTo','survivalTarget','attackReadyAt','roam','stagger','dormant','home','homeNode','idleSince'];
 export function savedZombie(a) {return Object.fromEntries(ZOMBIE_SAVED.filter(key=>a[key]!==undefined).map(key=>[key,a[key]]));}
 export function serializeZombie(state) {
   if(state.stageId!=='zombie'||state.phase!=='live'||state.zombie.debug||state.zombie.horde?.active) return null;
@@ -872,6 +875,7 @@ export function stepZombie(state,dt=rules().dt) {
   tickFog(state,dt);
   if(z.player) {
     stepSurvival(state,dt);
+    for(const move of pendingClearMoves(state)) manual(state,move.ids,groupMove(state,move.ids,move.x,move.y,0,false));
     if(z.checkpointRequest) {
       const label=z.checkpointRequest;
       delete z.checkpointRequest;
@@ -1594,6 +1598,14 @@ export function zombieApi(getState,setState,returnToTitle) {
     setPlayerInput:run(setPlayerInput), swingPlayer:run(swingPlayer), usePlayer:run(usePlayer),
     playerInteraction:read(playerInteraction), survivalObjectives:read(survivalObjectives),
     inspectCandidate:run(inspectCandidate), orderSecureEntrance:run(orderSecureEntrance),
+    // SPEC §19: building status, securing any building, barricade repair and soldier sweeps.
+    buildingStatus:read((state,id)=>state.zombie.city?buildingStatus(state,id):null),
+    buildingStatuses:read(state=>state.zombie.city?state.zombie.city.buildings.map(b=>buildingStatus(state,b.id)):[]),
+    secureBuildingEntrance:run(secureBuildingEntrance),
+    orderSecureBuildingEntrance:run(orderSecureBuildingEntrance),
+    repairBarricade:run(repairBarricade),
+    orderClearBuilding:run((state,ids,id)=>orderClearBuilding(state,ids,id,(s,group,x,y,layer)=>manual(s,group,groupMove(s,group,x,y,layer,false)))),
+    refreshBuildingStatuses:run(state=>{if(state.zombie.city) refreshStatuses(state);return true;}),
     survivalStatus:read(state=>{
       const z=state.zombie;
       if(!z.player) return null;

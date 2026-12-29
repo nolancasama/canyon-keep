@@ -6,6 +6,7 @@ import {
 import { damageZombie } from './combat.js';
 import { clearRubbleTile, siteAt } from './terrain.js';
 import { clearPayout } from './urban.js';
+import { noise, secureDoor, secureReason, repairBarricade, repairReason, buildingById } from './clearance.js';
 import { claimHQ, claimReason, secureEntrance, contactSurvivor, radioReveal, deposit, inspectCandidate, survivorNeed, survivorReady } from './survival.js';
 import { citySight } from './city-edges.js';
 import { refreshEdges } from './city.js';
@@ -291,6 +292,7 @@ function strike(state, swing) {
   const targets = zombies.filter(a => a.hp > 0 && !a.neutralised && a.layer === p.layer &&
     distance(p, a) <= m.range && faces(p, a, cosine) && citySight(state, p, a, false));
   targets.sort((a, b) => distance(p, a) - distance(p, b) || a.id - b.id);
+  if (targets.length) noise(state, p.x, p.y);
   for (const a of targets.slice(0, m.targets)) {
     a.hitAt = state.time;
     if (damageZombie(state, a, swing.damage)) continue;
@@ -361,13 +363,18 @@ function buildingInteractions(state, action, offer) {
       if (door.kind === 'interior') continue;
       if (home && action === 'radio') offer('radio', b.id, point);
       if (!facing && !action) continue;
-      if (home) {
-        const to = p.node === door.node ? door.outside : door.node;
-        if (door.state === 'barricaded' && nav.walk[to]) offer('pass', doorKey(door), point, 0, 0, { to });
-        if (room(p) < rules().carry) offer('deliver', b.id, point);
-        if (action === 'secure' && door.state === 'open' && !door.secured && state.salvage >= CONFIG.zombie.survival.secureCost)
-          offer('secure', door.index, point, CONFIG.zombie.survival.secureSeconds, door.progress, { cost: CONFIG.zombie.survival.secureCost });
-      } else if (!z.hq.established && door.state === 'open') {
+      // Any secured building: the player squeezes through its barricade.
+      const to = p.node === door.node ? door.outside : door.node;
+      if (door.state === 'barricaded' && nav.walk[to]) offer('pass', doorKey(door), point, 0, 0, { to });
+      if (home && room(p) < rules().carry) offer('deliver', b.id, point);
+      // SPEC §19.4: G secures an entrance of any building once it is Cleared.
+      if (action === 'secure' && door.state === 'open')
+        offer('secure', doorKey(door), point, CONFIG.zombie.survival.secureSeconds, door.progress ?? 0,
+          { cost: CONFIG.zombie.survival.secureCost, reason: secureReason(state, b, door), buildingId: b.id });
+      if (door.state === 'barricaded' && door.hp < door.maxHp)
+        offer('mend', doorKey(door), point, CONFIG.zombie.survival.city.clearance.repairSeconds, door.repair ?? 0,
+          { cost: CONFIG.zombie.survival.city.clearance.repairCost, reason: repairReason(state, door), buildingId: b.id });
+      if (!home && !z.hq.established && door.state === 'open') {
         offer('claim', b.id, point, 0, 0, { reason: claimReason(state, b.id) });
       }
     }
@@ -433,7 +440,7 @@ export function playerInteraction(state, action) {
   choices.sort((a, b) => (PRIORITY[a.type] ?? 5) - (PRIORITY[b.type] ?? 5));
   return choices.find(t => p.work?.type === t.type && p.work.id === t.id) ?? choices[0] ?? null;
 }
-const PRIORITY = { contact: 0, give: 0, follow: 0, force: 1, blocked: 1, deliver: 2, search: 3, secure: 3, claim: 4,
+const PRIORITY = { contact: 0, give: 0, follow: 0, force: 1, blocked: 1, deliver: 2, search: 3, secure: 3, mend: 4, claim: 4,
   build: 5, repair: 5, clear: 5, pass: 6, ascend: 7, descend: 7, inspect: 8, radio: 9 };
 
 function useDoor(state, target) {
@@ -450,6 +457,7 @@ function startInteraction(state, target) {
   switch (target.type) {
     case 'ascend': case 'descend': case 'pass': useDoor(state, target); break;
     case 'blocked': break;
+    case 'secure': case 'mend': if (target.reason) break; p.work = { type: target.type, id: target.id, elapsed: target.progress }; break;
     case 'deliver': deposit(state, p.carry); break;
     case 'claim': claimHQ(state, target.id); break;
     case 'inspect': inspectCandidate(state, target.id); break;
@@ -467,11 +475,13 @@ function tickWork(state, dt, repair) {
     return;
   }
   work.elapsed += dt;
-  if (work.type === 'secure') {
-    secureEntrance(state, work.id, dt);
-    const entry = z.hq.entrances.find(e => e.index === work.id);
-    if (!entry || entry.secured) p.work = null;
-    else work.elapsed = entry.progress;
+  if (work.type === 'secure' || work.type === 'mend') {
+    const b = buildingById(z, target.buildingId);
+    const outside = b.doors.filter(d => d.kind !== 'interior'), door = outside.find(d => doorKey(d) === work.id);
+    const result = work.type === 'mend' ? repairBarricade(state, b.id, outside.indexOf(door), dt)
+      : b.id === z.hq.candidateId ? secureEntrance(state, door.index, dt) : secureDoor(state, b, door, dt);
+    if (!result.ok || result.secured || result.repaired) p.work = null;
+    else work.elapsed = result.progress;
     return;
   }
   // The shared builder count applies labour in stepWork.
@@ -488,6 +498,7 @@ function tickWork(state, dt, repair) {
     door.state = 'open';
     door.reason = null;
     refreshEdges(state);
+    noise(state, door.x + .5, door.y + .5);
   } else if (work.type === 'search') {
     const cache = z.caches.find(c => c.id === work.id);
     const amount = Math.min(cache.amount, room(p));
