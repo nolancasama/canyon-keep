@@ -1,5 +1,39 @@
 # Design Decisions
 
+## 2026-12-29 — Survival city III: reclamation (SPEC §20)
+
+The user re-sent the 16-section city plan ("analyze, implement, push to
+live"). **Checked against the code (9c4483a):** stages 1–5 are already in
+§18–§19. Buildings are no longer solid blocks, facades are built for the whole
+city regardless of fog, and the dense v3 generator has no cleared start.
+The remainder is stage 6 (reclamation), so this pass is §20.
+**Accepted:** demolition of city buildings into rubble, with warnings,
+occupant, navigation and collision effects, as plan §14 asks. Also a
+warehouse workshop, the first deferred §9 reward.
+**Amendments:**
+- **Two methods, not three.** Manual dismantling and controlled demolition
+  now. Heavy machinery waits, because the economy has no machines or fuel to
+  run them, and a third method that differs only in speed adds nothing.
+- **Controlled demolition is unlocked by a Habitable warehouse (workshop).**
+  This ties demolition to clearing: the player has a reason to reclaim a
+  warehouse first. The blast wakes nearby buildings, so speed has a real
+  cost. Rejected: gating it only on salvage, which makes the warehouse
+  irrelevant.
+- **Demolition pays through rubble, not directly.** The plan wants rubble
+  rather than instant empty ground, and clearing rubble already pays
+  salvage. Manual dismantling leaves richer rubble ("careful salvage").
+- **The fuse and manual completion hold while a human is inside.** Rejected:
+  killing people inside, and a confirmation dialog at the blast moment
+  (the player may be elsewhere).
+- **The refuge and the HQ cannot be demolished.** Restore and the anchor
+  rely on both. Demolishing the HQ would be a defeat by the player's own
+  hand.
+- **Still deferred, with reasons kept:** multi-storey navigation (graph
+  generalisation; the plan accepts fewer working floors), exterior LOD tiers
+  (measured 56–60 fps; tiers would add the transitions the plan forbids),
+  T-junctions (they need a larger map), plus the medical, school and
+  supermarket-hauling functions (each needs a new economy hook).
+
 ## 2026-12-29 — Survival city II: plan assessment (SPEC §19)
 
 The user's 16-section plan "Dense City, Enterable Interiors, Building

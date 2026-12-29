@@ -4647,3 +4647,112 @@ gain `hp`; zombies gain `home`.
 Demolition (manual, machinery, controlled) with rubble and warnings;
 reinforcing beyond barricades; rooftop links; multi-floor interiors;
 interior variety passes; delegated civilian exploration.
+
+## 20. Survival reclamation: demolition and the workshop (2026-12-29)
+
+Extends §18–§19 (Survival only; Classic unchanged). DESIGN_DECISIONS
+2026-12-29 "Survival city III" records why. This is plan stage 6 of the
+user's 16-section city plan; §18 and §19 already cover stages 1–5. Numbers
+live in `CONFIG.zombie.survival.city.demolition` and `.functions`.
+
+### 20.1 What can be demolished
+Any standing city building (`claimable`), with these refusals. Each one names
+its reason in the card and the prompt:
+- the established or claimed HQ: "This is your headquarters";
+- the refuge: "Your refuge — it stays standing" (it is the provisional
+  anchor and the start-of-game landmark; restore requires it);
+- a building holding a survivor group that has not joined: "Survivors are
+  sheltering here" (only if the group is known; an unknown group refuses
+  with the generic "Cannot demolish now" so nothing hidden leaks);
+- manual dismantling needs the building **Cleared** or better ("Clear the
+  building first"), because workers go inside.
+Collapsed buildings are already rubble: no demolition, only clearing.
+
+### 20.2 Methods
+**Manual dismantling (always available).** The inspection card's
+"Dismantle" order (two-step: the first press shows the warning of §20.4, the
+second confirms) marks the building `demolition = {method: 'manual',
+progress, required}`, with `required = secondsPerTileStorey × footprint
+tiles × floors`. Labour comes from the player (E at any exterior entrance of
+a marked building: "Dismantle", lowest E priority) and from civilians given
+a Dismantle order in Tactical (same path as Secure entrance). Labour adds
+seconds 1:1 per worker. Work pauses, without losing progress, while the
+building is not Cleared or better (for example compromised), and the order
+can be cancelled from the card, keeping progress. Dismantling is quiet: it
+makes no noise beyond ordinary footsteps.
+
+**Controlled demolition (unlocked by a workshop, §20.5).** The card offers
+"Place charges" only while a Habitable warehouse exists, and it costs
+`chargeSalvage` from settlement stock. The player (E at an exterior entrance,
+`plantSeconds`) or a civilian order plants the charges. The building does
+not need to be Cleared: the charges go in at the door. A `fuseSeconds`
+countdown starts, shown in both views ("Demolition in 8 s"). The fuse
+**holds** (alert "Demolition held — people inside") while any human (player,
+civilian, soldier, survivor) is inside the footprint or on its roof, and
+resumes when they leave. Cancelling before the blast refunds nothing.
+
+**Heavy machinery:** roadmap (the economy has no machines or fuel).
+
+### 20.3 Result (both methods, applied in one tick)
+- The record keeps its id and gains `demolished: 'manual'|'controlled'`;
+  `condition` becomes `'collapsed'`, `claimable` false, `doors` empty,
+  `layout` dropped, `demolition` cleared. Status reads "Demolished".
+- **Every footprint tile becomes rubble.** Walls, windows, partitions,
+  blocking props, doors and barricades are removed from `edges`, `windows`
+  and `props`. The roof deck goes, and the graph is invalidated.
+- **Footprint tiles leave `buildingAt`.** The building no longer exists for
+  fog, sight, the HQ, statuses, functions or `urban.js` land use. Once a tile's
+  rubble is cleared it is an open lot: walkable, buildable, counted as
+  expansion space and fertile if the §18.6 rules make it so.
+- **Rubble pays more after manual dismantling.** Each demolished rubble tile
+  carries a clearing payout of `rubbleSalvage.manual` (careful dismantling) or
+  `rubbleSalvage.controlled`, collected through the existing rubble clearing
+  (player E, civilian clear-rubble orders). Demolition itself pays nothing
+  directly.
+- **Contents are lost.** The building's remaining containers are removed from
+  `z.caches`, and the warning says so beforehand.
+- **Occupants:** every zombie inside the footprint or on its roof dies.
+  This applies to both methods; under manual dismantling it can only be one
+  that walked in unseen. No message names the count. Humans are never inside
+  at the moment of completion: manual completion also holds while a human is
+  inside, exactly as the fuse does, and workers stand at the entrances.
+- **Connected structures:** any player-built piece on or anchored to the
+  footprint or roof is destroyed without refund. The warning lists it first.
+  Pieces outside the footprint that only rely on it for support follow the
+  existing support-loss rules.
+- **Controlled demolition is loud:** it wakes every dormant zombie in
+  buildings within `blastWakeRadius` tiles (an exception to §19.2's
+  own-building rule) and calls awake zombies within `blastCallRadius` to the
+  site, using the existing noise/attraction path. That is its cost against
+  the speed.
+- A one-shot dust cloud plays in 3D at completion (render only). Tactical
+  draws the footprint as rubble. The roof skyline loses the building in the
+  same frame: there is no hidden-then-shown state.
+
+### 20.4 Warnings
+The first press of Dismantle or Place charges shows, in the card, everything
+that will be lost, in this order, listing only known facts: connected
+structures, then the function (for example "Loses housing 6" or "Loses
+lookout"), then unsearched containers seen ("3 unsearched containers"),
+then the line "Rubble will block the footprint until cleared". The second
+press confirms. Refusals from §20.1 replace the button with the reason.
+
+### 20.5 Workshop (the §19.12 warehouse function)
+A **Habitable warehouse** adds a workshop alongside its storage:
+construction salvage costs are multiplied by `functions.workshopCostFactor`
+(one workshop counts; more do not stack), and it unlocks controlled
+demolition. The card's function line reads "Storage N · Workshop". A
+compromised warehouse suspends both, as §19.6.
+
+### 20.6 Save
+Still **v15**. New optional fields: `demolished` and `demolition` on
+buildings, plus a demolition payout marker per rubble tile. Saves without
+them (the live §19 build) load unchanged. On restore, a demolished building
+is validated as collapsed, contributes no caches and does not enter
+`buildingAt`.
+
+### 20.7 Roadmap
+Heavy machinery and fuel; multi-storey interiors (graph layers per storey);
+exterior LOD tiers (only if the §18.9 budget fails); a larger Survival map
+with T-junctions; supermarket hauling, medical facilities and school
+community functions; rooftop links; delegated civilian exploration.
