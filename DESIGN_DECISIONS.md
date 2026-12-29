@@ -1,5 +1,48 @@
 # Design Decisions
 
+## 2026-12-29 — Survival city: plan assessment (SPEC §18)
+
+The user's 17-section plan "Survival Mode urban environment, enterable
+buildings and headquarters redesign", reviewed by Claude.
+**Accepted:** a dense, believable city with ~50 % building coverage for
+Survival only; no cleared start; a seeded refuge that never becomes the HQ
+automatically; six archetypes that differ in play, not just looks; modular,
+seeded, enterable interiors that match their exteriors; damage with visible
+causes; free choice of HQ with an inspection card that uses real route
+distances; resources by building type; Classic untouched.
+**Amendments:**
+- **Stages 1–4 now, stage 5 later.** Reclamation, demolition, rooftop links
+  and courtyards wait for a playtest. Why: the previous Survival slice
+  (2026-12-28) is not yet playtested, and every stage-5 feature depends on the
+  city, interiors and variable HQ that stages 1–4 create.
+- **Two navigable levels per building: ground floor and roof.** Why: the
+  navigation graph is ground + one deck layer per tile, used by every system;
+  generalising it to N storeys is its own project. The plan allows "a smaller
+  number of genuinely functional floors". Upper storeys are exterior only, and
+  the stairwell shows their landings blocked, with the reason given.
+  Rejected: decorative upper floors the sim cannot understand.
+- **Walls are tile edges, not tiles.** At 2 m per tile, wall tiles would eat
+  half of every building. Edges let 2×2 rooms and 1-tile corridors exist
+  inside 5–10-tile footprints, and the graph only has to drop edges.
+- **The map stays 64×64 (≈128 m).** Rejected for now: a larger Survival map
+  (the graph size is a global constant). The plan's example distances
+  (80–230 m) are illustrative; ours are smaller.
+- **The HQ is its building.** The previous slice kept a 3×3 keep anchor
+  (2026-12-28, rejecting variable footprints). The plan now requires variable
+  footprints, and an enterable HQ cannot be the solid keep block, so in
+  Survival v3 the keep record takes the building's footprint, entrances and
+  windows; Classic keeps its 3×3 fortress keep. This supersedes the 2026-12-28
+  "keep stays 3×3" amendment for Survival only.
+- **No magic on claim.** The supermarket's +60 food on claim is removed: its
+  food is on its shelves. Claiming needs the building free of zombies.
+- **Economy stays salvage + food.** Pharmacies, electronics, garages and
+  machinery are roadmap. Hardware and grocery shops cover tools and food now.
+- **v14 Survival saves are retired, not migrated.** That slice is one day old
+  and unplaytested; migrating it into a different map is not worth a second
+  code path. Classic saves are unaffected.
+- **Jammed doors are forced with the crowbar (3 s).** A small mechanic that
+  gives "inaccessible" a believable, interactive cause.
+
 ## 2026-12-28 — Survival Campaign: plan assessment and first slice (SPEC §17)
 
 The user's 20-section "Survival to Civilization" plan, reviewed by Claude.

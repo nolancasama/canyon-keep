@@ -4292,3 +4292,200 @@ occupations and survivor skills (medic, mechanic, scout); medicine and fuel;
 heavy machinery; moving or expanding the HQ after establishment; outposts and
 other communities; day/night, binoculars, interiors; a physical Commander in
 Classic.
+
+## 18. Survival city: dense urban map, enterable buildings, chosen headquarters (2026-12-29)
+
+Supersedes §17.1 (start), §17.5 (typed buildings), §17.6 (candidates,
+footprint, archetype table) and §17.11 (save) **for Survival only**. Classic
+Siege keeps its generator, fixed 3×3 keep at (30, 30), resources, progression,
+construction, navigation and saves exactly as before. Everything else in §17
+(player, melee, personal work, survivors' lifecycle, objectives, hordes)
+stays and now runs in the city below. DESIGN_DECISIONS 2026-12-29 records the
+assessment of the user's plan. Numbers live in `CONFIG.zombie.survival.city`.
+
+### 18.1 Scale and scope
+- The map stays 64×64 tiles. **One tile is 2 m** (eye height 0.82 units, a
+  storey `keepHeight / 3`). Distances shown to the player are tiles × 2 in
+  metres, rounded to 10 m.
+- **Two navigable levels per building:** the ground floor (ground layer) and
+  the roof (deck layer, at the building's height). Upper storeys exist on the
+  exterior (height, windows) and the stairwell shows their landings blocked by
+  debris, with the reason in the prompt ("Upper floors: landing collapsed —
+  roof only"). Multi-floor navigation is roadmap (§18.11).
+- This pass implements the plan's stages 1–4. Stage 5 (reclamation,
+  demolition, rooftop links, courtyards) is roadmap.
+
+### 18.2 City layout (generator `urbanVersion: 3`, Survival only)
+- **Streets:** a seeded irregular grid. Arterials are 4 tiles wide (sidewalk,
+  two lanes, sidewalk; today's road codes); side streets 3 wide; alleys 1 wide
+  (a new road code `alley`). Block pitch varies 10–18 tiles. Every horde entry
+  (`ZOMBIE_MAP.entries`) lies on a street. Wrecks, debris drifts, damaged
+  traffic lights and street furniture as today.
+- **Blocks** split into lots that front a street or alley. A lot holds a
+  building, a parking lot, a courtyard/small park (some fertile tiles), a
+  school yard (fertile) or a collapsed ruin.
+- **Coverage:** standing and collapsed building footprints cover **45–55 %**
+  of the map's tiles on every seed (the generator adjusts lot use until it
+  lands in range; a headless test sweeps ≥ 20 seeds).
+- **Districts:** smooth seeded noise gives intact, mixed and heavily damaged
+  districts. Condition shares over the map ≈ intact 40 %, damaged 40 %,
+  collapsed 20 %, never uniform.
+- **No cleared start:** no reclaimed lobe, no keep reservation. Street rubble
+  cover is lower than Classic's and the generator **guarantees a connected
+  walkable street network**: from the refuge the player can reach every horde
+  entry and an entrance of ≥ 85 % of enterable buildings without clearing
+  (deliberately blocked places — the first survivor group, damaged rooms —
+  excepted).
+
+### 18.3 Building records
+`zombie.city = { version: 3, buildings: [...] }`. Each building:
+`{ id, archetype, use, x, y, w, h, facing: 'n'|'e'|'s'|'w', floors, height,
+condition: 'intact'|'damaged'|'collapsed', layoutSeed, explored, claimable }`
+plus mutable saved state (doors' states, searched containers, cleared
+rubble). The **interior layout is a pure function of `(terrainSeed,
+building)`**: regenerated on load, never saved, validated.
+
+| Archetype | Footprint (tiles) | Floors | Character |
+|---|---|---|---|
+| shop (`use` grocery / hardware) | 3×3–4×5 | 1–2 | small; the refuge is one |
+| apartment | 5×6–6×8 | 3–5 | lobby, corridor, flats with kitchens, stairwell, roof |
+| office | 5×5–6×7 | 4–7 | lobby, open workspace, meeting rooms, stairwell, roof |
+| warehouse | 6×8–8×10 | 1 (double height) | open floor, shelving rows, loading doors, small office |
+| supermarket | 7×7–8×10 | 1 | aisles, checkouts, storeroom, loading door |
+| school | 7×9–9×11 | 2 | corridor, classrooms, office, gym if ≥ 9 wide; fertile yard lot beside it |
+| parking | 6×8–8×10 | 2 levels | pillar grid, open sides, vehicle ramp + stairwell to the roof deck |
+
+Collapsed buildings of any archetype have no interior: their footprint is
+rubble (existing clearance, payout) with standing shell fragments drawn; their
+signs read "Collapsed". They are salvage, not shelter.
+
+### 18.4 Interiors (sim)
+- **Footprint tiles of enterable buildings are walkable ground** inside the
+  building. Walls are **edges**, not tiles: `zombie.edges` (Uint8Array, one
+  per tile, bits N/E/S/W, symmetric) marks exterior walls and partitions;
+  window edges are flagged separately (block movement, pass sight).
+- **Doors** sit on edges: `{x, y, side, kind: 'entrance'|'loading'|'interior',
+  state: 'open'|'jammed'|'blocked'|'barricaded', reason}`. Entrances face a
+  street, alley or lot. Jammed doors are forced with the crowbar (E, 3 s).
+  Blocked doors carry a visible cause (rubble heap, collapsed ceiling) and
+  the prompt names it. **No open-looking doorway is impassable without a
+  shown reason.**
+- **Rooms** are generated per archetype by template-guided splitting: rooms
+  ≥ 2×2, corridors 1 wide, every room reachable from an entrance (unless
+  deliberately cut off by damage that is shown), no room outside the
+  footprint, one stairwell tile reaching the roof deck where the archetype has
+  roof access. A validator rejects and re-seeds bad layouts.
+- **Props:** blocking furniture occupies whole tiles and never breaks
+  connectivity; decorative props sit against walls. **Containers** (fridges,
+  shelves, lockers, pallets, toolboxes) are the searchable caches of §17.4.
+- **Damage:** damaged buildings get interior rubble tiles (clearable), some
+  blocked/jammed doors, and at most one cut-off region, all visibly explained.
+- **Navigation:** the existing graph omits ground edges crossing a wall edge
+  (diagonals need both orthogonal sides open). The stairwell joins ground and
+  roof deck with a climb edge (1.2 s per storey; parking ramp 3 s). Zombies,
+  civilians, survivors and the player use the same graph; zombies never cross
+  walls or reach the roof except by the stairwell/ramp.
+- **Player collision** respects wall edges and blocking props with the body
+  radius (no clipping through corners). Inside, first-person has a ceiling.
+- **Sight:** player vision (fog), zombie noticing and garrison line of fire
+  are blocked by walls and blocking props, not by windows or open doors.
+  Interior tiles become explored only when actually seen. Switching to
+  Tactical reveals nothing extra.
+
+### 18.5 Start
+- The **refuge** is a seeded intact shop (or small apartment if no shop
+  qualifies) that: has an open entrance to a street; has ≥ 2 caches within 15
+  tiles of route; reaches streets in ≥ 2 directions; has ≥ 3 claimable
+  buildings of different archetypes within 30 tiles of route; and has no
+  zombie within 8 tiles at start. Varied by seed, rejected and re-picked if any
+  rule fails.
+- The player starts **inside the refuge**, ground floor, facing its door. The
+  refuge is the provisional anchor (as §17.1) and an ordinary claimable
+  building; it never becomes the HQ automatically.
+- Zombies: dormant groups of 1–3 seeded inside some buildings (more in
+  damaged districts, none inside the refuge), plus the sparse roaming
+  wanderers of §17.1 whose destinations include open interiors.
+- Survivor groups (§17.8) live **inside rooms** (flats, a locked office, a
+  school storeroom, a rooftop shelter); clues show at their window or roof.
+  The first group's room is cut off by 2–4 rubble tiles.
+
+### 18.6 Resources by building
+Containers by use: grocery/supermarket food shelves; hardware tools and
+salvage; warehouse pallets of bulk salvage; apartments kitchen food and
+household salvage; offices small salvage; school storeroom food + salvage;
+parking vehicles' salvage. Amounts in config; finite; searched containers
+stay empty (saved). Fertile ground: school yards, parks, courtyards. Medicine,
+fuel, electronics and machinery remain roadmap (the economy has salvage and
+food only).
+
+### 18.7 Headquarters
+- **Claimable:** every non-collapsed building except those with no
+  ground-floor room ≥ 2×2. Several viable candidates of differing archetypes
+  exist on every seed (test).
+- **Derived stats** (`CONFIG.zombie.survival.city.hq` rates per archetype):
+  housing from rooms (apartment 2 per flat, office/school 1 per room,
+  warehouse/supermarket/parking a fixed small number, shop 3); storage = rate ×
+  interior tiles (warehouse highest, then supermarket); window posts from
+  exterior window edges on upper storeys, capped per archetype; vision bonus
+  from height; entrances = exterior doors (loading doors count). Ratings
+  (Excellent / Good / Fair / Limited / Poor) are thresholds on these numbers.
+  No archetype is best at everything (test asserts each has a weakest stat).
+- **Inspection card** (any claimable building, first-person I or Tactical
+  click): type, condition, floors, entrances (with states), defensibility,
+  visibility, housing, storage, expansion (free open lots and yard tiles
+  adjacent), facilities (containers left, fertile tiles, stairwell/roof),
+  nearest food source and salvage source and nearest building of each
+  archetype **by route distance in metres**, and zombies seen nearby.
+- **Claim:** at an entrance or inside, only when no living zombie is inside
+  the building or on its roof (reason otherwise: "Zombies inside — clear the
+  building first"). Claiming moves the anchor: `zombie.keep` becomes
+  `{x, y, w, h}` of the building footprint (variable size) with `door` = the
+  main entrance and the HQ entrances = the building's exterior doors.
+  **Claiming repairs, clears, kills and creates nothing** (the supermarket's
+  §17.6 "+60 food" is removed: its food is on its shelves).
+- **Secure** each entrance as §17.6 (5 s, 10 salvage; jammed must be forced
+  first; blocked entrances count as secured). All secured → established.
+- **In Survival v3 the HQ is its building:** the keep's solid roof tiles,
+  fortress art and 3×3 assumptions do not apply; the interior stays walkable;
+  civilians shelter in its rooms; garrison window posts are its upper-storey
+  window edges; zombies attack its (barricaded) entrances, which damage the
+  HQ's hp as the keep door does today; HQ hp 0 is defeat. Every system that
+  reads `zombie.keep` must honour `w`/`h` and these rules. Classic keeps the
+  3×3 fortress keep exactly.
+
+### 18.8 Tactical
+- Building footprints drawn with archetype colour/icon, condition hatching
+  (collapsed rubble, damaged cracks), roof height shading. Unexplored
+  buildings show roofs; **explored ground floors show as a cutaway** (walls,
+  doors with state, props, containers, rubble) — the roof is lifted over the
+  explored part. A **Ground / Roof** toggle in the inspection card switches a
+  building's displayed level.
+- Markers as §17.10, plus the current HQ outline, candidate inspection by
+  click, blocked/jammed doors, and seen survivors inside rooms. Nothing
+  undiscovered is drawn.
+
+### 18.9 3D rendering
+- **Exteriors** per archetype from shared modular pieces (wall panels,
+  window bays, door frames, roof parapets, loading doors, shop fronts,
+  parking slabs and pillars) with shared materials, merged or instanced per
+  piece type; floors visible as window rows; damage as missing panels, broken
+  windows, scorched bays; collapsed as rubble mounds with shell fragments.
+- **Interiors** (partitions, ceiling, floor, props, containers, stairwell)
+  are built for buildings within 14 tiles of the player or containing them
+  and disposed beyond 20 (hysteresis); distant windows show a cheap dark
+  interior. Building and disposing meshes never touches sim state.
+- Performance: ≥ 55 fps first-person in the densest district at 1366×768 on
+  the dev Mac; no frame > 50 ms from interior streaming.
+
+### 18.10 Save
+Survival saves are **v15** (`city`, edges and door states, containers, keep
+footprint). v14 Survival saves (the pre-city slice) are not migrated: the
+title says "This Survival save predates the city update" and offers a new
+Survival game. Classic saves load unchanged.
+
+### 18.11 Roadmap (after a playtest)
+Plan stage 5: reinforcing and converting buildings, protected courtyards,
+rooftop walkways between buildings, demolition (manual, machinery,
+controlled) → rubble → reclaimed ground with warnings; multi-floor navigation
+(graph layers per storey); larger Survival maps; medicine/pharmacies,
+electronics, garages and fuel.
