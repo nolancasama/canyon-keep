@@ -39,6 +39,17 @@ authoritative sim, the five-phase progression, the scope limits.
   never blocks an emergent order of events.
 - Already done before this plan: blueprints convert to gates and stairs
   before completion (2026-12-28 fortress planning).
+- **G secures an entrance; E never does** (decided while finishing the
+  views). An HQ's first entrance is its door, so with securing on E the
+  player could not climb onto the refuge roof once they had 10 salvage, and
+  would commit salvage by accident. E's priority at a shared tile is
+  survivors → deliver → search → claim → work → inspect → radio → doors.
+  Rejected: tap-versus-hold on one key (invisible, and the sim samples
+  ticks, not key timing).
+- **The flashlight clue blinks Morse SOS** rather than pulsing, so it reads
+  as a person signalling, not a broken lamp.
+- **Spotting notices are sentences** ("A flashlight signalling to the
+  east") shown for 6 s, not "flashlight · E".
 - **Survival simulation decisions.** The urban generator reserves nine
   elevated sites. Five house separate survivor groups and four offer the
   non-refuge HQ choices. The anchor holds the original site and its pieces

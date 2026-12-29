@@ -7,9 +7,13 @@ import { Atmosphere } from './atmosphere.js';
 import { Entities } from './entities.js';
 import { Effects } from './effects.js';
 import { pick, tileHit, unitHit } from './picking.js';
+import { buildViewmodel, poseViewmodel, disposeSurvivalArt } from './survival-art.js';
+import { interpolatePlayer } from '../../ui/zombie-survival-view.js';
 
 const settings = CONFIG.zombie.commander;
 const pitchLimit = 85 * Math.PI / 180;
+const melee = CONFIG.zombie.survival.player.melee;
+const visibleSwing = .5;
 
 export class CommanderRenderer {
   constructor(canvas, { shadows = false } = {}) {
@@ -27,6 +31,10 @@ export class CommanderRenderer {
     this.world?.dispose();
     this.entities?.dispose();
     this.effects?.dispose();
+    if (this.viewmodel) disposeSurvivalArt();
+    this.viewmodel = this.overlay = this.overlayCamera = null;
+    this.previousPlayer = this.playerSample = null;
+    this.swingPhase = null;
     this.entities = this.effects = null;
     this.target = null;
     this.world = null;
@@ -44,6 +52,45 @@ export class CommanderRenderer {
     const rate = settings.lookSensitivity * sensitivity;
     this.pose.yaw += dx * rate;
     this.pose.pitch = THREE.MathUtils.clamp(this.pose.pitch - dy * rate, -pitchLimit, pitchLimit);
+  }
+
+  samplePlayer(state, fraction) {
+    const p = state.zombie.player;
+    const last = this.playerSample;
+    if (last?.tick !== state.tick || last.x !== p.x || last.y !== p.y || last.h !== p.h) {
+      this.previousPlayer = last?.tick === state.tick - 1 ? last : null;
+      this.playerSample = { tick: state.tick, x: p.x, y: p.y, h: p.h, layer: p.layer };
+    }
+    this.pose = interpolatePlayer(this.previousPlayer, p, fraction);
+  }
+
+  drawViewmodel(state) {
+    if (!this.viewmodel) {
+      this.viewmodel = buildViewmodel();
+      this.overlay = new THREE.Scene();
+      this.overlayCamera = new THREE.PerspectiveCamera();
+      const light = new THREE.DirectionalLight(0xfff4dd, 1.8);
+      light.position.set(-1, 2, 1);
+      this.overlay.add(this.viewmodel.group, new THREE.HemisphereLight(0xfff9eb, 0x95816d, 1.6), light);
+    }
+    const p = state.zombie.player;
+    this.swingPhase = p.swing && p.swing.elapsed <= visibleSwing ? p.swing.elapsed / visibleSwing : null;
+    const prev = this.previousPlayer;
+    poseViewmodel(this.viewmodel, {
+      time: state.time, swing: this.swingPhase, weak: p.swing?.damage < melee.damage,
+      moving: prev && !p.transition && (prev.x !== p.x || prev.y !== p.y) ? 1 : 0,
+      sprint: p.sprinting, work: !!p.work, down: !p.alive,
+      hurt: Math.max(0, 1 - (state.time - (p.hurt?.time ?? -Infinity)) / .5)
+    });
+    this.overlayCamera.projectionMatrix.copy(this.camera.projectionMatrix);
+    this.overlayCamera.projectionMatrixInverse.copy(this.camera.projectionMatrixInverse);
+    this.renderer.autoClear = false;
+    try {
+      this.renderer.clearDepth();
+      this.renderer.render(this.overlay, this.overlayCamera);
+    } finally {
+      this.renderer.autoClear = true;
+    }
   }
 
   walk(keys, elapsed) {
@@ -69,7 +116,7 @@ export class CommanderRenderer {
     if (this.state !== state) {
       this.clear();
       this.state = state;
-      this.pose = commanderSpawn(state);
+      if (!state.zombie.player) this.pose = commanderSpawn(state);
       this.nav = graph(state);
       this.world = new CommanderWorld(this.scene, this.renderer.shadowMap.enabled, this.renderer);
       this.entities = new Entities(this.scene);
@@ -83,6 +130,7 @@ export class CommanderRenderer {
       this.camera.aspect = width / height;
       this.camera.updateProjectionMatrix();
     }
+    if (state.zombie.player) this.samplePlayer(state, fraction);
     const { x, y, h, yaw, pitch } = this.pose;
     this.camera.position.copy(toWorld(x, y, h + settings.eyeHeight));
     this.camera.rotation.set(pitch, -yaw, 0, 'YXZ');
@@ -90,10 +138,12 @@ export class CommanderRenderer {
     this.world.update(state, elapsed);
     const high = this.renderer.shadowMap.enabled;
     this.entities.update(state, fraction, selected, high);
+    if (this.world.counts) this.world.counts.survivors = this.entities.survivors;
     this.effects.update(state, this.entities.tracks, high);
     this.camera.updateMatrixWorld();
     this.target = pointer && !this.pose.transition ? pick(state, this.camera, this.entities.tracks, pointer) : null;
     this.renderer.render(this.scene, this.camera);
+    if (state.zombie.player) this.drawViewmodel(state);
     this.frameMs = elapsed * 1000;
   }
 

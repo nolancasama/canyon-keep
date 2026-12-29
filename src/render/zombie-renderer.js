@@ -11,6 +11,7 @@ import { logistics, buildingAccess } from '../sim/zombie/logistics.js';
 import { rubbleVariant, isFertile, fertileFootprint } from '../sim/zombie/terrain.js';
 import { surfaceAt, reclaimedDepth } from '../sim/zombie/urban.js';
 import { visibility, isVisiblePoint, visibleZombies, seenHeapMass, siteDiscovered } from '../sim/zombie/fog.js';
+import { useNames } from '../ui/zombie-survival-view.js';
 
 export const TILE = 20;
 export const VIEW = { width: 1280, height: 800 };
@@ -85,6 +86,16 @@ const supplyTrace = (supply, store, starts) => {
   return path;
 };
 const HEIGHT_PX = 4;
+// Match the painted building signs without loading Three.js in Tactical.
+const buildingColors = { apartment: '#c9a46a', supermarket: '#6fb36b', hardware: '#d9822b',
+  warehouse: '#8a96a3', office: '#6c9cc9', refuge: '#e0d6b8' };
+const buildingIcons = { apartment: '▦', supermarket: '▤', warehouse: '▰', office: '▥', refuge: '⌂' };
+
+export function visibleCandidate(state, choice) {
+  const z = state.zombie;
+  return choice.inspected || choice.id === z.hq.candidateId ||
+    z.sites.some(site => site.building === choice.id && siteDiscovered(state, site));
+}
 const ACCESS = { connected: '#8ff0c0', isolated: '#ffb35c', blocked: '#ff8a78' };
 // Shared with selection hit tests, so figures remain selectable at every height.
 export function unitPosition(stateOrGraph, unit, base = 0) {
@@ -149,6 +160,7 @@ export class ZombieRenderer {
     if (!state.zombie) return;
     const view = this.canvas, c = view.getContext('2d'), z = state.zombie, cam = ui.camera;
     if (view.width !== VIEW.width || view.height !== VIEW.height) { view.width = VIEW.width; view.height = VIEW.height; }
+    const survival = z.campaign === 'survival';
     this.time += dt;
     this.nav = graph(state); this.state=state; this.cutStairs=ui.cutStairs;
     this.visibleEnemies = visibleZombies(state);
@@ -173,15 +185,22 @@ export class ZombieRenderer {
     for (const s of z.structures) if (s.type === 'walkway') this.walkwayBase(c, s); else if (s.type === 'walkwaystairs') this.walkwayStair(c, s, ui); else if (!SPANS.has(s.type)) this.wall(c, s, ui);
     this.scorches(c, z, state);
     this.windowOpen = new Set(usablePositions(state).filter(Boolean).map(p => `${p.tile !== undefined ? p.tile % ZOMBIE_SIZE : Math.floor(p.x)},${p.face}`));
-    this.keep(c, z.keep);
-    this.door(c, z.keep, state.phase);
+    if (survival) {
+      for (const piece of z.standbySite.pieces) {
+        this.byTile.set(piece.y * ZOMBIE_SIZE + piece.x, piece);
+      }
+      for (const piece of z.standbySite.pieces) this.salvageBuilding(c, piece, ui);
+    } else {
+      this.keep(c, z.keep);
+      this.door(c, z.keep, state.phase);
+    }
     this.economyOverlays(c, state, ui);
     this.clearance(c, state, ui);
     this.blueprints(c, state);
     const garrisonOverlay = ui.sideTab === 'garrison' || ui.coverageVisible;
     if (garrisonOverlay && state.phase === 'live' && ui.selectedIds?.size) this.roofSlots(c, z);
     this.drawPiles(c, state, ui);
-    if (state.phase === 'live') this.entries(c, ui.observation?.entries ?? z.entries, ui.blockedEntries);
+    if (state.phase === 'live' && (!survival || z.hq.established)) this.entries(c, ui.observation?.entries ?? z.entries, ui.blockedEntries);
     if (garrisonOverlay) this.selectedRanges(c, state, ui);
     this.zombies(c, this.visibleEnemies, 0);
     for (const a of z.archers) if (a.hp > 0 && a.layer !== 1&&!a.climb) this.archer(c, a, ui.selectedIds?.has(a.id), ui.hoverUnitId === a.id);
@@ -193,8 +212,8 @@ export class ZombieRenderer {
     this.zombies(c, this.visibleEnemies, 1);
     this.civilians(c, state, ui, 1);
     for (const a of z.archers) if (a.hp > 0 && (a.layer === 1||a.climb)) this.archer(c, a, ui.selectedIds?.has(a.id), ui.hoverUnitId === a.id);
-    this.garrison(c, state, ui.keepSelected || ui.sideTab === 'garrison');
-    this.keepFlag(c, state);
+    if (!survival || z.hq.established) this.garrison(c, state, ui.keepSelected || ui.sideTab === 'garrison');
+    if (!survival) this.keepFlag(c, state);
     if (garrisonOverlay) {
       this.fallbacks(c, state, ui);
       this.commandOverlay(c, ui);
@@ -204,9 +223,10 @@ export class ZombieRenderer {
     this.blasts(c, z, state);
     if (state.phase === 'live' && cam.zoom > VIEW.height / (ZOMBIE_SIZE * TILE)) this.strainMarks(c, z);
     const posts = usablePositions(state).filter(Boolean).length, manned = z.reserve.filter(a => a.hp > 0 && a.loophole !== undefined).length;
-    this.keepLabels(c, z.keep, z.archers, this.visibleEnemies, state.phase === 'live', { manned, posts });
+    if (!survival) this.keepLabels(c, z.keep, z.archers, this.visibleEnemies, state.phase === 'live', { manned, posts });
     if (!z.debug?.fogOff) { c.imageSmoothingEnabled = true; c.drawImage(this.fog, 0, 0, WORLD, WORLD); }
-    this.siteBadges(c, state, ui);
+    if (survival) this.survivalMarkers(c, state, ui);
+    else this.siteBadges(c, state, ui);
     if (ui.debug?.open) drawNavigation(c, this.nav, ui);
     if (ui.keepSelected) { c.strokeStyle = '#ffe4a0'; c.lineWidth = 2; c.strokeRect(z.keep.x * TILE - 2, z.keep.y * TILE - 4, z.keep.w * TILE + 4, z.keep.h * TILE + 5); }
     this.preview(c, ui);
@@ -219,7 +239,7 @@ export class ZombieRenderer {
       c.strokeRect(ui.hover.x * TILE + .5, ui.hover.y * TILE + .5, TILE - 1, TILE - 1);
     }
     c.setTransform(1, 0, 0, 1, 0, 0);
-    this.entryArrows(c, state, ui);
+    if (!survival || z.hq.established) this.entryArrows(c, state, ui);
     if (ui.box) {
       // Selection box in screen space.
       const b = ui.box, x = Math.min(b.x0, b.x1), y = Math.min(b.y0, b.y1), w = Math.abs(b.x1 - b.x0), h = Math.abs(b.y1 - b.y0);
@@ -246,6 +266,98 @@ export class ZombieRenderer {
       c.strokeStyle = '#da8c63'; c.strokeRect(x - w / 2, y - 18, w, 30);
       this.label(c, ui.toast.text, x, y + 2, '#ffd5ac', '600 13px system-ui');
     }
+  }
+
+  survivalMarkers(c, state, ui) {
+    const z = state.zombie, cam = ui.camera;
+    const counts = { survivors: 0, clues: 0, caches: 0, candidates: 0 };
+    const inView = (x, y) => x >= cam.x && y >= cam.y &&
+      x <= cam.x + VIEW.width / cam.zoom && y <= cam.y + VIEW.height / cam.zoom;
+    const sign = (text, x, y, color) => {
+      const font = 'bold 10px system-ui';
+      c.font = font;
+      const w = Math.ceil(c.measureText(text).width) + 10;
+      c.fillStyle = '#152321ef';
+      c.fillRect(x - w / 2, y - 10, w, 15);
+      this.label(c, text, x, y + 1, color, font);
+    };
+    c.save();
+    for (const site of [...z.sites, z.standbySite.site]) {
+      const choice = z.candidates.find(a => a.id === site.building);
+      if (choice ? !visibleCandidate(state, choice) : !siteDiscovered(state, site)) continue;
+      const x = (site.x + site.w / 2) * TILE, y = (site.y + site.h / 2) * TILE;
+      if (!inView(x, y)) continue;
+      const color = buildingColors[site.use], home = site.building === z.hq.candidateId;
+      if (choice) {
+        counts.candidates++;
+        c.strokeStyle = home ? '#f7d481' : color;
+        c.lineWidth = home ? 2.5 : 1.5;
+        c.strokeRect(site.x * TILE - 1, site.y * TILE - 4, site.w * TILE + 2, site.h * TILE + 4);
+        circle(c, x - 20, y - 20, 9, '#182423');
+        this.label(c, buildingIcons[site.use], x - 20, y - 15, color, 'bold 15px system-ui');
+      }
+      sign(useNames[site.use], x, y - 35, color);
+      if (home) sign(z.hq.established ? 'HQ' : 'Refuge', x, y + 19, '#ffdd91');
+    }
+    for (const e of z.hq.entrances) {
+      const x = (e.x + .5) * TILE, y = (e.y + .5) * TILE;
+      circle(c, x, y, 6, '#172320');
+      this.label(c, e.secured ? '✓' : '!', x, y + 4, e.secured ? '#96efb4' : '#ffd47b', 'bold 12px system-ui');
+    }
+    for (const cache of z.caches) {
+      if (!cache.seen || !cache.amount) continue;
+      const x = (cache.x + .5) * TILE, y = (cache.y + .5) * TILE;
+      if (!inView(x, y)) continue;
+      const color = cache.resource === 'food' ? '#acdc83' : '#f2ba68';
+      c.fillStyle = '#182422';
+      c.fillRect(x - 7, y - 6, 14, 12);
+      c.strokeStyle = color;
+      c.lineWidth = 1.5;
+      c.strokeRect(x - 6, y - 5, 12, 10);
+      line(c, x - 6, y - 1, x + 6, y - 1, color);
+      c.fillStyle = color;
+      c.fillRect(x - 1.5, y - 2, 3, 4);
+      counts.caches++;
+    }
+    for (const group of z.survivors) {
+      if (!['spotted', 'contacted', 'following'].includes(group.state)) continue;
+      const x = group.x * TILE, y = group.y * TILE;
+      if (!inView(x, y)) continue;
+      const following = group.state === 'following';
+      const color = following ? '#a8e8c1' : '#8de2f3';
+      circle(c, x, y, 11, '#132725');
+      circle(c, x - 3, y - 3, 3, color);
+      circle(c, x + 4, y - 2, 2.5, color);
+      c.fillStyle = color;
+      c.fillRect(x - 7, y + 1, 8, 5);
+      c.fillRect(x + 2, y + 2, 5, 4);
+      const clue = group.clue === 'SOS' ? group.clue : group.clue.toUpperCase();
+      sign(following ? `Following · ${group.size}` : `${clue} · ${group.size}`, x, y + 23, color);
+      counts.survivors++;
+      if (!following) counts.clues++;
+    }
+    const p = z.player, x = p.x * TILE, y = p.y * TILE;
+    c.translate(x, y);
+    c.rotate(p.yaw);
+    circle(c, 0, 0, 12, '#112624');
+    c.strokeStyle = '#f9edd3';
+    c.lineWidth = 2;
+    c.beginPath();
+    c.arc(0, 0, 11, 0, TAU);
+    c.stroke();
+    c.fillStyle = '#f9edd3';
+    c.beginPath();
+    c.moveTo(0, -16);
+    c.lineTo(7, 6);
+    c.lineTo(0, 3);
+    c.lineTo(-7, 6);
+    c.closePath();
+    c.fill();
+    c.restore();
+    ui.survivalMap = {
+      counts, fortress: false,
+      player: { x: p.x, y: p.y, tileX: Math.floor(p.x), tileY: Math.floor(p.y), layer: p.layer, yaw: p.yaw }
+    };
   }
 
   cacheTerrain(state) {
@@ -1091,7 +1203,9 @@ export class ZombieRenderer {
       office: { roof: '#8d8f88', seam: '#73756f', face: '#56606a', trim: '#c4c9c1' },
     }[s.variant] ?? { roof: '#6f6a5c', seam: '#58544a', face: '#4a463d', trim: '#a39d88' };
     const south = !same(0, 1), north = !same(0, -1), west = !same(-1, 0), east = !same(1, 0);
-    const site = this.state?.zombie.sites?.find(p => p.id === s.site), col = site ? s.x - site.x : 1, row = site ? s.y - site.y : 1;
+    const z = this.state?.zombie;
+    const site = z?.sites?.find(p => p.id === s.site) ?? (z?.standbySite?.site.id === s.site ? z.standbySite.site : null);
+    const col = site ? s.x - site.x : 1, row = site ? s.y - site.y : 1;
     c.fillStyle = '#18231c88'; c.fillRect(x + 4, y + 6, TILE, TILE);
     // Front wall on the south edge: taller for a high building, with windows.
     if (south) {

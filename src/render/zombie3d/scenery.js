@@ -67,9 +67,17 @@ function pavement(b, x, z, code, road) {
   }
 }
 
+const rubbleHeight = (tile, street) => (street ? .16 : .32) + hash(tile, 0, 19) * (street ? .26 : .54);
+
+export function propBase(state, tile) {
+  if (!state.zombie.rubble[tile]) return 0;
+  const wreck = wreckAt(state, tile);
+  return wreck ? .7 : rubbleHeight(tile, !!state.zombie.roads?.[tile]);
+}
+
 function mound(b, state, tile, street) {
   const variant = rubbleVariant(state, tile);
-  const height = (street ? .16 : .32) + hash(tile, 0, 19) * (street ? .26 : .54);
+  const height = rubbleHeight(tile, street);
   const angle = hash(tile, 3, 21) * Math.PI;
   const dx = (hash(tile, 1, 21) - .5) * .23, dz = (hash(tile, 2, 21) - .5) * .23;
   // A low spoil heap with broken slabs and blocks tumbled over it, so the
@@ -254,6 +262,15 @@ export function buildScenery(state, batch) {
   const road = (x, y) => x < 0 || y < 0 || x >= width || y >= height ? 0 : z.roads?.[y * width + x] ?? 0;
   const occupied = new Set(z.structures.filter(s => ['house', 'farm', 'granary'].includes(s.type))
     .map(s => s.y * width + s.x));
+  // Reserve ground around survival props so procedural street furniture
+  // cannot overlap a cache, a survivor at their door, or an entrance.
+  const reserved = new Set();
+  if (z.campaign === 'survival') {
+    for (const cache of z.caches) reserved.add(cache.y * width + cache.x);
+    for (const candidate of z.candidates) reserved.add(candidate.door.node);
+    for (const entry of z.hq.entrances) reserved.add(entry.node);
+    for (const group of z.survivors) if (group.state !== 'following') reserved.add(group.node);
+  }
   for (let tile = 0; tile < width * height; tile++) {
     if (nav.ditches[tile]) continue;
     const x = tile % width, y = Math.floor(tile / width), b = tileFrame(batch, x, y);
@@ -291,9 +308,10 @@ export function buildScenery(state, batch) {
     const wreck = wreckAt(state, tile);
     if (buried && wreck) vehicle(batch, x, y, wreck, code === ROAD.junction);
     const moundHeight = buried && !wreck ? mound(b, state, tile, !!code) : 0;
-    if (z.roads && !soil && !wreck && !nav.walls[tile] && !nav.halfwalls[tile])
+    if (z.roads && !soil && !wreck && !nav.walls[tile] && !nav.halfwalls[tile] && !reserved.has(tile))
       props(batch, state, x, y, code, road, buried, moundHeight);
   }
+  if (z.campaign === 'survival') return;
   for (const site of z.sites ?? []) {
     if (siteDiscovered(state, site)) siteMarker(batch, site, nav, width);
   }

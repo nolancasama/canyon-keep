@@ -31,6 +31,13 @@
       <aside class="zombie-sidebar">
         <div class="zombie-context">
           <div id="zombie-alert-announcement" class="zombie-alert-announcement" role="status"></div>
+          <section id="zombie-survival-status" hidden aria-label="Survival">
+            <strong id="zombie-survival-objectives"></strong>
+            <span id="zombie-survival-vitals"></span>
+            <span id="zombie-survival-prompt"></span>
+            <span id="zombie-survival-alert" role="status"></span>
+            <button data-action="centerPlayer">Center on player</button>
+          </section>
           <section id="zombie-alerts" aria-label="Battlefield alerts" hidden></section>
           <nav id="zombie-side-tabs" class="economy-tabs" aria-label="Sidebar">
             <button data-action="sideTab" data-value="build" aria-pressed="true" aria-expanded="true" title="Defenses"><span class="tab-full">Defenses</span><span class="tab-short" aria-hidden="true">Def</span></button><button data-action="sideTab" data-value="economy" aria-pressed="false" aria-expanded="true" title="Economy"><span class="tab-full">Economy</span><span class="tab-short" aria-hidden="true">Econ</span></button><button data-action="sideTab" data-value="garrison" aria-pressed="false" aria-expanded="true" title="Garrison"><span class="tab-full">Garrison</span><span class="tab-short" aria-hidden="true">Guard</span></button>
@@ -73,10 +80,25 @@
       </aside>
     </main>
   </div>
+  <dialog id="zombie-inspection" class="result-card" aria-labelledby="zombie-inspection-title">
+    <div class="eyebrow">HEADQUARTERS</div>
+    <h2 id="zombie-inspection-title"></h2>
+    <div class="survival-stats"></div>
+    <button id="zombie-inspection-close">Close [Esc]</button>
+  </dialog>
   <section id="zombie-commander" aria-label="Commander view" hidden>
     <canvas tabindex="0" aria-label="Commander view. WASD to walk, Shift to sprint, E to use the hatch or door, K to return to the roof."></canvas>
     <div class="commander-fade" aria-hidden="true"></div>
+    <div class="survival-vignette" aria-hidden="true"></div>
     <div class="commander-hud">
+      <div class="survival-hud">
+        <strong data-objective></strong>
+        <div class="survival-meter"><span>Health</span><b data-hp></b><meter max="100" value="100"></meter></div>
+        <div class="survival-meter"><span>Stamina</span><b data-stamina></b><meter max="100" value="100"></meter></div>
+        <span data-carry></span>
+        <span data-followers></span>
+        <span data-clock></span>
+      </div>
       <div class="commander-info">
         <div><strong data-keep></strong><span data-stock></span><span data-horde></span></div>
         <span data-population></span>
@@ -97,6 +119,13 @@
       <span class="commander-crosshair" aria-hidden="true"></span>
       <span class="commander-hint">Click to look around · Esc releases<br>WASD walk · Shift sprint · E hatch or door · K roof</span>
       <span class="commander-prompt" hidden></span>
+      <div class="survival-interaction" hidden>
+        <progress max="1" hidden></progress>
+        <button hidden>I — Inspect</button>
+        <div data-options></div>
+        <span data-need></span>
+      </div>
+      <span class="survival-hint">Click to look · Esc releases<br>WASD walk · Shift sprint · Click swing · E interact · I inspect</span>
       <span class="commander-loading" role="status">Loading 3D view…</span>
     </div>
   </section>

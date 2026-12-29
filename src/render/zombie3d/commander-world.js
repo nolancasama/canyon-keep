@@ -1,5 +1,6 @@
 import { siteDiscovered } from '../../sim/zombie/fog.js';
 import { World } from './world.js';
+import { SurvivalWorld } from './survival-world.js';
 
 export function pieceVisible(state, piece) {
   if (piece.type !== 'salvagebuilding') return true;
@@ -15,6 +16,16 @@ export class CommanderWorld extends World {
     if (this.hidden !== hidden) this.revision = null;
     this.hidden = hidden;
     super.update(state, elapsed);
+    if (state.zombie.campaign === 'survival') {
+      this.survival ??= new SurvivalWorld(this.scene, state);
+      this.survival.update(state, this.clock);
+      this.counts = this.survival.counts;
+    }
+  }
+
+  dispose() {
+    this.survival?.dispose();
+    super.dispose();
   }
 
   rebuild(state) {

@@ -108,7 +108,13 @@ export class Interface {
     // Castle Builder owns its own screen (src/ui/castle-interface.js).
     if(action==='debugZombie'){api.zombie.debugEnter();globalThis.__zombieUi?.debug.toggle(true);this.refresh();return;}
     // A fresh settlement seed each New game; the siege seed stays fixed.
-    if(action==='stageZombie'){const values=new Uint32Array(1);const settlementSeed=globalThis.crypto?.getRandomValues?globalThis.crypto.getRandomValues(values)[0]:Math.floor(Math.random()*0x100000000);api.selectStage('zombie',{settlementSeed});this.refresh();return;}
+    if(action==='stageZombie'||action==='stageSurvival'){
+      if(action==='stageSurvival'&&!this.zombiePerspective?.survivalAvailable)return;
+      const values=new Uint32Array(1);
+      const settlementSeed=globalThis.crypto?.getRandomValues?globalThis.crypto.getRandomValues(values)[0]:Math.floor(Math.random()*0x100000000);
+      api.selectStage('zombie',{settlementSeed,campaign:action==='stageSurvival'?'survival':'classic'});
+      this.refresh();return;
+    }
     if(action==='continueZombie'){const loaded=api.zombie.loadZombie(zombieSave.load());if(!loaded.ok)this.notify(loaded.reason);this.refresh();return;}
     if(action==='stageCastle'){api.startCastle({skills:this.career.record.skills});this.refresh();return;}
     if(action==='continueCastle'){const saved=globalThis.__castleSave?.load?.();const loaded=saved?api.loadCastle(saved):{ok:false,reason:'No saved castle'};if(!loaded.ok)this.notify(loaded.reason);this.refresh();return;}
@@ -246,13 +252,16 @@ export class Interface {
     if(!card){card=document.createElement('article');card.className='stage-choice zombie-choice';this.el.results.querySelector('.commission-cards').append(card);}
     const continueLabel=zombieSave.continueLabel();
     const start=this.zombiePerspective?.startView??'tactical',reason=this.zombiePerspective?.reason??'';
-    html(card,`<div class="commission-mark" aria-hidden="true">☠</div><h3>Zombie Siege</h3><p>Shape the horde with walls. Defend the keep through ten sieges, then fight on in Endless Mode.</p>
+    const survival=this.zombiePerspective?.survivalAvailable;
+    html(card,`<div class="commission-mark" aria-hidden="true">☠</div><h3>Zombie Siege</h3>
+      ${survival?'<p>Scavenge supplies, rescue survivors and choose a headquarters.</p><button class="primary" data-action="stageSurvival">Survival Campaign</button>':'<p>Survival Campaign requires WebGL 2.</p>'}
+      <p>Defend the keep through ten sieges, then fight on in Endless Mode.</p>
       <div class="zombie-perspective" role="radiogroup" aria-label="Start in">
         Start in:
         <label><input type="radio" name="zombie-perspective" value="tactical" ${start==='tactical'?'checked':''}>Tactical</label>
         <label title="${escapeText(reason)}"><input type="radio" name="zombie-perspective" value="commander" title="${escapeText(reason)}" ${reason?'disabled':''} ${start==='commander'?'checked':''}>Commander</label>
       </div>
-      <div class="contract-buttons"><button class="primary" data-action="stageZombie">New</button>${continueLabel?`<button data-action="continueZombie">${escapeText(continueLabel)}</button>`:''}<button class="quiet" data-action="debugZombie" title="Developer testing: any siege, everything unlocked. Your campaign save is not touched.">Debug sandbox</button></div>`);
+      <div class="contract-buttons"><button class="${survival?'':'primary'}" data-action="stageZombie">Classic Siege</button>${continueLabel?`<button data-action="continueZombie">${escapeText(continueLabel)}</button>`:''}<button class="quiet" data-action="debugZombie" title="Developer testing: any siege, everything unlocked. Your campaign save is not touched.">Debug sandbox</button></div>`);
   }
   title(){
     this.el.palette.hidden=true;this.el.request.hidden=true;this.el.results.hidden=false;this.blockedRoadTiles=[];html(this.el.resources,'');html(this.el.actions,'');html(this.el['battle-stats'],'');this.el['phase-label'].textContent='CANYON KEEP';this.el.clock.textContent='CHOOSE YOUR COMMISSION';this.el.status.textContent='Two commissions. One engineer.';

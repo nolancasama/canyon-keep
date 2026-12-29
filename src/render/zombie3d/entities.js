@@ -4,12 +4,14 @@ import { visibleZombies, isVisiblePoint } from '../../sim/zombie/fog.js';
 import { usablePositions, positionUnit } from '../../sim/zombie/garrison.js';
 import { figureParts, figurePalette, figureMaterial, disposeFigures, PROP_GRIP, propGeometry, REST_POSE } from './models.js';
 import { sampleFeet } from './motion.js';
+import { propBase } from './scenery.js';
 
 const tools = { clear: 'shovel', salvage: 'pick', farm: 'hoe', builder: 'hammer', build: 'hammer' };
 const root = new THREE.Object3D();
 const joint = new THREE.Object3D();
 const color = new THREE.Color();
 const white = new THREE.Color(0xffffff);
+const flash = new THREE.Color(0xff6250);
 
 function toolFor(c) {
   const work = c.work;
@@ -179,6 +181,27 @@ export class Entities {
       }
     }
     for (const unit of visibleZombies(state)) this.record(nav, state, unit, 'zombie', fraction);
+    this.survivors = 0;
+    if (z.campaign === 'survival') {
+      for (const group of z.survivors) {
+        if (!['spotted', 'contacted', 'following'].includes(group.state) ||
+            !isVisiblePoint(state, group.x, group.y)) continue;
+        this.survivors++;
+        const base = group.state === 'following' ? 0 : propBase(state, group.node);
+        // Keep the first figure on the group's node for hostile targeting.
+        // Other members have render-only ids and a staggered formation.
+        for (let i = 0; i < group.size; i++) {
+          const id = i ? -group.id * 4 - i : group.id;
+          const unit = { ...group, id };
+          const track = this.record(nav, state, unit, 'civilian', fraction, group);
+          track.position.y += base;
+          const offset = i === 1 ? -.38 : i === 2 ? .38 : 0;
+          track.position.x += Math.cos(track.yaw) * offset;
+          track.position.z -= Math.sin(track.yaw) * offset;
+          track.flash = group.hurt > 0 ? .5 : 0;
+        }
+      }
+    }
 
     const counts = new Map(), props = new Map();
     for (const [id, track] of this.tracks) {
@@ -222,7 +245,11 @@ export class Entities {
           ? { x: victim.x, y: victim.y, layer: victim.layer, h: surfaceHeight(nav, victim) + .5 } : null;
       }
       const aim = type === 'soldier' ? track.impact : target?.unit;
-      track.yaw = facing(track, aim);
+      if (z.campaign === 'survival' && type === 'zombie') {
+        track.flash = Math.max(0, 1 - (state.time - (unit.hitAt ?? -Infinity)) / .2);
+      }
+      const survivor = z.campaign === 'survival' && type === 'civilian' && track.source.buildingId != null;
+      track.yaw = facing(track, survivor ? z.player : aim);
       track.elevation = track.firing && aim ? Math.atan2(aim.h - track.position.y - .7, Math.hypot(aim.x - track.x, aim.y - track.y)) : 0;
       this.drawFigure(track);
       if (selected.has(id)) {
@@ -253,7 +280,8 @@ export class Entities {
       pose(track, part.name, stride, cycle);
       joint.updateMatrix();
       part.matrix.multiplyMatrices(part.parentMatrix ?? root.matrix, joint.matrix);
-      part.batch.add(part.matrix, part.tint ? color.setHex(track.palette[part.name]) : white);
+      const tint = part.tint ? color.setHex(track.palette[part.name]) : white;
+      part.batch.add(part.matrix, track.flash ? color.copy(tint).lerp(flash, track.flash) : tint);
     }
     if (tool) {
       const batch = this.tools.get(tool);

@@ -21,6 +21,7 @@ const perspective=new ZombiePerspective(zombieUi);
 zombieUi.perspective=perspective;
 const ui=new Interface(game,canvas,audio,perspective);
 window.__commander=perspective.harness;
+window.__survival=perspective.survivalHarness;
 window.__castleUi=castleUi; // read-only harness surface: camera and tile hit-testing
 window.__zombieUi=zombieUi;
 

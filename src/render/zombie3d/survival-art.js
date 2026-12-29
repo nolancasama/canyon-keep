@@ -23,8 +23,9 @@ import * as THREE from '../../../vendor/three/three.module.js';
  *   sim's 0.15 s wind-up out of a 0.5 s visible swing.
  * - Clue props, feet/base at y = 0, facing +z, one tile = 1:
  *     sosSheet()        white bedsheet with a painted red SOS, lying on a roof
- *     flashlightRig()   { group, beam } a lamp on a window sill; set
- *                       beam.material.opacity and beam.visible to blink it
+ *     flashlightRig()   { group, beam, lens } a lamp on a window sill; blink
+ *                       it with beam.visible and lens.material.color (both
+ *                       per lamp)
  *     smokePuff()       one shared low-poly puff geometry for a smoke column
  *                       (caller instances, rises, fades and scales puffs)
  *     survivorFlag()    a short pole with a rag, for a contacted group's door
@@ -36,6 +37,7 @@ import * as THREE from '../../../vendor/three/three.module.js';
  */
 
 export const VIEWMODEL_WINDUP = 0.3;
+const VIEWMODEL_SCALE = 0.62;
 export const USE_COLORS = {
   apartment: 0xc9a46a, supermarket: 0x6fb36b, hardware: 0xd9822b,
   warehouse: 0x8a96a3, office: 0x6c9cc9, refuge: 0xe0d6b8
@@ -141,6 +143,11 @@ export function buildViewmodel() {
   armL.add(handL); handL.position.set(0, 0, -0.22);
   left.add(armL); group.add(left);
   for (const m of [armR, fistR, bar, armL, handL]) { m.frustumCulled = false; m.renderOrder = 10; }
+  // Shrink the limbs about their elbows, not the whole group: scaling about
+  // the eye changes nothing on screen. 0.62 keeps the fist about a tenth of
+  // the frame at 74° FOV.
+  right.scale.setScalar(VIEWMODEL_SCALE);
+  left.scale.setScalar(VIEWMODEL_SCALE);
   return { group, parts: { right, armR, handR, bar, left, armL, handL } };
 }
 
@@ -152,14 +159,14 @@ function lerpPose(a, b, t) {
   return out;
 }
 // Right-hand poses: arm position (camera space), arm rotation, hand rotation.
-const REST = { at: [0.2, -0.2, -0.16], arm: [0.18, 0.32, 0.05], hand: [-0.15, 0, -0.35] };
-const RAISED = { at: [0.25, -0.1, -0.1], arm: [0.62, 0.55, 0.32], hand: [0.45, 0.1, -0.15] };
-const STRUCK = { at: [-0.02, -0.25, -0.28], arm: [-0.38, -0.25, -0.38], hand: [-1.05, -0.25, -1.05] };
-const WEAK_RAISED = { at: [0.23, -0.15, -0.13], arm: [0.38, 0.45, 0.18], hand: [0.15, 0.05, -0.25] };
-const WEAK_STRUCK = { at: [0.06, -0.25, -0.24], arm: [-0.18, -0.08, -0.25], hand: [-0.75, -0.15, -0.8] };
-const WORK = { at: [0.16, -0.3, -0.22], arm: [-0.25, 0.15, 0], hand: [-0.9, 0, -0.4] };
-const LEFT_REST = { at: [-0.24, -0.27, -0.14], arm: [0.12, -0.35, -0.1], hand: [0, 0, 0.3] };
-const LEFT_WORK = { at: [-0.12, -0.28, -0.24], arm: [-0.25, -0.15, 0], hand: [-0.6, 0, 0.3] };
+const REST = { at: [0.19, -0.19, -0.2], arm: [0.18, 0.32, 0.05], hand: [-0.15, 0, -0.35] };
+const RAISED = { at: [0.24, -0.08, -0.22], arm: [0.62, 0.55, 0.32], hand: [0.45, 0.1, -0.15] };
+const STRUCK = { at: [-0.02, -0.24, -0.34], arm: [-0.38, -0.25, -0.38], hand: [-1.05, -0.25, -1.05] };
+const WEAK_RAISED = { at: [0.22, -0.13, -0.22], arm: [0.38, 0.45, 0.18], hand: [0.15, 0.05, -0.25] };
+const WEAK_STRUCK = { at: [0.06, -0.24, -0.3], arm: [-0.18, -0.08, -0.25], hand: [-0.75, -0.15, -0.8] };
+const WORK = { at: [0.15, -0.27, -0.27], arm: [-0.25, 0.15, 0], hand: [-0.9, 0, -0.4] };
+const LEFT_REST = { at: [-0.2, -0.26, -0.2], arm: [0.12, -0.35, -0.1], hand: [0, 0, 0.3] };
+const LEFT_WORK = { at: [-0.12, -0.26, -0.28], arm: [-0.25, -0.15, 0], hand: [-0.6, 0, 0.3] };
 
 function apply(group, arm, hand, p) {
   group.position.set(...p.at);
@@ -232,15 +239,15 @@ export function flashlightRig() {
   });
   const beamMat = new THREE.MeshBasicMaterial({ color: 0xfff1c4, transparent: true, opacity: 0.35,
     depthWrite: false, blending: THREE.AdditiveBlending, side: THREE.DoubleSide });
-  const lens = new THREE.Mesh(once('geo:lens', () => new THREE.CircleGeometry(0.03, 10)),
-    once('mat:lens', () => new THREE.MeshBasicMaterial({ color: 0xfff6d8 })));
+  const lensMat = new THREE.MeshBasicMaterial({ color: 0xfff6d8 });
+  const lens = new THREE.Mesh(once('geo:lens', () => new THREE.CircleGeometry(0.03, 10)), lensMat);
   lens.position.set(0, 0.03, 0.086);
   const beam = new THREE.Mesh(beamGeo, beamMat);
   beam.position.set(0, 0.03, 0.09);
   const group = new THREE.Group();
   group.add(new THREE.Mesh(geo, flat()), lens, beam);
   group.name = 'flashlight';
-  return { group, beam, lens, dispose: () => beamMat.dispose() };
+  return { group, beam, lens, dispose: () => { beamMat.dispose(); lensMat.dispose(); } };
 }
 
 /** One smoke puff (instance it; grey, rough, about 0.3 across). */

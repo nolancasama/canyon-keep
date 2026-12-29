@@ -24,7 +24,7 @@ export const zombieSave={
           const game=createGame({stage:'zombie'});
           if(game.api.zombie.loadZombie(text).ok){
             const s=game.state;
-            continueLabel=campaignStage(s)==='endless'?`Continue · ${siegeTitle(s)}`:'Continue';
+            continueLabel=s.zombie.player?'Continue · Survival':campaignStage(s)==='endless'?`Continue · ${siegeTitle(s)}`:'Continue';
           }
         }catch{}
       }

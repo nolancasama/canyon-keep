@@ -1,26 +1,45 @@
 # Current State
 
 ## Status
-**Survival Campaign simulation (2026-12-28, latest).** SPEC §17.1–17.9 and
-§17.11. Start with `createGame({ stage: 'zombie', campaign: 'survival', seed })`
-or pass `campaign: 'survival'` to the Zombie stage selector. The default
-remains Classic. Survival uses v14 saves and Classic retains v13.
-- The simulation owns movement, door transitions, crowbar combat, stamina,
-  damage, work, fog, survivor groups, a movable HQ, entrance securing,
-  recruitment, objectives, scaled hordes and checkpoints. Typed buildings
-  and caches are seeded. The player and Commander share collision rules.
-- Read `api.zombie.survivalStatus()` for a detached snapshot, including
-  the visible groups, caches, player, HQ, objectives and horde clock.
-  `playerInteraction()` supplies the current prompt. The simulation exposes
-  input, view, work, melee and candidate inspection commands.
-- Simulation only. The title selector, WebGL fallback, first-person controls
-  and HUD, Tactical markers and other §17.10 presentation await the view
-  order. No browser checks or visual evidence for this slice.
-- Tests: `npm run test:zombie` passed 782/782. The subsequent `npm test`
-  included the added first-horde schedule test and passed all 783 Zombie
-  tests, including 30 new headless cases. Overall 1075/1088 passed, with
-  the 13 known Frontier failures. The 60-zombie Survival test averaged
-  approximately 0.19 ms per tick in the full run on this machine.
+**Survival Campaign — first playable slice (2026-12-28, latest).** The
+user's 20-section "Survival to Civilization" plan, assessed and amended
+(DESIGN_DECISIONS top entry; SPEC §17). This slice is the plan's §19
+demonstration; Milestones 4–6 are roadmap (§17.12).
+- **Title:** Zombie Siege offers Survival Campaign (primary) and Classic
+  Siege. Survival needs WebGL. Classic is unchanged (v13 saves, keep at
+  30,30, render-only Commander); Survival saves are v14.
+- **Play:** alone on a refuge roof with a crowbar, first-person by default.
+  Sim-owned body: WASD/Shift/mouse, door ↔ roof transitions (F ascend), no K
+  teleport, 1× in first-person. Crowbar 3 hits per shambler, stagger,
+  stamina; zombies notice, chase, attack; death → defeat card → checkpoint.
+  E: search caches, deliver, clear rubble, build, repair, contact/give/
+  follow survivors, claim; R radio; I inspect; **G secures an entrance**
+  (never E: the HQ door is its first entrance). Five survivor groups with
+  SOS / Morse flashlight / smoke / radio / word-of-mouth clues; joining makes
+  civilians. Refuge + 4 HQ candidates (apartment, warehouse, office,
+  supermarket) with an inspection card; claim moves the keep anchor;
+  securing all entrances establishes the HQ, unlocks building, starts the
+  horde clock (first horde ×0.25). Soldiers are converted civilians.
+  Objectives strip in both views; Tactical draws the player, survivors,
+  caches, candidates and entrances.
+- **Code:** sim `src/sim/zombie/player.js`, `survival.js`; views
+  `src/render/zombie3d/survival-world.js`, `survival-art.js` (Claude art),
+  `src/ui/zombie-survival-hud.js`, `zombie-survival-view.js`.
+- **Tests:** `npm run test:zombie` 786/786; `npm test` 1077/1091: the 13
+  known Frontier failures plus the flamethrower timing budget
+  (`zombie-specialists.test.js`), which also fails on 8fe5d2b (pre-Survival)
+  on this Mac: a machine-dependent budget, not a regression. `npm run e2e`
+  65/65 (Apple A18 Pro, Metal) incl. 7 new `zombie-survival.spec.js`;
+  `tests/visual/zombie-survival.spec.js` (6 shots) reviewed at 1366×768;
+  Classic commander art shots unchanged.
+- **Delegation:** sim slice by Codex (accepted); presentation slice by Codex
+  stopped on a usage limit near the end and Claude finished it (harness
+  count, Morse blink, viewmodel scale, prompt priority, notice wording).
+- **Not playtested.** Questions: is the first rescue findable without the
+  objectives strip? Is melee fun or just clicking? Does anyone stay at the
+  refuge? Are 9 typed buildings enough for a 64×64 city? Placeholder art
+  (not yet Claude-authored): cache crates, entrance planks, candidate
+  markers. Survivors wait outside their building's door rather than inside.
 
 **Keep, commander and planning update (2026-12-28).** The user's
 7-section plan plus mid-task art decisions (DESIGN_DECISIONS 2026-12-28, three
@@ -1296,6 +1315,11 @@ No browser suites, controller acceptance checks or screenshots were run/produced
 UI layout at 1366×768 and final aesthetics remain for controller/Claude review.
 
 ## Known Issues / Next Steps
+- **Survival Campaign next:** playtest the §19 sequence first. Then, in
+  order: replace placeholder art (caches, entrance planks, candidate
+  markers); survivors inside buildings; Milestone 4 (secure-territory
+  overlay from navigation, demolition → rubble → reclaimed ground, rooftop
+  links); Milestone 5 occupations/skills; 6 machinery and outposts.
 - **Commander Mode next:** spatial audio; atmosphere options; fog of war is
   not revealed by the commander walking out (by design so far: ask). Known
   limits: the pose is not saved; walking does not collide with units or

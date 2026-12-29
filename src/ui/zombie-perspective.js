@@ -1,6 +1,8 @@
 import { describeTarget, overview } from './commander-hud.js';
 import { isGate } from '../sim/zombie/graph.js';
 import { commanderPrompt, commanderFade } from '../render/zombie3d/space.js';
+import { SurvivalHud } from './zombie-survival-hud.js';
+import { CONFIG } from '../config.js';
 
 const startKey = 'canyonKeep.zombie.perspective';
 const sensitivityKey = 'canyonKeep.commander.sensitivity';
@@ -37,6 +39,9 @@ export class ZombiePerspective {
     this.prompt = this.layer.querySelector('.commander-prompt');
     this.fade = this.layer.querySelector('.commander-fade');
     this.alarm = this.layer.querySelector('#zombie-commander-alarm');
+    this.classicButton = this.button.innerHTML;
+    this.classicTitle = this.button.title;
+    this.classicLabel = this.canvas.getAttribute('aria-label');
     this.fields = Object.fromEntries([...this.layer.querySelectorAll('[data-keep],[data-stock],[data-horde],[data-population],[data-military],[data-alerts],[data-selection],[data-target],[data-command],[data-feedback]')]
       .map(el => [Object.keys(el.dataset)[0], el]));
     this.selected = new Set();
@@ -70,7 +75,8 @@ export class ZombiePerspective {
     this.listen(this.sensitivity, 'input', () => write(sensitivityKey, this.sensitivity.value));
     this.listen(this.canvas, 'click', e => {
       if (!this.ready || !this.canSwitch()) return;
-      if (this.locked) this.click(this.renderer.target, e.shiftKey);
+      if (this.locked && this.player) this.ui.api.swingPlayer();
+      else if (this.locked) this.click(this.renderer.target, e.shiftKey);
       else this.canvas.requestPointerLock?.()?.catch(() => {});
     });
     this.listen(this.canvas, 'contextmenu', e => {
@@ -84,7 +90,8 @@ export class ZombiePerspective {
     });
     this.listen(document, 'mousemove', e => {
       if (this.locked && this.commander && this.canSwitch()) {
-        this.renderer?.look(e.movementX, e.movementY, this.sensitivity.valueAsNumber);
+        if (this.player) this.look(e.movementX, e.movementY);
+        else this.renderer?.look(e.movementX, e.movementY, this.sensitivity.valueAsNumber);
       } else if (this.commander && e.target === this.canvas) {
         this.pointer = { x: 2 * e.offsetX / this.canvas.clientWidth - 1, y: 1 - 2 * e.offsetY / this.canvas.clientHeight };
       } else {
@@ -94,8 +101,24 @@ export class ZombiePerspective {
     this.listen(window, 'blur', () => this.release());
     this.listen(document, 'visibilitychange', () => this.release());
     this.listen(this.canvas, 'webglcontextlost', () => this.fail('WebGL context lost.'));
+    this.survivalHud = new SurvivalHud(this);
 
     const controller = this;
+    const current = () => controller.commander ? controller.renderer?.world : ui.survivalMap;
+    this.survivalHarness = Object.freeze({
+      get view() { return controller.player ? controller.state.zombie.view : null; },
+      get ready() { return !!controller.player && (controller.commander ? controller.ready : !!ui.survivalMap); },
+      get player() { return structuredClone(controller.player); },
+      get camera() { return controller.commander && controller.player ? structuredClone(controller.renderer?.pose ?? null) : null; },
+      get viewmodelVisible() { return !!(controller.commander && controller.renderer?.viewmodel?.group.visible); },
+      get swingPhase() { return controller.commander ? controller.renderer?.swingPhase ?? null : null; },
+      get prompt() { return controller.survivalHud.prompt; },
+      get objectives() { return controller.survivalHud.objectives; },
+      get counts() { return { ...current()?.counts }; },
+      get marker() { return controller.commander ? null : structuredClone(ui.survivalMap?.player ?? null); },
+      get fortressDrawn() { return controller.commander ? !!controller.renderer?.world && !controller.renderer.world.survival : !!ui.survivalMap?.fortress; },
+      get inspecting() { return controller.inspecting; }
+    });
     this.harness = Object.freeze({
       get perspective() { return controller.perspective; },
       get ready() { return controller.ready; },
@@ -128,6 +151,9 @@ export class ZombiePerspective {
   }
 
   get commander() { return this.perspective === 'commander'; }
+  get player() { return this.state?.zombie.player ?? null; }
+  get inspecting() { return this.survivalHud.inspecting; }
+  get survivalAvailable() { return !this.reason && !window.__forceNo3D && new URLSearchParams(location.search).get('no3d') !== '1'; }
   get locked() { return document.pointerLockElement === this.canvas; }
   get ready() { return !!this.renderer?.pose && !this.reason; }
   get startView() { return !this.reason && this.preference === 'commander' ? 'commander' : 'tactical'; }
@@ -139,12 +165,14 @@ export class ZombiePerspective {
 
   canSwitch() {
     const ui = this.ui;
-    return ui.active() && ui.state.phase === 'live' && !ui.menuOpen && ui.el.menu.hidden &&
+    return ui.active() && this.inspecting == null && ui.state.phase === 'live' && !ui.menuOpen && ui.el.menu.hidden &&
       ui.el.modal.hidden && !ui.personnelModal && !ui.startReserveModal && !ui.preparationFinish;
   }
 
   release() {
     this.keys.clear();
+    this.pendingLook = null;
+    if (this.player && this.state === this.ui.state && this.commander) this.ui.api.setPlayerInput({});
     if (this.locked) document.exitPointerLock();
   }
 
@@ -156,6 +184,11 @@ export class ZombiePerspective {
 
   show(commander) {
     this.release();
+    if (this.player && this.state === this.ui.state && this.state.phase === 'live') {
+      this.ui.api.setPlayerView(commander ? 'first-person' : 'tactical');
+      this.ui.survivalMap = null;
+      if (!commander) this.renderer?.clear();
+    }
     this.pointer = null;
     this.clearSelection();
     this.perspective = commander ? 'commander' : 'tactical';
@@ -197,6 +230,7 @@ export class ZombiePerspective {
   // Called after the existing menu and confirmation handlers. Returning true
   // consumes the tactical key map, independently of native browser defaults.
   keydown(e) {
+    if (this.inspecting != null) return true;
     if (e.key === 'Tab' && !e.shiftKey && !e.ctrlKey && !e.altKey && !e.metaKey && !e.repeat &&
         !formField(e.target) && !formField(document.activeElement) && this.toggle()) {
       e.preventDefault();
@@ -210,6 +244,16 @@ export class ZombiePerspective {
     }
     if (!this.canSwitch() || e.ctrlKey || e.altKey || e.metaKey || formField(e.target)) return true;
     const key = e.key.toLowerCase();
+    if (this.player) {
+      if (['w', 'a', 's', 'd', 'shift'].includes(key)) {
+        this.keys.add(key);
+        this.sendMovement();
+      }
+      if (!e.repeat && key === 'p') this.ui.action('pause');
+      if (!e.repeat && key === 'i') this.survivalHud.inspectTarget();
+      if (!e.repeat && ['e', 'r', 'f', 'g'].includes(key)) this.survivalHud.interact(key);
+      return true;
+    }
     if (['w', 'a', 's', 'd', 'shift'].includes(key)) this.keys.add(key);
     if (!e.repeat && (key === 'e' || key === 'k')) this.renderer?.access(key === 'k');
     if (!e.repeat && key === 'p') this.ui.action('pause');
@@ -223,11 +267,44 @@ export class ZombiePerspective {
   }
 
   keyup(e) {
-    this.keys.delete(e.key.toLowerCase());
+    const key = e.key.toLowerCase();
+    if (this.keys.delete(key) && this.player) this.sendMovement();
+    if (this.player && this.commander && ['e', 'g'].includes(key)) this.ui.api.usePlayer(false);
+  }
+
+  sendMovement() {
+    const { keys } = this;
+    this.ui.api.setPlayerInput({
+      forward: Number(keys.has('w')) - Number(keys.has('s')),
+      strafe: Number(keys.has('d')) - Number(keys.has('a')),
+      sprint: keys.has('shift'), ...this.pendingLook
+    });
+  }
+
+  look(dx, dy) {
+    if (this.player.transition || this.ui.api.pauseState().paused) return;
+    const rate = CONFIG.zombie.commander.lookSensitivity * this.sensitivity.valueAsNumber;
+    const limit = 85 * Math.PI / 180;
+    const { yaw, pitch } = this.pendingLook ?? this.player;
+    this.pendingLook = { yaw: yaw + dx * rate, pitch: Math.max(-limit, Math.min(limit, pitch - dy * rate)) };
+    this.lookTick = this.state.tick;
+    this.sendMovement();
+  }
+
+  inspectCandidate(id) {
+    this.survivalHud.inspectCandidate(id);
   }
 
   leaveCampaign() {
     if (!this.state) return;
+    if (this.player) {
+      this.survivalHud.reset();
+      this.ui.survivalMap = null;
+      this.button.innerHTML = this.classicButton;
+      this.button.title = this.reason || this.classicTitle;
+      this.canvas.setAttribute('aria-label', this.classicLabel);
+      this.layer.classList.remove('survival');
+    }
     if (this.commander) this.show(false);
     this.renderer?.clear();
     this.state = null;
@@ -237,25 +314,39 @@ export class ZombiePerspective {
     if (state !== this.state) {
       this.leaveCampaign();
       this.state = state;
-      if (state.phase === 'live' && this.startView === 'commander') this.show(true);
+      if (this.player) {
+        this.layer.classList.add('survival');
+        this.button.innerHTML = 'First person <kbd>Tab</kbd>';
+        this.button.title = this.reason || 'Return to your player';
+        this.canvas.setAttribute('aria-label', 'Survival. WASD walk, Shift sprint, click swing, E interact, I inspect.');
+        this.release();
+      }
+      const startFirst = this.player ? state.zombie.view !== 'tactical' && this.survivalAvailable : this.startView === 'commander';
+      if (state.phase === 'live' && startFirst) this.show(true);
+      else if (this.player && state.phase === 'live') this.ui.api.setPlayerView('tactical');
       if (this.reason && !this.renderer) this.ui.notify('Commander view unavailable · ' + this.reason, true, 6000);
     }
     this.button.hidden = state.phase !== 'live';
     if (state.phase !== 'live' && this.commander) this.show(false);
+    if (this.player) {
+      if (this.lookTick !== state.tick) this.pendingLook = null;
+      this.survivalHud.update();
+    }
     if (!this.commander) return false;
     if (this.renderer) {
       try {
         const start = performance.now();
         const paused = this.ui.api.pauseState().paused;
         this.renderer.setHighEffects(this.effects.checked);
-        this.renderer.walk(this.keys, elapsed);
-        this.renderer.draw(state, elapsed, paused ? 1 : fraction, this.selected, this.locked ? crosshair : this.pointer);
+        if (!this.player) this.renderer.walk(this.keys, elapsed);
+        this.renderer.draw(state, elapsed, paused ? 1 : fraction, this.selected, this.player || this.locked ? crosshair : this.pointer);
         for (const id of this.selected) {
           const track = this.renderer.entities.tracks.get(id);
           if (!track || track.unit !== track.source) this.selected.delete(id);
         }
         if (!this.selected.size) this.selectionKind = null;
-        this.updateHud();
+        if (this.player) this.survivalHud.updateFirstPerson(paused);
+        else this.updateHud();
         if (!paused) this.adjustEffects(elapsed, performance.now() - start);
         this.loading.hidden = true;
       } catch (error) {

@@ -273,6 +273,9 @@ function workEntrances(state, dt) {
   });
 }
 
+const SPOKEN = { N: 'north', NE: 'north-east', E: 'east', SE: 'south-east', S: 'south', SW: 'south-west', W: 'west', NW: 'north-west' };
+const SIGNALS = { SOS: 'An SOS on a rooftop', flashlight: 'A flashlight signalling', smoke: 'Smoke rising',
+  Radio: 'Radio: survivors', 'Word of mouth': 'They tell you of others' };
 function reveal(state, group, source) {
   if (!group || group.state !== 'hidden') return fail('No new signals');
   const z = state.zombie, p = z.player;
@@ -280,7 +283,8 @@ function reveal(state, group, source) {
   const direction = ['N', 'NE', 'E', 'SE', 'S', 'SW', 'W', 'NW'];
   const bearing = Math.round(Math.atan2(group.x - p.x, p.y - group.y) * 4 / Math.PI);
   const compass = direction[(bearing + direction.length) % direction.length];
-  z.survivalNotice = { groupId: group.id, source, direction: compass, text: `${source} · ${compass}` };
+  const where = SPOKEN[compass], what = SIGNALS[source] ?? source;
+  z.survivalNotice = { groupId: group.id, source, direction: compass, text: `${what} to the ${where}` };
   return { ok: true, id: group.id, direction: compass };
 }
 

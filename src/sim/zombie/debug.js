@@ -8,7 +8,8 @@ import { clearHistory } from './construction.js';
 import { clearRubbleTile, isRubble, rubbleSpeedAt, setRubbleTile, terrainSize } from './terrain.js';
 import { discoverSite, instantClearDesignated } from './work.js';
 import { revealMap, fogInfo, visibility } from './fog.js';
-import { W, N, graph, invalidate, rampHeight, pileHeight, rampThreshold, isSalvageBuilding, route, doorNodes } from './graph.js';
+import { commanderStandable, setPlayerInput } from './player.js';
+import { W, N, graph, invalidate, rampHeight, pileHeight, rampThreshold, isSalvageBuilding, route, doorNodes, centerOf, surfaceHeight } from './graph.js';
 
 // Debug sandbox (SPEC §16.16). A sandbox is an ordinary Zombie Siege state that
 // carries `zombie.debug`; the campaign state it was opened from is parked,
@@ -66,6 +67,19 @@ export function debugApi({ getState, setState, returnToTitle, run, prepareEncoun
     return { ok: true, building: piece.building, hp: piece.hp, destroyed: piece.destroyed };
   };
   return {
+    debugPlacePlayer: sandbox((state, node, yaw = 0, pitch = 0) => {
+      const player = state.zombie.player;
+      if (state.phase !== 'live' || !player?.alive) return fail('Live Survival player only');
+      if (!Number.isInteger(node) || node < 0 || node >= 2 * N ||
+          !Number.isFinite(yaw) || !Number.isFinite(pitch) || !commanderStandable(graph(state), node))
+        return fail('Choose a standable node and a finite look direction');
+      setPlayerInput(state, {});
+      Object.assign(player, centerOf(node), {
+        node, layer: Number(node >= N), h: surfaceHeight(state, node), yaw, pitch,
+        transition: null, work: null, sprinting: false
+      });
+      return { ok: true };
+    }),
     setFog: sandbox((state, on) => { if (typeof on !== 'boolean') return fail('Choose on or off'); if (!!state.zombie.debug.fogOff !== !on) { state.zombie.debug.fogOff = !on; state.zombie.fog.revision++; } return { ok: true }; }),
     revealMap: sandbox(state => { revealMap(state); return { ok: true }; }),
     fogInfo: sandbox(fogInfo),

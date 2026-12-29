@@ -355,7 +355,11 @@ export function playerInteraction(state, action) {
     }
     for (const entry of z.hq.entrances) {
       const point = tileCentre(entry);
-      if (!entry.secured && nearby(p, point) && state.salvage >= CONFIG.zombie.survival.secureCost)
+      // Securing commits salvage to this HQ, and its first entrance is the
+      // door: it is never E's default, only an explicit 'secure' (G) or the
+      // hold already in progress.
+      const chosen = action === 'secure' || p.work?.type === 'secure';
+      if (chosen && !entry.secured && nearby(p, point) && state.salvage >= CONFIG.zombie.survival.secureCost)
         offer('secure', entry.index, point, CONFIG.zombie.survival.secureSeconds, entry.progress,
           { cost: CONFIG.zombie.survival.secureCost });
     }
@@ -387,8 +391,13 @@ export function playerInteraction(state, action) {
     const tile = bp.tiles.find(t => nearby(p, tileCentre(t)));
     if (tile) offer('build', bp.id, tileCentre(tile), bp.seconds, bp.progress * bp.seconds);
   }
+  // Several targets can share a tile (an HQ door is also its first entrance):
+  // the most urgent use of E wins, and climbing in is the fallback.
+  choices.sort((a, b) => (PRIORITY[a.type] ?? 5) - (PRIORITY[b.type] ?? 5));
   return choices.find(t => p.work?.type === t.type && p.work.id === t.id) ?? choices[0] ?? null;
 }
+const PRIORITY = { contact: 0, give: 0, follow: 0, deliver: 1, search: 2, secure: 3, claim: 4,
+  build: 5, repair: 5, clear: 5, inspect: 6, radio: 7, ascend: 8, descend: 8 };
 
 function useDoor(state, target) {
   const z = state.zombie, p = z.player;
