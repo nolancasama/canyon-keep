@@ -108,19 +108,22 @@ export async function recruit(page) {
 
 export async function inspect(page) {
   const candidate = await readState(page, async () => {
-    const { CONFIG } = await import('/src/config.js');
-    const { useNames } = await import('/src/ui/zombie-survival-view.js');
-    const { candidates, hq } = window.__game.state.zombie;
-    const choice = candidates.find(c => c.id !== hq.candidateId);
-    return choice && { ...choice, name: useNames[choice.archetype], stats: CONFIG.zombie.survival.hq[choice.archetype] };
+    const { buildingName } = await import('/src/ui/zombie-survival-view.js');
+    const { candidates, hq, city, zombies } = window.__game.state.zombie;
+    const choice = candidates.find(c => c.id !== hq.candidateId && c.floors > 1 &&
+      zombies.every(z => Math.hypot(z.x - c.door.x, z.y - c.door.y) > 8));
+    if (!choice) return null;
+    const building = city.buildings[choice.id - 1];
+    return { ...choice, name: buildingName(building), entrances: building.doors.filter(d => d.kind !== 'interior') };
   });
   precondition(candidate, 'an unclaimed headquarters candidate exists').toBeTruthy();
-  await place(page, candidate.door.node, 0, .12);
+  await place(page, candidate.door.node, candidate.door.side === 'n' ? Math.PI : 0);
   await pollPrecondition(() => readState(page, () => window.__game.api.zombie.playerInteraction('inspect')?.id),
     'the player faces the chosen candidate').toBe(candidate.id);
   await page.keyboard.press('i');
-  await expect(inspection(page)).toBeVisible();
-  await expect.poll(() => readState(page, () => window.__survival.inspecting)).toBe(candidate.id);
+  await precondition(inspection(page), 'the inspection card is open').toBeVisible();
+  await pollPrecondition(() => readState(page, () => window.__survival.inspecting),
+    'the card is for the selected building').toBe(candidate.id);
   return candidate;
 }
 
@@ -129,10 +132,12 @@ export async function encounter(page) {
   const node = await readState(page, async () => {
     const { graph, W } = await import('/src/sim/zombie/graph.js');
     const { state } = window.__game;
-    const { walk } = graph(state);
+    const { walk, adj } = graph(state);
     return walk.findIndex((_, tile) => tile % W > 2 && tile % W < W - 3 &&
       [tile, tile - W, tile - 2 * W, tile + W, tile + 1, tile - 1]
-        .every(i => walk[i] && !state.zombie.rubble[i]));
+        .every(i => walk[i] && !state.zombie.rubble[i] && !state.zombie.buildingAt[i]) &&
+      adj[tile].some(edge => edge.node === tile - W) &&
+      state.zombie.zombies.every(z => Math.hypot(z.x - tile % W, z.y - Math.floor(tile / W)) > 8));
   });
   precondition(node, 'there is a clear lane for melee').toBeGreaterThan(0);
   await place(page, node, 0, -.22);
@@ -169,13 +174,10 @@ export async function swing(page, id) {
 
 export async function defeat(page) {
   await startSurvival(page);
+  await pollPrecondition(async () => (await player(page)).layer, 'the player has a ground pose').toBe(0);
   const opening = await player(page);
-  await prompt(page, 'descend', /descend/i);
-  await use(page, async () => !!(await player(page)).transition);
-  await pollPrecondition(async () => {
-    const p = await player(page);
-    return p.layer === 0 && !p.transition;
-  }, 'the player reached the refuge door').toBe(true);
+  precondition(opening.node, 'the player is inside at the refuge entrance')
+    .toBe(await readState(page, () => window.__game.state.zombie.keep.door.node));
   // Keep the live checkpoint. Entering the debug sandbox would remove it.
   const count = await readState(page, async () => {
     const { spawnZombie } = await import('/src/sim/zombie/combat.js');

@@ -161,38 +161,6 @@ function junkFace(front, h, p, f) {
   front(0,h + PARAPET*.45,.452,1,.05,.03,post);
 }
 
-// The Survival anchor uses the keep's deck and door nodes but has an ordinary
-// storefront. Its original salvage pieces live in standbySite until relocation.
-function storefront(batch, z, nav) {
-  const k = z.keep, door = keepDoor(k), h = nav.deckHeight[tileOf(k)];
-  for (let y=k.y; y<k.y+k.h; y++) for (let x=k.x; x<k.x+k.w; x++) {
-    const p = {x,y}, box = frame(batch,p);
-    box(0,h/2,0,1,h,1,surface('concrete',0xb5a789));
-    box(0,h-.025,0,.995,.05,.995,flatRoof);
-    box(0,h+.003,.49,1,.006,.025,tar);
-    box(.49,h+.003,0,.025,.006,1,tar);
-    for (const f of faces) {
-      if (nav.roof[tileOf(p)+f.dx+f.dz*W]) continue;
-      const front = frame(batch,p,f);
-      front(0,h-.07,.51,1,.14,.05,cap);
-      front(0,1.37,.59,1,.07,.28,0x7a4336);
-      for (const u of [-.44,.44]) front(u,.6,.51,.12,1.2,.06,iron);
-      if (x===door.roofX && y===door.roofY && f.dir==='s') {
-        front(0,.55,.515,.65,1.1,.05,wood);
-        front(.23,.5,.55,.06,.05,.04,rivet);
-      } else {
-        front(0,.72,.51,.78,.8,.035,0x35434a);
-        front(0,.72,.54,.035,.8,.03,iron);
-        front(0,.3,.54,.83,.06,.1,cap);
-      }
-      for (const level of [1.95,2.8]) {
-        front(0,level,.51,.62,.48,.04,0x35434a);
-        front(0,level-.25,.54,.68,.05,.08,cap);
-      }
-    }
-  }
-}
-
 function keep(batch, z, nav) {
   const k = z.keep, door = keepDoor(k);
   const h = nav.deckHeight[tileOf(k)];
@@ -576,8 +544,7 @@ export function buildFortress(state,batch) {
   const byTile = new Map(z.structures.map(p => [tileOf(p),p]));
   const landings = new Map(nav.landings.map(l => [l.anchor,l.dir]));
   const spans = new Set();
-  if (z.campaign==='survival') storefront(batch,z,nav);
-  else keep(batch,z,nav);
+  if (z.campaign!=='survival') keep(batch,z,nav);
   for (const p of z.structures) {
     const tile = tileOf(p), box = frame(batch,p), h = nav.deckHeight[tile] || pieceHeight(p);
     if (ruined(p)) { debris(box,tile); continue; }

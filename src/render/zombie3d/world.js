@@ -5,6 +5,7 @@ import { buildScenery } from './scenery.js';
 import { buildFortress } from './fortress.js';
 import { surfaceMaterial } from './materials.js';
 import { Skyline } from './skyline.js';
+import { buildCityExteriors, disposeCitySigns } from './city-exteriors.js';
 
 const chunkSize = 16;
 const veil = new THREE.Color(0x424a4e);
@@ -129,6 +130,17 @@ export class World {
     for (const group of this.fixed.values()) group.colors.length = 0;
     this.skyline ??= new Skyline(this.scene, state, this.renderer);
     buildScenery(state, this);
+    // Facades are static across fog, clearance and construction revisions.
+    if (state.zombie.city && !this.citySigns) {
+      this.citySigns = new THREE.Group();
+      this.scene.add(this.citySigns);
+      this.cityFixed = new Map();
+      this.groups = this.cityFixed;
+      buildCityExteriors(state, this);
+      this.cityCallbacks = this.callbacks.splice(0);
+      for (const group of this.cityFixed.values()) group.upload(state);
+      this.groups = this.fixed;
+    }
     buildFortress(state, this);
     for (const group of this.fixed.values()) group.upload(state);
   }
@@ -153,6 +165,9 @@ export class World {
     } else if (this.fogKey !== fogKey) {
       for (const group of this.fixed.values()) group.recolor(state);
     }
+    if (this.cityFixed && this.fogKey !== undefined && this.fogKey !== fogKey) {
+      for (const group of this.cityFixed.values()) group.recolor(state);
+    }
     this.fogKey = fogKey;
     // Real-time clock for presentation-only animation (the keep's flag).
     this.frameSeconds = Math.min(elapsed, .1);
@@ -162,11 +177,17 @@ export class World {
     this.groups = this.moving;
     for (const group of this.moving.values()) group.colors.length = 0;
     for (const callback of this.callbacks) callback(state);
+    if (this.cityCallbacks) for (const callback of this.cityCallbacks) callback(state);
     for (const group of this.moving.values()) group.upload(state);
   }
 
   dispose() {
     this.skyline?.dispose();
+    if (this.citySigns) {
+      this.citySigns.removeFromParent();
+      disposeCitySigns(this.citySigns);
+      for (const group of this.cityFixed.values()) group.dispose();
+    }
     for (const group of this.fixed.values()) group.dispose();
     for (const group of this.moving.values()) group.dispose();
     for (const geometry of this.geometries.values()) geometry.dispose();

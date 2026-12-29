@@ -15,12 +15,13 @@ export class CommanderWorld extends World {
     const hidden = state.zombie.sites.filter(s => !siteDiscovered(state, s)).map(s => s.id).join(',');
     if (this.hidden !== hidden) this.revision = null;
     this.hidden = hidden;
-    super.update(state, elapsed);
     if (state.zombie.campaign === 'survival') {
-      this.survival ??= new SurvivalWorld(this.scene, state);
-      this.survival.update(state, this.clock);
+      this.cityStreamed ??= new Set();
+      this.survival ??= new SurvivalWorld(this.scene, state, this.cityStreamed);
+      this.survival.update(state, this.clock ?? 0);
       this.counts = this.survival.counts;
     }
+    super.update(state, elapsed);
   }
 
   dispose() {

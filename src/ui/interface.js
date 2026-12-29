@@ -251,9 +251,11 @@ export class Interface {
     let card=this.el.results.querySelector('.zombie-choice');
     if(!card){card=document.createElement('article');card.className='stage-choice zombie-choice';this.el.results.querySelector('.commission-cards').append(card);}
     const continueLabel=zombieSave.continueLabel();
+    const retired=zombieSave.retiredMessage();
     const start=this.zombiePerspective?.startView??'tactical',reason=this.zombiePerspective?.reason??'';
     const survival=this.zombiePerspective?.survivalAvailable;
     html(card,`<div class="commission-mark" aria-hidden="true">☠</div><h3>Zombie Siege</h3>
+      ${retired?'<p class="notice">'+escapeText(retired)+'</p>':''}
       ${survival?'<p>Scavenge supplies, rescue survivors and choose a headquarters.</p><button class="primary" data-action="stageSurvival">Survival Campaign</button>':'<p>Survival Campaign requires WebGL 2.</p>'}
       <p>Defend the keep through ten sieges, then fight on in Endless Mode.</p>
       <div class="zombie-perspective" role="radiogroup" aria-label="Start in">

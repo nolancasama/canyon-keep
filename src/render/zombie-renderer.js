@@ -11,7 +11,7 @@ import { logistics, buildingAccess } from '../sim/zombie/logistics.js';
 import { rubbleVariant, isFertile, fertileFootprint } from '../sim/zombie/terrain.js';
 import { surfaceAt, reclaimedDepth } from '../sim/zombie/urban.js';
 import { visibility, isVisiblePoint, visibleZombies, seenHeapMass, siteDiscovered } from '../sim/zombie/fog.js';
-import { useNames } from '../ui/zombie-survival-view.js';
+import { discovered, drawCity } from './zombie-city-map.js';
 
 export const TILE = 20;
 export const VIEW = { width: 1280, height: 800 };
@@ -86,15 +86,9 @@ const supplyTrace = (supply, store, starts) => {
   return path;
 };
 const HEIGHT_PX = 4;
-// Match the painted building signs without loading Three.js in Tactical.
-const buildingColors = { apartment: '#c9a46a', supermarket: '#6fb36b', hardware: '#d9822b',
-  warehouse: '#8a96a3', office: '#6c9cc9', refuge: '#e0d6b8' };
-const buildingIcons = { apartment: '▦', supermarket: '▤', warehouse: '▰', office: '▥', refuge: '⌂' };
-
 export function visibleCandidate(state, choice) {
   const z = state.zombie;
-  return choice.inspected || choice.id === z.hq.candidateId ||
-    z.sites.some(site => site.building === choice.id && siteDiscovered(state, site));
+  return choice.inspected || choice.id === z.hq.candidateId || discovered(z, z.city.buildings[choice.id - 1]);
 }
 const ACCESS = { connected: '#8ff0c0', isolated: '#ffb35c', blocked: '#ff8a78' };
 // Shared with selection hit tests, so figures remain selectable at every height.
@@ -186,10 +180,10 @@ export class ZombieRenderer {
     this.scorches(c, z, state);
     this.windowOpen = new Set(usablePositions(state).filter(Boolean).map(p => `${p.tile !== undefined ? p.tile % ZOMBIE_SIZE : Math.floor(p.x)},${p.face}`));
     if (survival) {
-      for (const piece of z.standbySite.pieces) {
-        this.byTile.set(piece.y * ZOMBIE_SIZE + piece.x, piece);
-      }
-      for (const piece of z.standbySite.pieces) this.salvageBuilding(c, piece, ui);
+      const counts = { survivors: 0, clues: 0, caches: 0, candidates: 0, cutawayTiles: 0, roofTiles: 0 };
+      const roofs = ui.perspective?.survivalHud?.roofs;
+      drawCity(c, z, TILE, roofs, counts, (...args) => this.label(c, ...args));
+      ui.survivalMap = { counts, fortress: false };
     } else {
       this.keep(c, z.keep);
       this.door(c, z.keep, state.phase);
@@ -270,7 +264,7 @@ export class ZombieRenderer {
 
   survivalMarkers(c, state, ui) {
     const z = state.zombie, cam = ui.camera;
-    const counts = { survivors: 0, clues: 0, caches: 0, candidates: 0 };
+    const { counts } = ui.survivalMap;
     const inView = (x, y) => x >= cam.x && y >= cam.y &&
       x <= cam.x + VIEW.width / cam.zoom && y <= cam.y + VIEW.height / cam.zoom;
     const sign = (text, x, y, color) => {
@@ -282,30 +276,15 @@ export class ZombieRenderer {
       this.label(c, text, x, y + 1, color, font);
     };
     c.save();
-    for (const site of [...z.sites, z.standbySite.site]) {
-      const choice = z.candidates.find(a => a.id === site.building);
-      if (choice ? !visibleCandidate(state, choice) : !siteDiscovered(state, site)) continue;
-      const x = (site.x + site.w / 2) * TILE, y = (site.y + site.h / 2) * TILE;
-      if (!inView(x, y)) continue;
-      const color = buildingColors[site.use], home = site.building === z.hq.candidateId;
-      if (choice) {
-        counts.candidates++;
-        c.strokeStyle = home ? '#f7d481' : color;
-        c.lineWidth = home ? 2.5 : 1.5;
-        c.strokeRect(site.x * TILE - 1, site.y * TILE - 4, site.w * TILE + 2, site.h * TILE + 4);
-        circle(c, x - 20, y - 20, 9, '#182423');
-        this.label(c, buildingIcons[site.use], x - 20, y - 15, color, 'bold 15px system-ui');
-      }
-      sign(useNames[site.use], x, y - 35, color);
-      if (home) sign(z.hq.established ? 'HQ' : 'Refuge', x, y + 19, '#ffdd91');
-    }
     for (const e of z.hq.entrances) {
-      const x = (e.x + .5) * TILE, y = (e.y + .5) * TILE;
+      const x = (e.x + .5) * TILE, y = (e.y + (e.side === 'n' ? 0 : 1)) * TILE;
+      if (!visibility(state, e.x, e.y) && !z.fog?.explored[e.outside]) continue;
       circle(c, x, y, 6, '#172320');
       this.label(c, e.secured ? '✓' : '!', x, y + 4, e.secured ? '#96efb4' : '#ffd47b', 'bold 12px system-ui');
     }
     for (const cache of z.caches) {
-      if (!cache.seen || !cache.amount) continue;
+      if ((!cache.seen && !z.debug?.fogOff) || !cache.amount || !visibility(state, cache.x, cache.y) ||
+          ui.perspective?.survivalHud?.roofs?.has(cache.buildingId)) continue;
       const x = (cache.x + .5) * TILE, y = (cache.y + .5) * TILE;
       if (!inView(x, y)) continue;
       const color = cache.resource === 'food' ? '#acdc83' : '#f2ba68';
@@ -320,7 +299,7 @@ export class ZombieRenderer {
       counts.caches++;
     }
     for (const group of z.survivors) {
-      if (!['spotted', 'contacted', 'following'].includes(group.state)) continue;
+      if (!['spotted', 'contacted', 'following'].includes(group.state) || !visibility(state, group.x, group.y)) continue;
       const x = group.x * TILE, y = group.y * TILE;
       if (!inView(x, y)) continue;
       const following = group.state === 'following';
@@ -1204,7 +1183,7 @@ export class ZombieRenderer {
     }[s.variant] ?? { roof: '#6f6a5c', seam: '#58544a', face: '#4a463d', trim: '#a39d88' };
     const south = !same(0, 1), north = !same(0, -1), west = !same(-1, 0), east = !same(1, 0);
     const z = this.state?.zombie;
-    const site = z?.sites?.find(p => p.id === s.site) ?? (z?.standbySite?.site.id === s.site ? z.standbySite.site : null);
+    const site = z?.sites?.find(p => p.id === s.site);
     const col = site ? s.x - site.x : 1, row = site ? s.y - site.y : 1;
     c.fillStyle = '#18231c88'; c.fillRect(x + 4, y + 6, TILE, TILE);
     // Front wall on the south edge: taller for a high building, with windows.

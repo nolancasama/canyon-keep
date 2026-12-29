@@ -141,7 +141,9 @@ export class CommanderRenderer {
     if (this.world.counts) this.world.counts.survivors = this.entities.survivors;
     this.effects.update(state, this.entities.tracks, high);
     this.camera.updateMatrixWorld();
-    this.target = pointer && !this.pose.transition ? pick(state, this.camera, this.entities.tracks, pointer) : null;
+    // Survival uses the simulated interaction target, including edge doors.
+    this.target = pointer && !this.pose.transition && !state.zombie.player
+      ? pick(state, this.camera, this.entities.tracks, pointer) : null;
     this.renderer.render(this.scene, this.camera);
     if (state.zombie.player) this.drawViewmodel(state);
     this.frameMs = elapsed * 1000;

@@ -267,8 +267,9 @@ export function buildScenery(state, batch) {
   const reserved = new Set();
   if (z.campaign === 'survival') {
     for (const cache of z.caches) reserved.add(cache.y * width + cache.x);
-    for (const candidate of z.candidates) reserved.add(candidate.door.node);
-    for (const entry of z.hq.entrances) reserved.add(entry.node);
+    for (const building of z.city.buildings) {
+      for (const door of building.doors) reserved.add(door.outside);
+    }
     for (const group of z.survivors) if (group.state !== 'following') reserved.add(group.node);
   }
   for (let tile = 0; tile < width * height; tile++) {
@@ -308,7 +309,7 @@ export function buildScenery(state, batch) {
     const wreck = wreckAt(state, tile);
     if (buried && wreck) vehicle(batch, x, y, wreck, code === ROAD.junction);
     const moundHeight = buried && !wreck ? mound(b, state, tile, !!code) : 0;
-    if (z.roads && !soil && !wreck && !nav.walls[tile] && !nav.halfwalls[tile] && !reserved.has(tile))
+    if (z.roads && !z.buildingAt?.[tile] && !soil && !wreck && !nav.walls[tile] && !nav.halfwalls[tile] && !reserved.has(tile))
       props(batch, state, x, y, code, road, buried, moundHeight);
   }
   if (z.campaign === 'survival') return;

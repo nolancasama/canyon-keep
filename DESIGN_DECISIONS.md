@@ -55,6 +55,27 @@ distances; resources by building type; Classic untouched.
   Known limit: the street grid is regular (three streets each way, one lot
   per building, alleys between); varied lot subdivision is a later pass.
 
+### City presentation (§18.8–18.10)
+
+**Undiscovered buildings show as plain grey blocks in Tactical** (Claude's
+review). The first cut drew nothing for them, so unexplored blocks read as
+empty lots full of trees and debris and the dense city vanished from the map.
+Footprints are what any survivor's city map would show; type, condition,
+doors, labels and interiors still wait for discovery, and collapsed lots look
+the same as standing ones until seen. Rejected: drawing typed roofs for
+everything (gives away which block is the supermarket).
+
+The Tactical map uses explored ground tiles for the cutaway. A known entrance
+or a visible roof can identify a building before the player sees its rooms.
+The Ground / Roof choice belongs to the current view session. Switching levels
+never changes exploration or the save. When E has another action, C claims
+from inside and F uses the stairs.
+
+Facades share static batches across fog and construction updates. Interior
+streaming measures the shortest horizontal distance to the footprint, so a
+player at the edge of a large building gets the same 14-tile load and 20-tile
+release thresholds as a player near a small shop.
+
 ## 2026-12-28 — Survival Campaign: plan assessment and first slice (SPEC §17)
 
 The user's 20-section "Survival to Civilization" plan, reviewed by Claude.

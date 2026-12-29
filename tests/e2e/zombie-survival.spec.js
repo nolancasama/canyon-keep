@@ -14,17 +14,30 @@ test.afterEach(async ({ page }) => {
   expect(await readState(page, () => window.__frameErrors ?? [])).toEqual([]);
 });
 
-test('the title opens on the refuge roof and the camera follows WASD across both views', async ({ page }) => {
+test('the title opens inside the refuge and the camera follows movement across both views', async ({ page }) => {
   await startSurvival(page);
+  const save = await readState(page, () => window.__game.api.zombie.saveZombie());
+  precondition(save, 'the opening campaign is eligible for saving').toBeTruthy();
+  expect(JSON.parse(save).version).toBe(15);
+  await pollPrecondition(async () => (await player(page)).layer, 'the opening player has a ground pose').toBe(0);
   const opening = await player(page);
-  const roof = await readState(page, () => window.__game.state.zombie.candidates[0].hatch.node);
-  expect(opening).toMatchObject({ node: roof, layer: 1, alive: true, weapon: 'crowbar' });
+  const { refugeId, door } = await readState(page, () => {
+    const { city, keep } = window.__game.state.zombie;
+    return { refugeId: city.refugeId, door: keep.door };
+  });
+  precondition(door, 'the refuge entrance exists').toBeTruthy();
+  expect(opening).toMatchObject({ node: door.node, layer: 0, alive: true, weapon: 'crowbar' });
+  expect(Math.cos(opening.yaw)).toBe(door.side === 'n' ? 1 : -1);
+  await expect.poll(() => readState(page, () => window.__survival.counts.interiorIds ?? [])).toContain(refugeId);
   expect(await readState(page, () => ({
     fortress: window.__survival.fortressDrawn, weapon: window.__survival.viewmodelVisible,
     objectives: window.__survival.objectives
   }))).toEqual({ fortress: false, weapon: true, objectives: 'Find supplies' });
   await expect(page.locator('.survival-hud [data-objective]')).toHaveText('Find supplies');
-  for (const [key, axis, sign] of [['w', 'y', 1], ['a', 'x', 1], ['s', 'y', -1], ['d', 'x', -1]]) {
+  const forward = door.side === 'n' ? -1 : 1;
+  // Map y points south: facing +y, A strafes toward +x (as before the city).
+  for (const [key, axis, sign] of [['w', 'y', forward], ['s', 'y', -forward],
+    ['a', 'x', forward], ['d', 'x', -forward]]) {
     const before = await player(page);
     await page.keyboard.down(key);
     try {
@@ -41,9 +54,12 @@ test('the title opens on the refuge roof and the camera follows WASD across both
   await pollPrecondition(() => readState(page, () => window.__game.api.zombie.pauseState().manual),
     'the player is paused for the round trip').toBe(true);
   const before = await player(page);
+  const explored = () => readState(page, () => Array.from(window.__game.state.zombie.fog.explored));
+  const fog = await explored();
   await page.keyboard.press('Tab');
-  await expect.poll(() => view(page)).toBe('tactical');
-  await expect(canvas(page)).toBeVisible();
+  await pollPrecondition(() => view(page), 'the Tactical view is active').toBe('tactical');
+  await precondition(canvas(page), 'the Tactical canvas is visible').toBeVisible();
+  expect(await explored()).toEqual(fog);
   await expect(page.locator('#zombie-survival-objectives')).toHaveText('Find supplies');
   await expect.poll(() => readState(page, () => window.__survival.marker)).toMatchObject({
     tileX: Math.floor(before.x), tileY: Math.floor(before.y), yaw: before.yaw, layer: before.layer
@@ -51,11 +67,75 @@ test('the title opens on the refuge roof and the camera follows WASD across both
   expect(await player(page)).toEqual(before);
   expect(await readState(page, () => window.__survival.viewmodelVisible)).toBe(false);
   await page.keyboard.press('Tab');
-  await expect.poll(() => view(page)).toBe('first-person');
+  await pollPrecondition(() => view(page), 'the first-person view is active again').toBe('first-person');
   expect(await player(page)).toEqual(before);
   await expect.poll(() => readState(page, () => window.__survival.camera)).toMatchObject({
     x: before.x, y: before.y, yaw: before.yaw, pitch: before.pitch, node: before.node
   });
+});
+
+test('interiors stream in near the player and survive the hysteresis band', async ({ page }) => {
+  await sandbox(page);
+  const fixture = await readState(page, async () => {
+    const { graph, centerOf, W } = await import('/src/sim/zombie/graph.js');
+    const { state } = window.__game;
+    const { city, player } = state.zombie;
+    const b = city.buildings[city.refugeId - 1];
+    const distance = ({ x, y }) => Math.hypot(Math.max(0, b.x - x, x - b.x - b.w),
+      Math.max(0, b.y - y, y - b.y - b.h));
+    const { walk } = graph(state);
+    const street = (min, max) => walk.findIndex((free, node) => {
+      if (!free || node >= W * W || !state.zombie.roads[node]) return false;
+      const d = distance(centerOf(node));
+      return d > min && d < max;
+    });
+    return { id: b.id, start: player.node, band: street(16, 18), far: street(23, 30) };
+  });
+  precondition(fixture.band, 'there is a street in the retention band').toBeGreaterThan(0);
+  precondition(fixture.far, 'there is a street outside the disposal radius').toBeGreaterThan(0);
+  const active = () => readState(page, () => window.__survival.counts.interiorIds ?? []);
+  await pollPrecondition(active, 'the refuge interior is active at the start').toContain(fixture.id);
+  await place(page, fixture.band);
+  expect(await active()).toContain(fixture.id);
+  await place(page, fixture.far);
+  await expect.poll(active).not.toContain(fixture.id);
+  await place(page, fixture.band);
+  expect(await active()).not.toContain(fixture.id);
+  await place(page, fixture.start);
+  await expect.poll(active).toContain(fixture.id);
+});
+
+test('damaged doors and multistorey stairs explain what blocks the way', async ({ page }) => {
+  await sandbox(page);
+  const { doors, stair } = await readState(page, () => {
+    const { city, zombies } = window.__game.state.zombie;
+    const buildings = city.buildings.filter(b => b.claimable &&
+      zombies.every(z => Math.hypot(z.x - b.x - b.w / 2, z.y - b.y - b.h / 2) > 8));
+    const doors = buildings.flatMap(b => b.doors);
+    return {
+      doors: ['jammed', 'blocked'].map(state => doors.find(d => d.state === state)),
+      stair: buildings.find(b => b.floors > 1 && b.condition === 'intact')?.layout.stair
+    };
+  });
+  for (const door of doors) {
+    precondition(door, 'a damaged door is available').toBeTruthy();
+    const yaw = { n: 0, e: Math.PI / 2, s: Math.PI, w: -Math.PI / 2 };
+    await place(page, door.node, yaw[door.side]);
+    const type = door.state === 'jammed' ? 'force' : 'blocked';
+    await prompt(page, type, /jammed|collapsed/i);
+    await expect(page.locator('.commander-prompt')).toContainText(
+      type === 'force' ? /hold e.*crowbar.*3 s/i : door.reason);
+    if (type === 'force') {
+      await use(page, () => readState(page, ({ node, side }) => window.__game.state.zombie.city.buildings
+        .flatMap(b => b.doors).find(d => d.node === node && d.side === side)?.state === 'open', door));
+      await expect.poll(() => readState(page, () => window.__survival.prompt)).not.toMatch(/jammed/i);
+    }
+  }
+  precondition(stair, 'a multistorey stairwell is available').toBeGreaterThan(0);
+  await place(page, stair);
+  await pollPrecondition(() => readState(page, () => window.__game.api.zombie.playerInteraction('ascend')?.reason),
+    'the stair leads past a collapsed landing').toBe('Upper floors: landing collapsed — roof only');
+  await expect(page.locator('.survival-interaction [data-options]')).toContainText('Upper floors: landing collapsed — roof only');
 });
 
 test('three crowbar clicks kill a shambler', async ({ page }) => {
@@ -70,17 +150,30 @@ test('three crowbar clicks kill a shambler', async ({ page }) => {
 
 test('holding E fills the shared carry limit and delivering transfers the contents to stock', async ({ page }) => {
   await sandbox(page);
-  const caches = await readState(page, () => {
-    const { caches, survivors } = window.__game.state.zombie;
-    return caches.filter(c => survivors.every(g => Math.hypot(c.x + .5 - g.x, c.y + .5 - g.y) > 1.5))
-      .sort((a, b) => b.amount - a.amount).slice(0, 2);
+  const caches = await readState(page, async () => {
+    const { approachNodes, centerOf, routeDistances, W } = await import('/src/sim/zombie/graph.js');
+    const { state } = window.__game;
+    const { caches, survivors, zombies, keep } = state.zombie;
+    const dist = routeDistances(state, keep.door.node);
+    return caches.flatMap(c => {
+      const tile = c.y * W + c.x;
+      const node = approachNodes(state, tile).find(n => Number.isFinite(dist[n]) &&
+        [1, W].includes(Math.abs(n - tile)) &&
+        survivors.every(g => Math.hypot(g.x - c.x - .5, g.y - c.y - .5) > 3) &&
+        zombies.every(z => Math.hypot(z.x - c.x - .5, z.y - c.y - .5) > 8));
+      if (node === undefined) return [];
+      const p = centerOf(node);
+      return [{ ...c, node, yaw: Math.atan2(c.x + .5 - p.x, p.y - c.y - .5) }];
+    }).sort((a, b) => b.amount - a.amount).slice(0, 2);
   });
   precondition(caches.reduce((total, c) => total + c.amount, 0), 'reachable caches can fill the pack')
     .toBeGreaterThanOrEqual(30);
   let total = 0;
   for (const cache of caches) {
-    await place(page, cache.y * 64 + cache.x);
+    await place(page, cache.node, cache.yaw);
     await prompt(page, 'search', /search/i);
+    precondition(await readState(page, () => window.__game.api.zombie.playerInteraction().id),
+      'the chosen container is the search target').toBe(cache.id);
     total = Math.min(30, total + cache.amount);
     await use(page, async () => {
       const { carry } = await player(page);
@@ -90,15 +183,14 @@ test('holding E fills the shared carry limit and delivering transfers the conten
   const { carry } = await player(page);
   expect(carry.food + carry.salvage).toBe(30);
   const before = await stock(page);
-  const door = await readState(page, () => window.__game.state.zombie.candidates[0].door.node);
-  await place(page, door);
+  const door = await readState(page, () => window.__game.state.zombie.keep.door);
+  await place(page, door.node, door.side === 'n' ? 0 : Math.PI);
   await prompt(page, 'deliver', /deliver/i);
   await use(page, async () => {
     const { carry } = await player(page);
     return carry.food + carry.salvage === 0;
   });
   expect(await stock(page)).toEqual({ food: before.food + carry.food, salvage: before.salvage + carry.salvage });
-  await expect.poll(() => readState(page, () => window.__survival.prompt)).toMatch(/ascend/i);
 });
 
 test('contact, release and escort the first group to the refuge', async ({ page }) => {
@@ -108,7 +200,10 @@ test('contact, release and escort the first group to the refuge', async ({ page 
   await place(page, door);
   await pollPrecondition(async () => (await group(page)).work?.path?.length, 'followers have a route home')
     .toBeGreaterThan(1);
-  await readState(page, () => window.__game.api.zombie.step(25));
+  await readState(page, () => {
+    const { state, api } = window.__game;
+    for (let i = 0; i < 60 && state.zombie.survivors[0].state === 'following'; i++) api.zombie.step(1);
+  });
   await expect.poll(async () => (await group(page)).state).toBe('joined');
   expect(await readState(page, () => window.__game.state.zombie.civilians.length)).toBe(first.size);
   expect(await readState(page, () => window.__game.state.zombie.survivors[1].state)).toBe('spotted');
@@ -119,23 +214,58 @@ test('I and a Tactical click open the same headquarters inspection', async ({ pa
   await sandbox(page);
   const choice = await inspect(page);
   await expect(inspection(page).locator('h2')).toHaveText(choice.name);
-  const labels = { housing: 'Housing', storage: 'Storage', entrances: 'Entrances', windowPosts: 'Window posts', vision: 'Vision' };
-  for (const [key, label] of Object.entries(labels)) {
-    await expect(inspection(page)).toContainText(new RegExp(label + '\\s*[+−-]?' + Math.abs(choice.stats[key]), 'i'));
+  const card = inspection(page);
+  const stats = await readState(page, async id => {
+    const { inspectCandidate } = await import('/src/sim/zombie/survival.js');
+    return inspectCandidate(structuredClone(window.__game.state), id);
+  }, choice.id);
+  await expect(card).toContainText(choice.condition);
+  await expect(card).toContainText(new RegExp('Floors\\s*' + choice.floors, 'i'));
+  for (const door of choice.entrances) await expect(card).toContainText(door.state);
+  for (const label of ['Defensibility', 'Visibility', 'Housing', 'Storage', 'Window posts', 'Expansion',
+    'Containers left', 'Fertile tiles', 'Roof access', 'Nearby zombies', 'Nearest by route']) {
+    await expect(card).toContainText(label);
   }
-  await expect(inspection(page)).toContainText(Math.round(choice.condition * 100) + '%');
+  for (const [name, value] of [['Housing', stats.housing], ['Storage', stats.storage], ['Window posts', stats.windowPosts],
+    ['Containers left', stats.facilities.containers], ['Nearby zombies', stats.zombies]]) {
+    await expect(card).toContainText(new RegExp(name + '\\s*' + value + '(?!\\d)'));
+  }
+  for (const source of [stats.nearest.food, stats.nearest.salvage, ...Object.values(stats.nearest.buildings)]) {
+    if (source && source.metres) await expect(card).toContainText(new RegExp('(?<!\\d)' + source.metres + '\\s*m(?![a-z])'));
+  }
   expect(await readState(page, id => window.__game.state.zombie.candidates.find(c => c.id === id).inspected, choice.id))
     .toBe(true);
+  await precondition(page.locator('#zombie-inspection-close'), 'the close control is usable').toBeEnabled();
   await page.locator('#zombie-inspection-close').click();
   await pollPrecondition(() => readState(page, () => window.__survival.inspecting), 'the inspection is closed').toBeNull();
   await page.keyboard.press('Tab');
-  await expect.poll(() => view(page)).toBe('tactical');
+  await pollPrecondition(() => view(page), 'the Tactical view is active').toBe('tactical');
   await readState(page, c => window.__zombieUi.centerOn(c), choice);
   await pollPrecondition(() => readState(page, () => window.__survival.counts.candidates),
     'the Tactical map draws candidates').toBeGreaterThan(0);
-  await clickTile(page, choice.x + 1, choice.y + 1);
+  await pollPrecondition(() => readState(page, node => !!window.__game.state.zombie.fog.explored[node], choice.door.node),
+    'the chosen entrance has been explored').toBe(true);
+  await clickTile(page, choice.door.x, choice.door.y);
   await expect(inspection(page)).toBeVisible();
   await expect.poll(() => readState(page, () => window.__survival.inspecting)).toBe(choice.id);
+  const roof = card.locator('[data-level="roof"]'), ground = card.locator('[data-level="ground"]');
+  await precondition(ground, 'the card starts on Ground').toHaveAttribute('aria-pressed', 'true');
+  await pollPrecondition(() => readState(page, () => window.__survival.counts.cutawayTiles),
+    'the map shows explored floors').toBeGreaterThan(0);
+  const roofs = () => readState(page, () => window.__survival.counts.roofTiles);
+  const beforeRoof = await roofs();
+  const tiles = () => readState(page, () => window.__survival.counts.cutawayTiles);
+  const before = await tiles();
+  await precondition(roof, 'the card offers a roof view').toBeEnabled();
+  await roof.click();
+  await expect(roof).toHaveAttribute('aria-pressed', 'true');
+  await expect.poll(() => readState(page, () => window.__survival.roofs)).toContain(choice.id);
+  await expect.poll(tiles).toBeLessThan(before);
+  await expect.poll(roofs).toBeGreaterThan(beforeRoof);
+  await precondition(ground, 'returning to Ground is available').toBeEnabled();
+  await ground.click();
+  await expect.poll(tiles).toBe(before);
+  await expect.poll(roofs).toBe(beforeRoof);
 });
 
 test('the defeat card restores the opening checkpoint', async ({ page }) => {
@@ -146,6 +276,23 @@ test('the defeat card restores the opening checkpoint', async ({ page }) => {
   await ready(page);
   expect(await player(page)).toMatchObject({ alive: true, hp: opening.maxHp, node: opening.node });
   await expect(restart(page)).toBeHidden();
+});
+
+test('a retired v14 Survival save offers a fresh campaign from the title', async ({ page }) => {
+  await page.addInitScript(() => {
+    localStorage.setItem('canyonKeep.zombie.v1', JSON.stringify({
+      version: 14, state: { stageId: 'zombie', phase: 'live', zombie: { campaign: 'survival' } }
+    }));
+  });
+  await openTitle(page);
+  precondition(await readState(page, () => JSON.parse(localStorage.getItem('canyonKeep.zombie.v1')).version),
+    'the retired save is in the campaign slot').toBe(14);
+  await expect(page.getByText('This Survival save predates the city update', { exact: true })).toBeVisible();
+  await expect(action(page, 'continueZombie')).toHaveCount(0);
+  await expect(action(page, 'stageSurvival')).toBeEnabled();
+  await action(page, 'stageSurvival').click();
+  await ready(page);
+  expect(await readState(page, () => window.__game.state.zombie.city.version)).toBe(3);
 });
 
 test('Classic Siege keeps its fortress and Commander when a v13 save is resumed', async ({ page }) => {

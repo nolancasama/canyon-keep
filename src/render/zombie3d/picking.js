@@ -14,6 +14,13 @@ export function tileHit(state, x, y, layer = 0) {
   const tile = y * W + x, nav = graph(state);
   const piece = state.zombie.structures.find(p => p.x === x && p.y === y && pieceVisible(state, p));
   const blueprint = state.zombie.blueprints?.find(b => b.tiles.some(p => p.x === x && p.y === y));
+  const city = state.zombie.city;
+  const buildingId = city ? state.zombie.buildingAt[tile] : 0;
+  if (buildingId && nav.roof[tile]) {
+    const home = buildingId === state.zombie.hq.candidateId;
+    return { kind: home ? 'structure' : 'building', id: home ? 'keep' : buildingId,
+      buildingId, x, y, piece, blueprint, layer };
+  }
   const id = nav.roof[tile] ? 'keep' : piece?.id;
   return {
     kind: id == null ? 'terrain' : 'structure', id, x, y, piece, blueprint,

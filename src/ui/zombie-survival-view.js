@@ -1,7 +1,10 @@
 export const useNames = {
   refuge: 'Corner shop', apartment: 'Apartment block', warehouse: 'Warehouse',
-  office: 'Office tower', supermarket: 'Supermarket', hardware: 'Hardware store'
+  office: 'Office tower', supermarket: 'Supermarket', hardware: 'Hardware store',
+  shop: 'Shop', grocery: 'Grocery shop', school: 'School', parking: 'Parking garage'
 };
+
+export const buildingName = building => useNames[building.use ?? building.archetype];
 
 export function needText(need) {
   if (need.waiting) return 'Establish a headquarters first';
@@ -24,9 +27,12 @@ export function promptText(target) {
     case 'contact': return 'E — Contact survivors';
     case 'follow': return 'E — Come with me';
     case 'inspect': return 'E — Inspect headquarters';
-    case 'claim': return 'E — Claim headquarters';
-    case 'ascend': return 'E — Ascend';
-    case 'descend': return 'E — Descend';
+    case 'claim': return target.reason ?? 'E — Claim headquarters';
+    case 'force': return `Hold E · ${target.reason} · ${target.duration} s`;
+    case 'blocked': return `Blocked — ${target.reason}`;
+    case 'pass': return 'E — Pass barricade';
+    case 'ascend': return 'E — Ascend to roof';
+    case 'descend': return 'E — Descend to ground';
     case 'radio': return 'R — Use radio';
     default: return '';
   }

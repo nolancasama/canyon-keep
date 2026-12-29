@@ -147,12 +147,14 @@ body:has(#zombie-commander.survival) .zombie-menu-card .zombie-controls{display:
 #zombie-survival-status button{min-height:30px;font-size:12px;padding:4px;margin:2px 0 0}
 #zombie-survival-alert{color:#ffab88;font-weight:bold}
 .zombie-wrap #zombie-survival-status{position:absolute;top:8px;left:8px;max-width:45%;z-index:3}
-#zombie-inspection{width:420px;max-width:95vw;max-height:94dvh;border-top:3px solid var(--gold)}
+#zombie-inspection{width:720px;max-width:95vw;max-height:94dvh;border-top:3px solid var(--gold)}
 #zombie-inspection::backdrop{background:#091313ad}
-#zombie-inspection .result-row{font-size:14px;padding:6px 0;color:#bdc9bf}
-#zombie-inspection b{color:var(--text)}
-#zombie-inspection p{font-size:14px;margin:12px 0 0;color:var(--green)}
-#zombie-inspection p:last-child{color:var(--red)}
+#zombie-inspection .result-row{font-size:13px;padding:5px 0;color:#bdc9bf}
+#zombie-inspection b{color:var(--text);text-align:right}
+#zombie-inspection h3{font-size:14px;color:var(--gold);text-align:left;margin:5px 0}
+.survival-levels{display:flex;gap:6px;max-width:240px;margin:0 auto 12px}
+.survival-levels button{margin:0;padding:6px}
+.survival-levels button[aria-pressed=true]{border-color:var(--gold);background:#3b3c2f;color:var(--gold)}
 @media(max-width:650px){
   .survival-hud{min-width:0;max-width:55%;padding:8px}
   .survival-hint{max-width:55%}

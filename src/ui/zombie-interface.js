@@ -2,7 +2,7 @@ import { CONFIG } from '../config.js';
 import { ZOMBIE_SIZE } from '../data/zombie/map.js';
 import { CAMPAIGN_UNLOCK_KEYS, KEEP_UNLOCKS, UNLOCKS } from '../data/zombie/progression.js';
 import { VIEW, TILE, soldierGeometry, visibleCandidate } from '../render/zombie-renderer.js';
-import { useNames } from './zombie-survival-view.js';
+import { buildingName } from './zombie-survival-view.js';
 import { carriesDeck, fromKeep, graph, N, pieceHeight, surfaceHeight, trenchStatus } from '../sim/zombie/graph.js';
 import { allUnlocked, campaignStage, garrisonCap, lockedTool, siegeTitle, unlocked, unlocksAtLevel } from '../sim/zombie/progression.js';
 import { garrisonStatus } from '../sim/zombie/garrison.js';
@@ -12,7 +12,7 @@ import { CommandPanel } from './zombie-command-panel.js';
 import { DebugPanel } from './zombie-debug-panel.js';
 import { compassLocation, deriveZombieAlerts } from './zombie-alerts.js';
 import { EconomyPanel } from './zombie-economy-panel.js';
-import { isVisiblePoint, seenHeapMass, siteDiscovered, visibleZombies } from '../sim/zombie/fog.js';
+import { isVisiblePoint, seenHeapMass, siteDiscovered, visibility, visibleZombies } from '../sim/zombie/fog.js';
 import { scentAt, scentedAssets } from '../sim/zombie/scent.js';
 import { siteAt } from '../sim/zombie/terrain.js';
 
@@ -438,7 +438,18 @@ export class ZombieInterface {
   discoveredSiteAt(tile){const site=siteAt(this.state,tile.x,tile.y);return site&&siteDiscovered(this.state,site)?site:null;}
   // A plain drag marks a rectangle; Shift+drag marks a wall-rule line (SPEC §16.31).
   clearanceInput(from=this.drag?.start??this.hover){return {mode:from.x===this.hover.x&&from.y===this.hover.y?'tile':this.pointerShift?'line':'rect',from:{...from},to:{...this.hover}};}
-  layerAt(tile){const k=this.state.zombie.keep,s=this.structureAt(tile);return tile.x>=k.x&&tile.y>=k.y&&tile.x<k.x+k.w&&tile.y<k.y+k.h||carriesDeck(s)||s?.type==='drawbridge'&&s.hp>0&&!s.destroyed?1:0;}
+  layerAt(tile){
+    const z=this.state.zombie;
+    if(z.city){
+      const id=z.buildingAt[tile.y*ZOMBIE_SIZE+tile.x];
+      if(z.city.buildings[id-1]?.claimable){
+        const roof=this.perspective?.survivalHud?.roofs?.has(id);
+        return roof||!visibility(this.state,tile.x,tile.y)?1:0;
+      }
+    }
+    const s=this.structureAt(tile);
+    return this.onKeep(tile)||carriesDeck(s)||s?.type==='drawbridge'&&s.hp>0&&!s.destroyed?1:0;
+  }
   unitHit(p){
     const c=this.camera,rect=this.canvas.getBoundingClientRect(),sx=rect.width/VIEW.width,sy=rect.height/VIEW.height;
     let found=null,best=Infinity;
@@ -953,7 +964,7 @@ export class ZombieInterface {
   renderHud(prep,battle,alive,cap){
     const s=this.state,z=s.zombie,now=performance.now();
     const hp=Math.ceil(z.keep.hp);
-    const base=z.hq?(z.hq.established?'Headquarters':useNames[z.hq.archetype]):'Keep';
+    const base=z.hq?(z.hq.established?'Headquarters':buildingName(z.city.buildings[z.hq.candidateId-1])):'Keep';
     if(battle&&this.lastKeepHP!=null&&z.keep.hp<this.lastKeepHP)this.keepFlashUntil=now+450;
     this.lastKeepHP=z.keep.hp;
     this.el.keep.classList.toggle('damaged',battle&&now<this.keepFlashUntil);
@@ -1073,8 +1084,9 @@ export class ZombieInterface {
   // world revision, refreshed each second as civilians move.
   civilianActionsAt(tile,layer,ids=this.civilianSelection()){
     const z=this.state.zombie,now=performance.now(),key=[tile.x,tile.y,layer,ids,z.structureRevision,z.rubbleRevision,(z.blueprints??[]).length,z.alarm?.active].join();
-    const entrance=z.hq?.entrances.find(e=>!e.secured&&e.x===tile.x&&e.y===tile.y);
+    const entrance=layer===0&&z.hq?.entrances.find(e=>!e.secured&&e.x===tile.x&&e.y===tile.y);
     if(entrance&&ids.length&&!z.alarm?.active){
+      if(entrance.state==='jammed')return {actions:[],reason:'Force the jammed door first'};
       const cost=CONFIG.zombie.survival.secureCost;
       return {actions:[{kind:'secure',label:`Secure entrance · ${salvage(cost)}`,order:{kind:'secure',index:entrance.index}}]};
     }
@@ -1499,7 +1511,7 @@ export class ZombieInterface {
     if(this.hover&&this.state.phase==='live'&&isVisiblePoint(this.state,this.hover.x,this.hover.y)){const pile=this.pileText(this.api.pileAt(this.hover.x,this.hover.y)?.progress);if(pile)return pile;}
     // The siege's announcement (where and what attacks) is the default preparation line; entry arrows on the map show the sides.
     const z=this.state.zombie;
-    if(z.hq&&this.intent.kind==='candidate')return `Inspect ${useNames[this.intent.candidate.archetype]}`;
+    if(z.hq&&this.intent.kind==='candidate')return `Inspect ${buildingName(this.intent.candidate)}`;
     const announcement=z.announcement&&z.hq?.established!==false?`${z.announcement} · `:'';
     return this.state.phase==='live'?(this.state.zombie.debug?'Debug sandbox: nothing is saved.':announcement+(this.saved?(this.state.zombie.horde?.active?'Saving resumes when this horde is beaten.':'Saved automatically.'):'Saving unavailable in this browser.')):'';
   }

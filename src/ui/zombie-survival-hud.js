@@ -1,10 +1,53 @@
 import { CONFIG } from '../config.js';
 import { survivorNeed } from '../sim/zombie/survival.js';
-import { promptText, needText, useNames, vignetteDirection } from './zombie-survival-view.js';
+import { promptText, needText, useNames, buildingName, vignetteDirection } from './zombie-survival-view.js';
 
-const alternate = { r: 'radio', f: 'ascend', g: 'secure' };
+const alternate = { r: 'radio', g: 'secure', c: 'claim' };
 const field = id => document.getElementById('zombie-survival-' + id);
 const setText = (el, text) => { if (el.textContent !== text) el.textContent = text; };
+
+function inspectionRows(c) {
+  const { expansion, facilities, ratings } = c;
+  const rated = (value, key) => `${value} · ${ratings[key]}`;
+  const statName = key => key === 'windowPosts' ? 'Window posts' : key[0].toUpperCase() + key.slice(1);
+  const doors = c.entrances.map((door, i) => [
+    `${door.kind === 'loading' ? 'Loading door' : 'Entrance'} ${i + 1}`,
+    `${door.side.toUpperCase()} · ${door.state}${door.state === 'blocked' ? ' · ' + door.reason : ''}`
+  ]);
+  return [
+    ['Condition', c.condition], ['Floors', c.floors], ['Entrances', c.entrances.length], ...doors,
+    ['Defensibility', c.defensibility], ['Visibility', `${c.visibility} · +${c.vision} vision`],
+    ['Housing', rated(c.housing, 'housing')], ['Storage', rated(c.storage, 'storage')],
+    ['Window posts', rated(c.windowPosts, 'windowPosts')],
+    ['Expansion', rated(`${expansion.lots} lots · ${expansion.tiles} yard tiles`, 'expansion')],
+    ['Containers left', facilities.containers], ['Fertile tiles', facilities.fertile],
+    ['Roof access', facilities.ramp == null ? 'Stairwell' : 'Stairwell and ramp'],
+    ['Nearby zombies', c.zombies],
+    ['Strength', statName(c.strength)], ['Weakness', statName(c.weakness)]
+  ];
+}
+
+// Route distances round to 10 m, so an adjacent building reads "next door";
+// the inspected building's own type has no other example on small maps.
+function routeRows({ food, salvage, buildings }, archetype) {
+  const distance = source => !source ? 'No route' : source.metres ? `${source.metres} m` : 'next door';
+  const resource = source => source ? `${source.kind} · ${source.metres ? source.metres + ' m' : 'here'}` : 'No route';
+  return [
+    ['Food', resource(food)], ['Salvage', resource(salvage)],
+    ...Object.keys(CONFIG.zombie.survival.city.hq).map(key => [useNames[key],
+      !buildings[key] && key === archetype ? 'None other' : distance(buildings[key])])
+  ];
+}
+
+function addRows(section, rows) {
+  for (const [label, value] of rows) {
+    const row = document.createElement('div');
+    row.className = 'result-row';
+    row.append(label, document.createElement('b'));
+    row.lastChild.textContent = value;
+    section.append(row);
+  }
+}
 
 export class SurvivalHud {
   constructor(view) {
@@ -25,7 +68,20 @@ export class SurvivalHud {
     this.fields = Object.fromEntries([...this.hud.querySelectorAll('[data-objective],[data-hp],[data-stamina],[data-carry],[data-followers],[data-clock]')]
       .map(el => [Object.keys(el.dataset)[0], el]));
     this.card = document.getElementById('zombie-inspection');
-    view.listen(this.card.querySelector('button'), 'click', () => this.card.close());
+    this.roofs = new Set();
+    const levels = document.createElement('div');
+    levels.className = 'survival-levels';
+    levels.setAttribute('role', 'group');
+    levels.setAttribute('aria-label', 'Tactical map level');
+    for (const level of ['Ground', 'Roof']) {
+      const button = document.createElement('button');
+      button.dataset.level = level.toLowerCase();
+      button.textContent = level;
+      view.listen(button, 'click', () => this.setLevel(button.dataset.level));
+      levels.append(button);
+    }
+    this.card.querySelector('h2').after(levels);
+    view.listen(this.card.querySelector('#zombie-inspection-close'), 'click', () => this.card.close());
     view.listen(this.card, 'close', () => this.ui.syncPause());
     this.inspectButton = this.interaction.querySelector('button');
     view.listen(this.inspectButton, 'click', () => this.inspectTarget());
@@ -36,6 +92,7 @@ export class SurvivalHud {
 
   reset() {
     this.card.close();
+    this.roofs.clear();
     this.sidebar.hidden = true;
     this.interaction.hidden = true;
     this.notice = null;
@@ -43,17 +100,28 @@ export class SurvivalHud {
   }
 
   lookingAt() {
-    const { state, renderer } = this.view;
-    const hit = renderer?.target;
+    const { state, player } = this.view;
+    if (!player.alive || player.transition) return null;
+    if (!player.layer) return this.ui.api.playerInteraction('inspect');
+    // The simulation only offers ground interactions. On the roof the
+    // building underfoot is still a valid subject for inspection.
     const z = state.zombie;
-    const candidate = z.candidates.find(c => hit && hit.x >= c.x && hit.x < c.x + c.w &&
-      hit.y >= c.y && hit.y < c.y + c.h);
-    return candidate ?? this.ui.api.playerInteraction('inspect');
+    const id = z.buildingAt[player.node % z.buildingAt.length];
+    return z.candidates.find(c => c.id === id);
   }
 
   inspectTarget() {
     const target = this.lookingAt();
     if (target) this.inspectCandidate(target.id);
+  }
+
+  setLevel(level) {
+    const id = this.inspecting;
+    if (id == null) return;
+    if (level === 'roof') this.roofs.add(id);
+    else this.roofs.delete(id);
+    for (const button of this.card.querySelectorAll('[data-level]'))
+      button.setAttribute('aria-pressed', String(button.dataset.level === level));
   }
 
   inspectCandidate(id) {
@@ -62,39 +130,32 @@ export class SurvivalHud {
     if (!c.ok) return;
     this.view.release();
     this.card.dataset.id = id;
-    this.card.querySelector('h2').textContent = useNames[c.archetype];
-    const rows = [
-      ['Condition', Math.round(c.condition * 100) + '%'], ['Entrances', c.entrances],
-      ['Housing', c.housing], ['Storage', c.storage], ['Window posts', c.windowPosts],
-      ['Vision', (c.vision > 0 ? '+' : '') + c.vision],
-      ['Nearby caches', c.resources.caches], ['Fertile tiles', c.resources.fertile],
-      ['Salvage sites', c.resources.sites], ['Nearby zombies', c.zombies]
-    ];
+    this.card.querySelector('h2').textContent = buildingName(c);
     const stats = this.card.querySelector('.survival-stats');
-    stats.replaceChildren();
-    for (const [label, value] of rows) {
-      const row = document.createElement('div');
-      row.className = 'result-row';
-      row.append(label, document.createElement('b'));
-      row.lastChild.textContent = value;
-      stats.append(row);
-    }
-    for (const text of [c.strength, c.weakness]) {
-      const line = document.createElement('p');
-      line.textContent = text;
-      stats.append(line);
-    }
+    stats.classList.add('result-breakdown');
+    const building = document.createElement('section');
+    const routes = document.createElement('section');
+    const heading = document.createElement('h3');
+    heading.textContent = 'Nearest by route';
+    routes.append(heading);
+    addRows(building, inspectionRows(c));
+    addRows(routes, routeRows(c.nearest, c.archetype));
+    stats.replaceChildren(building, routes);
     this.card.showModal();
+    this.setLevel(this.roofs.has(id) ? 'roof' : 'ground');
+    this.card.scrollTop = 0;
     this.ui.syncPause();
   }
 
   interact(key) {
-    const action = alternate[key];
+    const action = key === 'f' ? this.stairsAction : alternate[key];
     const target = this.ui.api.playerInteraction(action);
-    if (!target) return;
+    if (!target || target.type === 'blocked' || target.type === 'claim' && target.reason) return;
     if (target.type === 'inspect') this.inspectCandidate(target.id);
     else this.ui.api.usePlayer(action ?? true);
   }
+
+  get stairsAction() { return this.view.player.layer ? 'descend' : 'ascend'; }
 
   update() {
     const { state, player: p } = this.view;
@@ -139,15 +200,23 @@ export class SurvivalHud {
       meter.max = maximum;
       meter.value = p[key];
     }
-    view.fade.style.opacity = p.transition && p.transition.kind !== 'relocate'
-      ? 1 - Math.abs(2 * p.transition.elapsed / CONFIG.zombie.survival.player.transitionSeconds - 1) : 0;
+    const transition = p.transition;
+    const duration = transition?.duration ?? CONFIG.zombie.survival.player.transitionSeconds;
+    view.fade.style.opacity = transition && transition.kind !== 'relocate'
+      ? 1 - Math.abs(2 * transition.elapsed / duration - 1) : 0;
     this.vignette.style.opacity = this.hurt;
     if (this.hurt) this.vignette.style.setProperty('--bearing', vignetteDirection(p, p.hurt) + 'rad');
     const inspect = this.lookingAt();
     this.inspectButton.hidden = !inspect;
     const options = [];
     if (this.ui.api.playerInteraction('radio')) options.push('R — Radio');
-    if (target?.type !== 'ascend' && this.ui.api.playerInteraction('ascend')) options.push('F — Ascend');
+    const stairs = target?.type === this.stairsAction ? target : this.ui.api.playerInteraction(this.stairsAction);
+    if (stairs && target?.type !== stairs.type) options.push(p.layer ? 'F — Descend' : 'F — Ascend to roof');
+    if (stairs?.reason) options.push(stairs.reason);
+    if (!p.layer && !z.hq.established && target?.type !== 'claim') {
+      const claim = this.ui.api.playerInteraction('claim');
+      if (claim) options.push(claim.reason ?? 'C — Claim headquarters');
+    }
     const secure = this.ui.api.playerInteraction('secure');
     if (secure && target?.type !== 'secure') options.push(`Hold G — Secure · ${secure.cost} salvage`);
     const group = z.survivors.find(g => g.state === 'contacted' && g.layer === p.layer &&

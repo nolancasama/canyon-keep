@@ -114,7 +114,8 @@ export class ZombiePerspective {
       get swingPhase() { return controller.commander ? controller.renderer?.swingPhase ?? null : null; },
       get prompt() { return controller.survivalHud.prompt; },
       get objectives() { return controller.survivalHud.objectives; },
-      get counts() { return { ...current()?.counts }; },
+      get counts() { return structuredClone(current()?.counts ?? {}); },
+      get roofs() { return [...controller.survivalHud.roofs]; },
       get marker() { return controller.commander ? null : structuredClone(ui.survivalMap?.player ?? null); },
       get fortressDrawn() { return controller.commander ? !!controller.renderer?.world && !controller.renderer.world.survival : !!ui.survivalMap?.fortress; },
       get inspecting() { return controller.inspecting; }
@@ -251,7 +252,7 @@ export class ZombiePerspective {
       }
       if (!e.repeat && key === 'p') this.ui.action('pause');
       if (!e.repeat && key === 'i') this.survivalHud.inspectTarget();
-      if (!e.repeat && ['e', 'r', 'f', 'g'].includes(key)) this.survivalHud.interact(key);
+      if (!e.repeat && ['e', 'r', 'f', 'g', 'c'].includes(key)) this.survivalHud.interact(key);
       return true;
     }
     if (['w', 'a', 's', 'd', 'shift'].includes(key)) this.keys.add(key);

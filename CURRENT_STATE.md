@@ -1,6 +1,46 @@
 # Current State
 
 ## Status
+**Survival city — dense enterable city, chosen HQ (2026-12-29, latest).** The
+user's 17-section urban plan, assessed and amended (DESIGN_DECISIONS
+2026-12-29; SPEC §18). Stages 1–4 done; stage 5 (reclamation, demolition,
+rooftop links, courtyards) is roadmap (§18.11).
+- **City:** Survival only, generator `urbanVersion 3` (`src/sim/zombie/city.js`,
+  `city-layout.js`, `city-edges.js`): 45–55 % building coverage, ~57 buildings
+  of 7 archetypes in ranked residential/commercial/industrial districts,
+  intact/damaged/collapsed, alleys, parks, yards; no cleared start. Street
+  grid is regular (3 streets each way, one building per lot): known limit.
+- **Interiors:** walls are tile edges (`zombie.edges`/`windows`), doors
+  open/jammed (force 3 s)/blocked (reason)/barricaded; two navigable levels
+  (ground + roof via stairwell/ramp; upper landings blocked with a reason).
+  Sight through windows, not walls; rooms explored only when seen.
+- **Start/HQ:** player starts inside a seeded refuge shop. Any standing
+  building is claimable once no zombie is inside; the keep record takes the
+  building's variable footprint (no fortress art in Survival); inspection
+  card with ratings and route distances in metres. Save v15; v14 Survival
+  saves are retired with a title message. Classic unchanged.
+- **Views:** modular facades per archetype, interiors streamed within 14 tiles
+  (released at 20) (`src/render/zombie3d/city-exteriors.js`,
+  `city-interiors.js`); Tactical draws undiscovered buildings as grey blocks,
+  discovered ones with type, doors and an explored-floor cutaway with a
+  Ground/Roof toggle (`src/render/zombie-city-map.js`). C claims and F uses
+  stairs when E has another action.
+- **Tests:** `npm run test:zombie` 798/798; e2e functional 65 + Survival 10 /
+  zombie-ui pass (Apple A18 Pro, Metal); `tests/visual/zombie-survival.spec.js`
+  shots reviewed at 1366×768 (facades of all archetypes, damaged, collapsed,
+  interior, Tactical, inspection). FPS in the densest street 56–60 (p95
+  16.7 ms) on this Mac (not a Chromebook figure); single 117–200 ms hitches
+  right after a debug teleport when several interiors stream at once (not
+  seen while walking).
+- **Delegation:** sim and presentation by Codex (accepted after review);
+  Claude tuned land use, fixed harness strafe/regex bugs, inspection wording
+  and Tactical's undiscovered blocks. A peer session fixed the Tactical label
+  callback.
+- **Not playtested.** Questions: is the city readable on foot (getting
+  lost?), are 2 levels per building enough, is "zombies inside" a fair claim
+  gate, do the archetype trade-offs show in the card, is the regular grid
+  too obvious?
+
 **Survival Campaign — first playable slice (2026-12-28, latest).** The
 user's 20-section "Survival to Civilization" plan, assessed and amended
 (DESIGN_DECISIONS top entry; SPEC §17). This slice is the plan's §19
@@ -1315,11 +1355,13 @@ No browser suites, controller acceptance checks or screenshots were run/produced
 UI layout at 1366×768 and final aesthetics remain for controller/Claude review.
 
 ## Known Issues / Next Steps
-- **Survival Campaign next:** playtest the §19 sequence first. Then, in
-  order: replace placeholder art (caches, entrance planks, candidate
-  markers); survivors inside buildings; Milestone 4 (secure-territory
-  overlay from navigation, demolition → rubble → reclaimed ground, rooftop
-  links); Milestone 5 occupations/skills; 6 machinery and outposts.
+- **Survival next:** playtest the city (SPEC §18) first. Then: plan stage 5
+  (reclamation, demolition → rubble → reclaimed ground, rooftop links,
+  courtyards); varied lot subdivision instead of the regular grid; spread
+  interior streaming after teleports/loads; multi-floor navigation; placeholder
+  art (caches, entrance planks); Milestone 5 occupations/skills; 6 machinery
+  and outposts. A peer session has drafted SPEC §19 (infestation, clearance,
+  securing any building) on top of this.
 - **Commander Mode next:** spatial audio; atmosphere options; fog of war is
   not revealed by the commander walking out (by design so far: ask). Known
   limits: the pose is not saved; walking does not collide with units or
