@@ -1,5 +1,44 @@
 # Design Decisions
 
+## 2026-12-29 — Survival city II: plan assessment (SPEC §19)
+
+The user's 16-section plan "Dense City, Enterable Interiors, Building
+Clearance and Rendering Improvements", reviewed by Claude while the §18 city
+work was in review. **Findings checked against the code:** solid-block
+buildings and the cleared start were already replaced by the §18 city
+(commit 03c7267); building pop-in (exteriors hidden until a salvage site was
+discovered) is removed by the §18 presentation slice, which builds every
+facade once regardless of fog. Sections 2, 5, 6, 10 and 11 are therefore
+already §18; this entry covers what is new.
+**Accepted:** persistent indoor zombies with varied infestation; building
+statuses Unexplored → Habitable plus Compromised; clearance that does not
+need every tile visited; securing any building; breaches by real zombies
+through real openings; functions as the reward for reclaiming; soldiers
+clearing buildings through the ordinary combat simulation; lighter haze.
+**Amendments:**
+- **Claim needs Cleared, not "no zombie inside".** The §18 rule refused a
+  claim with "Zombies inside", which told the player about zombies they had
+  not seen. Statuses never report anything the player could not know; a
+  cleared building with open doors is not tracked.
+- **"Cleared" = every room half-seen while nothing is inside.** The plan
+  asks not to force visiting every room's corners; rooms are the unit the
+  player understands. Rejected: tile-percentage thresholds (invisible to the
+  player) and auto-clear on zombie count (leaks).
+- **No exterior LOD tiers yet.** 40–70 buildings render as one instanced
+  set; tiers would add the very transitions the plan wants to avoid. Added
+  only if the §18.9 frame budget fails in measurement.
+- **No "previously compromised" buildings at generation.** Compromise comes
+  from play; a seeded one would be indistinguishable from "infested".
+- **Waking spreads once per noise, no chains,** and indoor zombies leash
+  home, so buildings stay infested until cleared instead of emptying into
+  the streets at the first sound.
+- **Demolition stays roadmap,** with multi-floor interiors and rooftop
+  links: the plan orders it last, and nothing in Survival is yet worth
+  demolishing until a settlement has spread.
+- **Functions are small and reuse existing economy hooks** (housing,
+  storage, a gather site, a fog source, farm-eligible yards) rather than
+  new resources; the economy stays salvage + food.
+
 ## 2026-12-29 — Survival city: plan assessment (SPEC §18)
 
 The user's 17-section plan "Survival Mode urban environment, enterable

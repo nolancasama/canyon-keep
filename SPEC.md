@@ -4489,3 +4489,158 @@ rooftop walkways between buildings, demolition (manual, machinery,
 controlled) → rubble → reclaimed ground with warnings; multi-floor navigation
 (graph layers per storey); larger Survival maps; medicine/pharmacies,
 electronics, garages and fuel.
+
+## 19. Survival city: infestation, clearance, security and building functions (2026-12-29)
+
+Extends §18 (Survival only; Classic unchanged). DESIGN_DECISIONS 2026-12-29
+"Survival city II" records the assessment of the user's 16-section plan.
+Numbers live in `CONFIG.zombie.survival.city`.
+
+### 19.1 Visibility (no pop-in)
+- Building exteriors, ruins, streets and landmarks are drawn for the whole
+  city from the first frame, whatever the fog state (§18.9 already builds
+  facades once). Fog of war hides only contents: survivors, containers,
+  zombies, interior cutaways, room status and detailed building status.
+- Survival first-person haze is lighter than Classic's so the far side of
+  the 64×64 city is recognisable from a roof; the camera far plane covers
+  the city diagonal from any roof. Classic's haze and far plane are unchanged.
+- Level of detail: exteriors stay one merged/instanced set (the city is
+  ≈ 40–70 buildings); interiors stream per §18.9. A further exterior tier is
+  added only if the §18.9 frame budget fails in measurement.
+
+### 19.2 Indoor infestation
+- Each enterable building gets a seeded **infestation** at generation:
+  `none`, `isolated` (1–2), `infested` (3–5) or `heavy` (6–9; only footprints
+  ≥ 36 tiles). The odds rise with district damage and footprint. The refuge
+  is `none`. At least one building of each archetype within 30 route tiles of
+  the refuge is `none` or `isolated`, so a lone survivor always has an
+  achievable first clearance. At least one survivor group's building also
+  holds zombies in other rooms (never in the group's cut-off room).
+- Indoor zombies are ordinary sim zombies with `home` = building id, placed
+  in rooms (never on doors, stairs or cut-off rooms), starting `dormant`.
+- **Waking:** a dormant zombie wakes when it notices a human (existing rules;
+  walls and blocking props stop sight), and on **noise**: a melee hit, a
+  forced door, a gunshot or a zombie's death wakes every dormant zombie of
+  the same building within `noiseRadius` tiles. Waking spreads at most once
+  per noise (no chain reaction).
+- **Leash:** an awake indoor zombie with no target returns to its home
+  rooms after `leashSeconds` and goes dormant again. Indoor zombies do not
+  wander the streets unless chasing.
+- **Persistence:** indoor zombies are saved like every zombie. Nothing spawns
+  inside a building after generation; streaming interiors in or out never
+  creates, removes or resets zombies. Ambient wanderers may walk into
+  buildings only through open doorways.
+
+### 19.3 Building status
+Per building, saved: `roomsSeen` (one flag per non-cut-off room; a room is
+seen when half its tiles have been seen by the player or a soldier),
+`hostileSeen` (a living zombie inside was seen since the last clear),
+`cleared` (latch), `compromised` (latch), and per exterior door `hp` when
+barricaded. The derived status, in order of precedence:
+
+| Status | Rule |
+|---|---|
+| Compromised | `compromised` set (19.5) and not yet re-cleared |
+| Habitable | Secured, no interior rubble and no jammed/blocked interior door on the reachable floor |
+| Secured | Cleared and every exterior door barricaded or blocked |
+| Cleared | `cleared` latch: all rooms seen while no living zombie was inside |
+| Infested | `hostileSeen` |
+| Investigating | at least one interior tile explored |
+| Unexplored | otherwise |
+
+- `cleared` is set when every room is seen and no living zombie is inside;
+  that check is the "reliable means" (the survivor listens), so not every tile
+  must be visited. If every room is seen but a zombie remains, the status is
+  Infested with the note "Hostile activity detected" (no count, no place).
+- A `cleared` building whose doors are open is **not tracked**: a zombie
+  walking in unseen changes nothing until it is seen (then Infested and the
+  latch drops). The game never reports what the player could not know.
+- Feedback lines (inspection card, first-person prompt when inside, Tactical
+  tooltip): "Unexplored rooms remain (n)", "Hostile activity detected",
+  "Building cleared", "Entrance unsecured (n)", "Jammed door", "Structural
+  repairs required" (interior rubble or blocked interior door), "Ready for
+  habitation". Never a zombie position or count unless those zombies are
+  visible now.
+
+### 19.4 Securing any building
+- `secureEntrance` / `orderSecureEntrance` generalise from HQ entrances to
+  the exterior doors of any building (same 5 s, 10 salvage; jammed doors must
+  be forced first; blocked doors count as secure). G in first-person, and a
+  civilian order in Tactical, work at any building.
+- A building can only be secured once Cleared (prompt: "Clear the building
+  first"); a barricade has `barricadeHp` and can be repaired (E, 2 s, 3
+  salvage) when damaged.
+
+### 19.5 Compromise
+- A Secured/Habitable building becomes **compromised** when a barricade
+  reaches 0 hp (it becomes a broken, open doorway) or when a zombie enters it
+  through any opening.
+- **Why zombies break in:** a zombie that has noticed a human inside (through
+  a window or doorway) and whose route is closed only by barricaded doors
+  attacks the nearest barricade (existing attack timing and damage). Hordes
+  attack HQ barricades as §18.7 (HQ hp still decides defeat).
+- On compromise: the status changes, a warning toast and alert name the
+  building, civilians working or living there stop and walk to the HQ
+  (or the refuge before an HQ exists), `roomsSeen` and `cleared` reset (the
+  building must be re-swept), and the player can repair the broken door.
+  Re-clearing then re-securing restores it.
+
+### 19.6 Building functions (rewards)
+A **Habitable** building joins the settlement with its archetype's function
+(rates in `CONFIG.zombie.survival.city.functions`):
+
+| Archetype | Function |
+|---|---|
+| apartment, shop | housing (as §18.7 HQ housing) |
+| warehouse | storage (adds to the settlement's storage as §18.7 HQ storage does) and a workshop: repairs and barricades cost 20 % less while one is habitable |
+| supermarket, grocery shop | food reserve: its remaining shelf/fridge food can be hauled by assigned civilians (a gather site) |
+| office, parking | observation: its roof becomes a permanent fog source (radius from height) |
+| school | community: housing per classroom and its yard's fertile tiles accept farms |
+
+HQ stats (§18.7) are unchanged; functions add to the settlement. Losing the
+status (compromise) suspends the function until it is restored.
+
+### 19.7 Headquarters claim
+Claiming (§18.7) now requires the building to be **Cleared** (not merely
+"no zombie inside", which leaked hidden zombies): reason "Clear the building
+first — unexplored rooms remain" or "… hostile activity detected". The
+rest of §18.7 stands. The refuge must be swept like any building (it starts
+empty, so one walk through suffices).
+
+### 19.8 Delegated clearance
+- **Soldiers:** a "Clear building" order makes a soldier (or a selected
+  group) walk the building's rooms in a sweep order, fighting with the
+  existing combat code; rooms they see count as seen. No automatic outcome.
+  Soldiers stop at stairs (ground floor only; the roof is swept by
+  climbing).
+- **Civilians:** Secure entrance, Repair barricade and Clear rubble work at
+  any building; civilians refuse to enter a building that is not Cleared.
+
+### 19.9 Tactical
+Buildings show a status badge (§19.3 statuses, colour + icon), cleared rooms
+in the explored cutaway, barricade hp, and the HQ/candidate markers of
+§18.8. Clicking a building opens its card with the status lines and the
+orders of §19.8. Nothing unseen is drawn.
+
+### 19.10 Save
+Still **v15** (never shipped before this section): buildings gain
+`infestation`, `roomsSeen`, `hostileSeen`, `cleared`, `compromised`; doors
+gain `hp`; zombies gain `home`.
+
+### 19.11 City blocks (fixes the §18.2 regular-grid limit)
+- Streets follow §18.2 as written: an irregular grid whose block pitch varies
+  10–18 tiles, with some streets offset, bent or ended at T-junctions, not 3
+  evenly spaced streets each way.
+- A block holds **2–6 lots** of different widths and depths (not one building
+  per block), backed by a 1-wide alley in most blocks. Larger blocks keep an
+  inner courtyard or parking lot reached from the alley or a gap.
+- Neighbouring buildings in one block vary in archetype, height, condition and
+  setback, so a street reads as a row of different buildings.
+- Every §18.2 guarantee still holds (coverage 45–55 %, connected street
+  network, entries on streets, refuge rules, reachable enterable buildings),
+  and §19.2 infestation and survivor placement run on the new layout.
+
+### 19.12 Roadmap
+Demolition (manual, machinery, controlled) with rubble and warnings;
+reinforcing beyond barricades; rooftop links; multi-floor interiors;
+interior variety passes; delegated civilian exploration.
