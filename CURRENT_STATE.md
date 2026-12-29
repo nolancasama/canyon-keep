@@ -1,8 +1,41 @@
 # Current State
 
 ## Status
-**Survival city II — infestation, clearance, security, functions (2026-12-29,
-latest).** The user's 16-section plan, assessed and amended (DESIGN_DECISIONS
+**Survival city III — demolition and workshop (2026-12-29, latest).**
+Stage 6 of the city plan (SPEC §20, DESIGN_DECISIONS top entry).
+- **Sim:** `src/sim/zombie/demolition.js` owns the orders, labour, fuse,
+  safety hold and rubble payouts. A Habitable warehouse unlocks charges
+  and discounts construction. Save stays v15.
+- **UI:** Both views share the inspection card with refusals, loss warnings,
+  confirmation, progress and cancellation. E works at exterior doors.
+  Tactical can assign civilian workers. Both views show the fuse and hold.
+- **Scene:** Entrance tape and charge boxes mark the work. Completion
+  removes the facade, roof and streamed interior and raises a brief
+  dust cloud. Tactical drops the building label and badge.
+- **Ruin shells:** wall stubs of collapsed and demolished buildings now
+  stand only on tiles that still hold rubble. They are drawn in the fixed
+  batch, which rebuilds on rubble changes, so a cleared tile is open ground
+  in 3D as it is in the sim. Before, stubs outlived their rubble.
+- **Tests:**
+  - `npm run test:zombie` 815/815.
+  - Functional e2e 72/72 (Apple A18 Pro, Metal), including 2 new Survival
+    tests: manual completion, and the safety hold.
+  - Survival visual spec 12/12. The warning card, charges, dust, rubble,
+    cleared lot and Tactical before/after shots were reviewed.
+- **Delegation:** sim by Codex (Terra), presentation by Codex (Sol), both
+  accepted after review. Claude fixed a status-lines locator clash, the
+  ruin-shell mismatch and a plural.
+- **Not playtested.** Questions:
+  - Is manual dismantling too slow? It is 1.5 s per tile-storey for one
+    worker.
+  - Is the blast's wake radius a fair price for its speed?
+  - Do players find the workshop as a reason to clear a warehouse?
+- **Still roadmap (SPEC §20.7):** heavy machinery, multi-storey
+  interiors, exterior LOD tiers, a larger map with T-junctions, and the
+  medical, school and supermarket functions.
+
+**Survival city II — infestation, clearance, security, functions
+(2026-12-29).** The user's 16-section plan, assessed and amended (DESIGN_DECISIONS
 top entry; SPEC §19). The plan's dense city, no pop-in and enterable interiors
 were already done by §18.
 - **Sim:** `src/sim/zombie/clearance.js` holds the new logic.

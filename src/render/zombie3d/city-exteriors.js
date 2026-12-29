@@ -68,6 +68,18 @@ export function drawDoorLeaf(batch, door) {
   }
 }
 
+function demolitionMark(batch, door, planted) {
+  const box = frame(batch, door);
+  // Crossed safety tape on the lintel stays visible with the door open.
+  for (const roll of [-.55, .55]) box(0, 1.07, .195, .41, .046, .012, 0xf09b3c, roll);
+  if (!planted) return;
+  for (const u of [-.43, .43]) {
+    box(u, .48, .15, .19, .25, .13, iron);
+    box(u, .49, .22, .195, .055, .016, 0xd48036);
+    box(u, .55, .22, .05, .038, .02, 0xff5933);
+  }
+}
+
 function doorway(box, door, wall, accent) {
   for (const u of [-.44, .44]) {
     box(u, .475, 0, .12, .95, .13, wall);
@@ -151,13 +163,22 @@ function facade(batch, b, edge, window, door) {
   box(0, height + parapet, 0, 1, .04, .15, retail || archetype === 'school' ? accent : trim);
 }
 
-function shell(batch, b) {
+// Wall stubs of collapsed and demolished buildings. They stand only on tiles
+// that still hold rubble, so a cleared tile is open ground in the view as in
+// the sim. Drawn into the fixed batch, which rebuilds on every rubble
+// revision (the facade batch does not).
+export function buildCityShells(state, batch) {
+  for (const b of state.zombie.city.buildings) if (!b.claimable) shell(batch, b, state.zombie.rubble);
+}
+
+function shell(batch, b, rubble) {
   // The actual spoil mounds come from terrain rubble, including clearance.
   for (const side of ['n', 's', 'e', 'w']) {
     const horizontal = side === 'n' || side === 's';
     for (let i = 0; i < (horizontal ? b.w : b.h); i++) {
       const x = b.x + (horizontal ? i : side === 'e' ? b.w - 1 : 0);
       const y = b.y + (horizontal ? (side === 's' ? b.h - 1 : 0) : i);
+      if (!rubble[y * W + x]) continue;
       const pick = (b.layoutSeed + 3 * x + 7 * y) % 11;
       if (pick > 4) continue;
       const box = frame(batch, { x, y, side });
@@ -244,15 +265,21 @@ function darkInterior(batch, b) {
 export function buildCityExteriors(state, batch) {
   const z = state.zombie;
   const signs = new Map();
+  batch.facadeIds = [];
   for (const mesh of batch.citySigns.children) if (mesh.isInstancedMesh) mesh.dispose();
   batch.citySigns.clear();
   for (const b of z.city.buildings) {
-    addSign(batch, b, signs);
-    if (!b.claimable) {
-      shell(batch, b);
-      continue;
-    }
+    if (!b.demolished) addSign(batch, b, signs);
+    // Ruins draw their shells in the rubble-aware fixed batch (buildCityShells).
+    if (!b.claimable) continue;
+    batch.facadeIds.push(b.id);
     darkInterior(batch, b);
+    const entrance = b.doors.find(door => door.kind !== 'interior');
+    if (entrance) batch.dynamic(() => {
+      if (!b.demolition) return;
+      demolitionMark(batch, entrance, b.demolition.planted);
+      if (b.demolition.planted) batch.chargeIds.push(b.id);
+    });
     const roof = surface('roof', 0x666962);
     batch.box(b.x + b.w / 2, b.height - .065, b.y + b.h / 2, b.w, .13, b.h, batch.tint(roof, b.x, b.y));
     for (const edge of b.layout.walls) {

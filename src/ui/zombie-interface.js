@@ -1084,6 +1084,15 @@ export class ZombieInterface {
   // world revision, refreshed each second as civilians move.
   civilianActionsAt(tile,layer,ids=this.civilianSelection()){
     const z=this.state.zombie,now=performance.now(),key=[tile.x,tile.y,layer,ids,z.structureRevision,z.rubbleRevision,(z.blueprints??[]).length,z.alarm?.active].join();
+    if(z.city&&ids.length&&!z.alarm?.active){
+      const node=tile.y*ZOMBIE_SIZE+tile.x;
+      const building=z.city.buildings.find(b=>b.demolition&&!b.demolition.planted&&
+        (b.id===z.buildingAt[node]||b.doors.some(d=>d.kind!=='interior'&&d.outside===node)));
+      if(building){
+        const label=building.demolition.method==='manual'?'Dismantle':'Place charges';
+        return {actions:[{kind:'dismantle',label,order:{kind:'dismantle',id:building.id,label}}]};
+      }
+    }
     const entrance=layer===0&&z.hq?.entrances.find(e=>!e.secured&&e.x===tile.x&&e.y===tile.y);
     if(entrance&&ids.length&&!z.alarm?.active){
       if(entrance.state==='jammed')return {actions:[],reason:'Force the jammed door first'};
@@ -1103,6 +1112,12 @@ export class ZombieInterface {
   runCivilianOrder(order,tile=null,action=null,ids=this.civilianSelection()){
     if(!ids.length)return;
     this.civilianActionCheck=null;
+    if(order.kind==='dismantle'){
+      const result=this.api.orderDismantle(ids,order.id);
+      this.handleResult(result,`${order.label} · Civilian order issued`);
+      if(result.ok)this.save?.();
+      return;
+    }
     if(order.kind==='secure'){
       const result=this.api.orderSecureEntrance(ids[0],order.index);
       this.handleResult(result,'Civilian securing entrance');

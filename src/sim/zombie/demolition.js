@@ -38,7 +38,7 @@ export function demolitionStatus(state, id) {
     const f = buildingStatus(state, id).function;
     if (f?.active) warnings.push(`Loses ${f.text.replace(' +', ' ').toLowerCase()}`);
     const count = z.caches.filter(c => c.buildingId === id && c.seen && c.amount > 0).length;
-    if (count) warnings.push(`${count} unsearched containers`);
+    if (count) warnings.push(`${count} unsearched container${count === 1 ? '' : 's'}`);
     warnings.push('Rubble will block the footprint until cleared');
   }
   const d = b?.demolition;

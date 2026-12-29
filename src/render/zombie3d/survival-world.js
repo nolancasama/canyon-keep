@@ -7,6 +7,9 @@ import {
   flashlightRig, smokeMaterial, smokePuff, sosSheet, survivorFlag
 } from './survival-art.js';
 
+// A Tactical round trip disposes the world but keeps the same notice object.
+const playedDemolitions = new WeakSet();
+
 // International Morse SOS (... --- ...): unit 0.18 s, then a word gap.
 const MORSE = [1,1,1,1,1,3, 3,1,3,1,3,3, 1,1,1,1,1,7].map(units => units * .18);
 const MORSE_CYCLE = MORSE.reduce((a, b) => a + b, 0);
@@ -26,6 +29,7 @@ export class SurvivalWorld {
     scene.add(this.root);
     this.puff = new THREE.Object3D();
     this.interiors = new CityInteriors(scene, streamed);
+    this.dust = new Map();
     this.counts = {};
     const z = state.zombie;
     this.clues = z.survivors.map(group => this.buildClue(group, z.city.buildings[group.buildingId - 1]));
@@ -34,7 +38,7 @@ export class SurvivalWorld {
   buildClue(survivor, site) {
     const prop = new THREE.Group();
     this.root.add(prop);
-    const windows = site.layout.windows;
+    const windows = site.layout?.windows ?? [];
     const distance = w => Math.hypot(w.x + .5 - survivor.x, w.y + .5 - survivor.y);
     const window = windows.reduce((best, w) => !best || distance(w) < distance(best) ? w : best, null);
     const [dx, dz] = { n: [0, -1], e: [1, 0], s: [0, 1], w: [-1, 0] }[window?.side ?? site.facing];
@@ -63,12 +67,49 @@ export class SurvivalWorld {
     return clue;
   }
 
+  updateDust(state) {
+    const notice = state.zombie.survivalNotice;
+    if (notice?.kind === 'demolished' && !playedDemolitions.has(notice)) {
+      playedDemolitions.add(notice);
+      const mesh = new THREE.InstancedMesh(smokePuff(), smokeMaterial(), 24);
+      mesh.frustumCulled = false;
+      this.root.add(mesh);
+      this.dust.set(notice, mesh);
+    }
+    for (const [event, mesh] of this.dust) {
+      const age = (state.time - event.time) / 1.6;
+      if (age < 0 || age >= 1) {
+        mesh.removeFromParent();
+        mesh.dispose();
+        this.dust.delete(event);
+        continue;
+      }
+      // Two staggered banks billow from the footprint and thin as they rise.
+      for (let i = 0; i < mesh.count; i++) {
+        const angle = i * 2.4;
+        const radius = (i % 2 ? .44 : .24) + .17 * age;
+        const puff = this.puff;
+        puff.position.set(
+          event.x + event.w * (.5 + radius * Math.cos(angle)),
+          .3 + age * (1.1 + (i % 5) * .34),
+          event.y + event.h * (.5 + radius * Math.sin(angle))
+        );
+        puff.scale.setScalar((3 + 6 * Math.sin(age * Math.PI)) * (1 - age));
+        puff.updateMatrix();
+        mesh.setMatrixAt(i, puff.matrix);
+      }
+      mesh.instanceMatrix.needsUpdate = true;
+    }
+    this.counts.dustIds = [...this.dust.keys()].map(event => event.id);
+  }
+
   update(state, time) {
     const z = state.zombie, counts = this.counts;
+    this.updateDust(state);
     this.interiors.update(z);
     counts.interiorIds = [...this.interiors.streamed];
     counts.interiors = counts.interiorIds.length;
-    counts.exteriors = z.city.buildings.length;
+    counts.exteriors = z.city.buildings.filter(b => !b.demolished).length;
     counts.candidates = z.candidates.length;
     counts.caches = z.caches.filter(cache => cache.amount && (cache.seen || z.debug?.fogOff) &&
       visibility(state, cache.x, cache.y) && this.interiors.streamed.has(cache.buildingId)).length;
@@ -110,6 +151,7 @@ export class SurvivalWorld {
   dispose() {
     this.root.removeFromParent();
     this.interiors.dispose();
+    for (const mesh of this.dust.values()) mesh.dispose();
     for (const { smoke, lamp } of this.clues) {
       smoke?.dispose();
       lamp?.dispose();

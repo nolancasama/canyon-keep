@@ -22,6 +22,10 @@ export class CommanderWorld extends World {
       this.counts = this.survival.counts;
     }
     super.update(state, elapsed);
+    if (this.survival) {
+      this.counts.facadeIds = this.facadeIds;
+      this.counts.chargeIds = this.chargeIds;
+    }
   }
 
   dispose() {

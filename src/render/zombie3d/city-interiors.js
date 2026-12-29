@@ -187,8 +187,11 @@ export class CityInteriors {
   update(z) {
     const p = z.player;
     for (const b of z.city.buildings) {
-      if (!b.claimable) continue;
       const existing = this.meshes.get(b.id);
+      if (!b.claimable) {
+        if (existing) this.remove(b.id);
+        continue;
+      }
       const dx = Math.max(0, b.x - p.x, p.x - b.x - b.w);
       const dy = Math.max(0, b.y - p.y, p.y - b.y - b.h);
       if (dx * dx + dy * dy > (existing ? 20 * 20 : 14 * 14)) {

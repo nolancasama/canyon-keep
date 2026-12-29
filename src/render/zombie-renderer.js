@@ -88,7 +88,8 @@ const supplyTrace = (supply, store, starts) => {
 const HEIGHT_PX = 4;
 export function visibleCandidate(state, choice) {
   const z = state.zombie;
-  return choice.inspected || choice.id === z.hq.candidateId || discovered(z, z.city.buildings[choice.id - 1]);
+  const building = z.city.buildings[choice.id - 1];
+  return !building.demolished && (choice.inspected || choice.id === z.hq.candidateId || discovered(z, building));
 }
 const ACCESS = { connected: '#8ff0c0', isolated: '#ffb35c', blocked: '#ff8a78' };
 // Shared with selection hit tests, so figures remain selectable at every height.

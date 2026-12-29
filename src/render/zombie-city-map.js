@@ -1,6 +1,6 @@
 import { ZOMBIE_SIZE as W } from '../data/zombie/map.js';
 import { tiles, sides } from '../sim/zombie/city-layout.js';
-import { buildingName, STATUS } from '../ui/zombie-survival-view.js';
+import { buildingName, demolitionAlert, STATUS } from '../ui/zombie-survival-view.js';
 
 const accents = {
   shop: '#e4bc69', apartment: '#d3a477', office: '#7ab6e3', warehouse: '#a7b3c2',
@@ -73,10 +73,34 @@ function roof(c, b, x, y, size) {
   }
 }
 
+function demolitionBadge(c, d, center, top, label) {
+  const progress = Math.floor(100 * d.progress / d.required);
+  const text = d.held ? 'Held · People inside' : demolitionAlert(d) ||
+    `${d.method === 'manual' ? 'Dismantle' : 'Charges'} ${progress}%`;
+  const font = 'bold 10px system-ui';
+  c.font = font;
+  const width = c.measureText(text).width + 12;
+  const x = center - width / 2;
+  c.fillStyle = '#221b15f5';
+  c.fillRect(x, top, width, 16);
+  const color = d.held ? '#ff896c' : '#ffb459';
+  c.fillStyle = color;
+  c.fillRect(x, top + 14, width * progress / 100, 2);
+  label(text, center, top + 11, color, font);
+  return text;
+}
+
 export function drawCity(c, z, size, roofs, counts, label) {
   const candidates = new Set(z.candidates.filter(a => a.inspected).map(a => a.id));
+  counts.demolished = {};
+  counts.demolition = {};
   c.save();
   for (const b of z.city.buildings) {
+    // The terrain pass already draws rubble and any cleared ground.
+    if (b.demolished) {
+      counts.demolished[b.id] = tiles(b).filter(node => z.rubble[node]).length;
+      continue;
+    }
     // The city's footprint is common knowledge (DESIGN_DECISIONS 2026-12-29):
     // an undiscovered building is a plain grey block, standing or fallen;
     // its type, condition, doors and rooms wait until it is discovered.
@@ -131,7 +155,10 @@ export function drawCity(c, z, size, roofs, counts, label) {
       }
     }
     // SPEC §19.9: the status badge, from what the player has seen.
-    if (b.claimable) {
+    if (b.demolition) {
+      counts.demolition[b.id] = demolitionBadge(c, b.demolition, left + width / 2, top + 8, label);
+      counts.badges++;
+    } else if (b.claimable) {
       const look = STATUS[status], r = 7, bx = left + width - r - 2, by = top + r + 9;
       c.beginPath();
       c.arc(bx, by, r, 0, Math.PI * 2);

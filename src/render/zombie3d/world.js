@@ -5,7 +5,7 @@ import { buildScenery } from './scenery.js';
 import { buildFortress } from './fortress.js';
 import { surfaceMaterial } from './materials.js';
 import { Skyline } from './skyline.js';
-import { buildCityExteriors, disposeCitySigns } from './city-exteriors.js';
+import { buildCityExteriors, buildCityShells, disposeCitySigns } from './city-exteriors.js';
 
 const chunkSize = 16;
 const veil = new THREE.Color(0x424a4e);
@@ -131,16 +131,22 @@ export class World {
     this.skyline ??= new Skyline(this.scene, state, this.renderer);
     buildScenery(state, this);
     // Facades are static across fog, clearance and construction revisions.
-    if (state.zombie.city && !this.citySigns) {
-      this.citySigns = new THREE.Group();
-      this.scene.add(this.citySigns);
-      this.cityFixed = new Map();
+    const city = state.zombie.city;
+    if (city && (city !== this.city || this.facadeIds.some(id => city.buildings[id - 1].demolished))) {
+      this.city = city;
+      if (!this.citySigns) {
+        this.citySigns = new THREE.Group();
+        this.scene.add(this.citySigns);
+        this.cityFixed = new Map();
+      }
+      for (const group of this.cityFixed.values()) group.colors.length = 0;
       this.groups = this.cityFixed;
       buildCityExteriors(state, this);
       this.cityCallbacks = this.callbacks.splice(0);
       for (const group of this.cityFixed.values()) group.upload(state);
       this.groups = this.fixed;
     }
+    if (city) buildCityShells(state, this);
     buildFortress(state, this);
     for (const group of this.fixed.values()) group.upload(state);
   }
@@ -177,7 +183,10 @@ export class World {
     this.groups = this.moving;
     for (const group of this.moving.values()) group.colors.length = 0;
     for (const callback of this.callbacks) callback(state);
-    if (this.cityCallbacks) for (const callback of this.cityCallbacks) callback(state);
+    if (this.cityCallbacks) {
+      this.chargeIds = [];
+      for (const callback of this.cityCallbacks) callback(state);
+    }
     for (const group of this.moving.values()) group.upload(state);
   }
 

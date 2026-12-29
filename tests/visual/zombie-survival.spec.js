@@ -1,7 +1,8 @@
 import { test } from '@playwright/test';
 import { clickTile, pollPrecondition, precondition, readState } from '../e2e/helpers.js';
 import {
-  defeat, encounter, group, inspect, inspection, place, player, recruit, sandbox, startSurvival, swing
+  confirmDemolition, defeat, demolitionFixture, demolitionMap, encounter, group, inspect, inspection,
+  place, player, recruit, sandbox, startSurvival, swing, workDemolition
 } from '../e2e/zombie-survival-helpers.js';
 
 test.use({ viewport: { width: 1366, height: 768 } });
@@ -184,6 +185,66 @@ test('headquarters inspection', async ({ page }, testInfo) => {
   await inspect(page);
   await precondition(inspection(page), 'the inspection displays housing and storage').toContainText(/housing.*storage/is);
   await capture(page, testInfo, 'inspection');
+});
+
+test('controlled demolition from the warning card to the open lot', async ({ page }, testInfo) => {
+  const target = await demolitionFixture(page, 'controlled');
+  await precondition(inspection(page).locator('.survival-demolition-warnings'),
+    'the card lists the rubble warning').toContainText('Rubble will block the footprint until cleared');
+  await capture(page, testInfo, 'demolition-warning');
+  await confirmDemolition(page, target, 'controlled');
+  precondition(await workDemolition(page, target), 'the charges have been planted').toBe(true);
+  const pause = () => readState(page, () => window.__game.api.zombie.setPauseReason('manual', true).manual);
+  precondition(await pause(), 'the fuse is paused for the two views').toBe(true);
+  const counts = () => readState(page, () => window.__survival.counts);
+  await pollPrecondition(async () => (await counts()).chargeIds, 'the entrance has charge boxes').toContain(target.id);
+  await capture(page, testInfo, 'demolition-charges');
+  await demolitionMap(page, target);
+  await pollPrecondition(async () => (await counts()).demolition?.[target.id],
+    'the map shows the countdown').toMatch(/Demolition in \d+ s/);
+  await capture(page, testInfo, 'demolition-tactical-before');
+  await page.keyboard.press('Tab');
+  await pollPrecondition(() => readState(page, () => window.__survival.view),
+    'the first-person view is restored').toBe('first-person');
+  await place(page, target.street, target.yaw, -.2);
+  // Advance to the middle of the effect and freeze simulation time for capture.
+  const elapsed = await readState(page, id => {
+    const { api: { zombie: api }, state } = window.__game;
+    const fuse = api.demolitionStatus(id).active?.fuse;
+    if (!(fuse > 0)) return null;
+    api.setPauseReason('manual', false);
+    api.step(fuse + .7);
+    api.setPauseReason('manual', true);
+    const notice = state.zombie.survivalNotice;
+    return notice?.kind === 'demolished' && notice.id === id ? state.time - notice.time : null;
+  }, target.id);
+  precondition(elapsed, 'the completion notice is in the middle of its dust effect').toBeGreaterThan(.5);
+  await pollPrecondition(async () => (await counts()).dustIds, 'the dust cloud is visible').toContain(target.id);
+  await capture(page, testInfo, 'demolition-dust');
+  await readState(page, () => {
+    const api = window.__game.api.zombie;
+    api.setPauseReason('manual', false);
+    api.step(2);
+    api.setPauseReason('manual', true);
+  });
+  await pollPrecondition(async () => (await counts()).dustIds, 'the dust cloud has dispersed').not.toContain(target.id);
+  await pollPrecondition(async () => (await counts()).facadeIds, 'the facade has gone').not.toContain(target.id);
+  await capture(page, testInfo, 'demolition-rubble');
+  await demolitionMap(page, target);
+  await pollPrecondition(async () => (await counts()).demolished?.[target.id],
+    'the map shows the rubble footprint').toBe(target.area);
+  await capture(page, testInfo, 'demolition-tactical-after');
+  // Clearing the rubble leaves an open lot: no shell stubs stand on cleared tiles.
+  await page.keyboard.press('Tab');
+  await pollPrecondition(() => readState(page, () => window.__survival.view),
+    'the first-person view is restored').toBe('first-person');
+  const cleared = await readState(page, id => {
+    const { api: { zombie: api }, state } = window.__game, b = state.zombie.city.buildings[id - 1];
+    return api.clearRubbleRect(b.x, b.y, b.x + b.w - 1, b.y + b.h - 1).cleared;
+  }, target.id);
+  precondition(cleared, 'the whole footprint was cleared').toBe(target.area);
+  await place(page, target.street, target.yaw, -.2);
+  await capture(page, testInfo, 'demolition-cleared');
 });
 
 test('player defeat', async ({ page }, testInfo) => {

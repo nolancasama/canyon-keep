@@ -40,6 +40,23 @@ warehouse workshop, the first deferred §9 reward.
   occupant information.
 - Civilian demolition workers use the existing move-and-hold order at an
   exterior entrance, so they remain outside the completion footprint.
+- The inspection card keeps the loss list beside the order and changes the
+  chosen button to Confirm. The active order uses the card's progress meter
+  and offers cancellation there.
+- Crossed orange tape marks the main entrance. Two boxes beside the door
+  show planted charges. The facade batch follows the standing buildings,
+  so a later notice can overwrite the completion event without leaving a
+  roof behind. The event starts a 1.6-second cloud of expanding dust puffs.
+- Tactical replaces the status badge with an amber progress strip and
+  switches its text to the countdown or hold alert. After demolition the
+  terrain layer alone draws the rubble and any ground cleared since.
+- **Ruin shells follow their rubble** (Claude's review). Wall stubs of
+  collapsed and demolished buildings used to be static facade art, so they
+  stood on cleared tiles that the sim treats as open, walkable lots. That
+  was a visual wall with no collision. They are now drawn per rubble tile in
+  the fixed batch, which already rebuilds on `rubbleRevision`. Rejected:
+  rebuilding the whole facade batch on every rubble change (hitches), and
+  giving stubs collision (it would make "cleared" not mean open).
 
 ## 2026-12-29 — Survival city II: plan assessment (SPEC §19)
 

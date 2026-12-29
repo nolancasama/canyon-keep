@@ -1,6 +1,6 @@
 import { CONFIG } from '../config.js';
 import { survivorNeed } from '../sim/zombie/survival.js';
-import { promptText, needText, useNames, buildingName, vignetteDirection, STATUS, statusLine } from './zombie-survival-view.js';
+import { promptText, needText, useNames, buildingName, demolitionAlert, vignetteDirection, STATUS, statusLine } from './zombie-survival-view.js';
 
 const alternate = { r: 'radio', g: 'secure', c: 'claim' };
 const field = id => document.getElementById('zombie-survival-' + id);
@@ -46,7 +46,8 @@ function statusRows(status) {
   return [
     ['Status', STATUS[status.status]?.word ?? status.status],
     ['Rooms checked', `${status.roomsSeen}/${status.roomsTotal}`],
-    ...(fn ? [['Function', `${fn.text} · ${fn.active ? 'active' : 'when habitable'}`]] : []),
+    ...(fn ? [['Function', fn.text.endsWith(' · Workshop') ? fn.text.replace('Storage +', 'Storage ') :
+      `${fn.text} · ${fn.active ? 'active' : 'when habitable'}`]] : []),
   ];
 }
 
@@ -76,6 +77,11 @@ export class SurvivalHud {
     this.need = this.interaction.querySelector('[data-need]');
     this.hint = view.layer.querySelector('.survival-hint');
     this.hud = view.layer.querySelector('.survival-hud');
+    this.demolitionNotice = document.createElement('span');
+    this.demolitionNotice.dataset.demolitionAlert = '';
+    this.demolitionNotice.setAttribute('role', 'status');
+    this.demolitionNotice.style.color = 'var(--red)';
+    this.hud.append(this.demolitionNotice);
     this.fields = Object.fromEntries([...this.hud.querySelectorAll('[data-objective],[data-hp],[data-stamina],[data-carry],[data-followers],[data-clock]')]
       .map(el => [Object.keys(el.dataset)[0], el]));
     this.card = document.getElementById('zombie-inspection');
@@ -136,7 +142,7 @@ export class SurvivalHud {
   }
 
   inspectCandidate(id) {
-    if (!this.view.canSwitch()) return;
+    if (!this.view.canSwitch() || this.view.state.zombie.city.buildings[id - 1]?.demolished) return;
     const c = this.ui.api.inspectCandidate(id);
     if (!c.ok) return;
     this.view.release();
@@ -158,7 +164,7 @@ export class SurvivalHud {
     const list = document.createElement('ul');
     list.className = 'survival-status-lines';
     for (const line of status.lines) list.append(Object.assign(document.createElement('li'), { textContent: line }));
-    summary.append(list, this.orders(id, status));
+    summary.append(list, this.orders(id, status), this.demolitionSection(id));
     addRows(building, inspectionRows(c));
     addRows(routes, routeRows(c.nearest, c.archetype));
     stats.replaceChildren(summary, building, routes);
@@ -166,6 +172,79 @@ export class SurvivalHud {
     this.setLevel(this.roofs.has(id) ? 'roof' : 'ground');
     this.card.scrollTop = 0;
     this.ui.syncPause();
+  }
+
+  demolitionSection(id) {
+    const api = this.ui.api;
+    const section = document.createElement('div');
+    const heading = document.createElement('h3');
+    const actions = document.createElement('div');
+    actions.className = 'survival-orders';
+    const warnings = document.createElement('ul');
+    warnings.className = 'survival-demolition-warnings';
+    warnings.style.color = 'var(--red)';
+    section.append(heading, warnings, actions);
+    const button = (method, label, click) => {
+      const el = document.createElement('button');
+      el.type = 'button';
+      el.dataset.demolition = method;
+      el.textContent = label;
+      el.addEventListener('click', click);
+      actions.append(el);
+      return el;
+    };
+    const render = () => {
+      const status = api.demolitionStatus(id);
+      const d = status.active;
+      heading.textContent = 'Demolition';
+      actions.replaceChildren();
+      warnings.replaceChildren();
+      if (d) {
+        const manual = d.method === 'manual';
+        const alert = demolitionAlert(d);
+        const label = manual ? 'Dismantling' : d.planted ? 'Charges planted' : 'Placing charges';
+        actions.append(alert ? `${label} · ${alert}` : label);
+        if (!d.planted) {
+          const meter = document.createElement('progress');
+          meter.max = d.required;
+          meter.value = d.progress;
+          meter.setAttribute('aria-label', label);
+          actions.append(meter);
+        }
+        button('cancel', 'Cancel', () => {
+          api.cancelDemolition(id);
+          render();
+        });
+        return;
+      }
+      let confirming = null;
+      const labels = { manual: 'Dismantle', controlled: `Place charges · ${status.controlled.cost} salvage` };
+      for (const [method, label] of Object.entries(labels)) {
+        if (!status[method].ok) {
+          const refusal = document.createElement('span');
+          refusal.textContent = `${label} — ${status[method].reason}`;
+          actions.append(refusal);
+          continue;
+        }
+        const el = button(method, label, () => {
+          if (confirming === method) {
+            const result = api.orderDemolition(id, method);
+            render();
+            if (!result.ok) warnings.append(result.reason);
+            return;
+          }
+          confirming = method;
+          for (const other of actions.querySelectorAll('button'))
+            other.textContent = labels[other.dataset.demolition];
+          el.textContent = 'Confirm';
+          heading.textContent = `Demolition · ${label}`;
+          warnings.replaceChildren(...status.warnings.map(textContent =>
+            Object.assign(document.createElement('li'), { textContent })));
+        });
+      }
+    };
+    render();
+    return section;
   }
 
   // Delegation from the card (SPEC §19.8): soldiers sweep, a civilian
@@ -199,12 +278,24 @@ export class SurvivalHud {
     return box;
   }
 
+  // Inspection and claiming have their own controls. At a marked door,
+  // reserve E for work when one of those actions would mask it.
+  eTarget() {
+    const api = this.ui.api;
+    const target = api.playerInteraction();
+    if (!['inspect', 'claim'].includes(target?.type)) return target;
+    const b = this.view.state.zombie.city.buildings[target.id - 1];
+    if (!b?.demolition || b.demolition.planted) return target;
+    const work = api.playerInteraction(b.demolition.method === 'manual' ? 'dismantle' : 'charges');
+    return work ?? target;
+  }
+
   interact(key) {
     const action = key === 'f' ? this.stairsAction : alternate[key];
-    const target = this.ui.api.playerInteraction(action);
+    const target = action ? this.ui.api.playerInteraction(action) : this.eTarget();
     if (!target || target.type === 'blocked' || target.type === 'claim' && target.reason) return;
     if (target.type === 'inspect') this.inspectCandidate(target.id);
-    else this.ui.api.usePlayer(action ?? true);
+    else this.ui.api.usePlayer(action ?? (['dismantle', 'charges'].includes(target.type) ? target.type : true));
   }
 
   get stairsAction() { return this.view.player.layer ? 'descend' : 'ascend'; }
@@ -213,20 +304,30 @@ export class SurvivalHud {
     const { state, player: p } = this.view;
     const z = state.zombie;
     this.sidebar.hidden = this.view.commander || !p.alive;
-    this.target = this.ui.api.playerInteraction();
+    this.target = this.eTarget();
+    if (this.target?.type === 'dismantle')
+      this.target.name = buildingName(z.city.buildings[this.target.id - 1]);
     this.prompt = promptText(this.target);
+    const alerts = [];
+    for (const b of z.city.buildings) {
+      if (!b.demolition) continue;
+      const alert = demolitionAlert(b.demolition);
+      if (alert) alerts.push(`${buildingName(b)} · ${alert}`);
+    }
+    setText(this.demolitionNotice, alerts.join(' · '));
     this.objectives = this.ui.api.survivalObjectives().join(' · ');
     this.carry = `Carrying ${p.carry.salvage} salvage · ${p.carry.food} food`;
     this.hurt = Math.max(0, 1 - (state.time - (p.hurt?.time ?? -Infinity)) / .6);
     if (z.survivalNotice && z.survivalNotice !== this.notice) {
       this.notice = z.survivalNotice;
-      this.ui.notify(this.notice.text, false, 6000);
+      if (this.notice.text) this.ui.notify(this.notice.text, false, 6000);
     }
     if (!this.sidebar.hidden) {
       setText(this.objective, this.objectives);
       setText(this.vitals, `HP ${Math.ceil(p.hp)}/${p.maxHp} · ${this.carry}`);
       setText(this.tacticalPrompt, this.prompt);
-      setText(this.alert, this.hurt ? 'You are under attack' : '');
+      if (this.hurt) alerts.unshift('You are under attack');
+      setText(this.alert, alerts.join(' · '));
     }
   }
 

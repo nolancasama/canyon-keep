@@ -6,6 +6,11 @@ export const useNames = {
 
 export const buildingName = building => useNames[building.use ?? building.archetype];
 
+export function demolitionAlert(d) {
+  if (d.held) return 'Demolition held — people inside';
+  return d.planted ? `Demolition in ${Math.ceil(d.fuse)} s` : '';
+}
+
 export function needText(need) {
   if (need.waiting) return 'Establish a headquarters first';
   if (need.tiles.length) return `Clear ${need.tiles.length} rubble tiles`;
@@ -23,6 +28,8 @@ export function promptText(target) {
     case 'build': return 'Hold E — Build';
     case 'repair': return 'Hold E — Repair';
     case 'secure': return target.reason ? `G — ${target.reason}` : `Hold G — Secure entrance · ${cost} salvage`;
+    case 'dismantle': return `Hold E — Dismantle ${target.name ?? 'building'}`;
+    case 'charges': return 'Hold E — Place charges';
     case 'mend': return target.reason ? `Barricade damaged — ${target.reason}` : `Hold E — Repair barricade · ${cost} salvage`;
     case 'give': return `E — Give ${need.resource} · ${needText(need)}`;
     case 'contact': return 'E — Contact survivors';
@@ -69,6 +76,7 @@ export const STATUS = {
   habitable: { word: 'Habitable', color: '#7ee39a', icon: '⌂' },
   compromised: { word: 'Compromised', color: '#ff3d6e', icon: '✕' },
   collapsed: { word: 'Collapsed', color: '#6f6a64', icon: '▦' },
+  demolished: { word: 'Demolished', color: '#9aa3a0', icon: '▦' },
 };
 
 export function statusLine(status) {

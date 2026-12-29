@@ -139,6 +139,101 @@ export async function calm(page) {
   await readState(page, () => { window.__game.state.zombie.zombies = []; });
 }
 
+// SPEC §20. Keep a clear sightline from the street to the main entrance.
+export async function demolitionFixture(page, method) {
+  await sandbox(page);
+  await calm(page);
+  const target = await readState(page, async method => {
+    const { graph, W } = await import('/src/sim/zombie/graph.js');
+    const { tiles } = await import('/src/sim/zombie/city-layout.js');
+    const { CONFIG } = await import('/src/config.js');
+    const { state, api: { zombie: api } } = window.__game;
+    const z = state.zombie;
+    const buildings = z.city.buildings.filter(b => b.claimable && b.id !== z.city.refugeId &&
+      b.id !== z.hq.candidateId && !z.survivors.some(g => g.buildingId === b.id));
+    let workshop;
+    if (method === 'controlled') {
+      workshop = buildings.find(b => b.archetype === 'warehouse' &&
+        !tiles(b).some(t => z.rubble[t]) && b.doors.every(d => d.state === 'open'));
+      if (!workshop || !api.debugAddSalvage(500).ok || !api.debugSweepBuilding(workshop.id, true).ok) return null;
+      const entrances = workshop.doors.filter(d => d.kind !== 'interior');
+      if (!entrances.every((_, i) => api.secureBuildingEntrance(workshop.id, i, CONFIG.zombie.survival.secureSeconds).ok) ||
+          api.buildingStatus(workshop.id).status !== 'habitable') return null;
+    }
+    const { walk } = graph(state);
+    const choices = [];
+    for (const b of buildings) {
+      if (b === workshop) continue;
+      const door = b.doors.find(d => d.kind !== 'interior');
+      if (!door || door.state !== 'open' || !walk[door.node]) continue;
+      const step = { n: -W, s: W, e: 1, w: -1 }[door.side];
+      const yaw = { n: Math.PI, s: 0, e: -Math.PI / 2, w: Math.PI / 2 }[door.side];
+      const lane = [0, 1, 2, 3].map(i => door.outside + i * step);
+      if (!lane.every(t => walk[t] && !z.buildingAt[t] && !z.rubble[t])) continue;
+      if (z.caches.some(c => c.amount > 0 &&
+        Math.hypot(c.x - door.outside % W, c.y - Math.floor(door.outside / W)) < 2)) continue;
+      choices.push({ id: b.id, door, yaw, street: lane[3], area: b.w * b.h, work: b.w * b.h * b.floors,
+        center: { x: b.x + b.w / 2, y: b.y + b.h / 2 } });
+    }
+    const choice = choices.sort((a, b) => a.work - b.work)[0];
+    if (!choice || !api.debugSweepBuilding(choice.id, true).ok || !api.revealMap().ok) return null;
+    return api.demolitionStatus(choice.id)[method].ok ? choice : null;
+  }, method);
+  precondition(target, 'a swept building with a clear approach is eligible for ' + method).toBeTruthy();
+  await place(page, target.door.outside, target.yaw, -.2);
+  await pollPrecondition(() => readState(page, () => window.__survival.counts.facadeIds), 'the standing facade is drawn').toContain(target.id);
+  await pollPrecondition(() => readState(page, () => window.__survival.counts.interiorIds), 'the interior is streamed').toContain(target.id);
+  await readState(page, id => window.__zombieUi.perspective.inspectCandidate(id), target.id);
+  await pollPrecondition(() => readState(page, () => window.__survival.inspecting), 'the target card is open').toBe(target.id);
+  const button = inspection(page).locator('[data-demolition="' + method + '"]');
+  await precondition(button, 'the demolition method is available').toBeEnabled();
+  await button.click();
+  return target;
+}
+
+export async function confirmDemolition(page, target, method) {
+  const button = inspection(page).locator('[data-demolition="' + method + '"]');
+  await precondition(button, 'the card is awaiting confirmation').toHaveText('Confirm');
+  await button.click();
+  await pollPrecondition(() => readState(page, id => window.__game.api.zombie.demolitionStatus(id).active?.method, target.id),
+    'the demolition order is active').toBe(method);
+  const close = page.locator('#zombie-inspection-close');
+  await precondition(close, 'the active card can close').toBeEnabled();
+  await close.click();
+  await pollPrecondition(() => readState(page, () => window.__game.api.zombie.pauseState().paused),
+    'the simulation is running after inspection').toBe(false);
+  const type = method === 'manual' ? 'dismantle' : 'charges';
+  await pollPrecondition(() => readState(page, type => window.__game.api.zombie.playerInteraction(type)?.id, type),
+    'the marked entrance is within reach').toBe(target.id);
+  await expect(page.locator('.commander-prompt')).toContainText(method === 'manual' ? /Dismantle / : /Place charges/);
+}
+
+export async function workDemolition(page, target) {
+  // Sample the E action and advance only the remaining labour in simulation time.
+  await page.keyboard.down('e');
+  try {
+    await pollPrecondition(() => readState(page, id => {
+      const { player, playerInput } = window.__game.state.zombie;
+      return ['dismantle', 'charges'].includes(playerInput.action) || player.work?.id === id;
+    }, target.id), 'the player is holding E at the entrance').toBe(true);
+    return await readState(page, id => {
+      const api = window.__game.api.zombie;
+      const active = api.demolitionStatus(id).active;
+      if (active && !active.planted) api.step(active.required - active.progress + .1);
+      return api.demolitionStatus(id).active?.planted ?? api.buildingStatus(id).status === 'demolished';
+    }, target.id);
+  } finally {
+    await page.keyboard.up('e');
+  }
+}
+
+export async function demolitionMap(page, target) {
+  await page.keyboard.press('Tab');
+  await pollPrecondition(() => readState(page, () => window.__survival.view), 'the Tactical map is active').toBe('tactical');
+  await readState(page, center => window.__zombieUi.centerOn(center), target.center);
+  await pollPrecondition(() => readState(page, () => !!window.__survival.marker), 'the Tactical player is drawn').toBe(true);
+}
+
 export async function encounter(page) {
   await sandbox(page);
   const node = await readState(page, async () => {

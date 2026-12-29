@@ -1,8 +1,9 @@
 import { expect, test } from '@playwright/test';
 import { action, canvas, clickTile, pollPrecondition, precondition, readState } from './helpers.js';
 import {
-  calm, defeat, encounter, group, inspect, inspection, openTitle, place, player, prompt,
-  ready, recruit, restart, sandbox, startSurvival, swing, use
+  calm, confirmDemolition, defeat, demolitionFixture, demolitionMap, encounter, group, inspect,
+  inspection, openTitle, place, player, prompt, ready, recruit, restart, sandbox, startSurvival,
+  swing, use, workDemolition
 } from './zombie-survival-helpers.js';
 
 const view = page => readState(page, () => window.__survival.view);
@@ -336,6 +337,53 @@ test('G secures a cleared building and a broken barricade compromises it with a 
   await pollPrecondition(() => view(page), 'the Tactical view is active').toBe('tactical');
   await expect.poll(() => readState(page, () => window.__survival.counts.badges ?? 0)).toBeGreaterThan(0);
   await expect.poll(() => readState(page, () => window.__survival.counts.statuses?.compromised ?? 0)).toBe(1);
+});
+
+test('dismantling needs confirmation and removes the facade and interior before the Tactical rubble view', async ({ page }) => {
+  const target = await demolitionFixture(page, 'manual');
+  const status = () => readState(page, id => window.__game.api.zombie.demolitionStatus(id), target.id);
+  expect((await status()).active).toBeNull();
+  const warnings = inspection(page).locator('.survival-demolition-warnings li');
+  await expect(warnings).toHaveText((await status()).warnings);
+  await confirmDemolition(page, target, 'manual');
+  expect(await workDemolition(page, target)).toBe(true);
+  await pollPrecondition(() => readState(page, id => window.__game.api.zombie.buildingStatus(id).status, target.id),
+    'the simulated building has been demolished').toBe('demolished');
+  const counts = () => readState(page, () => window.__survival.counts);
+  await expect.poll(async () => (await counts()).facadeIds).not.toContain(target.id);
+  expect((await counts()).interiorIds).not.toContain(target.id);
+  await demolitionMap(page, target);
+  await expect.poll(async () => (await counts()).demolished?.[target.id]).toBe(target.area);
+  expect((await counts()).demolition[target.id]).toBeUndefined();
+});
+
+test('a planted fuse holds while the player is inside and resumes outside', async ({ page }) => {
+  const target = await demolitionFixture(page, 'controlled');
+  await confirmDemolition(page, target, 'controlled');
+  const active = () => readState(page, id => window.__game.api.zombie.demolitionStatus(id).active, target.id);
+  expect(await workDemolition(page, target)).toBe(true);
+  await pollPrecondition(active, 'the charges are planted with time left on the fuse').toMatchObject({
+    planted: true, held: false, fuse: expect.any(Number)
+  });
+  await expect(page.locator('.survival-hud [data-demolition-alert]')).toContainText(/Demolition in \d+ s/);
+  await place(page, target.door.node, target.yaw);
+  await pollPrecondition(() => readState(page, () => {
+    const { player, buildingAt } = window.__game.state.zombie;
+    return buildingAt[player.node];
+  }), 'the player is inside the marked building').toBe(target.id);
+  await expect.poll(active).toMatchObject({ held: true });
+  await expect(page.locator('.survival-hud [data-demolition-alert]')).toContainText('Demolition held — people inside');
+  const { fuse } = await active();
+  precondition(fuse, 'the held fuse has time left').toBeGreaterThan(0);
+  const elapsed = await readState(page, () => {
+    const game = window.__game, before = game.state.time;
+    game.api.zombie.step(1);
+    return game.state.time - before;
+  });
+  precondition(elapsed, 'simulation time advanced with the player inside').toBeGreaterThan(.9);
+  expect((await active()).fuse).toBe(fuse);
+  await place(page, target.door.outside, target.yaw);
+  await expect.poll(async () => (await active())?.fuse).toBeLessThan(fuse);
 });
 
 test('the defeat card restores the opening checkpoint', async ({ page }) => {
