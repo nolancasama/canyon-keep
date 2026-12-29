@@ -118,6 +118,7 @@ export function setRubbleTile(state, x, y, rubble) {
   z.rubble[tile] = value;
   // A cleared wreck is gone for good (DESIGN_DECISIONS 2026-12-21, E).
   if (!value && z.wrecks?.[tile]) z.wrecks[tile] = 0;
+  if (!value && z.demolitionRubble) delete z.demolitionRubble[tile];
   z.rubbleRevision = (z.rubbleRevision ?? 0) + 1;
   // Rubble under a heap adds to its ramp height (SPEC §16.31). With bodies
   // on or beside the tile, ramps may appear or vanish: rebuild topology.

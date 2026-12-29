@@ -65,7 +65,8 @@ function spanSupports(state, bp) {
     if (height === span.height) continue;
     if (span.type !== 'bridge' || height !== span.height + 1 ||
         !bp.pieces.some(p => Math.abs(p.x - x) + Math.abs(p.y - y) === 1 &&
-          p.cost >= CONFIG.zombie.prices.bridge + CONFIG.zombie.bridgeLandingCost)) return null;
+          p.cost >= (CONFIG.zombie.prices.bridge + CONFIG.zombie.bridgeLandingCost) *
+            (state.zombie.city ? CONFIG.zombie.survival.city.functions.workshopCostFactor : 1))) return null;
   }
   return Math.min(...heights) === span.height ? [...ids] : null;
 }

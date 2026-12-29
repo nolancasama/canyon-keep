@@ -6,6 +6,10 @@ import { random } from '../rng.js';
 import { isRubble, cityReserved } from './terrain.js';
 
 const E = () => CONFIG.zombie.economy;
+// A single habitable warehouse supplies the workshop, including an HQ warehouse.
+export const constructionCost = (state, cost) => cost == null ? cost : cost *
+  (state?.zombie?.city?.buildings.some(b => b.archetype === 'warehouse' && b.claimable && b.status === 'habitable')
+    ? CONFIG.zombie.survival.city.functions.workshopCostFactor : 1);
 const buildingSize = type => type==='farm'?E().farmSize:2;
 export const isBuilding = s => ['house','farm','granary'].includes(s?.type);
 export const standing = s => !s.destroyed && s.hp > 0;
@@ -31,7 +35,7 @@ export function rotateHouseLadder(state,s,dir) {
   return {ok:true,dir,id:ladder.id};
 }
 export function previewBuilding(state,type,x,y,options={}) {
-  const cost=E().prices[type], fail=reason=>({ok:false,reason,cost}), free=options?.starting===true;
+  const cost=constructionCost(state,E().prices[type]), fail=reason=>({ok:false,reason,cost}), free=options?.starting===true;
   if(state.phase!=='live') return fail('Live campaign only');
   if(!isBuilding({type})) return fail('Choose a settlement building');
   if(!Number.isInteger(x)||!Number.isInteger(y)) return fail('Unbuildable ground');

@@ -9,6 +9,7 @@ import { syncGarrison } from './garrison.js';
 import { orderCivilian, setPath, walk } from './work.js';
 import { stockCapacity } from './economy.js';
 import { secureDoor, stepClearance } from './clearance.js';
+import { stepDemolition } from './demolition.js';
 
 const rules = () => CONFIG.zombie.survival;
 const fail = reason => ({ ok: false, reason });
@@ -405,6 +406,7 @@ export function stepSurvival(state, dt) {
   }
   if (z.secureOrders.length) workEntrances(state, dt);
   stepClearance(state, dt);
+  stepDemolition(state, dt);
   if (p.carry.food || p.carry.salvage) z.suppliesFound = true;
   if (z.hq.established && !z.fortifiedWall &&
       (z.structures.some(s => s.type === 'wall' && s.hp > 0) || z.blueprints.some(b => b.type === 'wall'))) z.fortifiedWall = true;

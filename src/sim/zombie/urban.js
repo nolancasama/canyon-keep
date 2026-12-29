@@ -42,6 +42,8 @@ export function wreckAt(state, tile) {
  */
 export function clearPayout(state, tile) {
   const wreck = wreckAt(state, tile), z = state.zombie;
+  const demolition = z.demolitionRubble?.[tile];
+  if (demolition) return CONFIG.zombie.survival.city.demolition.rubbleSalvage[demolition];
   if (wreck) return rules().wrecks[wreck.kind].scrap;
   if ((z.urbanVersion ?? 1) >= 2 && z.roads?.[tile] && noise(z.terrainSeed ?? 0, tile, 0xa1) >= rules().roadScrapShare) return 0;
   return CONFIG.zombie.rubbleSalvage;

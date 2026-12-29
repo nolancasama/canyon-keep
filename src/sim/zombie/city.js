@@ -213,12 +213,13 @@ export function refreshEdges(state) {
   invalidate(state);
 }
 
-function indexCity(state) {
+export function indexCity(state) {
   const z = state.zombie;
   z.buildingAt = new Uint16Array(N);
   z.props = new Uint8Array(N);
   z.windows = new Uint8Array(N);
   for (const b of z.city.buildings) {
+    if (b.demolished) continue;
     for (const node of tiles(b)) {
       if (z.buildingAt[node] || z.roads[node]) throw new Error('Overlapping city buildings');
       z.buildingAt[node] = b.id;
@@ -252,7 +253,15 @@ export function restoreCity(state) {
         ['w', 'h', 'floors'].some(k => b[k] < spec[k][0] || b[k] > spec[k][1]) ||
         b.height !== (spec.doubleHeight ? 2 : b.floors) * CONFIG.zombie.keepHeight / 3 ||
         (b.archetype === 'shop' ? !['grocery', 'hardware'].includes(b.use) : b.use !== b.archetype) ||
-        !Array.isArray(b.doors)) invalid();
+        !Array.isArray(b.doors) ||
+        b.demolished !== undefined && (!['manual', 'controlled'].includes(b.demolished) || b.claimable)) invalid();
+    const d = b.demolition, demolitionRules = rules().demolition;
+    if (b.demolitionProgress !== undefined && (!Number.isFinite(b.demolitionProgress) || b.demolitionProgress < 0 ||
+        b.demolitionProgress > demolitionRules.secondsPerTileStorey * area(b) * b.floors) ||
+        d !== undefined && d !== null && (!b.claimable || !['manual', 'controlled'].includes(d.method) ||
+          d.required !== (d.method === 'manual' ? demolitionRules.secondsPerTileStorey * area(b) * b.floors : demolitionRules.plantSeconds) ||
+          !Number.isFinite(d.progress) || d.progress < 0 || d.progress > d.required || typeof d.planted !== 'boolean' ||
+          d.fuse !== null && (!Number.isFinite(d.fuse) || d.fuse < 0))) invalid();
     if (!b.claimable) {
       if (b.doors.length) invalid();
       continue;
@@ -281,6 +290,16 @@ export function restoreCity(state) {
     b.layout = layout;
   }
   if (cacheIndex !== z.caches.length || !z.city.buildings[z.city.refugeId - 1]?.claimable) invalid();
+  if (z.demolitionRubble !== undefined) {
+    if (!z.demolitionRubble || typeof z.demolitionRubble !== 'object' || Array.isArray(z.demolitionRubble)) invalid();
+    const demolishedTiles = new Map();
+    for (const b of z.city.buildings) if (b.demolished) for (const tile of tiles(b)) demolishedTiles.set(tile, b.demolished);
+    for (const [key, method] of Object.entries(z.demolitionRubble)) {
+      const tile = Number(key);
+      if (!Number.isInteger(tile) || String(tile) !== key || tile < 0 || tile >= N ||
+          !z.rubble[tile] || demolishedTiles.get(tile) !== method) invalid();
+    }
+  }
   indexCity(state);
 }
 

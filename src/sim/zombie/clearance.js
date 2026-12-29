@@ -134,8 +134,9 @@ export function refreshStatuses(state) {
 }
 
 function lines(z, b, status) {
-  const out = [], total = rooms(b).length, seen = seenRooms(b), doors = exterior(b);
+  if (status === 'demolished') return ['Demolished'];
   if (status === 'collapsed') return ['Collapsed — salvage only'];
+  const out = [], total = rooms(b).length, seen = seenRooms(b), doors = exterior(b);
   if (status === 'compromised') out.push('Security lost — clear the building again');
   if (!b.cleared && seen < total) out.push(`Unexplored rooms remain (${total - seen})`);
   if (!b.cleared && b.hostileSeen) out.push('Hostile activity detected');
@@ -155,7 +156,7 @@ function functionOf(z, b, status) {
   if (!kind || !b.claimable) return null;
   const value = functionValue(b, kind);
   const active = status === 'habitable' && !(isHQ(z, b) && z.hq.established);
-  const text = kind === 'housing' ? `Housing +${value}` : kind === 'storage' ? `Storage +${value}` : `Lookout ${value} m`;
+  const text = kind === 'housing' ? `Housing +${value}` : kind === 'storage' ? `Storage +${value}${b.archetype === 'warehouse' && status === 'habitable' ? ' · Workshop' : ''}` : `Lookout ${value} m`;
   return { kind, value, active, text: isHQ(z, b) && z.hq.established ? `${text} (headquarters)` : text };
 }
 
@@ -173,9 +174,10 @@ function functionValue(b, kind) {
 // Totals of habitable buildings other than the established HQ (whose own
 // stats already apply). Suspended while a building is not habitable.
 export function settlementFunctions(state) {
-  const z = state.zombie, out = { housing: 0, storage: 0, lookouts: [] };
+  const z = state.zombie, out = { housing: 0, storage: 0, lookouts: [], workshop: false };
   if (!z.city) return out;
   for (const b of z.city.buildings) {
+    if (b.claimable && b.status === 'habitable' && b.archetype === 'warehouse') out.workshop = true;
     if (b.status !== 'habitable' || isHQ(z, b) && z.hq.established) continue;
     const kind = FUNCTIONS[b.archetype];
     if (kind === 'housing' || kind === 'storage') out[kind] += functionValue(b, kind);
@@ -191,7 +193,7 @@ export function settlementFunctions(state) {
 export function buildingStatus(state, id) {
   const z = state.zombie, b = buildingById(z, id);
   if (!b) return null;
-  const status = b.claimable ? (b.status ?? statusOf(z, b)) : 'collapsed';
+  const status = b.claimable ? (b.status ?? statusOf(z, b)) : b.demolished ? 'demolished' : 'collapsed';
   const entrances = b.claimable ? exterior(b).map((d, index) => ({ index, x: d.x, y: d.y, side: d.side, state: d.state,
     hp: d.hp ?? null, maxHp: d.maxHp ?? null, secured: closed(d), progress: d.progress ?? 0 })) : [];
   return { id, archetype: b.archetype, name: buildingName(b), status, lines: lines(z, b, status),
@@ -306,6 +308,20 @@ export function noise(state, x, y) {
     woken++;
   }
   return woken;
+}
+
+// A controlled blast wakes nearby indoor zombies and attracts awake zombies.
+export function blastNoise(state, x, y) {
+  const r = CONFIG.zombie.survival.city.demolition, node = Math.floor(y) * W + Math.floor(x);
+  for (const a of state.zombie.zombies) {
+    if (!(a.hp > 0)) continue;
+    const distance = Math.hypot(a.x - x, a.y - y);
+    const home = buildingById(state.zombie, a.home);
+    const homeDistance = home && Math.hypot(Math.max(home.x - x, 0, x - (home.x + home.w)), Math.max(home.y - y, 0, y - (home.y + home.h)));
+    if (a.dormant && home?.claimable && homeDistance <= r.blastWakeRadius) { delete a.dormant; delete a.idleSince; }
+    if (!a.dormant && distance <= r.blastCallRadius)
+      a.survivalTarget = { id: null, since: null, lastContact: state.time, node };
+  }
 }
 
 // --- Delegated clearance -------------------------------------------------------

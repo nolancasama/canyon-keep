@@ -34,6 +34,13 @@ warehouse workshop, the first deferred §9 reward.
   T-junctions (they need a larger map), plus the medical, school and
   supermarket-hauling functions (each needs a new economy hook).
 
+**Decided during implementation:**
+- Demolition completion uses the existing Survival notice channel for its
+  one-shot event; the event carries the footprint and method, never hidden
+  occupant information.
+- Civilian demolition workers use the existing move-and-hold order at an
+  exterior entrance, so they remain outside the completion footprint.
+
 ## 2026-12-29 — Survival city II: plan assessment (SPEC §19)
 
 The user's 16-section plan "Dense City, Enterable Interiors, Building

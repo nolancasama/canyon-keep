@@ -355,6 +355,11 @@ CONFIG.zombie = {
         barricadeHp: 120, barricadeDps: 6, repairSeconds: 2, repairCost: 3,
         lookoutRadius: 10, lookoutPerStorey: 1.5,
       },
+      demolition: {
+        secondsPerTileStorey: 1.5, chargeSalvage: 20, plantSeconds: 6, fuseSeconds: 10,
+        blastWakeRadius: 20, blastCallRadius: 24, rubbleSalvage: { manual: 3, controlled: 1 },
+      },
+      functions: { workshopCostFactor: 0.8 },
       // Land use (DESIGN_DECISIONS 2026-12-29): lots ranked by smooth seeded
       // noise; the lowest `industrialShare` and the highest `commercialShare`
       // share form those districts. Weights choose among archetypes that fit.

@@ -10,6 +10,7 @@ import { noise, secureDoor, secureReason, repairBarricade, repairReason, buildin
 import { claimHQ, claimReason, secureEntrance, contactSurvivor, radioReveal, deposit, inspectCandidate, survivorNeed, survivorReady } from './survival.js';
 import { citySight } from './city-edges.js';
 import { refreshEdges } from './city.js';
+import { demolitionWork } from './demolition.js';
 
 const settings = CONFIG.zombie.commander;
 const rules = () => CONFIG.zombie.survival.player;
@@ -351,6 +352,7 @@ function buildingInteractions(state, action, offer) {
   if (p.layer) return;
   for (const candidate of z.candidates) {
     const b = z.city.buildings[candidate.id - 1], home = b.id === z.hq.candidateId;
+    if (!b.claimable) continue;
     if (action === 'claim' && current === b.id && !home && !z.hq.established)
       offer('claim', b.id, p, 0, 0, { reason: claimReason(state, b.id) });
     for (const door of b.doors) {
@@ -361,6 +363,10 @@ function buildingInteractions(state, action, offer) {
       if (facing && door.state === 'jammed') offer('force', doorKey(door), point, city.forceSeconds, 0, { reason: door.reason });
       if (facing && door.state === 'blocked') offer('blocked', doorKey(door), point, 0, 0, { reason: door.reason });
       if (door.kind === 'interior') continue;
+      if (p.node === door.outside && b.demolition && !b.demolition.planted) {
+        const d = b.demolition, type = d.method === 'manual' ? 'dismantle' : 'charges';
+        offer(type, b.id, point, d.required, d.progress);
+      }
       if (home && action === 'radio') offer('radio', b.id, point);
       if (!facing && !action) continue;
       // Any secured building: the player squeezes through its barricade.
@@ -441,7 +447,7 @@ export function playerInteraction(state, action) {
   return choices.find(t => p.work?.type === t.type && p.work.id === t.id) ?? choices[0] ?? null;
 }
 const PRIORITY = { contact: 0, give: 0, follow: 0, force: 1, blocked: 1, deliver: 2, search: 3, secure: 3, mend: 4, claim: 4,
-  build: 5, repair: 5, clear: 5, pass: 6, ascend: 7, descend: 7, inspect: 8, radio: 9 };
+  build: 5, repair: 5, clear: 5, pass: 6, ascend: 7, descend: 7, inspect: 8, radio: 9, dismantle: 10, charges: 10 };
 
 function useDoor(state, target) {
   const z = state.zombie, p = z.player;
@@ -475,6 +481,10 @@ function tickWork(state, dt, repair) {
     return;
   }
   work.elapsed += dt;
+  if (work.type === 'dismantle' || work.type === 'charges') {
+    if (!demolitionWork(state, work.id, dt)) p.work = null;
+    return;
+  }
   if (work.type === 'secure' || work.type === 'mend') {
     const b = buildingById(z, target.buildingId);
     const outside = b.doors.filter(d => d.kind !== 'interior'), door = outside.find(d => doorKey(d) === work.id);

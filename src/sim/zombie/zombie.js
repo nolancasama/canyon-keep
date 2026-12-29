@@ -2,6 +2,7 @@ import { CONFIG } from '../../config.js';
 import { createPlayer, stepPlayer, setPlayerInput, playerInteraction, usePlayer, swingPlayer } from './player.js';
 import { startSurvival, stepSurvival, survivalObjectives, inspectCandidate, orderSecureEntrance, restoreHeadquarters } from './survival.js';
 import { buildingStatus, secureBuildingEntrance, orderSecureBuildingEntrance, repairBarricade, orderClearBuilding, pendingClearMoves, refreshStatuses } from './clearance.js';
+import { demolitionStatus, orderDemolition, cancelDemolition, orderDismantle } from './demolition.js';
 import { restoreCity } from './city.js';
 import { encounterAnnouncement } from '../../data/zombie/sieges.js';
 import { ZOMBIE_MAP } from '../../data/zombie/map.js';
@@ -27,7 +28,7 @@ import { inspectZombie, navigationOverlay } from './diagnostics.js';
 import { zoneApi, loadZones, resetZones } from './zones.js';
 import { commandApi, loadCommand } from './command.js';
 import { stepOrders, warnGates, resetOrders, noteManual, soundAlarm, groupFallBack } from './orders.js';
-import { isBuilding, buildings, previewBuilding, placeBuilding, rotateHouseLadder, placeStartingSettlement } from './buildings.js';
+import { isBuilding, buildings, previewBuilding, placeBuilding, rotateHouseLadder, placeStartingSettlement, constructionCost } from './buildings.js';
 import { footprintOccupancy, applyFootprintMoves } from './occupancy.js';
 import { initializeEconomy, validateEconomy, recruitmentCheck, spendFood, harvest, projectedHarvest, civilianPopulation, housing, stockCapacity } from './economy.js';
 import { clearHistory, constructionHistory, forgetSoldierMoves, investment, logisticsPreview, migrateConstruction, refundOf, replayConstruction, selectDemolition, spanPieces, structurePieces, transact, validateInvestments } from './construction.js';
@@ -211,7 +212,7 @@ function repairCheck(state,s) {
     // must not create a landing on an end that never paid for one.
     if(s.type==='bridge') for(const anchor of s.anchors) {
       const end=spanOf(state,s).find(p=>Math.abs(p.x-anchor.x)+Math.abs(p.y-anchor.y)===1);
-      if(pieceHeight(at(state,anchor.x,anchor.y))===height+1&&(!end||end.cost<rules().prices.bridge+rules().bridgeLandingCost)) return fail('Stored span has no paid landing at this anchor');
+      if(pieceHeight(at(state,anchor.x,anchor.y))===height+1&&(!end||end.cost<(rules().prices.bridge+rules().bridgeLandingCost)*(state.zombie.city?rules().survival.city.functions.workshopCostFactor:1))) return fail('Stored span has no paid landing at this anchor');
     }
   }
   // A walkway span between pillars needs something to rest on (SPEC §16.24).
@@ -1185,7 +1186,7 @@ export function zombieApi(getState,setState,returnToTitle) {
       state.salvage-=check.cost;z.structures.push(s);return {ok:true,id:s.id,cost:check.cost};
   }
   const api={
-    price:type=>Object.hasOwn(rules().economy.prices,type)?rules().economy.prices[type]:Object.hasOwn(rules().prices,type)?rules().prices[type]:null,
+    price:type=>constructionCost(getState(),Object.hasOwn(rules().economy.prices,type)?rules().economy.prices[type]:Object.hasOwn(rules().prices,type)?rules().prices[type]:null),
     preview:run(previewPiece),
     place:construct('build',placePiece),
     setStairDir:run((state,id,dir)=>{
@@ -1603,6 +1604,8 @@ export function zombieApi(getState,setState,returnToTitle) {
     buildingStatuses:read(state=>state.zombie.city?state.zombie.city.buildings.map(b=>buildingStatus(state,b.id)):[]),
     secureBuildingEntrance:run(secureBuildingEntrance),
     orderSecureBuildingEntrance:run(orderSecureBuildingEntrance),
+    demolitionStatus:read(demolitionStatus), orderDemolition:run(orderDemolition),
+    cancelDemolition:run(cancelDemolition), orderDismantle:run(orderDismantle),
     repairBarricade:run(repairBarricade),
     orderClearBuilding:run((state,ids,id)=>orderClearBuilding(state,ids,id,(s,group,x,y,layer)=>manual(s,group,groupMove(s,group,x,y,layer,false)))),
     refreshBuildingStatuses:run(state=>{if(state.zombie.city) refreshStatuses(state);return true;}),
@@ -1729,7 +1732,7 @@ export function zombieApi(getState,setState,returnToTitle) {
   // anchors or on the first open tile; anchors are found one tile beyond.
   function bridge(state,x0,y0,x1,y1,record,type='bridge') {
     const anchoredAt=(x,y)=>anchorAt(state,x,y,plannedAt);
-    const price=rules().prices[type],maxSpan=type==='drawbridge'?rules().drawbridgeMaxSpan:rules().bridgeMaxSpan,none={ok:false,tiles:[],cost:0,anchors:[],landing:null,groundClear:true};
+    const price=constructionCost(state,rules().prices[type]),maxSpan=type==='drawbridge'?rules().drawbridgeMaxSpan:rules().bridgeMaxSpan,none={ok:false,tiles:[],cost:0,anchors:[],landing:null,groundClear:true};
     if(!prep(state)) return {...none,reason:'Live campaign only'};
     if(!isSpan({type})) return {...none,reason:'Unknown bridge type'};
     const locked=lockedTool(state,type);if(locked) return {...none,...locked};
@@ -1765,7 +1768,7 @@ export function zombieApi(getState,setState,returnToTitle) {
         const high=ends[heights[0]>heights[1]?0:1],near=span.find(p=>Math.abs(p.x-high.x)+Math.abs(p.y-high.y)===1);
         if(near) {
           const dir=near.x<high.x?'w':near.x>high.x?'e':near.y<high.y?'n':'s';
-          landing={x:high.x,y:high.y,dir,cost:rules().bridgeLandingCost};
+          landing={x:high.x,y:high.y,dir,cost:constructionCost(state,rules().bridgeLandingCost)};
           tiles.find(t=>t.x===near.x&&t.y===near.y).cost+=landing.cost;
         }
       }
