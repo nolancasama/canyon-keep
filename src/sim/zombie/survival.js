@@ -1,8 +1,10 @@
 import { CONFIG } from '../../config.js';
 import { createRng, random } from '../rng.js';
-import { W, N, graph, centerOf, doorNodes, invalidate } from './graph.js';
-import { generateUrban } from './urban.js';
-import { generateFertile, isFertile, raiseSiteBuildings, setRubbleTile } from './terrain.js';
+import { W, N, centerOf, nodeOf, doorNodes, invalidate, routeDistances, approachNodes } from './graph.js';
+import { generateCity, refreshEdges } from './city.js';
+import { citySight } from './city-edges.js';
+import { zombieVisible } from './fog.js';
+import { isFertile } from './terrain.js';
 import { syncGarrison } from './garrison.js';
 import { orderCivilian, setPath, walk } from './work.js';
 import { stockCapacity } from './economy.js';
@@ -10,96 +12,57 @@ import { stockCapacity } from './economy.js';
 const rules = () => CONFIG.zombie.survival;
 const fail = reason => ({ ok: false, reason });
 const distance = (a, b) => Math.hypot(a.x - b.x, a.y - b.y);
-const tile = (x, y, layer = 0) => ({ x, y, node: y * W + x + layer * N });
-const pick = (rng, options) => options[Math.floor(random(rng) * options.length)];
 const integer = (rng, min, max) => min + Math.floor(random(rng) * (max - min + 1));
-const center = site => ({ x: site.x + site.w / 2, y: site.y + site.h / 2 });
-const sides = ({ x, y }) => [
-  tile(x + 1, y + 3), tile(x - 1, y + 1), tile(x + 1, y - 1), tile(x + 3, y + 1)
-];
+const cityRules = () => rules().city;
+const entrances = building => building.doors.filter(d => d.kind !== 'interior');
+const buildingOf = (z, id) => z.city.buildings.find(b => b.id === id);
 
-function candidate(site, rng) {
-  const r = rules();
+export function buildingStats(building) {
+  const rate = cityRules().hq[building.archetype], { rooms, windows } = building.layout;
+  const flats = rooms.filter(room => room.kind === 'flat').length;
+  const housing = rate.housing ?? (rate.perFlat ? flats * rate.perFlat : rooms.length * rate.perRoom);
   return {
-    id: site.building, archetype: site.use, x: site.x, y: site.y, w: site.w, h: site.h,
-    door: sides(site)[0], hatch: tile(site.x + 1, site.y + 2, 1),
-    condition: site.use === 'refuge' ? 1 : r.conditionMin + random(rng) * (r.conditionMax - r.conditionMin),
-    inspected: false, claimed: false
+    housing, storage: building.w * building.h * rate.storage,
+    windowPosts: Math.min(rate.posts, windows.length * (building.floors - 1)),
+    vision: (building.floors - 1) * cityRules().inspection.visionPerStorey,
   };
 }
 
-function headquarters(site, choice) {
-  const stats = rules().hq[choice.archetype];
-  const entrances = sides(site).slice(0, stats.entrances)
-    .map((point, index) => ({ ...point, index, progress: 0, secured: false }));
-  return { ...stats, entrances, archetype: choice.archetype, candidateId: choice.id, established: false };
+function candidate(building) {
+  const { id, archetype, use, x, y, w, h, floors, condition, height } = building;
+  const door = entrances(building)[0], stair = building.layout.stair;
+  return { id, archetype, use, x, y, w, h, floors, height, condition,
+    door: { x: door.x, y: door.y, node: door.node, outside: door.outside, side: door.side },
+    hatch: { x: stair % W, y: Math.floor(stair / W), node: stair + N },
+    inspected: false, claimed: false };
 }
 
-// An active footprint belongs to the keep graph. Keep the original site and
-// its pieces together so moving the anchor restores the exact old building.
-function takeSite(state, choice) {
-  const z = state.zombie;
-  const site = z.sites.find(s => s.building === choice.id);
-  const pieces = z.structures.filter(s => s.building === choice.id);
-  z.sites = z.sites.filter(s => s !== site);
-  z.structures = z.structures.filter(s => s.building !== choice.id);
-  z.standbySite = { site, pieces };
-  z.hq = headquarters(site, choice);
+function anchor(state, choice) {
+  const z = state.zombie, building = buildingOf(z, choice.id), k = z.keep;
+  const doors = entrances(building);
+  doors.forEach((door, index) => Object.assign(door, { index, progress: 0, secured: door.state === 'blocked' }));
+  const { x, y, w, h } = building;
+  const share = building.condition === 'damaged' ? cityRules().inspection.damagedHpShare : 1;
+  Object.assign(k, { x, y, w, h, hp: choice.hp ?? Math.round(k.maxHp * share),
+    door: { ...choice.door, stair: building.layout.stair, hp: k.door.hp, maxHp: k.door.maxHp } });
   choice.claimed = true;
-  for (const piece of pieces) setRubbleTile(state, piece.x, piece.y, false);
-  for (const point of z.hq.entrances) setRubbleTile(state, point.x, point.y, false);
+  z.hq = { ...buildingStats(building), entrances: doors, archetype: building.archetype,
+    candidateId: choice.id, established: false };
   z.structureRevision++;
   invalidate(state);
 }
 
-function addCaches(state, site, occupied) {
-  const z = state.zombie;
-  const points = [];
-  for (const corner of [0, 2]) {
-    points.push(tile(site.x + corner, site.y + 3), tile(site.x + 3, site.y + corner),
-      tile(site.x + corner, site.y - 1), tile(site.x - 1, site.y + corner));
-  }
-  const available = points.filter(point => !occupied.has(point.node));
-  for (const [index, spec] of (rules().caches[site.use] ?? []).entries()) {
-    const { x, y, node } = available[index];
-    occupied.add(node);
-    z.caches.push({ ...spec, id: state.nextId++, buildingId: site.building, x, y, seen: false });
-  }
-}
-
-function groupAt(state, site, index, rng, occupied) {
-  const z = state.zombie, r = rules(), origin = center(z.keep);
-  const situation = ['trapped', 'hungry', 'injured', pick(rng, ['trapped', 'hungry']), 'holdout'][index];
+function groupAt(state, placement, index, rng) {
+  const r = rules(), { node, buildingId, tiles } = placement;
+  const situation = ['trapped', 'hungry', 'injured', tiles.length ? 'trapped' : 'hungry', 'holdout'][index];
   const clue = ['SOS', 'flashlight', 'smoke', 'flashlight', 'smoke'][index];
-  const points = sides(site).filter(point => !occupied.has(point.node))
-    .sort((a, b) => distance(centerOf(a.node), origin) - distance(centerOf(b.node), origin));
-  const door = index === 0 ? points.find(p => {
-    const d = distance(centerOf(p.node), origin);
-    return d >= r.firstMin && d <= r.firstMax;
-  }) : points[0];
-  const need = { resource: null, amount: 0, tiles: [] };
-  if (situation === 'trapped') {
-    const count = integer(rng, r.rubbleMin, r.rubbleMax);
-    const dx = door.x - site.x - 1, dy = door.y - site.y - 1;
-    const offsets = [[0, 0], [dy / 2, dx / 2], [-dy / 2, -dx / 2], [dx / 2, dy / 2]];
-    for (const [x, y] of offsets) {
-      const p = tile(door.x + x, door.y + y);
-      if (occupied.has(p.node) || !graph(state).walk[p.node]) continue;
-      setRubbleTile(state, p.x, p.y, true);
-      occupied.add(p.node);
-      need.tiles.push(p.node);
-      if (need.tiles.length === count) break;
-    }
-  } else if (situation === 'hungry') {
-    Object.assign(need, { resource: 'food', amount: r.needFood });
-  } else if (situation === 'injured') {
-    Object.assign(need, { resource: 'salvage', amount: r.injuredSalvage });
-  }
-  occupied.add(door.node);
+  const need = { resource: null, amount: 0, tiles };
+  if (situation === 'hungry') Object.assign(need, { resource: 'food', amount: r.needFood });
+  if (situation === 'injured') Object.assign(need, { resource: 'salvage', amount: r.injuredSalvage });
   const size = situation === 'holdout' ? r.holdoutSize : integer(rng, r.groupMin, r.groupMax);
   return {
     id: state.nextId++, name: ['The Millers', 'Market crew', 'Night shift', 'The Parkers', 'North patrol'][index],
-    size, ...centerOf(door.node), node: door.node, buildingId: site.building, situation, need, clue,
+    size, ...centerOf(node), node, buildingId, situation, need, clue,
     state: 'hidden', hp: r.survivorHp, maxHp: r.survivorHp, hurt: 0,
     brings: { food: integer(rng, 0, r.bringsMax), salvage: integer(rng, 1, r.bringsMax) }
   };
@@ -107,69 +70,107 @@ function groupAt(state, site, index, rng, occupied) {
 
 export function startSurvival(state, seed) {
   const z = state.zombie, r = rules(), rng = createRng(seed);
-  const k = z.keep;
-  k.x += integer(rng, -r.refugeOffset, r.refugeOffset);
-  k.y += integer(rng, -r.refugeOffset, r.refugeOffset);
-  generateUrban(state, seed);
-  generateFertile(state, seed);
-  const refuge = {
-    id: z.sites.length + 1, x: k.x, y: k.y, w: k.w, h: k.h, variant: 'depot', use: 'refuge',
-    slots: CONFIG.zombie.sites.slots, reserve: 0, startingReserve: 0, discovered: true, target: 0
-  };
-  const archetypes = Object.keys(r.hq).filter(key => key !== 'refuge');
-  const uses = Object.keys(r.caches);
-  const groups = z.sites.slice(0, r.groupCount);
-  for (const [index, site] of z.sites.entries()) {
-    site.use = index < r.groupCount ? (index ? pick(rng, uses) : 'hardware') : archetypes.splice(integer(rng, 0, archetypes.length - 1), 1)[0];
-  }
-  z.sites.push(refuge);
-  raiseSiteBuildings(state);
-  z.caches = [];
-  for (const site of z.sites) {
-    for (const piece of z.structures) if (piece.building === site.building) piece.use = site.use;
-  }
-  const occupied = new Set(z.structures.map(s => s.y * W + s.x));
-  z.candidates = [refuge, ...z.sites.slice(r.groupCount, -1)].map(site => candidate(site, rng));
-  for (const choice of z.candidates) {
-    for (const p of sides(choice).slice(0, r.hq[choice.archetype].entrances)) {
-      occupied.add(p.node);
-      setRubbleTile(state, p.x, p.y, false);
-    }
-  }
-  takeSite(state, z.candidates[0]);
-  z.survivors = groups.map((site, index) => groupAt(state, site, index, rng, occupied));
-  for (const site of z.sites) addCaches(state, site, occupied);
+  const { refuge, groups, spawn, dormant } = generateCity(state, seed);
+  z.candidates = z.city.buildings.filter(b => b.claimable).map(candidate);
+  const home = z.candidates.find(c => c.id === refuge.id);
+  z.candidates = [home, ...z.candidates.filter(c => c !== home)];
+  anchor(state, home);
+  z.survivors = groups.map((placement, index) => groupAt(state, placement, index, rng));
   z.joinedSurvivors = 0;
   z.secureOrders = [];
   z.fortifiedWall = false;
+  return { spawn, dormant };
 }
 
-const descriptions = {
-  refuge: ['One entrance to secure', 'Little room for growth'],
-  apartment: ['Most housing', 'Three entrances to defend'],
-  warehouse: ['Most storage', 'Short sight lines'],
-  office: ['Long sight lines', 'Limited storage'],
-  supermarket: ['Food on arrival', 'Four entrances to defend']
-};
+// Reconnect the HQ to the live doors after JSON has copied their values.
+export function restoreHeadquarters(state) {
+  const z = state.zombie, hq = z.hq, building = buildingOf(z, hq.candidateId);
+  const doors = entrances(building);
+  if (doors.length !== hq.entrances.length || doors.some((door, i) =>
+    door.node !== hq.entrances[i].node || door.state !== hq.entrances[i].state ||
+    door.index !== i || door.secured !== ['blocked', 'barricaded'].includes(door.state) ||
+    !Number.isFinite(door.progress) || door.progress < 0 || door.progress > rules().secureSeconds) ||
+    hq.established !== doors.every(d => d.secured) || z.keep.door.node !== doors[0].node ||
+    z.keep.door.stair !== building.layout.stair) throw new Error('Invalid Survival headquarters');
+  Object.assign(hq, buildingStats(building), { entrances: doors });
+}
+
+function nearestSources(state, building) {
+  const z = state.zombie, { metresPerTile, rounding } = cityRules().inspection;
+  const dist = routeDistances(state, entrances(building)[0].node);
+  const nearest = { food: null, salvage: null, buildings: {} };
+  const best = {};
+  function consider(key, node, source, tiles = dist[node]) {
+    if (!Number.isFinite(tiles) || tiles >= (best[key] ?? Infinity)) return;
+    best[key] = tiles;
+    const result = { ...source, node, metres: Math.round(tiles * metresPerTile / rounding) * rounding };
+    if (key === 'food' || key === 'salvage') nearest[key] = result;
+    else nearest.buildings[key] = result;
+  }
+  for (const other of z.city.buildings) {
+    if (other === building || !other.claimable) continue;
+    for (const door of entrances(other)) consider(other.archetype, door.node, { id: other.id });
+  }
+  for (const cache of z.caches) {
+    if (!cache.amount) continue;
+    const node = cache.y * W + cache.x;
+    const tiles = Math.min(...approachNodes(state, node).map(n => dist[n]));
+    consider(cache.resource, node, { id: cache.id, buildingId: cache.buildingId, kind: cache.kind }, tiles);
+  }
+  for (let node = 0; node < N; node++) {
+    if (isFertile(state, node % W, Math.floor(node / W))) consider('food', node, { kind: 'fertile' });
+    if (z.rubble[node]) {
+      const tiles = Math.min(dist[node], ...approachNodes(state, node).map(n => dist[n]));
+      consider('salvage', node, { kind: 'rubble' }, tiles);
+    }
+  }
+  return nearest;
+}
+
+function expansion(state, building) {
+  const z = state.zombie, lots = new Set(), yard = new Set();
+  const { x, y, w, h } = building;
+  for (const lot of z.city.lots) {
+    const dx = Math.max(x - lot.x - lot.w, lot.x - x - w);
+    const dy = Math.max(y - lot.y - lot.h, lot.y - y - h);
+    if (dx > 0 || dy > 0 || dx === 0 && dy === 0) continue;
+    for (let j = lot.y; j < lot.y + lot.h; j++) for (let i = lot.x; i < lot.x + lot.w; i++) {
+      const node = j * W + i;
+      if (z.buildingAt[node] || z.rubble[node] || z.roads[node] ||
+        z.structures.some(s => s.x === i && s.y === j)) continue;
+      lots.add(lot);
+      yard.add(node);
+    }
+  }
+  const fertile = [...yard].filter(node => isFertile(state, node % W, Math.floor(node / W))).length;
+  return { lots: lots.size, tiles: yard.size, fertile };
+}
 
 export function inspectCandidate(state, id) {
   const z = state.zombie, choice = z.candidates?.find(c => c.id === id);
   if (!choice) return fail('Choose a headquarters candidate');
   choice.inspected = true;
-  const origin = center(choice), radius = rules().inspectionRadius;
-  const nearby = point => distance(origin, point) <= radius;
-  const caches = z.caches.filter(c => c.amount > 0 && nearby({ x: c.x + .5, y: c.y + .5 }));
-  let fertile = 0;
-  for (let y = choice.y - radius; y <= choice.y + radius + 2; y++) {
-    for (let x = choice.x - radius; x <= choice.x + radius + 2; x++) {
-      if (nearby({ x: x + .5, y: y + .5 }) && isFertile(state, x, y)) fertile++;
-    }
+  const b = buildingOf(z, id), stats = buildingStats(b), doors = entrances(b);
+  const area = expansion(state, b), radius = rules().inspectionRadius;
+  const containers = z.caches.filter(c => c.buildingId === id && c.amount > 0).length;
+  const values = { defensibility: doors.length, visibility: stats.vision, housing: stats.housing,
+    storage: stats.storage, windowPosts: stats.windowPosts, expansion: area.tiles };
+  const labels = ['Excellent', 'Good', 'Fair', 'Limited', 'Poor'];
+  const ratings = {};
+  for (const [key, thresholds] of Object.entries(cityRules().inspection.ratings)) {
+    const index = thresholds.findIndex(t => key === 'defensibility' ? values[key] <= t : values[key] >= t);
+    ratings[key] = labels[index < 0 ? labels.length - 1 : index];
   }
-  const [strength, weakness] = descriptions[choice.archetype];
+  const ranked = Object.keys(ratings).sort((a, b) => labels.indexOf(ratings[a]) - labels.indexOf(ratings[b]));
+  const nearby = a => Math.hypot(Math.max(b.x - a.x, 0, a.x - b.x - b.w),
+    Math.max(b.y - a.y, 0, a.y - b.y - b.h)) <= radius;
   return {
-    ok: true, ...structuredClone(choice), ...rules().hq[choice.archetype], strength, weakness,
-    resources: { caches: caches.length, fertile, sites: z.sites.filter(s => s.reserve > 0 && nearby(center(s))).length },
-    zombies: z.zombies.filter(a => a.hp > 0 && !a.neutralised && nearby(a)).length
+    ok: true, ...structuredClone(choice), ...stats, entrances: structuredClone(doors),
+    defensibility: ratings.defensibility, visibility: ratings.visibility, ratings,
+    strength: ranked[0], weakness: ranked.at(-1), expansion: area,
+    facilities: { containers, fertile: area.fertile, stairwell: b.layout.stair, roof: true, ramp: b.layout.ramp },
+    nearest: nearestSources(state, b),
+    zombies: z.zombies.filter(a => a.hp > 0 && nearby(a) && zombieVisible(state, a)).length
   };
 }
 
@@ -186,30 +187,33 @@ export function deposit(state, resources) {
   return { ok: salvage + food > 0, salvage, food };
 }
 
+export function claimReason(state, id) {
+  const z = state.zombie;
+  if (!z.candidates?.some(c => c.id === id) || z.hq.established || z.hq.candidateId === id)
+    return 'Choose another available headquarters';
+  if (z.zombies.some(a => a.hp > 0 && z.buildingAt[nodeOf(a) % N] === id))
+    return 'Zombies inside — clear the building first';
+  return null;
+}
+
 export function relocateKeep(state, id) {
-  const z = state.zombie, choice = z.candidates?.find(c => c.id === id);
-  if (!choice || z.hq.established || z.hq.candidateId === id) return fail('Choose another available headquarters');
-  const previous = z.standbySite;
-  z.sites.push(previous.site);
-  z.structures.push(...previous.pieces);
-  for (const piece of previous.pieces) setRubbleTile(state, piece.x, piece.y, true);
-  const firstClaim = !choice.claimed;
-  takeSite(state, choice);
-  const k = z.keep;
-  k.x = choice.x;
-  k.y = choice.y;
-  k.hp = Math.round(k.maxHp * choice.condition);
-  k.door.hp = k.door.maxHp;
+  const z = state.zombie, reason = claimReason(state, id);
+  if (reason) return fail(reason);
+  const choice = z.candidates.find(c => c.id === id);
+  const previous = z.candidates.find(c => c.id === z.hq.candidateId);
+  previous.hp = z.keep.hp;
+  for (const door of z.hq.entrances) {
+    if (door.state === 'barricaded') door.state = 'open';
+    delete door.index;
+    delete door.progress;
+    delete door.secured;
+  }
+  anchor(state, choice);
+  refreshEdges(state);
   delete z.keepHitAt;
-  if (firstClaim && z.hq.food) deposit(state, { food: z.hq.food });
   for (const task of z.secureOrders) orderCivilian(state, task.id, { kind: 'auto' });
   z.secureOrders = [];
   for (const c of z.civilians) {
-    if (c.job === 'salvage' && c.site === z.standbySite.site.id) {
-      c.job = 'idle';
-      c.site = null;
-      delete c.order;
-    }
     if (c.home === 'keep' && c.sheltered) Object.assign(c, centerOf(choice.door.node), { node: choice.door.node });
     if (c.work) {
       c.work.path = null;
@@ -224,18 +228,28 @@ export function relocateKeep(state, id) {
 
 export function claimHQ(state, id) {
   const z = state.zombie, choice = z.candidates?.find(c => c.id === id);
-  if (!choice || z.hq.established) return fail('Choose an available headquarters');
-  if (z.player?.layer !== 0 || distance(z.player, centerOf(choice.door.node)) > rules().player.reach) return fail('Stand at the door');
+  const reason = claimReason(state, id);
+  if (reason) return fail(reason);
+  const p = z.player, building = buildingOf(z, choice.id);
+  const inside = z.buildingAt[p.node] === id;
+  const atDoor = entrances(building).some(d => p.node === d.outside && d.state === 'open');
+  if (p.layer !== 0 || !inside && !atDoor) return fail('Stand at an entrance or inside');
   return relocateKeep(state, id);
 }
 
 export function secureEntrance(state, index, dt) {
   const z = state.zombie, r = rules(), entrance = z.hq?.entrances[index];
   if (!entrance || entrance.secured || !Number.isFinite(dt) || dt <= 0) return fail('Choose an unsecured entrance');
+  if (entrance.state === 'jammed') return fail('Force the jammed door first');
   if (state.salvage < r.secureCost) return fail('Not enough salvage');
   entrance.progress = Math.min(r.secureSeconds, entrance.progress + dt);
   if (entrance.progress + 1e-9 >= r.secureSeconds) {
     entrance.secured = true;
+    entrance.state = 'barricaded';
+    refreshEdges(state);
+    z.structureRevision++;
+    invalidate(state);
+    if (z.fog) z.fog.signature = null;
     entrance.progress = r.secureSeconds;
     state.salvage -= r.secureCost;
     if (z.hq.entrances.every(e => e.secured)) {
@@ -251,6 +265,7 @@ export function secureEntrance(state, index, dt) {
 export function orderSecureEntrance(state, id, index) {
   const z = state.zombie, entrance = z.hq?.entrances[index];
   if (!entrance || entrance.secured) return fail('Choose an unsecured entrance');
+  if (entrance.state === 'jammed') return fail('Force the jammed door first');
   const result = orderCivilian(state, id, { kind: 'move', x: entrance.x, y: entrance.y });
   if (!result.ok) return result;
   z.secureOrders = z.secureOrders.filter(task => task.id !== id);
@@ -309,7 +324,7 @@ export function survivorReady(state, group) {
 export function contactSurvivor(state, id) {
   const z = state.zombie, group = z.survivors?.find(g => g.id === id);
   if (!group || !['spotted', 'contacted'].includes(group.state)) return fail('Choose a spotted group');
-  if (z.player.layer !== group.layer || distance(z.player, group) > rules().contactRange) return fail('Move closer');
+  if (z.player.layer !== group.layer || distance(z.player, group) > rules().contactRange || !citySight(state, z.player, group, false)) return fail('Move closer');
   if (group.state === 'spotted') {
     group.state = 'contacted';
   } else if (survivorReady(state, group)) {
@@ -354,11 +369,13 @@ function join(state, group) {
 
 function follow(state, group, dt) {
   const z = state.zombie, p = z.player;
-  const goal = p.layer === 0 ? p.node : doorNodes(state).ground;
+  const goal = p.node;
   const work = group.work ??= {};
   if (work.goals?.[0] !== goal && !work.transition) setPath(state, group, [goal], 'following', W, N);
   walk(state, group, dt * (group.situation === 'injured' ? rules().injuredSpeed : 1), W, N);
-  if (group.layer === 0 && distance(group, centerOf(doorNodes(state).ground)) <= rules().joinRange) join(state, group);
+  if (group.layer === 0 && z.hq.entrances.some(d => d.state !== 'blocked' &&
+    distance(group, centerOf(d.node)) <= rules().joinRange &&
+    (citySight(state, group, centerOf(d.node), false) || d.state === 'barricaded' && group.node === d.outside))) join(state, group);
 }
 
 export function stepSurvival(state, dt) {
@@ -366,10 +383,15 @@ export function stepSurvival(state, dt) {
   if (!p?.alive || state.phase !== 'live') return;
   const radius = p.layer === 1 ? rules().elevatedVision : rules().vision;
   for (const cache of z.caches) {
-    if (!cache.seen && distance(p, { x: cache.x + .5, y: cache.y + .5 }) <= radius) cache.seen = true;
+    const point = centerOf(cache.y * W + cache.x);
+    if (!cache.seen && distance(p, point) <= radius && citySight(state, p, point)) cache.seen = true;
   }
   for (const group of z.survivors) {
-    if (group.state === 'hidden' && distance(p, group) <= radius) reveal(state, group, group.clue);
+    if (group.state === 'hidden' && distance(p, group) <= radius) {
+      const b = buildingOf(z, group.buildingId);
+      const clues = group.clue === 'flashlight' ? b.layout.windows.map(w => centerOf(w.node)) : [centerOf(group.node + N)];
+      if (citySight(state, p, group) || clues.some(clue => citySight(state, p, clue))) reveal(state, group, group.clue);
+    }
     if (group.state === 'following') {
       group.hurt = Math.max(0, group.hurt - dt);
       follow(state, group, dt);
@@ -391,8 +413,8 @@ export function survivalObjectives(state) {
   }
   if (!z.hq.established) {
     // Staying at the refuge is allowed: starting its entrance work commits to it.
-    if (z.hq.archetype !== 'refuge' || z.hq.entrances.some(e => e.progress > 0)) return ['Secure its entrances'];
-    if (z.candidates.filter(c => c.archetype !== 'refuge' && c.inspected).length < rules().inspectionCount) return ['Inspect three possible headquarters'];
+    if (z.hq.candidateId !== z.city.refugeId || z.hq.entrances.some(e => e.progress > 0)) return ['Secure its entrances'];
+    if (z.candidates.filter(c => c.id !== z.city.refugeId && c.inspected).length < rules().inspectionCount) return ['Inspect three possible headquarters'];
     return ['Claim one (or secure the refuge)'];
   }
   if (!z.civilians.some(c => c.alive !== false && c.job !== 'idle') && !z.fortifiedWall) return ['Give your survivor a job (Tactical)'];

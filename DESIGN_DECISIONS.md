@@ -42,6 +42,18 @@ distances; resources by building type; Classic untouched.
   code path. Classic saves are unaffected.
 - **Jammed doors are forced with the crowbar (3 s).** A small mechanic that
   gives "inaccessible" a believable, interactive cause.
+- **Land use by ranked districts (review of the generator).** Codex's
+  generator picked uniformly among archetypes that fit a lot; offices fit the
+  smallest lots, so 60 % of every city was offices. Lots are now ranked by
+  smooth seeded noise: the lowest 20 % form an industrial district
+  (warehouses, parking), the highest 30 % a commercial one (offices,
+  supermarkets), the rest residential (mostly apartments). Measured over 12
+  seeds: apartments 39 %, offices 31 %, shops 15 %, warehouses 9 %, plus a
+  school, supermarket and parking structure. Rank, not thresholds: on a
+  64-tile map the noise can sit near 0.5 everywhere and leave a seed with one
+  district. Warehouses may now be 5×6 (a small depot) so industrial lots fit.
+  Known limit: the street grid is regular (three streets each way, one lot
+  per building, alleys between); varied lot subdivision is a later pass.
 
 ## 2026-12-28 — Survival Campaign: plan assessment and first slice (SPEC §17)
 

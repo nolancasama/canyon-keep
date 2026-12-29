@@ -91,6 +91,14 @@ export function siteAt(state, x, y) {
   return branch(state).sites?.find(site => x >= site.x && x < site.x + site.w && y >= site.y && y < site.y + site.h) ?? null;
 }
 
+// City interiors and their door approaches are reserved for navigation.
+export function cityReserved(state, x, y) {
+  const z = state.zombie;
+  if (!z.city) return false;
+  const node = y * ZOMBIE_SIZE + x;
+  return !!z.buildingAt[node] || z.city.buildings.some(b => b.doors.some(d => d.outside === node));
+}
+
 export function rubbleSpeedAt(state, x, y) {
   return isRubble(state, Math.floor(x), Math.floor(y)) ? rules().rubbleSpeed : 1;
 }

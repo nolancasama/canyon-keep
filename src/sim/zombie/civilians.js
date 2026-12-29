@@ -48,6 +48,17 @@ function house(state, id) {
 }
 
 export function shelterTiles(state, home) {
+  if (home === 'keep' && state.zombie.city) {
+    const z = state.zombie, b = z.city.buildings[z.hq.candidateId - 1], nav = friendlyGraph(graph(state));
+    const result = [];
+    for (const room of b.layout.rooms) {
+      for (let y = room.y; y < room.y + room.h; y++) for (let x = room.x; x < room.x + room.w; x++) {
+        const node = y * W + x;
+        if (nav.walk[node] && !room.cutOff && !z.hq.entrances.some(d => d.node === node)) result.push(node);
+      }
+    }
+    return result;
+  }
   if (home === 'keep') return [doorNodes(state).ground];
   const s = house(state, home);
   return s ? perimeter(buildingPieces(state, s), logistics(state).walk) : [];

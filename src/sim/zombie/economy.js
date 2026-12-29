@@ -15,12 +15,12 @@ export function houseHousing(state,house) {
 }
 export function housing(state) {
   const hq=state.zombie.hq;
-  const base=hq ? CONFIG.zombie.survival.hq[hq.established ? hq.archetype : 'refuge'].housing : E().keepCivilianHousing;
+  const base=hq ? hq.established ? hq.housing : CONFIG.zombie.survival.city.hq.shop.housing : E().keepCivilianHousing;
   return base+state.zombie.legacyHousing+buildings(state,'house').reduce((n,s)=>n+houseHousing(state,s),0);
 }
 export function stockCapacity(state) {
   const hq=state.zombie.hq;
-  return hq ? CONFIG.zombie.survival.hq[hq.established ? hq.archetype : 'refuge'].storage : Infinity;
+  return hq ? hq.established ? hq.storage : state.zombie.candidates[0].w * state.zombie.candidates[0].h * CONFIG.zombie.survival.city.hq.shop.storage : Infinity;
 }
 
 export function foodStores(state) {

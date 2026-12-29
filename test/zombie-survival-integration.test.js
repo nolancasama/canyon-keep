@@ -3,11 +3,12 @@ import assert from 'node:assert/strict';
 import { CONFIG } from '../src/config.js';
 import { createGame } from '../src/sim/campaign.js';
 import { createZombieState, serializeZombie, deserializeZombie, stepZombie, hordeSize } from '../src/sim/zombie/zombie.js';
-import { N, centerOf, doorNodes, graph, keepRoofNodes } from '../src/sim/zombie/graph.js';
+import { W, N, centerOf, doorNodes, graph, keepRoofNodes } from '../src/sim/zombie/graph.js';
 import { population, housing } from '../src/sim/zombie/economy.js';
 import { secureEntrance, relocateKeep } from '../src/sim/zombie/survival.js';
 import { shelterTiles } from '../src/sim/zombie/civilians.js';
 import { dropOffPoints } from '../src/sim/zombie/work.js';
+import { clearRubbleTile } from '../src/sim/zombie/terrain.js';
 import { firingPositions } from '../src/sim/zombie/garrison.js';
 
 const { survival: cfg, dt } = CONFIG.zombie;
@@ -30,22 +31,23 @@ test('survival: switching views and pausing leave the body alone until a running
   assert.deepEqual(p, initial);
   api.setPlayerView('first-person');
   assert.equal(state.speed, 1);
-  api.setPlayerInput({ yaw: 0, forward: 1 });
+  api.setPlayerInput({ yaw: initial.yaw, forward: 1 });
   assert.deepEqual(p, initial);
   stepZombie(state);
-  assert.ok(p.y < initial.y);
+  assert.ok(Math.hypot(p.x - initial.x, p.y - initial.y) > 0);
   const status = api.survivalStatus();
   status.player.hp = 0;
   assert.equal(p.hp, p.maxHp);
 });
 
-test('survival: the route and state of a moving group survive a v14 save', () => {
+test('survival: the route and state of a moving group survive a v15 save', () => {
   const { state } = game(), z = state.zombie, group = z.survivors[0];
+  for (const tile of group.need.tiles) clearRubbleTile(state, tile % W, Math.floor(tile / W));
   group.state = 'following';
   stepZombie(state);
   assert.ok(group.work.path.length > 1);
   const save = serializeZombie(state);
-  assert.equal(JSON.parse(save).version, 14);
+  assert.equal(JSON.parse(save).version, 15);
   const copy = deserializeZombie(save);
   assert.deepEqual(copy.zombie.survivors, z.survivors);
   assert.deepEqual(copy.zombie.candidates, z.candidates);
@@ -60,19 +62,20 @@ test('survival: the route and state of a moving group survive a v14 save', () =>
 
 test('survival: relocation moves the graph, shelter and windows and preserves the old building on reload', () => {
   const { state } = game(), z = state.zombie;
-  const old = z.hq.candidateId, choice = z.candidates.find(c => c.archetype === 'office');
+  const old = z.hq.candidateId, choice = z.candidates.find(c => c.archetype === 'office' && c.condition === 'intact' &&
+    !z.zombies.some(a => z.buildingAt[a.node] === c.id));
   const before = doorNodes(state);
   assert.ok(relocateKeep(state, choice.id).ok);
   assert.notEqual(doorNodes(state).ground, before.ground);
-  assert.deepEqual(shelterTiles(state, 'keep'), [choice.door.node]);
+  assert.ok(shelterTiles(state, 'keep').every(n => z.buildingAt[n] === choice.id));
   assert.equal(dropOffPoints(state)[0], choice.door.node);
   assert.ok(keepRoofNodes(state).includes(choice.hatch.node));
-  assert.equal(graph(state).roof[before.roof - N], 0);
-  assert.equal(z.structures.filter(s => s.building === old).length, 9);
+  assert.equal(graph(state).roof[before.roof - N], 1);
+  assert.equal(z.buildingAt[before.roof - N], old);
   assert.equal(firingPositions(state).length, 0);
   for (const entry of z.hq.entrances) assert.ok(secureEntrance(state, entry.index, cfg.secureSeconds).ok);
-  assert.equal(housing(state), cfg.hq.office.housing);
-  assert.equal(firingPositions(state).length, cfg.hq.office.windowPosts);
+  assert.equal(housing(state), z.hq.housing);
+  assert.equal(firingPositions(state).length, z.hq.windowPosts);
   assert.ok(firingPositions(state).every(p => keepRoofNodes(state).includes(p.node)));
   stepZombie(state);
   const copy = deserializeZombie(serializeZombie(state));
@@ -104,13 +107,16 @@ test('survival: securing by a civilian, then converting that idle civilian conse
 
 test('survival: establishment unlocks planning and starts the scaled first horde clock', () => {
   const { state, api: { zombie: api } } = game(), z = state.zombie;
-  const { x, y } = z.hq.entrances[0];
-  assert.equal(api.preview('wall', x, y + 1).locked, true);
+  const { outside } = z.hq.entrances[0];
+  const wall = graph(state).adj[outside].find(e => e.node < N && z.roads[e.node] && !z.rubble[e.node] &&
+    !z.city.buildings.some(b => b.doors.some(d => d.outside === e.node)));
+  const { x, y } = { x: wall.node % W, y: Math.floor(wall.node / W) };
+  assert.equal(api.preview('wall', x, y).locked, true);
   assert.equal(api.callHordeNow().ok, false);
   stepZombie(state);
   assert.equal(api.hordeStatus().countdown, null);
   assert.ok(secureEntrance(state, 0, cfg.secureSeconds).ok);
-  assert.ok(api.preview('wall', x, y + 1).ok);
+  assert.ok(api.preview('wall', x, y).ok);
   assert.equal(api.hordeStatus().countdown, cfg.firstHorde);
   z.horde.countdown = dt;
   stepZombie(state);

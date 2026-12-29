@@ -12,7 +12,7 @@ const alive = unit => unit.hp > 0;
 /** Firing positions the completed keep level provides. A keep upgrade under construction adds none. */
 export function garrisonCapacity(state) {
   const hq = state.zombie.hq;
-  if (hq) return hq.established ? CONFIG.zombie.survival.hq[hq.archetype].windowPosts : 0;
+  if (hq) return hq.established ? hq.windowPosts : 0;
   const list = rules().positions, level = state.zombie.keep?.level ?? 1;
   return list[Math.max(1, Math.min(list.length, level)) - 1] ?? 0;
 }
@@ -31,6 +31,17 @@ const cache = new Map();
  */
 export function firingPositions(state) {
   const k = state.zombie.keep, count = garrisonCapacity(state), out = rules().windowOut, h = rules().windowFloor;
+  if (state.zombie.city) {
+    if (!count) return [];
+    const b = state.zombie.city.buildings[state.zombie.hq.candidateId - 1];
+    const windows = b.layout.windows;
+    return Array.from({ length: count }, (_, index) => {
+      const { x, y, side, node } = windows[Math.floor(index * windows.length / count)];
+      const [nx, ny, face] = { n: [0, -1, 'north'], e: [1, 0, 'east'], s: [0, 1, 'south'], w: [-1, 0, 'west'] }[side];
+      return { index, x: x + .5 + nx * (.5 + out), y: y + .5 + ny * (.5 + out),
+        h: b.height - b.height / b.floors, layer: 1, node: N + node, tile: node, nx, ny, face, window: true };
+    });
+  }
   const key = `${k.x},${k.y},${k.w},${k.h},${count},${out},${h}`;
   if (cache.has(key)) return cache.get(key);
   const slots = [];

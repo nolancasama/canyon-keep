@@ -17,8 +17,8 @@ function noise(seed, index, salt = 0) {
 const rules = () => CONFIG.zombie.urban;
 
 // Road layer codes. Markings follow the street: ROAD_EW runs east-west.
-export const ROAD = { none: 0, sidewalk: 1, ew: 2, ns: 3, junction: 4, crossEW: 5, crossNS: 6 };
-export const ROAD_MAX = 6;
+export const ROAD = { none: 0, sidewalk: 1, ew: 2, ns: 3, junction: 4, crossEW: 5, crossNS: 6, alley: 7 };
+export const ROAD_MAX = 7;
 export const WRECK_KINDS = ['car', 'van', 'truck', 'bus', 'container'];
 // A wreck tile packs kind (1-5), direction (0 east-west, 1 north-south) and
 // its part index along the vehicle.
@@ -58,7 +58,7 @@ function lotAt(seed, x, y) {
   return noise(seed, block, 0x44) < rules().lotShare;
 }
 // Smooth seeded value noise in [0,1): how buried a stretch of street is.
-function smooth(seed, x, y, cell, salt) {
+export function smooth(seed, x, y, cell, salt) {
   const gx = Math.floor(x / cell), gy = Math.floor(y / cell), fx = x / cell - gx, fy = y / cell - gy;
   const v = (i, j) => noise(seed, (gy + j + 64) * 997 + gx + i + 64, salt);
   const sx = fx * fx * (3 - 2 * fx), sy = fy * fy * (3 - 2 * fy);
@@ -75,6 +75,7 @@ export function surfaceAt(state, tile) {
   if (!z.roads) return 'ground';
   if (code === ROAD.sidewalk) return 'sidewalk';
   if (code) return 'road';
+  if (z.city) return z.buildingAt[tile] ? 'footprint' : 'lot';
   const width = z.terrainWidth ?? 64, x = tile % width, y = Math.floor(tile / width);
   return lotAt(z.terrainSeed ?? 0, x, y) ? 'lot' : 'footprint';
 }
@@ -86,6 +87,7 @@ export function surfaceAt(state, tile) {
  */
 export function reclaimedDepth(state, x, y) {
   const z = state.zombie, keep = z.keep ?? ZOMBIE_MAP.keep, t = CONFIG.zombie.terrain, seed = z.terrainSeed ?? 0;
+  if (z.city) return 0;
   const width = z.terrainWidth ?? 64;
   const cx = keep.x + keep.w / 2, cy = keep.y + keep.h / 2, phase = noise(seed, 2, 0x22) * 2 * Math.PI;
   const angle = Math.atan2(y + .5 - cy, x + .5 - cx);
@@ -179,8 +181,9 @@ export function generateUrban(state, seed, options = {}) {
 
 // Saves: one hex digit per road tile; wrecks as a sparse [tile, value] list.
 export const encodeRoads = roads => Array.from(roads, v => v.toString(16)).join('');
-export function decodeRoads(text, size) {
-  if (typeof text !== 'string' || text.length !== size || !new RegExp(`^[0-${ROAD_MAX}]+$`).test(text)) throw new Error('Invalid road layer');
+export function decodeRoads(text, size, version = 2) {
+  const max = version === 3 ? ROAD_MAX : ROAD.crossNS;
+  if (typeof text !== 'string' || text.length !== size || !new RegExp(`^[0-${max}]+$`).test(text)) throw new Error('Invalid road layer');
   return Uint8Array.from(text, ch => Number(ch));
 }
 export function encodeWrecks(wrecks) {

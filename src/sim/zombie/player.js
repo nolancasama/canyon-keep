@@ -6,7 +6,9 @@ import {
 import { damageZombie } from './combat.js';
 import { clearRubbleTile, siteAt } from './terrain.js';
 import { clearPayout } from './urban.js';
-import { claimHQ, secureEntrance, contactSurvivor, radioReveal, deposit, inspectCandidate, survivorNeed, survivorReady } from './survival.js';
+import { claimHQ, claimReason, secureEntrance, contactSurvivor, radioReveal, deposit, inspectCandidate, survivorNeed, survivorReady } from './survival.js';
+import { citySight } from './city-edges.js';
+import { refreshEdges } from './city.js';
 
 const settings = CONFIG.zombie.commander;
 const rules = () => CONFIG.zombie.survival.player;
@@ -70,6 +72,22 @@ function moveAxis(nav, pose, axis, stride, position) {
     const limit = centre + side * (.5 - inset);
     pose[axis] = side > 0 ? Math.min(position, limit) : Math.max(position, limit);
   } else {
+    // A wall end or a furniture corner can be closer than the face ahead.
+    // Clip to the tangent of the body's circle before entering the seam.
+    if (nav.edges && pose.node < N && next < N) {
+      const cross = axis === 'x' ? 'y' : 'x';
+      const delta = pose[cross] - centerOf(pose.node)[cross];
+      const gap = .5 - Math.abs(delta), radius = settings.bodyRadius;
+      if (gap < radius) {
+        const offset = Math.sign(delta) * (axis === 'x' ? W : 1);
+        const other = neighbour(nav, pose.node, offset);
+        if (neighbour(nav, next, offset) === undefined ||
+            other !== undefined && neighbour(nav, other, side * stride) === undefined) {
+          const limit = centre + side * (.5 - Math.sqrt(radius ** 2 - gap ** 2));
+          position = side > 0 ? Math.min(position, limit) : Math.max(position, limit);
+        }
+      }
+    }
     pose[axis] = position;
     if (position >= centre + .5 || position < centre - .5) pose.node = next;
   }
@@ -151,9 +169,14 @@ function relocate(nav, pose, previous, fallback) {
 function advanceTransition(nav, pose, elapsed, transitionSeconds) {
   const transition = { ...pose.transition, elapsed: pose.transition.elapsed + elapsed };
   const { kind, from, to } = transition;
-  const duration = kind === 'relocate' ? relocationSeconds : transitionSeconds;
+  const duration = transition.duration ?? (kind === 'relocate' ? relocationSeconds : transitionSeconds);
   const progress = transition.elapsed / duration;
-  if (progress >= 1) return to;
+  if (progress >= 1 - 1e-9) return to;
+  if (transition.duration) {
+    const x = from.x + (to.x - from.x) * progress;
+    const y = from.y + (to.y - from.y) * progress;
+    return { ...(progress >= .5 ? to : from), transition, x, y, h: from.h + (to.h - from.h) * progress };
+  }
   if (kind === 'relocate') {
     const x = from.x + (to.x - from.x) * progress;
     const y = from.y + (to.y - from.y) * progress;
@@ -190,10 +213,13 @@ export function walkPose(state, pose, forward, right, speed, elapsed, previous =
   });
 }
 
-export function createPlayer(state) {
+export function createPlayer(state, spawn) {
   const { hp, stamina } = rules();
+  const point = centerOf(spawn), door = centerOf(doorNodes(state).ground);
+  const face = state.zombie.hq.entrances[0].outside;
+  const target = spawn === doorNodes(state).ground ? centerOf(face) : door;
   state.zombie.player = {
-    ...roofPose(state, doorNodes(state)), layer: 1, weapon: 'crowbar',
+    ...point, node: spawn, h: 0, yaw: Math.atan2(target.x - point.x, point.y - target.y), pitch: 0, weapon: 'crowbar',
     hp, maxHp: hp, stamina, maxStamina: stamina, alive: true, sprinting: false,
     swing: null, hurt: null, transition: null, carry: { salvage: 0, food: 0 }, work: null
   };
@@ -263,7 +289,7 @@ function strike(state, swing) {
   const { player: p, zombies } = state.zombie;
   const m = rules().melee, cosine = Math.cos(m.arc * Math.PI / 180);
   const targets = zombies.filter(a => a.hp > 0 && !a.neutralised && a.layer === p.layer &&
-    distance(p, a) <= m.range && faces(p, a, cosine));
+    distance(p, a) <= m.range && faces(p, a, cosine) && citySight(state, p, a, false));
   targets.sort((a, b) => distance(p, a) - distance(p, b) || a.id - b.id);
   for (const a of targets.slice(0, m.targets)) {
     a.hitAt = state.time;
@@ -305,27 +331,56 @@ const room = p => rules().carry - p.carry.salvage - p.carry.food;
 const tileCentre = tile => ({ x: tile.x + .5, y: tile.y + .5 });
 const nearby = (p, target) => distance(p, target) <= rules().reach && faces(p, target, .3);
 
-function access(state, candidate, action) {
-  const z = state.zombie, p = z.player;
-  const door = { ground: candidate.door.node, roof: candidate.hatch.node };
-  const outside = centerOf(door.ground), hatch = centerOf(door.roof);
-  const nav = graph(state);
-  if (p.layer === 1) {
-    if (distance(p, hatch) <= settings.hatchRadius && commanderStandable(nav, door.ground))
-      return { type: 'descend', id: candidate.id };
-    return null;
+const doorKey = door => 4 * door.node + 'nesw'.indexOf(door.side);
+
+function buildingInteractions(state, action, offer) {
+  const z = state.zombie, p = z.player, city = CONFIG.zombie.survival.city;
+  const nav = graph(state), current = z.buildingAt[p.node % N];
+  const building = z.city.buildings[current - 1];
+  if (building?.claimable) {
+    for (const node of [building.layout.stair, building.layout.ramp]) {
+      if (node == null || distance(p, centerOf(node)) > settings.hatchRadius) continue;
+      const to = node + (p.layer ? 0 : N);
+      const edge = nav.adj[node + p.layer * N].find(e => e.node === to);
+      if (edge) offer(p.layer ? 'descend' : 'ascend', building.id, centerOf(node), edge.seconds, 0,
+        { to, reason: node === building.layout.stair && building.floors > 1 ? city.landingReason : null });
+    }
   }
-  if (distance(p, outside) > settings.doorRadius) return null;
-  const facing = Math.cos(p.yaw - roofPose(state, door).yaw) < -.3;
-  const home = z.hq.candidateId === candidate.id;
-  if (home && action === 'radio') return { type: 'radio', id: candidate.id };
-  if (!facing) return null;
-  if (home && room(p) < rules().carry && (!action || action === 'deliver'))
-    return { type: 'deliver', id: candidate.id };
-  if (!home && !z.hq.established && (!action || action === 'claim'))
-    return { type: 'claim', id: candidate.id };
-  if (!action || action === 'ascend') return { type: 'ascend', id: candidate.id };
-  return null;
+  if (p.layer) return;
+  for (const candidate of z.candidates) {
+    const b = z.city.buildings[candidate.id - 1], home = b.id === z.hq.candidateId;
+    if (action === 'claim' && current === b.id && !home && !z.hq.established)
+      offer('claim', b.id, p, 0, 0, { reason: claimReason(state, b.id) });
+    for (const door of b.doors) {
+      const inside = centerOf(door.node), outside = centerOf(door.outside);
+      const point = { x: (inside.x + outside.x) / 2, y: (inside.y + outside.y) / 2 };
+      if (distance(p, point) > settings.doorRadius || ![door.node, door.outside].includes(p.node)) continue;
+      const facing = faces(p, point, .3);
+      if (facing && door.state === 'jammed') offer('force', doorKey(door), point, city.forceSeconds, 0, { reason: door.reason });
+      if (facing && door.state === 'blocked') offer('blocked', doorKey(door), point, 0, 0, { reason: door.reason });
+      if (door.kind === 'interior') continue;
+      if (home && action === 'radio') offer('radio', b.id, point);
+      if (!facing && !action) continue;
+      if (home) {
+        const to = p.node === door.node ? door.outside : door.node;
+        if (door.state === 'barricaded' && nav.walk[to]) offer('pass', doorKey(door), point, 0, 0, { to });
+        if (room(p) < rules().carry) offer('deliver', b.id, point);
+        if (action === 'secure' && door.state === 'open' && !door.secured && state.salvage >= CONFIG.zombie.survival.secureCost)
+          offer('secure', door.index, point, CONFIG.zombie.survival.secureSeconds, door.progress, { cost: CONFIG.zombie.survival.secureCost });
+      } else if (!z.hq.established && door.state === 'open') {
+        offer('claim', b.id, point, 0, 0, { reason: claimReason(state, b.id) });
+      }
+    }
+    if (action === 'inspect' || !candidate.inspected) {
+      // Aim at the near side of the façade so the wall itself is visible.
+      const point = {
+        x: Math.max(b.x - .01, Math.min(p.x, b.x + b.w + .01)),
+        y: Math.max(b.y - .01, Math.min(p.y, b.y + b.h + .01))
+      };
+      const reach = action === 'inspect' ? CONFIG.zombie.survival.inspectionRadius : rules().reach;
+      if (distance(p, point) <= reach && faces(p, point, .3) && citySight(state, p, point)) offer('inspect', b.id, point);
+    }
+  }
 }
 
 // The prompt and the action use the same target. Explicit actions disambiguate
@@ -342,7 +397,7 @@ export function playerInteraction(state, action) {
   };
   for (const group of z.survivors) {
     if (p.layer !== group.layer || !['spotted', 'contacted'].includes(group.state) ||
-        distance(p, group) > CONFIG.zombie.survival.contactRange) continue;
+        distance(p, group) > CONFIG.zombie.survival.contactRange || !citySight(state, p, group, false)) continue;
     const type = group.state === 'spotted' ? 'contact' : survivorReady(state, group) ? 'follow' : 'give';
     if (type !== 'give' || group.need.amount)
       offer(type, group.id, group, 0, 0, { need: survivorNeed(state, group) });
@@ -350,45 +405,27 @@ export function playerInteraction(state, action) {
   if (!p.layer) {
     for (const cache of z.caches) {
       const point = tileCentre(cache);
-      if (cache.amount > 0 && room(p) > 0 && nearby(p, point))
+      if (cache.amount > 0 && room(p) > 0 && nearby(p, point) && citySight(state, p, point, false))
         offer('search', cache.id, point, rules().searchSeconds, 0, { resource: cache.resource, amount: cache.amount });
     }
-    for (const entry of z.hq.entrances) {
-      const point = tileCentre(entry);
-      // Securing commits salvage to this HQ, and its first entrance is the
-      // door: it is never E's default, only an explicit 'secure' (G) or the
-      // hold already in progress.
-      const chosen = action === 'secure' || p.work?.type === 'secure';
-      if (chosen && !entry.secured && nearby(p, point) && state.salvage >= CONFIG.zombie.survival.secureCost)
-        offer('secure', entry.index, point, CONFIG.zombie.survival.secureSeconds, entry.progress,
-          { cost: CONFIG.zombie.survival.secureCost });
-    }
   }
-  for (const candidate of z.candidates) {
-    const entry = access(state, candidate, action);
-    if (entry) offer(entry.type, entry.id, tileCentre(p.layer ? candidate.hatch : candidate.door));
-    if (action === 'inspect' || !p.layer && !candidate.inspected) {
-      const point = { x: candidate.x + candidate.w / 2, y: candidate.y + candidate.h / 2 };
-      const reach = action === 'inspect' ? CONFIG.zombie.survival.inspectionRadius : rules().reach;
-      if (distance(p, point) <= reach && faces(p, point, .3)) offer('inspect', candidate.id, point);
-    }
-  }
+  buildingInteractions(state, action, offer);
   if (!p.layer) {
     const nav = graph(state), radius = Math.ceil(rules().reach);
     for (let y = Math.max(0, Math.floor(p.y) - radius); y <= Math.min(W - 1, Math.floor(p.y) + radius); y++) {
       for (let x = Math.max(0, Math.floor(p.x) - radius); x <= Math.min(W - 1, Math.floor(p.x) + radius); x++) {
         const tile = y * W + x, point = centerOf(tile);
-        if (!nearby(p, point)) continue;
+        if (!nearby(p, point) || !citySight(state, p, point, false)) continue;
         if (z.rubble[tile] && !siteAt(state, x, y)) offer('clear', tile, point, rules().clearSeconds);
         const piece = nav.walls[tile] ?? nav.decks[tile] ?? nav.halfwalls[tile] ?? nav.ditches[tile];
         if (piece?.hp < piece?.maxHp) offer('repair', tile, point);
-        if (nav.roof[tile] && z.keep.hp < z.keep.maxHp) offer('repair', null, point);
+        if (z.buildingAt[tile] === z.hq.candidateId && z.keep.hp < z.keep.maxHp) offer('repair', null, point);
       }
     }
   }
   for (const bp of z.blueprints) {
     if (bp.progress >= 1 || bp.waitingFor?.length) continue;
-    const tile = bp.tiles.find(t => nearby(p, tileCentre(t)));
+    const tile = bp.tiles.find(t => nearby(p, tileCentre(t)) && citySight(state, p, tileCentre(t), false));
     if (tile) offer('build', bp.id, tileCentre(tile), bp.seconds, bp.progress * bp.seconds);
   }
   // Several targets can share a tile (an HQ door is also its first entrance):
@@ -396,26 +433,23 @@ export function playerInteraction(state, action) {
   choices.sort((a, b) => (PRIORITY[a.type] ?? 5) - (PRIORITY[b.type] ?? 5));
   return choices.find(t => p.work?.type === t.type && p.work.id === t.id) ?? choices[0] ?? null;
 }
-const PRIORITY = { contact: 0, give: 0, follow: 0, deliver: 1, search: 2, secure: 3, claim: 4,
-  build: 5, repair: 5, clear: 5, inspect: 6, radio: 7, ascend: 8, descend: 8 };
+const PRIORITY = { contact: 0, give: 0, follow: 0, force: 1, blocked: 1, deliver: 2, search: 3, secure: 3, claim: 4,
+  build: 5, repair: 5, clear: 5, pass: 6, ascend: 7, descend: 7, inspect: 8, radio: 9 };
 
 function useDoor(state, target) {
   const z = state.zombie, p = z.player;
-  const candidate = z.candidates.find(c => c.id === target.id);
-  const door = { ground: candidate.door.node, roof: candidate.hatch.node };
-  const roof = roofPose(state, door);
-  const to = target.type === 'ascend' ? roof : {
-    ...centerOf(door.ground), node: door.ground, h: surfaceHeight(state, door.ground), yaw: roof.yaw, pitch: 0
-  };
+  const to = { ...centerOf(target.to), node: target.to, h: surfaceHeight(state, target.to), yaw: p.yaw, pitch: 0 };
   const { x, y, node, h, yaw, pitch } = p;
-  p.transition = { kind: target.type, from: { x, y, node, h, yaw, pitch }, to, elapsed: 0 };
+  const duration = target.duration || rules().transitionSeconds;
+  p.transition = { kind: target.type, from: { x, y, node, h, yaw, pitch }, to, elapsed: 0, duration };
 }
 
 function startInteraction(state, target) {
   const p = state.zombie.player;
   p.work = null;
   switch (target.type) {
-    case 'ascend': case 'descend': useDoor(state, target); break;
+    case 'ascend': case 'descend': case 'pass': useDoor(state, target); break;
+    case 'blocked': break;
     case 'deliver': deposit(state, p.carry); break;
     case 'claim': claimHQ(state, target.id); break;
     case 'inspect': inspectCandidate(state, target.id); break;
@@ -449,7 +483,12 @@ function tickWork(state, dt, repair) {
     return;
   }
   if (work.elapsed + 1e-9 < target.duration) return;
-  if (work.type === 'search') {
+  if (work.type === 'force') {
+    const door = z.city.buildings.flatMap(b => b.doors).find(d => doorKey(d) === work.id);
+    door.state = 'open';
+    door.reason = null;
+    refreshEdges(state);
+  } else if (work.type === 'search') {
     const cache = z.caches.find(c => c.id === work.id);
     const amount = Math.min(cache.amount, room(p));
     cache.amount -= amount;

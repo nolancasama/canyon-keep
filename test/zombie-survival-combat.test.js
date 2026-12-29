@@ -16,8 +16,9 @@ function advance(state, seconds) {
 function arena() {
   const state = createZombieState(123, { campaign: 'survival' });
   const { walk } = graph(state);
+  state.zombie.zombies = state.zombie.zombies.filter(a => !a.dormant);
   const length = 2 * r.noticeRange + 3;
-  const start = walk.findIndex((_, i) => i % W <= W - length && walk.subarray(i, i + length).every(Boolean));
+  const start = walk.findIndex((_, i) => i % W <= W - length && walk.subarray(i, i + length).every(Boolean) && state.zombie.roads.subarray(i, i + length).every(Boolean));
   assert.ok(start >= 0, 'a clear lane for the encounter');
   place(state.zombie.player, start);
   return { state, start, player: state.zombie.player };
@@ -75,14 +76,17 @@ test('survival: a wall blocks sight but a sprint can be heard around it', () => 
   assert.equal(unit.survivalTarget.node, start);
 });
 
-test('survival: the roof hatch is never an enemy route, even with a broken door', () => {
+test('survival: the roof is accessible to a hunter through the stairwell', () => {
   const state = createZombieState(123, { campaign: 'survival' });
-  const { ground, roof } = doorNodes(state);
-  assert.equal(state.zombie.player.node, roof);
-  state.zombie.keep.door.hp = 0;
-  const unit = wanderer(state, ground);
-  advance(state, 3);
-  assert.equal(unit.layer, 0);
+  const { roof } = doorNodes(state);
+  const stair = roof - W * W;
+  place(state.zombie.player, roof);
+  const unit = wanderer(state, stair);
+  advance(state, .5);
+  assert.equal(unit.climb.to, roof);
+  assert.equal(unit.climb.transition, 'city-stair');
+  advance(state, 2);
+  assert.equal(unit.layer, 1);
   assert.equal(state.zombie.player.hp, state.zombie.player.maxHp);
 });
 
@@ -111,7 +115,7 @@ test('survival: three attackers can down the player, and restart restores the op
   assert.equal(restored.phase, 'live');
   assert.equal(restored.zombie.player.alive, true);
   assert.equal(restored.zombie.player.hp, player.maxHp);
-  assert.equal(restored.zombie.player.node, doorNodes(restored).roof);
+  assert.equal(restored.zombie.buildingAt[restored.zombie.player.node], restored.zombie.city.refugeId);
 });
 
 test('survival: a follower can be attacked independently of the player', () => {
@@ -137,8 +141,8 @@ test('survival: wanderer cap grows with joins up to the Classic limit and groups
       ambient.wandererCountdown = 0;
       stepAmbient(state, dt);
     }
-    assert.equal(z.zombies.length, limit);
-    assert.ok(z.zombies.every(unit => unit.ambient === 'wanderer'));
+    assert.equal(z.zombies.filter(unit => unit.ambient === 'wanderer').length, limit);
+    assert.ok(z.zombies.every(unit => ['wanderer', 'dormant'].includes(unit.ambient)));
   }
   z.hq.established = true;
   z.horde.countdown = r.firstHorde;

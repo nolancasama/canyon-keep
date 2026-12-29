@@ -1,6 +1,8 @@
 import { CONFIG } from '../../config.js';
 import { terrainSize, decodeRubble } from './terrain.js';
 import { discoverSite } from './work.js';
+import { citySight } from './city-edges.js';
+import { centerOf, N } from './graph.js';
 
 const zOf = state => state.zombie ?? state;
 const indexAt = (state, x, y) => {
@@ -16,7 +18,11 @@ export function visibility(state, x, y) {
   return z.fog?.visible[tile] ? 2 : z.fog?.explored[tile] ? 1 : 0;
 }
 export const isVisiblePoint = (state, x, y) => visibility(state, x, y) === 2;
-export const zombieVisible = (state, zombie) => isVisiblePoint(state, zombie.x, zombie.y);
+export const zombieVisible = (state, zombie) => {
+  const z = zOf(state);
+  if (z.city && zombie.layer === 1 && !z.debug?.fogOff) return !!z.fog?.roofVisible?.[indexAt(state, zombie.x, zombie.y)];
+  return isVisiblePoint(state, zombie.x, zombie.y);
+};
 export const siteDiscovered = (state, site) => !!zOf(state).debug?.fogOff || !!site.discovered;
 export const visibleZombies = state => zOf(state).zombies.filter(zombie => zombie.hp > 0 && !zombie.neutralised && zombieVisible(state, zombie));
 export const seenHeapMass = (state, tile) => zOf(state).debug?.fogOff ? (zOf(state).corpses[tile] ?? 0) : (zOf(state).fog?.heaps[tile] ?? 0);
@@ -25,17 +31,20 @@ function sources(state) {
   const z = zOf(state), r = CONFIG.zombie.fog, k = z.keep;
   const result = [], survival = CONFIG.zombie.survival;
   if (!z.hq || z.hq.established) {
-    const bonus = z.hq ? survival.hq[z.hq.archetype].vision : 0;
-    result.push({ id: 'keep', x: k.x + k.w / 2, y: k.y + k.h / 2, radius: r.keep + bonus });
+    const bonus = z.hq?.vision ?? 0;
+    const origin = z.city ? centerOf(N + k.door.stair) : { x: k.x + k.w / 2, y: k.y + k.h / 2 };
+    result.push({ id: 'keep', ...origin, radius: r.keep + bonus });
   }
   if (z.player?.alive) {
     const p = z.player;
-    result.push({ id: 'player', x: p.x, y: p.y, radius: p.layer === 1 ? survival.elevatedVision : survival.vision });
+    result.push({ id: 'player', x: p.x, y: p.y, layer: p.layer, radius: p.layer === 1 ? survival.elevatedVision : survival.vision });
   }
   for (const a of z.archers ?? []) if (a.hp > 0 && Number.isFinite(a.x) && Number.isFinite(a.y))
-    result.push({ id: `soldier:${a.id}`, x: Math.floor(a.x) + .5, y: Math.floor(a.y) + .5, radius: (a.kind === 'sniper' ? r.sniper : r.soldier) + (a.layer === 1 ? r.elevationBonus : 0) });
+    result.push({ id: `soldier:${a.id}`, x: Math.floor(a.x) + .5, y: Math.floor(a.y) + .5,
+      ...(z.city && { layer: a.layer }), radius: (a.kind === 'sniper' ? r.sniper : r.soldier) + (a.layer === 1 ? r.elevationBonus : 0) });
   for (const c of z.civilians ?? []) if (c.alive !== false && !c.sheltered && Number.isFinite(c.x) && Number.isFinite(c.y))
-    result.push({ id: `civilian:${c.id}`, x: Math.floor(c.x) + .5, y: Math.floor(c.y) + .5, radius: r.civilian + (c.layer === 1 ? r.elevationBonus : 0) });
+    result.push({ id: `civilian:${c.id}`, x: Math.floor(c.x) + .5, y: Math.floor(c.y) + .5,
+      ...(z.city && { layer: c.layer }), radius: r.civilian + (c.layer === 1 ? r.elevationBonus : 0) });
   return result;
 }
 
@@ -53,16 +62,23 @@ export function initFog(state, encoded, legacy = false) {
 
 export function recomputeFog(state, reveal = true) {
   const z = zOf(state), fog = z.fog, { width, height } = terrainSize(state), list = sources(state);
-  const signature = list.map(s => `${s.id}:${s.x}:${s.y}:${s.radius}`).join('|');
+  const signature = list.map(s => `${s.id}:${s.x}:${s.y}:${s.radius}` + (z.city ? `:${s.layer ?? 0}` : '')).join('|');
   const changed = signature !== fog.signature;
   if (changed) {
     const next = new Uint8Array(width * height), tiles = [];
+    if (z.city) fog.roofVisible = new Uint8Array(width * height);
     for (const s of list) {
       const left = Math.max(0, Math.ceil(s.x - s.radius - .5)), right = Math.min(width - 1, Math.floor(s.x + s.radius - .5));
       const top = Math.max(0, Math.ceil(s.y - s.radius - .5)), bottom = Math.min(height - 1, Math.floor(s.y + s.radius - .5));
       for (let y = top; y <= bottom; y++) for (let x = left; x <= right; x++) {
         if ((x + .5 - s.x) ** 2 + (y + .5 - s.y) ** 2 > s.radius ** 2) continue;
         const tile = y * width + x;
+        if (z.city) {
+          const b = z.city.buildings[z.buildingAt[tile] - 1];
+          if (s.layer === 1 && b?.claimable) fog.roofVisible[tile] = 1;
+          if (!citySight(state, s, { x: x + .5, y: y + .5, layer: 0 })) continue;
+          if (reveal && b) b.explored = true;
+        }
         if (!reveal && !fog.explored[tile]) continue;
         if (!next[tile]) { next[tile] = 1; tiles.push(tile); }
       }
@@ -98,5 +114,7 @@ export function revealMap(state) {
   for (const site of z.sites ?? []) discoverSite(state, site.id);
 }
 export function fogInfo(state, x, y) {
-  return { state: visibility(state, x, y), sources: zOf(state).fog.sources.filter(s => (Math.floor(x) + .5 - s.x) ** 2 + (Math.floor(y) + .5 - s.y) ** 2 <= s.radius ** 2).map(s => ({ ...s })) };
+  const point = { x: Math.floor(x) + .5, y: Math.floor(y) + .5 };
+  return { state: visibility(state, x, y), sources: zOf(state).fog.sources.filter(s =>
+    (point.x - s.x) ** 2 + (point.y - s.y) ** 2 <= s.radius ** 2 && citySight(state, s, point)).map(s => ({ ...s })) };
 }

@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createGame } from '../src/sim/campaign.js';
 import { CONFIG } from '../src/config.js';
-import { centerOf, graph, doorNodes, surfaceHeight, N, W } from '../src/sim/zombie/graph.js';
+import { centerOf, graph, doorNodes, surfaceHeight, approachNodes, N, W } from '../src/sim/zombie/graph.js';
 import { spawnZombie } from '../src/sim/zombie/combat.js';
 import { setRubbleTile } from '../src/sim/zombie/terrain.js';
 import { clearPayout } from '../src/sim/zombie/urban.js';
@@ -24,7 +24,8 @@ function field(state, suitable = () => true) {
   for (let tile = W + 1; tile < N - W; tile++) {
     const { x, y } = centerOf(tile);
     if (x < 2 || x >= W - 2 || y < 2 || y >= W - 2) continue;
-    if (![tile, tile - W, tile - 2 * W, tile + W, tile + 1, tile - 1].every(t => nav.walk[t] && !z.rubble[t])) continue;
+    if (![tile, tile - W, tile - 2 * W, tile + W, tile + 1, tile - 1].every(t =>
+      nav.walk[t] && !z.rubble[t] && !z.buildingAt[t])) continue;
     if ([...z.caches, ...z.survivors, ...z.hq.entrances].some(t => Math.hypot(t.x - x, t.y - y) < 3)) continue;
     if (suitable(tile)) return tile;
   }
@@ -33,9 +34,13 @@ function field(state, suitable = () => true) {
 
 test('Survival body moves on sim ticks only, including the timed roof transition', () => {
   const { api, state, p } = campaign();
-  const door = doorNodes(state), initial = structuredClone(p);
-  assert.equal(p.node, door.roof);
-  assert.equal(api.playerInteraction().type, 'descend');
+  const door = doorNodes(state), stair = door.roof - N;
+  assert.equal(p.layer, 0);
+  assert.equal(api.playerInteraction('ascend'), null);
+  stand(state, stair);
+  const initial = structuredClone(p);
+  const duration = state.zombie.city.buildings[state.zombie.city.refugeId - 1].floors * CONFIG.zombie.survival.city.stairSeconds;
+  assert.equal(api.playerInteraction().type, 'ascend');
   assert.equal(api.returnHome, undefined);
   api.pause();
   api.usePlayer();
@@ -43,18 +48,16 @@ test('Survival body moves on sim ticks only, including the timed roof transition
   assert.deepEqual(p, initial);
   api.pause();
   api.step(.5);
-  assert.equal(p.transition.kind, 'descend');
+  assert.equal(p.transition.kind, 'ascend');
   damagePlayer(state, 8, p);
   assert.equal(p.hp, 92);
-  api.step(.6);
-  assert.equal(p.node, door.ground);
-  assert.equal(p.transition, null);
-  api.setPlayerInput({ yaw: 0 });
-  api.step(.05);
-  api.usePlayer('ascend');
-  api.step(1.1);
+  api.step(duration - .5);
   assert.equal(p.node, door.roof);
-  assert.equal(p.layer, 1);
+  assert.equal(p.transition, null);
+  api.usePlayer('descend');
+  api.step(duration);
+  assert.equal(p.node, stair);
+  assert.equal(p.layer, 0);
   assert.equal(p.transition, null);
 });
 
@@ -143,6 +146,10 @@ test('Crowbar wind-up, stagger, knockback and cooldown kill a shambler on its th
   api.swingPlayer();
   api.step(.75);
   assert.equal(a.hp, 10);
+  // Close the distance after the second knockback on this open street.
+  api.setPlayerInput({ forward: 1 });
+  api.step(.2);
+  api.setPlayerInput({});
   api.swingPlayer();
   api.step(.15);
   assert.equal(a.hp, 0);
@@ -165,9 +172,10 @@ test('Crowbar hits at most two on the same layer in the forward arc, at half dam
 
 test('Search fills the shared carry cap, survives a save mid-work and delivers to the refuge', () => {
   const { game, api, state, z, p } = campaign();
-  const cache = z.caches.find(c => c.amount > 2);
+  const cache = z.caches.find(c => c.buildingId === z.city.refugeId && c.amount > 2);
   const amount = cache.amount;
-  stand(state, cache.y * W + cache.x);
+  const target = cache.y * W + cache.x, approach = approachNodes(state, target)[0];
+  stand(state, approach, Math.atan2(cache.x - approach % W, Math.floor(approach / W) - cache.y));
   p.carry.food = 28;
   api.usePlayer('search');
   api.step(1);

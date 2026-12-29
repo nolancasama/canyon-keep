@@ -3,7 +3,7 @@ import { ZOMBIE_MAP } from '../../data/zombie/map.js';
 import { keepDoor, W, N, graph, groundLayout, stairEntry } from './graph.js';
 import { buildingAccess } from './logistics.js';
 import { random } from '../rng.js';
-import { isRubble } from './terrain.js';
+import { isRubble, cityReserved } from './terrain.js';
 
 const E = () => CONFIG.zombie.economy;
 const buildingSize = type => type==='farm'?E().farmSize:2;
@@ -39,7 +39,7 @@ export function previewBuilding(state,type,x,y,options={}) {
   for(let dy=0;dy<size;dy++) for(let dx=0;dx<size;dx++) if(isRubble(state,x+dx,y+dy)) return fail('Rubble: clear it first');
   for(let dy=0;dy<size;dy++) for(let dx=0;dx<size;dx++) {
     const a=x+dx,b=y+dy;
-    if(a<0||b<0||a>=W||b>=W||ZOMBIE_MAP.map[b][a]!=='.'||
+    if(a<0||b<0||a>=W||b>=W||(state.zombie.map??ZOMBIE_MAP).map[b][a]!=='.'||cityReserved(state,a,b)||
       a>=k.x&&a<k.x+k.w&&b>=k.y&&b<k.y+k.h||a===d.x&&b===d.y||
       state.zombie.structures.some(s=>s.x===a&&s.y===b)) return fail(`Building needs ${size===2?'four':size*size} clear ground tiles outside the keep and door`);
   }

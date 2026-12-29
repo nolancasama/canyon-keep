@@ -21,7 +21,7 @@ export function initializeAmbient(state) {
 }
 function candidates(state) {
   const z = state.zombie, nav = graph(state), distance = rules().structureDistance;
-  return edgeTiles.filter(p => nav.walk[p.y * W + p.x] && !isVisiblePoint(state, p.x, p.y) &&
+  return edgeTiles.filter(p => nav.walk[p.y * W + p.x] && (!z.city || z.roads[p.y * W + p.x]) && !isVisiblePoint(state, p.x, p.y) &&
     [z.keep, ...z.structures].every(s => {
       // Tile centres measure distance to the closest occupied structure tile.
       const dx = Math.max(s.x - p.x, 0, p.x - (s.x + (s.w ?? 1) - 1));

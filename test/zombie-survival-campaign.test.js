@@ -26,9 +26,9 @@ function stand(state, node) {
 
 function rescue(state) {
   const z = state.zombie, group = z.survivors[0];
+  stand(state, group.node);
   stepSurvival(state, .1);
   assert.equal(group.state, 'spotted');
-  stand(state, group.node);
   ok(contactSurvivor(state, group.id));
   assert.equal(group.state, 'contacted');
   assert.equal(survivorReady(state, group), false);
@@ -46,24 +46,24 @@ test('Survival uses the seeded urban generator, a shop anchor and five distinct 
   const state = start(), z = state.zombie;
   assert.deepEqual(z, start().zombie);
   assert.notDeepEqual(z.survivors, start(123).zombie.survivors);
-  assert.equal(z.urbanVersion, 2);
-  assert.equal(z.player.node, doorNodes(state).roof);
+  assert.equal(z.urbanVersion, 3);
+  assert.equal(z.buildingAt[z.player.node], z.city.refugeId);
   assert.equal(z.player.weapon, 'crowbar');
-  assert.equal(z.hq.archetype, 'refuge');
+  assert.equal(z.hq.archetype, 'shop');
   assert.equal(z.hq.established, false);
   assert.equal(z.horde.countdown, null);
   assert.equal(z.keep.food, 20);
   assert.equal(state.salvage, 40);
   assert.equal(population(state), 0);
-  assert.ok(z.structures.every(s => s.type === 'salvagebuilding'));
-  assert.equal(new Set(z.candidates.map(c => c.archetype)).size, 5);
+  assert.equal(z.candidates.length, z.city.buildings.filter(b => b.claimable).length);
+  assert.ok(new Set(z.candidates.map(c => c.archetype)).size >= 4);
   assert.equal(new Set(z.survivors.map(g => g.buildingId)).size, 5);
-  for (const site of z.sites) {
-    const caches = z.caches.filter(c => c.buildingId === site.building);
-    assert.deepEqual(caches.map(({ resource, amount }) => ({ resource, amount })), cfg.caches[site.use]);
+  for (const site of z.city.buildings.filter(b => b.claimable)) {
+    const caches = z.caches.filter(c => c.buildingId === site.id);
+    assert.deepEqual(caches.map(({ kind, resource, amount }) => [kind, resource, amount]), cfg.city.containers[site.use]);
   }
   const first = z.survivors[0];
-  const distance = Math.hypot(first.x - z.keep.x - 1.5, first.y - z.keep.y - 1.5);
+  const distance = Math.hypot(first.x - z.keep.x - z.keep.w / 2, first.y - z.keep.y - z.keep.h / 2);
   assert.ok(distance >= 8 && distance <= 12);
   assert.equal(first.clue, 'SOS');
   assert.ok(first.need.tiles.length >= 2 && first.need.tiles.length <= 4);
@@ -79,31 +79,33 @@ test('Survival uses the seeded urban generator, a shop anchor and five distinct 
 
 test('Claims move the anchor and all its graph clients, restore the shop and reset entrance work', () => {
   const state = start(), z = state.zombie;
-  const old = doorNodes(state), refuge = z.candidates[0];
-  const choice = z.candidates.find(c => c.archetype === 'apartment');
+  const old = doorNodes(state), refuge = z.candidates[0], original = { housing: housing(state), storage: stockCapacity(state) };
+  const choice = z.candidates.find(c => c.archetype === 'apartment' && c.condition === 'intact' &&
+    z.city.buildings[c.id - 1].doors.filter(d => d.kind !== 'interior').length > 1 &&
+    !z.zombies.some(a => z.buildingAt[a.node] === c.id));
   assert.equal(claimHQ(state, choice.id).ok, false);
   stand(state, choice.door.node);
   ok(claimHQ(state, choice.id));
   assert.deepEqual(doorNodes(state), { ground: choice.door.node, roof: choice.hatch.node });
-  assert.equal(z.keep.hp, Math.round(z.keep.maxHp * choice.condition));
-  assert.equal(graph(state).roof[old.roof % (W * W)], 0);
-  assert.equal(graph(state).decks[old.roof % (W * W)].use, 'refuge');
-  assert.equal(z.structures.filter(s => s.building === refuge.id).length, 9);
-  assert.deepEqual(shelterTiles(state, 'keep'), [choice.door.node]);
-  assert.deepEqual(dropOffPoints(state), [choice.door.node, ...keepRoofNodes(state)]);
-  assert.equal(housing(state), cfg.hq.refuge.housing);
-  assert.equal(stockCapacity(state), cfg.hq.refuge.storage);
+  assert.equal(z.keep.hp, z.keep.maxHp);
+  assert.equal(graph(state).roof[old.roof % (W * W)], 1);
+  assert.equal(z.buildingAt[old.roof % (W * W)], refuge.id);
+  assert.ok(shelterTiles(state, 'keep').every(node => z.buildingAt[node] === choice.id));
+  assert.deepEqual(dropOffPoints(state), z.hq.entrances.map(d => d.node));
+  assert.equal(housing(state), original.housing);
+  assert.equal(stockCapacity(state), original.storage);
   assert.equal(unlocked(state, 'wall'), false);
   ok(secureEntrance(state, 0, cfg.secureSeconds));
   assert.equal(z.horde.countdown, null);
   assert.equal(z.hq.established, false);
-  const other = z.candidates.find(c => c.archetype === 'warehouse');
+  const other = z.candidates.find(c => c.archetype === 'warehouse' &&
+    !z.zombies.some(a => z.buildingAt[a.node] === c.id));
   ok(relocateKeep(state, other.id));
   assert.ok(z.hq.entrances.every(e => !e.secured && !e.progress));
   for (const e of z.hq.entrances) ok(secureEntrance(state, e.index, cfg.secureSeconds));
   assert.equal(z.hq.established, true);
-  assert.equal(housing(state), cfg.hq.warehouse.housing);
-  assert.equal(stockCapacity(state), cfg.hq.warehouse.storage);
+  assert.equal(housing(state), z.hq.housing);
+  assert.equal(stockCapacity(state), z.hq.storage);
   assert.equal(z.horde.countdown, 360);
   assert.ok(unlocked(state, 'wall'));
   assert.ok(firingPositions(state).every(p => keepRoofNodes(state).includes(p.node)));
@@ -122,7 +124,7 @@ function oldClassicDoor() {
 test('A rescue follows its graph route and joins with possessions and a new lead', () => {
   const state = start(), z = state.zombie;
   const group = rescue(state);
-  for (let i = 0; i < 200 && group.state === 'following'; i++) {
+  for (let i = 0; i < 600 && group.state === 'following'; i++) {
     stepSurvival(state, .1);
   }
   assert.equal(group.state, 'joined');
@@ -171,11 +173,12 @@ test('Survival objectives react to the rescue, inspection, claim, staffing and f
   objective('Find someone (follow the signal)');
   const group = rescue(state);
   objective('Bring them home');
-  for (let i = 0; i < 200 && group.state === 'following'; i++) stepSurvival(state, .1);
+  for (let i = 0; i < 600 && group.state === 'following'; i++) stepSurvival(state, .1);
   objective('Inspect three possible headquarters');
   for (const choice of z.candidates.slice(1, 4)) ok(inspectCandidate(state, choice.id));
   objective('Claim one (or secure the refuge)');
-  const choice = z.candidates.find(c => c.archetype === 'warehouse');
+  const choice = z.candidates.find(c => c.archetype === 'warehouse' &&
+    !z.zombies.some(a => z.buildingAt[a.node] === c.id));
   stand(state, choice.door.node);
   ok(claimHQ(state, choice.id));
   objective('Secure its entrances');
@@ -187,7 +190,7 @@ test('Survival objectives react to the rescue, inspection, claim, staffing and f
   ok(deposit(state, load));
   assert.equal(state.salvage + z.keep.food, stockCapacity(state));
   assert.ok(load.salvage > 0);
-  const wall = graph(state).adj[choice.door.node].map(edge => centerOf(edge.node))
+  const wall = graph(state).adj[choice.door.outside].map(edge => centerOf(edge.node))
     .find(p => p.layer === 0 && api.preview('wall', Math.floor(p.x), Math.floor(p.y)).ok);
   assert.ok(wall);
   ok(api.place('wall', Math.floor(wall.x), Math.floor(wall.y)));
@@ -198,7 +201,7 @@ test('Survival objectives react to the rescue, inspection, claim, staffing and f
 test('Civilian securing uses the same cost and duration', () => {
   const state = start(), z = state.zombie;
   const group = rescue(state);
-  for (let i = 0; i < 200 && group.state === 'following'; i++) stepSurvival(state, .1);
+  for (let i = 0; i < 600 && group.state === 'following'; i++) stepSurvival(state, .1);
   const salvage = state.salvage;
   ok(orderSecureEntrance(state, z.civilians[0].id, 0));
   for (let i = 0; i < 120 && !z.hq.established; i++) stepZombie(state, .1);

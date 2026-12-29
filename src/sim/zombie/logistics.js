@@ -1,5 +1,6 @@
 import { CONFIG } from '../../config.js';
 import { N, W, doorNodes, groundLayout, isGate } from './graph.js';
+import { edgeBlocked } from './city-edges.js';
 
 const cache = new WeakMap();
 const branch = state => state.zombie ?? state;
@@ -25,7 +26,7 @@ function adjacentTiles(pieces, walk) {
   return [...tiles].sort((a, b) => a - b);
 }
 
-function distances(walk, starts) {
+function distances(walk, starts, z) {
   const dist = new Float64Array(N).fill(Infinity), queue = [];
   for (const tile of starts) if (walk[tile] && !Number.isFinite(dist[tile])) {
     dist[tile] = 0;
@@ -33,7 +34,9 @@ function distances(walk, starts) {
   }
   for (let head = 0; head < queue.length; head++) {
     const tile = queue[head];
-    for (const other of neighbours(tile)) if (walk[other] && !Number.isFinite(dist[other])) {
+    for (const other of neighbours(tile)) if (walk[other] && !Number.isFinite(dist[other]) &&
+      (!edgeBlocked(z, tile, other) || z.hq?.entrances.some(d => d.state === 'barricaded' &&
+        (tile === d.node && other === d.outside || tile === d.outside && other === d.node)))) {
       dist[other] = dist[tile] + 1;
       queue.push(other);
     }
@@ -49,7 +52,8 @@ export function logistics(state) {
   const gates = z.structures.filter(piece => isGate(piece) && standing(piece));
   const gateModes = gates.map(piece => `${piece.id}:${piece.mode ?? (piece.open ? 'open' : 'auto')}`).join('|');
   const old = cache.get(z);
-  if (old && old.structureRevision === z.structureRevision && old.gateModes === gateModes) return old;
+  if (old && old.structureRevision === z.structureRevision && old.gateModes === gateModes &&
+    (!z.city || old.rubbleRevision === z.rubbleRevision)) return old;
 
   const nav = groundLayout(state), walk = nav.walk;
   for (const gate of gates) {
@@ -67,8 +71,8 @@ export function logistics(state) {
   for (const [id, pieces] of [...granaries].sort(([a], [b]) => compareIds(a, b))) {
     stores.push({ id, tiles: adjacentTiles(pieces, walk) });
   }
-  for (const store of stores) store.dist = distances(walk, store.tiles);
-  const result = { structureRevision: z.structureRevision, gateModes, walk, stores };
+  for (const store of stores) store.dist = distances(walk, store.tiles, z);
+  const result = { structureRevision: z.structureRevision, rubbleRevision: z.rubbleRevision, gateModes, walk, stores };
   cache.set(z, result);
   return result;
 }

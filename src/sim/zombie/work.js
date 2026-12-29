@@ -1,6 +1,6 @@
 import { CONFIG } from '../../config.js';
 import { stockCapacity } from './economy.js';
-import { graph, friendlyGraph, route, doorNodes, keepRoofNodes, isGate } from './graph.js';
+import { graph, friendlyGraph, route, doorNodes, keepRoofNodes, isGate, approachNodes } from './graph.js';
 import { requestGateOpening, tickGates } from './gates.js';
 import { terrainSize, rubbleAt, rubbleSpeedAt, clearRubbleTile, siteAt, SITE_VARIANTS } from './terrain.js';
 import { assignHomes, shelterTiles, civilianContact, standingHouseIds, nearestGround } from './civilians.js';
@@ -88,6 +88,7 @@ export function discoverSite(state, id) {
 
 /** Drop-offs are graph nodes, rather than a distance/radius around the keep. */
 export function dropOffPoints(state) {
+  if (state.zombie.city) return state.zombie.hq.entrances.filter(d => d.state !== 'blocked').map(d => d.node);
   return state.zombie.dropOffPoints ?? [doorNodes(state).ground, ...keepRoofNodes(state)];
 }
 
@@ -260,7 +261,8 @@ function chooseJob(state, c, threats, width, height, onlyTile = null, blueprint 
   } else if (c.job === 'clear' || c.job === 'builder' && !(state.zombie.blueprints ?? []).some(buildable)) {
     for (const key of onlyTile === null ? Object.keys(state.zombie.clearance) : [String(onlyTile)]) {
       const tile = Number(key);
-      if (onlyTile !== null || !occupiedTiles.has(tile)) add({ kind: 'clear', tile }, clearSpots(tile, width, height));
+      if (onlyTile !== null || !occupiedTiles.has(tile)) add({ kind: 'clear', tile },
+        state.zombie.city ? [tile, ...approachNodes(state, tile)] : clearSpots(tile, width, height));
     }
   } else if (c.job === 'salvage') {
     const site = state.zombie.sites.find(s => s.id === c.site && s.discovered && s.reserve > 0);
@@ -354,7 +356,7 @@ export function stepWork(state, dt, { zombies = state.zombie.zombies, width, hei
   const alarm = !!z_alarm(state);
   let jobsChanged = false;
   ({ width, height } = { ...terrainSize(state), ...(width === undefined ? {} : { width }), ...(height === undefined ? {} : { height }) });
-  const size = width * height, z = state.zombie, r = rules(), threats = zombies.filter(a => a.hp > 0 && !a.neutralised);
+  const size = width * height, z = state.zombie, r = rules(), threats = zombies.filter(a => a.hp > 0 && !a.neutralised && !a.dormant);
   const assignments = builderAssignments(state), buildCounts = new Map(), inaccessible = new Set();
   const personal = z.player?.work;
   if (!alarm && personal?.type === 'build') {

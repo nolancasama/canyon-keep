@@ -14,6 +14,7 @@ import { scentedAssets, investigationAsset, consumeAssetScent } from './scent.js
 import { positionUnit, syncGarrison, usablePositions } from './garrison.js';
 import { damagePlayer } from './player.js';
 import { damageFollower } from './survival.js';
+import { citySight } from './city-edges.js';
 
 const directions = [[1, 0], [0, 1], [-1, 0], [0, -1]];
 const rules = () => CONFIG.zombie;
@@ -89,6 +90,10 @@ export function dropOrigin(state, unit, target) {
 function checkShot(state, archer, target, opening) {
   const r = rules(), D = distance(archer, target);
   if (D > rangeOf(archer) + 1e-9) return 'range';
+  if (state.zombie.city) {
+    const origin = archer.window ? centerOf(archer.node % N) : archer;
+    if (!citySight(state, origin, target)) return 'obstructed';
+  }
   // Units inside the keep's stair are behind solid walls.
   if (archer.climb?.stair || target.climb?.stair) return 'obstructed';
   const nav = graph(state), standing = heightOf(state, archer), eye = standing + r.archerEye;
@@ -98,7 +103,7 @@ function checkShot(state, archer, target, opening) {
   const surface = (x, y) => {
     if (x < 0 || y < 0 || x >= W || y >= W) return Infinity;
     const index = y * W + x;
-    if (onKeep(state, index) || nav.tall[index]) return nav.deckHeight[index];
+    if (!state.zombie.city && onKeep(state, index) || nav.tall[index]) return nav.deckHeight[index];
     if (nav.halfwalls[index]) return r.halfWallHeight;
     // Rock and rubble stop arrows; a bridge deck is a thin span arrows pass under.
     return !nav.walk[index] && !nav.decks[index] ? Infinity : 0;
@@ -456,7 +461,7 @@ function spawnTile(state, entry, id) {
   // 2026-12-23, horde spawning). Only if nothing is walkable does the entry
   // tile remain, where the ordinary unstick rules apply.
   const inward = entry.edge === 'east' ? [-1, 0] : entry.edge === 'west' ? [1, 0] : entry.edge === 'south' ? [0, -1] : [0, 1];
-  const usable = tile => nav.walk[tile] && Number.isFinite(field.dist[tile]);
+  const usable = tile => nav.walk[tile] && Number.isFinite(field.dist[tile]) && (!state.zombie.city || state.zombie.roads[tile]);
   for (const depth of [0, 1, 2, 3]) {
     for (const offset of depth ? [0, -1, 1, -2, 2, -3, 3, -4, 4] : [0, -1, 1, -2, 2]) {
       const x = entry.x + sideways[0] * offset + inward[0] * depth, y = entry.y + sideways[1] * offset + inward[1] * depth, tile = y * W + x;
@@ -887,7 +892,9 @@ function travel(state, unit, next, amount, dt, canClimb, friendly = false) {
     requestGateOpening(state, gate);
     return false;
   }
-  if (!edgeExists(nav, current, next)) { unit._moveTo = null; unit.climb = null; return false; }
+  const edges = friendly && nav.barricades?.length ? friendlyAdj(nav) : nav.adj;
+  const edge = edges[current].find(e => e.node === next);
+  if (!edge) { unit._moveTo = null; unit.climb = null; return false; }
   if (unit._moveTo != null && unit._moveTo !== next) {
     const source = spotOf(unit, current), dx = source.x - unit.x, dy = source.y - unit.y, d = Math.hypot(dx, dy);
     if (d > 1e-9 && !(unit.lane && insideTile(unit, current))) {
@@ -898,7 +905,6 @@ function travel(state, unit, next, amount, dt, canClimb, friendly = false) {
     }
     unit._moveTo = null;
   }
-  const edge = nav.adj[current].find(e => e.node === next);
   // Every height change and obstacle crossing is a timed transition.
   if (canClimb && (edge.climb || edge.stair || unit.climb)) {
     if (!unit.climb || unit.climb.to !== next) {
@@ -1372,7 +1378,7 @@ function pursuitStep(field, source, goal, tick) {
 function notices(state, zombie, unit, d) {
   const r = rules().survival;
   if (d <= (unit.sprinting ? r.sprintHearingRange : r.hearingRange)) return true;
-  return d <= r.noticeRange && canShoot(state, zombie, unit);
+  return d <= r.noticeRange && citySight(state, zombie, unit) && canShoot(state, zombie, unit);
 }
 
 function tickPursuit(state, zombie, dt, field, people, investigations) {
@@ -1388,6 +1394,7 @@ function tickPursuit(state, zombie, dt, field, people, investigations) {
   }
   let memory = zombie.survivalTarget;
   if (target) {
+    delete zombie.dormant;
     const id = target === state.zombie.player ? null : target.id;
     if (!memory || memory.id !== id) {
       memory = zombie.survivalTarget = { id, since: null };
@@ -1402,7 +1409,7 @@ function tickPursuit(state, zombie, dt, field, people, investigations) {
   }
   zombie._via = 'pursuit';
   zombie.idleSeconds = 0;
-  const inReach = target && !zombie.climb && nearest <= r.attackRange &&
+  const inReach = target && !zombie.climb && nearest <= r.attackRange && citySight(state, zombie, target, false) &&
     sameLayerComponent(field.graph, zombie, target) && canShoot(state, zombie, target);
   if (inReach) {
     note(zombie, 'attack', memory.node);
@@ -1472,7 +1479,8 @@ function tickZombie(state, zombie, dt, investigations, people) {
     zombie.noRouteSeconds = 0;
     return;
   }
-  const wandering = people && zombie.ambient === 'wanderer';
+  if (zombie.dormant) { note(zombie, 'dormant'); return; }
+  const wandering = people && ['wanderer', 'dormant'].includes(zombie.ambient);
   const finite = wandering || Number.isFinite(field.dist[current]) || canReachArcher(state, zombie);
   zombie.noRouteSeconds = finite ? 0 : (zombie.noRouteSeconds ?? 0) + dt;
   zombie.neutralised = zombie.noRouteSeconds >= rules().neutralSeconds - 1e-9;
@@ -1496,7 +1504,8 @@ function tickZombie(state, zombie, dt, investigations, people) {
   if (!target && tickInvestigation(state, zombie, dt, investigations)) return;
   // A zombie hunting the roof's defenders makes for the door, not the masonry.
   const huntingRoof = target && target.layer === 1 && zombie.layer === 0 && onKeep(state, nodeOf(target) % N);
-  if (zombie.layer === 0 && !huntingRoof && !zombie.climb && (field.dist[current] === 0 || onKeep(state, current % N))) {
+  if (zombie.layer === 0 && !huntingRoof && !zombie.climb &&
+      (field.dist[current] === 0 || !state.zombie.city && onKeep(state, current % N))) {
     state.zombie.keep.hp = Math.max(0, state.zombie.keep.hp - keepDamage * rules().keepDamageFactor);
     state.zombie.keepReached = true; note(zombie, 'keep'); return;
   }
@@ -1649,7 +1658,7 @@ function separate(state, dt) {
   const next = new Int32Array(zombies.length), live = [];
   for (let i = 0; i < zombies.length; i++) {
     const unit = zombies[i];
-    if (!alive(unit) || unit.neutralised || unit.climb) continue;
+    if (!alive(unit) || unit.neutralised || unit.climb || unit.dormant) continue;
     live.push(i);
     const key = (unit.layer === 1 ? N : 0) + Math.floor(unit.y) * W + Math.floor(unit.x);
     if (key < 0 || key >= 2 * N || count[key] >= r.separationSamples) continue;
