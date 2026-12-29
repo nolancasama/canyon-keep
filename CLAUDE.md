@@ -23,5 +23,5 @@ Standalone 2D Canvas castle-engineering / siege-defense prototype.
 | Change | Functional coverage |
 | --- | --- |
 | Zombie Siege files in `src/ui/` and `src/render/` | `tests/e2e/zombie-ui.spec.js` |
-| Survival Campaign (`src/sim/zombie/player.js`, `survival.js`, `src/render/zombie3d/survival-*.js`, `src/ui/zombie-survival-*.js`) | `tests/e2e/zombie-survival.spec.js`; visuals `tests/visual/zombie-survival.spec.js` |
+| Survival Campaign (`src/sim/zombie/player.js`, `survival.js`, `clearance.js`, `city*.js`, `src/render/zombie3d/survival-*.js`, `city-*.js`, `src/render/zombie-city-map.js`, `src/ui/zombie-survival-*.js`) | `tests/e2e/zombie-survival.spec.js`; visuals `tests/visual/zombie-survival.spec.js` |
 | Shared UI and layout in `src/ui/zombie-interface.js`, `index.html`, or `styles.css` | Whole functional tier |

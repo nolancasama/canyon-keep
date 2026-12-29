@@ -14,6 +14,7 @@ const settings = CONFIG.zombie.commander;
 const pitchLimit = 85 * Math.PI / 180;
 const melee = CONFIG.zombie.survival.player.melee;
 const visibleSwing = .5;
+const CLASSIC_HAZE = .034, SURVIVAL_HAZE = .016;
 
 export class CommanderRenderer {
   constructor(canvas, { shadows = false } = {}) {
@@ -118,6 +119,12 @@ export class CommanderRenderer {
       this.state = state;
       if (!state.zombie.player) this.pose = commanderSpawn(state);
       this.nav = graph(state);
+      // SPEC §19.1: Survival's city stays recognisable to its far side from a
+      // roof; Classic keeps its denser haze and shorter far plane.
+      const city = !!state.zombie.city;
+      this.scene.fog.density = city ? SURVIVAL_HAZE : CLASSIC_HAZE;
+      this.camera.far = city ? 130 : 90;
+      this.camera.updateProjectionMatrix();
       this.world = new CommanderWorld(this.scene, this.renderer.shadowMap.enabled, this.renderer);
       this.entities = new Entities(this.scene);
       this.effects = new Effects(this.scene);

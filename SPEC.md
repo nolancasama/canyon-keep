@@ -4518,8 +4518,9 @@ Numbers live in `CONFIG.zombie.survival.city`.
   holds zombies in other rooms (never in the group's cut-off room).
 - Indoor zombies are ordinary sim zombies with `home` = building id, placed
   in rooms (never on doors, stairs or cut-off rooms), starting `dormant`.
-- **Waking:** a dormant zombie wakes when it notices a human (existing rules;
-  walls and blocking props stop sight), and on **noise**: a melee hit, a
+- **Waking:** a dormant zombie wakes when it sees a human (walls and blocking
+  props stop sight) or hears one **inside its own building** (it does not hear
+  the street through walls), and on **noise**: a melee hit, a
   forced door, a gunshot or a zombie's death wakes every dormant zombie of
   the same building within `noiseRadius` tiles. Waking spreads at most once
   per noise (no chain reaction).
@@ -4591,11 +4592,14 @@ A **Habitable** building joins the settlement with its archetype's function
 
 | Archetype | Function |
 |---|---|
-| apartment, shop | housing (as §18.7 HQ housing) |
-| warehouse | storage (adds to the settlement's storage as §18.7 HQ storage does) and a workshop: repairs and barricades cost 20 % less while one is habitable |
-| supermarket, grocery shop | food reserve: its remaining shelf/fridge food can be hauled by assigned civilians (a gather site) |
-| office, parking | observation: its roof becomes a permanent fog source (radius from height) |
-| school | community: housing per classroom and its yard's fertile tiles accept farms |
+| apartment, shop, school | housing (as §18.7 HQ housing) |
+| warehouse, supermarket | storage (as §18.7 HQ storage) |
+| office, parking | lookout: its roof is a permanent fog source, radius `lookoutRadius` + `lookoutPerStorey` per storey above the first |
+
+Roadmap (not in this pass): a warehouse workshop discount, hauling a
+supermarket's remaining food by assigned civilians, and farms on school
+yards. They need new economy hooks; the three functions above reuse
+existing ones.
 
 HQ stats (§18.7) are unchanged; functions add to the settlement. Losing the
 status (compromise) suspends the function until it is restored.
@@ -4627,18 +4631,17 @@ Still **v15** (never shipped before this section): buildings gain
 `infestation`, `roomsSeen`, `hostileSeen`, `cleared`, `compromised`; doors
 gain `hp`; zombies gain `home`.
 
-### 19.11 City blocks (fixes the §18.2 regular-grid limit)
-- Streets follow §18.2 as written: an irregular grid whose block pitch varies
-  10–18 tiles, with some streets offset, bent or ended at T-junctions, not 3
-  evenly spaced streets each way.
-- A block holds **2–6 lots** of different widths and depths (not one building
-  per block), backed by a 1-wide alley in most blocks. Larger blocks keep an
-  inner courtyard or parking lot reached from the alley or a gap.
-- Neighbouring buildings in one block vary in archetype, height, condition and
-  setback, so a street reads as a row of different buildings.
-- Every §18.2 guarantee still holds (coverage 45–55 %, connected street
-  network, entries on streets, refuge rules, reachable enterable buildings),
-  and §19.2 infestation and survivor placement run on the new layout.
+### 19.11 City blocks (measured, amended)
+- Measured over 20 seeds, the §18 generator already gives every block
+  **4 lots** split by a cross-alley, with 3–4 buildings in nearly every
+  block. That is about 56 buildings, 45–55 % coverage and all 7 archetypes.
+  Pruned lots become parks, courtyards or parking. Neighbours vary in
+  archetype, height, condition and setback.
+- Street pitch varies 11–16 tiles. The outer streets are pinned by the
+  fixed horde entries, and a 64-tile map leaves the middle street only 1–2
+  tiles of play. T-junctions, bends and wider pitch variation therefore wait
+  for a larger Survival map (§18 kept 64×64). They are on the roadmap
+  rather than squeezed in at the cost of lots too small for any archetype.
 
 ### 19.12 Roadmap
 Demolition (manual, machinery, controlled) with rubble and warnings;

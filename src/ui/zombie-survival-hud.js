@@ -1,6 +1,6 @@
 import { CONFIG } from '../config.js';
 import { survivorNeed } from '../sim/zombie/survival.js';
-import { promptText, needText, useNames, buildingName, vignetteDirection } from './zombie-survival-view.js';
+import { promptText, needText, useNames, buildingName, vignetteDirection, STATUS, statusLine } from './zombie-survival-view.js';
 
 const alternate = { r: 'radio', g: 'secure', c: 'claim' };
 const field = id => document.getElementById('zombie-survival-' + id);
@@ -12,7 +12,8 @@ function inspectionRows(c) {
   const statName = key => key === 'windowPosts' ? 'Window posts' : key[0].toUpperCase() + key.slice(1);
   const doors = c.entrances.map((door, i) => [
     `${door.kind === 'loading' ? 'Loading door' : 'Entrance'} ${i + 1}`,
-    `${door.side.toUpperCase()} · ${door.state}${door.state === 'blocked' ? ' · ' + door.reason : ''}`
+    `${door.side.toUpperCase()} · ${door.state}${door.state === 'blocked' ? ' · ' + door.reason : ''}` +
+      (door.state === 'barricaded' && door.hp != null ? ` · ${Math.ceil(door.hp)}/${door.maxHp}` : '')
   ]);
   return [
     ['Condition', c.condition], ['Floors', c.floors], ['Entrances', c.entrances.length], ...doors,
@@ -36,6 +37,16 @@ function routeRows({ food, salvage, buildings }, archetype) {
     ['Food', resource(food)], ['Salvage', resource(salvage)],
     ...Object.keys(CONFIG.zombie.survival.city.hq).map(key => [useNames[key],
       !buildings[key] && key === archetype ? 'None other' : distance(buildings[key])])
+  ];
+}
+
+// SPEC §19.3: what the player knows about the building, never more.
+function statusRows(status) {
+  const fn = status.function;
+  return [
+    ['Status', STATUS[status.status]?.word ?? status.status],
+    ['Rooms checked', `${status.roomsSeen}/${status.roomsTotal}`],
+    ...(fn ? [['Function', `${fn.text} · ${fn.active ? 'active' : 'when habitable'}`]] : []),
   ];
 }
 
@@ -138,13 +149,54 @@ export class SurvivalHud {
     const heading = document.createElement('h3');
     heading.textContent = 'Nearest by route';
     routes.append(heading);
+    const status = this.ui.api.buildingStatus(id);
+    const summary = document.createElement('section');
+    summary.className = 'survival-building-status';
+    summary.dataset.status = status.status;
+    summary.style.setProperty('--status', STATUS[status.status]?.color ?? '#999');
+    addRows(summary, statusRows(status));
+    const list = document.createElement('ul');
+    list.className = 'survival-status-lines';
+    for (const line of status.lines) list.append(Object.assign(document.createElement('li'), { textContent: line }));
+    summary.append(list, this.orders(id, status));
     addRows(building, inspectionRows(c));
     addRows(routes, routeRows(c.nearest, c.archetype));
-    stats.replaceChildren(building, routes);
+    stats.replaceChildren(summary, building, routes);
     this.card.showModal();
     this.setLevel(this.roofs.has(id) ? 'roof' : 'ground');
     this.card.scrollTop = 0;
     this.ui.syncPause();
+  }
+
+  // Delegation from the card (SPEC §19.8): soldiers sweep, a civilian
+  // barricades the next open entrance. Both go through the ordinary orders.
+  orders(id, status) {
+    const z = this.view.state.zombie, api = this.ui.api;
+    const box = document.createElement('div');
+    box.className = 'survival-orders';
+    const soldiers = z.archers.filter(a => a.hp > 0).map(a => a.id);
+    const civilian = z.civilians.find(c => c.alive !== false && c.job === 'idle' && !c.sheltered);
+    const entrance = status.entrances.find(e => !e.secured && e.state === 'open');
+    const add = (label, enabled, title, run) => {
+      const button = document.createElement('button');
+      button.type = 'button';
+      button.textContent = label;
+      button.disabled = !enabled;
+      if (title) button.title = title;
+      this.view.listen(button, 'click', () => {
+        const result = run();
+        this.ui.notify(result?.ok ? `${label}: ordered` : result?.reason ?? 'Not possible', !result?.ok, 3000);
+        if (result?.ok) this.card.close();
+      });
+      box.append(button);
+    };
+    if (!['cleared', 'secured', 'habitable', 'collapsed'].includes(status.status))
+      add(`Clear with soldiers (${soldiers.length})`, soldiers.length > 0, soldiers.length ? '' : 'No deployed soldiers',
+        () => api.orderClearBuilding(soldiers, id));
+    if (entrance) add('Secure an entrance (civilian)', !!civilian && status.status === 'cleared',
+      !civilian ? 'No idle civilian' : status.status !== 'cleared' ? 'Clear the building first' : '',
+      () => api.orderSecureBuildingEntrance(civilian.id, id, entrance.index));
+    return box;
   }
 
   interact(key) {
@@ -209,6 +261,8 @@ export class SurvivalHud {
     const inspect = this.lookingAt();
     this.inspectButton.hidden = !inspect;
     const options = [];
+    const here = z.buildingAt[p.node % z.buildingAt.length];
+    if (here) options.push(statusLine(this.ui.api.buildingStatus(here)));
     if (this.ui.api.playerInteraction('radio')) options.push('R — Radio');
     const stairs = target?.type === this.stairsAction ? target : this.ui.api.playerInteraction(this.stairsAction);
     if (stairs && target?.type !== stairs.type) options.push(p.layer ? 'F — Descend' : 'F — Ascend to roof');
@@ -218,7 +272,7 @@ export class SurvivalHud {
       if (claim) options.push(claim.reason ?? 'C — Claim headquarters');
     }
     const secure = this.ui.api.playerInteraction('secure');
-    if (secure && target?.type !== 'secure') options.push(`Hold G — Secure · ${secure.cost} salvage`);
+    if (secure && target?.type !== 'secure') options.push(secure.reason ? `G — ${secure.reason}` : `Hold G — Secure · ${secure.cost} salvage`);
     const group = z.survivors.find(g => g.state === 'contacted' && g.layer === p.layer &&
       Math.hypot(g.x - p.x, g.y - p.y) <= CONFIG.zombie.survival.contactRange);
     setText(this.need, group ? `${group.name} · ${needText(survivorNeed(state, group))}` : '');

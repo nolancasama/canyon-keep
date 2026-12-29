@@ -33,7 +33,14 @@ function frame(batch, { x, y, side }) {
 }
 
 export function drawDoorLeaf(batch, door) {
-  if (door.state === 'open') return;
+  if (door.state === 'open') {
+    // A broken barricade leaves splintered planks on the threshold.
+    if (!door.broken) return;
+    const box = frame(batch, door);
+    box(-.16, .035, .18, .62, .05, .12, boards, .05);
+    box(.22, .06, .32, .48, .05, .11, boards, -.6);
+    return;
+  }
   const box = frame(batch, door);
   if (door.state === 'blocked') {
     // A fallen lintel and broken concrete fill the full opening.
@@ -52,8 +59,12 @@ export function drawDoorLeaf(batch, door) {
     box(.28, .49, 0, .09, .075, .1, 0xd7a14c);
     box(0, .19, 0, .78, .075, .09, iron, -.12);
   } else {
-    for (const h of [.22, .51, .8]) box(0, h, 0, .91, .14, .12, boards, h === .51 ? .1 : -.07);
-    box(0, .49, .071, .92, .08, .07, iron, .88);
+    // SPEC §19.4: barricade planks fall away as its hp drops (3 → 1).
+    const share = door.maxHp ? door.hp / door.maxHp : 1;
+    const planks = share > .66 ? 3 : share > .33 ? 2 : 1;
+    for (const h of [.22, .51, .8].slice(0, planks)) box(0, h, 0, .91, .14, .12, boards, h === .51 ? .1 : -.07);
+    if (planks === 3) box(0, .49, .071, .92, .08, .07, iron, .88);
+    else box(.12, .06, .2, .7, .05, .12, boards, .3);
   }
 }
 

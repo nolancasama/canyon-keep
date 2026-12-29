@@ -180,7 +180,7 @@ export class ZombieRenderer {
     this.scorches(c, z, state);
     this.windowOpen = new Set(usablePositions(state).filter(Boolean).map(p => `${p.tile !== undefined ? p.tile % ZOMBIE_SIZE : Math.floor(p.x)},${p.face}`));
     if (survival) {
-      const counts = { survivors: 0, clues: 0, caches: 0, candidates: 0, cutawayTiles: 0, roofTiles: 0 };
+      const counts = { survivors: 0, clues: 0, caches: 0, candidates: 0, cutawayTiles: 0, roofTiles: 0, badges: 0, statuses: {} };
       const roofs = ui.perspective?.survivalHud?.roofs;
       drawCity(c, z, TILE, roofs, counts, (...args) => this.label(c, ...args));
       ui.survivalMap = { counts, fortress: false };

@@ -107,24 +107,36 @@ export async function recruit(page) {
 }
 
 export async function inspect(page) {
-  const candidate = await readState(page, async () => {
+  const candidates = await readState(page, async () => {
     const { buildingName } = await import('/src/ui/zombie-survival-view.js');
     const { candidates, hq, city, zombies } = window.__game.state.zombie;
-    const choice = candidates.find(c => c.id !== hq.candidateId && c.floors > 1 &&
-      zombies.every(z => Math.hypot(z.x - c.door.x, z.y - c.door.y) > 8));
-    if (!choice) return null;
-    const building = city.buildings[choice.id - 1];
-    return { ...choice, name: buildingName(building), entrances: building.doors.filter(d => d.kind !== 'interior') };
+    return candidates.filter(c => c.id !== hq.candidateId && c.floors > 1 &&
+      zombies.every(z => Math.hypot(z.x - c.door.x, z.y - c.door.y) > 8)).slice(0, 6).map(choice => {
+      const building = city.buildings[choice.id - 1];
+      return { ...choice, name: buildingName(building), entrances: building.doors.filter(d => d.kind !== 'interior') };
+    });
   });
-  precondition(candidate, 'an unclaimed headquarters candidate exists').toBeTruthy();
-  await place(page, candidate.door.node, candidate.door.side === 'n' ? Math.PI : 0);
-  await pollPrecondition(() => readState(page, () => window.__game.api.zombie.playerInteraction('inspect')?.id),
-    'the player faces the chosen candidate').toBe(candidate.id);
+  precondition(candidates.length, 'an unclaimed headquarters candidate exists').toBeGreaterThan(0);
+  // Neighbouring facades can share a doorway's view: use the first candidate
+  // whose own façade is the inspection target from its door.
+  let candidate = null;
+  for (const choice of candidates) {
+    await place(page, choice.door.node, choice.door.side === 'n' ? Math.PI : 0);
+    const id = await readState(page, () => window.__game.api.zombie.playerInteraction('inspect')?.id);
+    if (id === choice.id) { candidate = choice; break; }
+  }
+  precondition(candidate, 'the player faces a chosen candidate').toBeTruthy();
   await page.keyboard.press('i');
   await precondition(inspection(page), 'the inspection card is open').toBeVisible();
   await pollPrecondition(() => readState(page, () => window.__survival.inspecting),
     'the card is for the selected building').toBe(candidate.id);
   return candidate;
+}
+
+// SPEC §19 seeds zombies in many buildings; tests about something else run
+// in a sandbox without them so a waking zombie cannot interfere.
+export async function calm(page) {
+  await readState(page, () => { window.__game.state.zombie.zombies = []; });
 }
 
 export async function encounter(page) {

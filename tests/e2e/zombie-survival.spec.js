@@ -1,7 +1,7 @@
 import { expect, test } from '@playwright/test';
 import { action, canvas, clickTile, pollPrecondition, precondition, readState } from './helpers.js';
 import {
-  defeat, encounter, group, inspect, inspection, openTitle, place, player, prompt,
+  calm, defeat, encounter, group, inspect, inspection, openTitle, place, player, prompt,
   ready, recruit, restart, sandbox, startSurvival, swing, use
 } from './zombie-survival-helpers.js';
 
@@ -107,6 +107,7 @@ test('interiors stream in near the player and survive the hysteresis band', asyn
 
 test('damaged doors and multistorey stairs explain what blocks the way', async ({ page }) => {
   await sandbox(page);
+  await calm(page);
   const { doors, stair } = await readState(page, () => {
     const { city, zombies } = window.__game.state.zombie;
     const buildings = city.buildings.filter(b => b.claimable &&
@@ -150,6 +151,7 @@ test('three crowbar clicks kill a shambler', async ({ page }) => {
 
 test('holding E fills the shared carry limit and delivering transfers the contents to stock', async ({ page }) => {
   await sandbox(page);
+  await calm(page);
   const caches = await readState(page, async () => {
     const { approachNodes, centerOf, routeDistances, W } = await import('/src/sim/zombie/graph.js');
     const { state } = window.__game;
@@ -266,6 +268,74 @@ test('I and a Tactical click open the same headquarters inspection', async ({ pa
   await ground.click();
   await expect.poll(tiles).toBe(before);
   await expect.poll(roofs).toBe(beforeRoof);
+});
+
+// SPEC §19.3: the card reports what the player knows, never unseen zombies.
+test('the inspection card reports building status and updates once the building is swept', async ({ page }) => {
+  await sandbox(page);
+  const choice = await inspect(page);
+  const card = inspection(page);
+  const status = await readState(page, id => window.__game.api.zombie.buildingStatus(id), choice.id);
+  precondition(status?.status, 'the building has a status').toBeTruthy();
+  await expect(card.locator('.survival-building-status')).toContainText('Status');
+  await expect(card.locator('.survival-building-status')).toContainText(new RegExp('Rooms checked\\s*' + status.roomsSeen + '/' + status.roomsTotal));
+  for (const line of status.lines) await expect(card.locator('.survival-status-lines')).toContainText(line);
+  await expect(card.locator('.survival-status-lines')).not.toContainText(/zombie/i);
+  await expect(card.getByRole('button', { name: /Clear with soldiers \(0\)/ })).toBeDisabled();
+  await page.locator('#zombie-inspection-close').click();
+  await pollPrecondition(() => readState(page, () => window.__survival.inspecting), 'the inspection is closed').toBeNull();
+  const swept = await readState(page, id => window.__game.api.zombie.debugSweepBuilding(id, true), choice.id);
+  precondition(swept?.ok, 'the building is swept').toBe(true);
+  await page.keyboard.press('i');
+  await expect(card).toBeVisible();
+  await expect(card.locator('.survival-building-status')).toContainText('Cleared');
+  await expect(card.locator('.survival-status-lines')).toContainText('Building cleared');
+});
+
+// SPEC §19.4-19.5: G barricades any cleared building; a broken barricade
+// compromises it, warns the player and shows on the Tactical map.
+test('G secures a cleared building and a broken barricade compromises it with a warning', async ({ page }) => {
+  await sandbox(page);
+  const target = await readState(page, () => {
+    const z = window.__game.state.zombie;
+    const ext = b => b.doors.filter(d => d.kind !== 'interior');
+    const b = z.city.buildings.find(b => b.claimable && b.id !== z.hq.candidateId && ext(b).length === 1 &&
+      ext(b)[0].state === 'open' && !z.survivors.some(g => g.buildingId === b.id) &&
+      z.zombies.every(a => Math.hypot(a.x - ext(b)[0].x, a.y - ext(b)[0].y) > 8 || window.__game.state.zombie.buildingAt[a.node % 4096] === b.id));
+    if (!b) return null;
+    window.__game.state.salvage = 100;
+    const door = ext(b)[0];
+    return { id: b.id, outside: door.outside, side: door.side, node: door.node, x: door.x, y: door.y };
+  });
+  precondition(target, 'a single-entrance building is available').toBeTruthy();
+  expect((await readState(page, id => window.__game.api.zombie.debugSweepBuilding(id, true), target.id)).status).toBe('cleared');
+  // Face the door from the street.
+  const yaw = { n: Math.PI, s: 0, e: -Math.PI / 2, w: Math.PI / 2 }[target.side];
+  await place(page, target.outside, yaw);
+  await pollPrecondition(() => readState(page, () => window.__game.api.zombie.playerInteraction('secure')?.reason ?? 'ok'),
+    'G is offered at the entrance').toBe('ok');
+  await expect.poll(() => readState(page, () => window.__survival.options ?? document.querySelector('.survival-interaction [data-options]')?.textContent))
+    .toMatch(/Hold G — Secure/);
+  await page.keyboard.down('g');
+  try {
+    await expect.poll(() => readState(page, id => window.__game.state.zombie.city.buildings[id - 1].doors.find(d => d.kind !== 'interior').state, target.id),
+      { timeout: 12000 }).toBe('barricaded');
+  } finally {
+    await page.keyboard.up('g');
+  }
+  await expect.poll(() => readState(page, id => window.__game.api.zombie.buildingStatus(id).status, target.id))
+    .toMatch(/secured|habitable/);
+  await readState(page, async id => {
+    const { damageBarricade } = await import('/src/sim/zombie/clearance.js');
+    const z = window.__game.state.zombie, b = z.city.buildings[id - 1];
+    damageBarricade(window.__game.state, b, b.doors.find(d => d.kind !== 'interior'), 1000);
+  }, target.id);
+  await expect.poll(() => readState(page, id => window.__game.api.zombie.buildingStatus(id).status, target.id)).toBe('compromised');
+  await expect.poll(() => readState(page, () => window.__zombieUi.message)).toMatch(/compromised/);
+  await page.keyboard.press('Tab');
+  await pollPrecondition(() => view(page), 'the Tactical view is active').toBe('tactical');
+  await expect.poll(() => readState(page, () => window.__survival.counts.badges ?? 0)).toBeGreaterThan(0);
+  await expect.poll(() => readState(page, () => window.__survival.counts.statuses?.compromised ?? 0)).toBe(1);
 });
 
 test('the defeat card restores the opening checkpoint', async ({ page }) => {

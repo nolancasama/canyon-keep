@@ -22,11 +22,12 @@ export function promptText(target) {
     case 'clear': return 'Hold E — Clear rubble';
     case 'build': return 'Hold E — Build';
     case 'repair': return 'Hold E — Repair';
-    case 'secure': return `Hold G — Secure entrance · ${cost} salvage`;
+    case 'secure': return target.reason ? `G — ${target.reason}` : `Hold G — Secure entrance · ${cost} salvage`;
+    case 'mend': return target.reason ? `Barricade damaged — ${target.reason}` : `Hold E — Repair barricade · ${cost} salvage`;
     case 'give': return `E — Give ${need.resource} · ${needText(need)}`;
     case 'contact': return 'E — Contact survivors';
     case 'follow': return 'E — Come with me';
-    case 'inspect': return 'E — Inspect headquarters';
+    case 'inspect': return 'E — Inspect building';
     case 'claim': return target.reason ?? 'E — Claim headquarters';
     case 'force': return `Hold E · ${target.reason} · ${target.duration} s`;
     case 'blocked': return `Blocked — ${target.reason}`;
@@ -55,4 +56,23 @@ export function interpolatePlayer(previous, player, fraction) {
   pose.y -= (y - previous.y) * back;
   pose.h -= (h - previous.h) * back;
   return pose;
+}
+
+// SPEC §19.3 status words and badge colours, shared by the card, the
+// first-person line and the Tactical badges.
+export const STATUS = {
+  unexplored: { word: 'Unexplored', color: '#9aa3a0', icon: '?' },
+  investigating: { word: 'Investigating', color: '#e8d27a', icon: '…' },
+  infested: { word: 'Infested', color: '#ff6b5a', icon: '!' },
+  cleared: { word: 'Cleared', color: '#8fd3ff', icon: '✓' },
+  secured: { word: 'Secured', color: '#b9a2ff', icon: '▣' },
+  habitable: { word: 'Habitable', color: '#7ee39a', icon: '⌂' },
+  compromised: { word: 'Compromised', color: '#ff3d6e', icon: '✕' },
+  collapsed: { word: 'Collapsed', color: '#6f6a64', icon: '▦' },
+};
+
+export function statusLine(status) {
+  if (!status) return '';
+  const word = STATUS[status.status]?.word ?? status.status;
+  return [`${status.name}: ${word}`, ...status.lines.slice(0, 2)].join(' · ');
 }

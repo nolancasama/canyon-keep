@@ -190,3 +190,69 @@ test('player defeat', async ({ page }, testInfo) => {
   await defeat(page);
   await capture(page, testInfo, 'defeat');
 });
+
+// SPEC §19.1: from the highest roof the whole city reads through the haze.
+test('far skyline from the tallest roof', async ({ page }, testInfo) => {
+  await sandbox(page);
+  const view = await readState(page, async () => {
+    const { N, W } = await import('/src/sim/zombie/graph.js');
+    const { city } = window.__game.state.zombie;
+    const tall = city.buildings.filter(b => b.claimable).sort((a, b) => b.height - a.height || a.id - b.id)[0];
+    const stair = tall.layout.stair, x = stair % W + .5, y = Math.floor(stair / W) + .5;
+    // Look across the longest diagonal of the map.
+    const tx = x < W / 2 ? W - 4 : 4, ty = y < W / 2 ? W - 4 : 4;
+    return { node: stair + N, yaw: Math.atan2(tx - x, y - ty), pitch: -.08 };
+  });
+  await place(page, view.node, view.yaw, view.pitch);
+  await capture(page, testInfo, 'skyline');
+});
+
+// SPEC §19.3, 19.9: statuses on the Tactical map, from swept, infested,
+// secured and compromised buildings.
+async function statusFixture(page) {
+  return readState(page, async () => {
+    const { damageBarricade, secureBuildingEntrance, refreshStatuses } = await import('/src/sim/zombie/clearance.js');
+    const { state, api } = window.__game, z = state.zombie;
+    const ext = b => b.doors.filter(d => d.kind !== 'interior');
+    const near = z.city.buildings.filter(b => b.claimable && b.id !== z.hq.candidateId &&
+      !z.survivors.some(g => g.buildingId === b.id))
+      .sort((a, b) => Math.hypot(a.x - z.keep.x, a.y - z.keep.y) - Math.hypot(b.x - z.keep.x, b.y - z.keep.y));
+    const infested = near.find(b => z.zombies.some(a => z.buildingAt[a.node % 4096] === b.id));
+    api.zombie.debugSweepBuilding(infested.id, false);
+    const open = near.filter(b => b !== infested && ext(b).every(d => d.state === 'open'));
+    const [cleared, secured, broken] = open;
+    for (const b of [cleared, secured, broken]) api.zombie.debugSweepBuilding(b.id, true);
+    state.salvage = 500;
+    for (const b of [secured, broken]) ext(b).forEach((_, i) => secureBuildingEntrance(state, b.id, i, 5));
+    damageBarricade(state, secured, ext(secured)[0], 70);
+    damageBarricade(state, broken, ext(broken)[0], 1000);
+    refreshStatuses(state);
+    api.zombie.revealMap();
+    const door = ext(secured)[0];
+    return { infested: infested.id, secured: secured.id, door: { node: door.node, outside: door.outside, side: door.side, x: door.x, y: door.y },
+      center: { x: secured.x + secured.w / 2, y: secured.y + secured.h / 2 } };
+  });
+}
+
+test('Tactical status badges', async ({ page }, testInfo) => {
+  await sandbox(page);
+  const fixture = await statusFixture(page);
+  await page.keyboard.press('Tab');
+  await pollPrecondition(() => readState(page, () => window.__survival.view), 'the Tactical map is active').toBe('tactical');
+  await readState(page, c => window.__zombieUi.centerOn(c), fixture.center);
+  await pollPrecondition(() => readState(page, () => Object.keys(window.__survival.counts.statuses ?? {}).length),
+    'several statuses are drawn').toBeGreaterThan(3);
+  await capture(page, testInfo, 'status-badges');
+});
+
+test('a worn barricade and the infested card', async ({ page }, testInfo) => {
+  await sandbox(page);
+  const fixture = await statusFixture(page);
+  const yaw = { n: Math.PI, s: 0, e: -Math.PI / 2, w: Math.PI / 2 }[fixture.door.side];
+  const back = { n: -64, s: 64, e: 1, w: -1 }[fixture.door.side];
+  await place(page, fixture.door.outside + back, yaw, -.05);
+  await capture(page, testInfo, 'barricade');
+  await readState(page, id => window.__zombieUi.perspective.inspectCandidate(id), fixture.infested);
+  await pollPrecondition(() => readState(page, () => window.__survival.inspecting), 'the infested card is open').toBe(fixture.infested);
+  await capture(page, testInfo, 'status-card');
+});

@@ -1,6 +1,6 @@
 import { ZOMBIE_SIZE as W } from '../data/zombie/map.js';
 import { tiles, sides } from '../sim/zombie/city-layout.js';
-import { buildingName } from '../ui/zombie-survival-view.js';
+import { buildingName, STATUS } from '../ui/zombie-survival-view.js';
 
 const accents = {
   shop: '#e4bc69', apartment: '#d3a477', office: '#7ab6e3', warehouse: '#a7b3c2',
@@ -114,8 +114,9 @@ export function drawCity(c, z, size, roofs, counts, label) {
     }
     if (cutaway) floorDetails(c, z, b, size);
     if (b.claimable) counts.candidates++;
-    c.strokeStyle = home ? '#ffdb7d' : color;
-    c.lineWidth = home ? 3 : 1.5;
+    const status = b.claimable ? b.status ?? 'unexplored' : 'collapsed';
+    c.strokeStyle = home ? '#ffdb7d' : status === 'compromised' ? STATUS.compromised.color : color;
+    c.lineWidth = home || status === 'compromised' ? 3 : 1.5;
     c.strokeRect(left, top, width, height);
     for (const door of b.doors) {
       if (door.kind === 'interior' && !cutaway) continue;
@@ -123,6 +124,25 @@ export function drawCity(c, z, size, roofs, counts, label) {
       edge(c, door, size, '#192523', 6, .88);
       edge(c, door, size, doorColors[door.state], 4, .72);
       if (door.state === 'blocked') edge(c, door, size, '#351f1e', 6, .15);
+      // A worn barricade shows its remaining strength as a shrinking bar.
+      if (door.state === 'barricaded' && door.hp < door.maxHp) {
+        edge(c, door, size, '#2a1012', 3, .72);
+        edge(c, door, size, '#ff8a5c', 3, .72 * door.hp / door.maxHp);
+      }
+    }
+    // SPEC §19.9: the status badge, from what the player has seen.
+    if (b.claimable) {
+      const look = STATUS[status], r = 7, bx = left + width - r - 2, by = top + r + 9;
+      c.beginPath();
+      c.arc(bx, by, r, 0, Math.PI * 2);
+      c.fillStyle = '#121b19ee';
+      c.fill();
+      c.lineWidth = 2;
+      c.strokeStyle = look.color;
+      c.stroke();
+      label(look.icon, bx, by + 4, look.color, 'bold 10px system-ui');
+      counts.badges = (counts.badges ?? 0) + 1;
+      (counts.statuses ??= {})[status] = (counts.statuses[status] ?? 0) + 1;
     }
     const text = b.claimable ? buildingName(b) : 'Collapsed';
     const title = home ? (b.id === z.city.refugeId && !z.hq.established ? 'Refuge' : 'HQ') : text;

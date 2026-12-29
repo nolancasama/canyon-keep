@@ -39,6 +39,31 @@ clearing buildings through the ordinary combat simulation; lighter haze.
   storage, a gather site, a fog source, farm-eligible yards) rather than
   new resources; the economy stays salvage + food.
 
+**Decided during implementation (Claude; Codex was at its usage limit):**
+- **The refuge starts Cleared.** The player begins inside it with nothing
+  to clear, so starting it Unexplored would only have added busywork and a
+  misleading objective. Securing it still needs G on each entrance.
+- **A sleeping zombie hears only people inside its own building.** Street
+  noise waking every building on the block emptied interiors into the
+  streets and broke the "buildings stay infested" goal above. Once a zombie
+  is awake it hunts normally and leashes home after 20 s idle.
+- **The first set of functions is housing, storage and lookout.**
+  Apartment/shop/school add housing, warehouse/supermarket add storage, and
+  office/parking add a fog lookout, all only while Habitable. The workshop
+  discount, supermarket hauling and school-yard farms moved to the §19.12
+  roadmap: each needs a new economy hook. Rejected: shipping them as card
+  labels that do nothing.
+- **§19.11 city blocks: amended after measuring, not rebuilt.** Over 20
+  seeds every block already holds 4 lots with 3–4 buildings (about 56
+  buildings, 45–55 % coverage), so the "2–6 lots per block" goal was
+  already met. The rest (T-junctions, pitch 10–18) does not fit a 64-tile
+  map whose outer streets are pinned by the horde entries: the middle
+  street has 1–2 tiles of play. Rejected: a generator rewrite that would
+  change every seed for a barely visible jog. Revisit with a larger map.
+- **Zombies breaking a barricade skip the established HQ.** The HQ already
+  has its own breach and hp model; a second barricade-wear path would have
+  double-counted the same attack.
+
 ## 2026-12-29 — Survival city: plan assessment (SPEC §18)
 
 The user's 17-section plan "Survival Mode urban environment, enterable
@@ -91,8 +116,9 @@ distances; resources by building type; Classic untouched.
   school, supermarket and parking structure. Rank, not thresholds: on a
   64-tile map the noise can sit near 0.5 everywhere and leave a seed with one
   district. Warehouses may now be 5×6 (a small depot) so industrial lots fit.
-  Known limit: the street grid is regular (three streets each way, one lot
-  per building, alleys between); varied lot subdivision is a later pass.
+  Known limit: the street grid is regular (three streets each way, four
+  lots per block, alleys between). See the Survival city II entry for why it
+  stays.
 
 ### City presentation (§18.8–18.10)
 

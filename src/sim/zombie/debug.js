@@ -9,7 +9,8 @@ import { clearRubbleTile, isRubble, rubbleSpeedAt, setRubbleTile, terrainSize } 
 import { discoverSite, instantClearDesignated } from './work.js';
 import { revealMap, fogInfo, visibility } from './fog.js';
 import { commanderStandable, setPlayerInput } from './player.js';
-import { W, N, graph, invalidate, rampHeight, pileHeight, rampThreshold, isSalvageBuilding, route, doorNodes, centerOf, surfaceHeight } from './graph.js';
+import { W, N, graph, invalidate, rampHeight, pileHeight, rampThreshold, isSalvageBuilding, route, doorNodes, centerOf, surfaceHeight, nodeOf } from './graph.js';
+import { refreshStatuses } from './clearance.js';
 
 // Debug sandbox (SPEC §16.16). A sandbox is an ordinary Zombie Siege state that
 // carries `zombie.debug`; the campaign state it was opened from is parked,
@@ -79,6 +80,16 @@ export function debugApi({ getState, setState, returnToTitle, run, prepareEncoun
         transition: null, work: null, sprinting: false
       });
       return { ok: true };
+    }),
+    // SPEC §19 fixtures: look into every room of a building (optionally after
+    // removing its zombies); status then follows the ordinary rules.
+    debugSweepBuilding: sandbox((state, id, vacate = false) => {
+      const z = state.zombie, b = z.city?.buildings[id - 1];
+      if (!b?.claimable) return fail('Choose a standing Survival building');
+      if (vacate) z.zombies = z.zombies.filter(a => z.buildingAt[(a.node ?? nodeOf(a)) % N] !== id);
+      b.seen = b.layout.rooms.flatMap(r => { const out = []; for (let y = r.y; y < r.y + r.h; y++) for (let x = r.x; x < r.x + r.w; x++) out.push(y * W + x); return out; });
+      refreshStatuses(state);
+      return { ok: true, status: b.status };
     }),
     setFog: sandbox((state, on) => { if (typeof on !== 'boolean') return fail('Choose on or off'); if (!!state.zombie.debug.fogOff !== !on) { state.zombie.debug.fogOff = !on; state.zombie.fog.revision++; } return { ok: true }; }),
     revealMap: sandbox(state => { revealMap(state); return { ok: true }; }),

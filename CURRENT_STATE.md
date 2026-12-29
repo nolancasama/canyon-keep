@@ -1,15 +1,56 @@
 # Current State
 
 ## Status
-**Survival city — dense enterable city, chosen HQ (2026-12-29, latest).** The
+**Survival city II — infestation, clearance, security, functions (2026-12-29,
+latest).** The user's 16-section plan, assessed and amended (DESIGN_DECISIONS
+top entry; SPEC §19). The plan's dense city, no pop-in and enterable interiors
+were already done by §18.
+- **Sim:** `src/sim/zombie/clearance.js` holds the new logic.
+  - Buildings are seeded with indoor infestation tiers (none, isolated,
+    infested, heavy). Indoor zombies sleep, wake on noise from inside their
+    own building, hunt, and return home.
+  - Statuses: unexplored → investigating → infested / cleared → secured →
+    habitable, plus compromised. A building counts as cleared once every room
+    is half-seen with nothing inside.
+  - Any building can be secured (G, cleared first). Zombies wear barricades
+    down and break in, which compromises the building and shows a warning.
+    Barricades can be mended.
+  - The HQ claim needs the building cleared. The refuge starts cleared.
+  - Habitable buildings add housing, storage or a lookout.
+  - Soldiers clear a building on order. Save stays v15.
+- **UI:**
+  - Inspection card: status, rooms checked, function, status lines, and
+    Clear and Secure orders.
+  - First-person status line inside a building.
+  - Tactical status badges and worn-barricade bars.
+  - Barricade planks show their hp.
+  - Lighter Survival haze, and the far plane is now 130.
+- **Tests:**
+  - `npm run test:zombie` 807/807.
+  - Functional e2e 70/70 (Apple A18 Pro, Metal), including 2 new Survival
+    tests.
+  - Survival visual spec 11/11, with the skyline, badge, barricade and
+    status-card shots reviewed.
+- **Delegation:** Codex hit its usage limit, so Claude implemented this
+  slice directly (user's standing instruction).
+- **Not playtested.** Questions:
+  - Is clearing room by room fun or tedious?
+  - Do the infestation tiers feel right?
+  - Is the compromise warning noticeable?
+- **City blocks (§19.11):** measured rather than rebuilt. Blocks already
+  hold 4 lots with 3–4 buildings over 20 seeds. T-junctions and wider pitch
+  variation need a larger map, so they are on the roadmap.
+
+**Survival city — dense enterable city, chosen HQ (2026-12-29).** The
 user's 17-section urban plan, assessed and amended (DESIGN_DECISIONS
 2026-12-29; SPEC §18). Stages 1–4 done; stage 5 (reclamation, demolition,
 rooftop links, courtyards) is roadmap (§18.11).
 - **City:** Survival only, generator `urbanVersion 3` (`src/sim/zombie/city.js`,
   `city-layout.js`, `city-edges.js`): 45–55 % building coverage, ~57 buildings
   of 7 archetypes in ranked residential/commercial/industrial districts,
-  intact/damaged/collapsed, alleys, parks, yards; no cleared start. Street
-  grid is regular (3 streets each way, one building per lot): known limit.
+  intact/damaged/collapsed, alleys, parks, yards; no cleared start. Streets: 3
+  each way, 16 blocks of 4 lots split by alleys (pitch 11–16; no T-junctions,
+  as the map is too small: SPEC §19.11).
 - **Interiors:** walls are tile edges (`zombie.edges`/`windows`), doors
   open/jammed (force 3 s)/blocked (reason)/barricaded; two navigable levels
   (ground + roof via stairwell/ramp; upper landings blocked with a reason).
@@ -1355,13 +1396,15 @@ No browser suites, controller acceptance checks or screenshots were run/produced
 UI layout at 1366×768 and final aesthetics remain for controller/Claude review.
 
 ## Known Issues / Next Steps
-- **Survival next:** playtest the city (SPEC §18) first. Then: plan stage 5
-  (reclamation, demolition → rubble → reclaimed ground, rooftop links,
-  courtyards); varied lot subdivision instead of the regular grid; spread
-  interior streaming after teleports/loads; multi-floor navigation; placeholder
-  art (caches, entrance planks); Milestone 5 occupations/skills; 6 machinery
-  and outposts. A peer session has drafted SPEC §19 (infestation, clearance,
-  securing any building) on top of this.
+- **Survival next:**
+  1. Playtest the city and clearance (questions under Status).
+  2. Then:
+     - §19.12 roadmap (workshop discount, supermarket hauling, school-yard
+       farms);
+     - plan stage 5 (reclamation, demolition, rooftop links);
+     - spread interior streaming after teleports/loads;
+     - multi-floor navigation;
+     - Milestone 5 occupations/skills, and 6 machinery and outposts.
 - **Commander Mode next:** spatial audio; atmosphere options; fog of war is
   not revealed by the commander walking out (by design so far: ask). Known
   limits: the pose is not saved; walking does not collide with units or
