@@ -116,6 +116,7 @@ export class ZombiePerspective {
       get objectives() { return controller.survivalHud.objectives; },
       get counts() { return structuredClone(current()?.counts ?? {}); },
       get roofs() { return [...controller.survivalHud.roofs]; },
+      get storeys() { return Object.fromEntries(controller.survivalHud.storeys); },
       get marker() { return controller.commander ? null : structuredClone(ui.survivalMap?.player ?? null); },
       get fortressDrawn() { return controller.commander ? !!controller.renderer?.world && !controller.renderer.world.survival : !!ui.survivalMap?.fortress; },
       get inspecting() { return controller.inspecting; }

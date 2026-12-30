@@ -1,5 +1,6 @@
 import { ZOMBIE_SIZE as W } from '../data/zombie/map.js';
 import { tiles, sides } from '../sim/zombie/city-layout.js';
+import { N, levelOf, nodeAt, nodeOf } from '../sim/zombie/graph.js';
 import { buildingName, demolitionAlert, STATUS } from '../ui/zombie-survival-view.js';
 
 const accents = {
@@ -16,6 +17,27 @@ export function discovered(z, building) {
     building.doors.some(door => door.kind !== 'interior' && known(z, door.outside));
 }
 
+// The level a building shows on the Tactical map (SPEC §21.6): its roof, a
+// chosen storey, or by default the storey the player stands on inside it.
+// `choice` is the HUD's { roofs: Set, storeys: Map } (either may be absent).
+export function shownLevel(z, choice, id) {
+  if (choice?.roofs?.has(id)) return 1;
+  const storey = choice?.storeys?.get(id);
+  if (storey != null) return storey ? storey + 1 : 0;
+  const node = z.player?.node ?? -1;
+  return node >= 0 && z.buildingAt[node % N] === id && levelOf(node) > 1 ? levelOf(node) : 0;
+}
+
+// Agents inside a building show only on the storey its cutaway shows. Roof
+// figures stay as before: the roof is always drawn over the cutaway.
+export function onShownLevel(z, choice, unit) {
+  const node = Number.isInteger(unit.node) ? unit.node : nodeOf(unit);
+  if (!(node >= 0) || levelOf(node) === 1) return true;
+  const id = z.buildingAt[node % N];
+  if (!id || !z.city?.buildings[id - 1]?.claimable) return true;
+  return levelOf(node) === shownLevel(z, choice, id);
+}
+
 function edge(c, e, size, color, width, span = 1) {
   c.save();
   c.translate((e.x + .5) * size, (e.y + .5) * size);
@@ -25,18 +47,24 @@ function edge(c, e, size, color, width, span = 1) {
   c.restore();
 }
 
-function floorDetails(c, z, b, size) {
-  const { walls, windows, props, stair, ramp } = b.layout;
+function stairSymbol(c, node, size, ramp = false) {
+  const x = node % W * size, y = Math.floor(node % N / W) * size;
+  c.fillStyle = '#e2d9bc';
+  for (let i = 0; i < 4; i++) c.fillRect(x + 4, y + 4 + i * 3, ramp ? 4 + i * 3 : 12, 2);
+}
+
+function floorDetails(c, z, b, size, layout, level) {
+  const { walls, windows, props, stair, ramp } = layout;
   for (const wall of walls) {
     const next = wall.node + [-W, 1, W, -1][sides.indexOf(wall.side)];
-    if (known(z, wall.node) || z.buildingAt[next] === b.id && known(z, next))
+    if (known(z, wall.node) || z.buildingAt[next % N] === b.id && known(z, next))
       edge(c, wall, size, '#d3cbb6', 2.5);
   }
   for (const window of windows) {
     if (known(z, window.node)) edge(c, window, size, '#84cbd6', 2);
   }
   for (const prop of props) {
-    if (!known(z, prop.y * W + prop.x)) continue;
+    if (!known(z, prop.node ?? prop.y * W + prop.x)) continue;
     const x = prop.x * size, y = prop.y * size;
     c.fillStyle = prop.blocking ? '#9d856b' : '#bcc5ac';
     c.fillRect(x + 4, y + 4, size - 8, prop.kind === 'sign' ? 2 : size - 8);
@@ -44,12 +72,13 @@ function floorDetails(c, z, b, size) {
     if (prop.kind === 'shelf') c.fillRect(x + 5, y + 9, size - 10, 2);
     if (prop.kind === 'pillar') c.fillRect(x + 6, y + 6, size - 12, size - 12);
   }
-  for (const node of [stair, ramp]) {
-    if (node == null || !known(z, node)) continue;
-    const x = node % W * size, y = Math.floor(node / W) * size;
-    c.fillStyle = '#e2d9bc';
-    for (let i = 0; i < 4; i++) c.fillRect(x + 4, y + 4 + i * 3, node === stair ? 12 : 4 + i * 3, 2);
+  // A stair core shows steps on its flight and well tiles (SPEC §21.6).
+  for (const core of b.cores ?? []) for (const tile of [core.up, ...core.midLanding]) {
+    const node = nodeAt(tile, level);
+    if (known(z, nodeAt(core.up, level)) || known(z, nodeAt(core.down, level))) stairSymbol(c, node, size);
   }
+  if (!b.cores?.length && stair != null && known(z, stair)) stairSymbol(c, stair, size);
+  if (ramp != null && known(z, ramp)) stairSymbol(c, ramp, size, true);
 }
 
 function roof(c, b, x, y, size) {
@@ -90,10 +119,11 @@ function demolitionBadge(c, d, center, top, label) {
   return text;
 }
 
-export function drawCity(c, z, size, roofs, counts, label) {
+export function drawCity(c, z, size, choice, counts, label) {
   const candidates = new Set(z.candidates.filter(a => a.inspected).map(a => a.id));
   counts.demolished = {};
   counts.demolition = {};
+  counts.levels = {};
   c.save();
   for (const b of z.city.buildings) {
     // The terrain pass already draws rubble and any cleared ground.
@@ -114,10 +144,14 @@ export function drawCity(c, z, size, roofs, counts, label) {
     }
     const home = b.id === z.hq.candidateId, color = accents[b.archetype];
     const left = b.x * size, top = b.y * size, width = b.w * size, height = b.h * size;
-    const showRoof = roofs?.has(b.id);
+    const level = b.claimable ? shownLevel(z, choice, b.id) : 0;
+    const showRoof = level === 1;
+    const layout = level > 1 ? b.storeys?.[level - 1] ?? b.layout : b.layout;
+    if (b.claimable) counts.levels[b.id] = level;
     let cutaway = false;
-    for (const node of tiles(b)) {
-      const x = node % W * size, y = Math.floor(node / W) * size;
+    for (const tile of tiles(b)) {
+      const x = tile % W * size, y = Math.floor(tile / W) * size;
+      const node = level > 1 ? nodeAt(tile, level) : tile;
       if (!b.claimable) {
         if (!known(z, node)) continue;
         c.fillStyle = '#2d292495';
@@ -131,19 +165,25 @@ export function drawCity(c, z, size, roofs, counts, label) {
           c.fillStyle = '#555953';
           c.fillRect(x + 1, y + 1, size - 2, size - 2);
         }
+      } else if (level > 1) {
+        // An unexplored upper storey stays dark and hatched; it is not its roof.
+        c.fillStyle = '#262d2e';
+        c.fillRect(x, y, size, size);
+        c.fillStyle = color + '40';
+        for (let i = 2; i < size; i += 6) c.fillRect(x, y + i, size, 1);
       } else {
         counts.roofTiles++;
         roof(c, b, x, y, size);
       }
     }
-    if (cutaway) floorDetails(c, z, b, size);
+    if (cutaway) floorDetails(c, z, b, size, layout, level);
     if (b.claimable) counts.candidates++;
     const status = b.claimable ? b.status ?? 'unexplored' : 'collapsed';
     c.strokeStyle = home ? '#ffdb7d' : status === 'compromised' ? STATUS.compromised.color : color;
     c.lineWidth = home || status === 'compromised' ? 3 : 1.5;
     c.strokeRect(left, top, width, height);
     for (const door of b.doors) {
-      if (door.kind === 'interior' && !cutaway) continue;
+      if (door.kind === 'interior' && (!cutaway || (door.layer ?? 0) !== level)) continue;
       if (!known(z, door.node) && !known(z, door.outside)) continue;
       edge(c, door, size, '#192523', 6, .88);
       edge(c, door, size, doorColors[door.state], 4, .72);

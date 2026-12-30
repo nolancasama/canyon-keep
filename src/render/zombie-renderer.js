@@ -1,7 +1,7 @@
 import { CONFIG } from '../config.js';
 import { ZOMBIE_MAP, ZOMBIE_SIZE } from '../data/zombie/map.js';
 import { drawNavigation } from './zombie-navigation.js';
-import { keepDoor, graph, surfaceHeight, isTall, rampThreshold } from '../sim/zombie/graph.js';
+import { keepDoor, graph, surfaceHeight, isTall, rampThreshold, levelOf } from '../sim/zombie/graph.js';
 import { dropOrigin, rangeOf } from '../sim/zombie/combat.js';
 import { usablePositions, garrisonFlag } from '../sim/zombie/garrison.js';
 
@@ -11,7 +11,7 @@ import { logistics, buildingAccess } from '../sim/zombie/logistics.js';
 import { rubbleVariant, isFertile, fertileFootprint } from '../sim/zombie/terrain.js';
 import { surfaceAt, reclaimedDepth } from '../sim/zombie/urban.js';
 import { visibility, isVisiblePoint, visibleZombies, seenHeapMass, siteDiscovered } from '../sim/zombie/fog.js';
-import { discovered, drawCity } from './zombie-city-map.js';
+import { discovered, drawCity, onShownLevel } from './zombie-city-map.js';
 
 export const TILE = 20;
 export const VIEW = { width: 1280, height: 800 };
@@ -158,7 +158,10 @@ export class ZombieRenderer {
     const survival = z.campaign === 'survival';
     this.time += dt;
     this.nav = graph(state); this.state=state; this.cutStairs=ui.cutStairs;
-    this.visibleEnemies = visibleZombies(state);
+    // SPEC §21.6: inside a building, Tactical shows the storey its cutaway shows.
+    const levelChoice = survival ? ui.perspective?.survivalHud : null;
+    this.onLevel = unit => !survival || onShownLevel(z, levelChoice, unit);
+    this.visibleEnemies = visibleZombies(state).filter(this.onLevel);
     this.cacheTerrain(state); this.cacheSites(state); this.cacheFog(state);
     c.setTransform(1, 0, 0, 1, 0, 0); c.fillStyle = '#182723'; c.fillRect(0, 0, view.width, view.height);
     // The interface uses precisely the inverse of this transform for all hits.
@@ -182,8 +185,7 @@ export class ZombieRenderer {
     this.windowOpen = new Set(usablePositions(state).filter(Boolean).map(p => `${p.tile !== undefined ? p.tile % ZOMBIE_SIZE : Math.floor(p.x)},${p.face}`));
     if (survival) {
       const counts = { survivors: 0, clues: 0, caches: 0, candidates: 0, cutawayTiles: 0, roofTiles: 0, badges: 0, statuses: {} };
-      const roofs = ui.perspective?.survivalHud?.roofs;
-      drawCity(c, z, TILE, roofs, counts, (...args) => this.label(c, ...args));
+      drawCity(c, z, TILE, ui.perspective?.survivalHud, counts, (...args) => this.label(c, ...args));
       ui.survivalMap = { counts, fortress: false };
     } else {
       this.keep(c, z.keep);
@@ -198,7 +200,7 @@ export class ZombieRenderer {
     if (state.phase === 'live' && (!survival || z.hq.established)) this.entries(c, ui.observation?.entries ?? z.entries, ui.blockedEntries);
     if (garrisonOverlay) this.selectedRanges(c, state, ui);
     this.zombies(c, this.visibleEnemies, 0);
-    for (const a of z.archers) if (a.hp > 0 && a.layer !== 1&&!a.climb) this.archer(c, a, ui.selectedIds?.has(a.id), ui.hoverUnitId === a.id);
+    for (const a of z.archers) if (a.hp > 0 && a.layer !== 1&&!a.climb&&this.onLevel(a)) this.archer(c, a, ui.selectedIds?.has(a.id), ui.hoverUnitId === a.id);
     this.civilians(c, state, ui, 0);
     for (const s of z.structures) if (s.type === 'walkway') this.walkway(c, s, ui);
     for (const s of z.structures) if(SPANS.has(s.type)){c.save();c.translate(0,-Math.max(0,(this.nav.deckHeight[s.y*ZOMBIE_SIZE+s.x]||s.height||2)-2)*HEIGHT_PX);if(s.type==='bridge')this.bridge(c,s,ui);else this.drawbridge(c,s,ui);c.restore();}
@@ -206,7 +208,7 @@ export class ZombieRenderer {
     if(state.phase==='live'&&ui.coverageVisible&&ui.coverageData?.deckCounts)this.deckCoverage(c,ui.coverageData);
     this.zombies(c, this.visibleEnemies, 1);
     this.civilians(c, state, ui, 1);
-    for (const a of z.archers) if (a.hp > 0 && (a.layer === 1||a.climb)) this.archer(c, a, ui.selectedIds?.has(a.id), ui.hoverUnitId === a.id);
+    for (const a of z.archers) if (a.hp > 0 && (a.layer === 1||a.climb)&&this.onLevel(a)) this.archer(c, a, ui.selectedIds?.has(a.id), ui.hoverUnitId === a.id);
     if (!survival || z.hq.established) this.garrison(c, state, ui.keepSelected || ui.sideTab === 'garrison');
     if (!survival) this.keepFlag(c, state);
     if (garrisonOverlay) {
@@ -284,8 +286,8 @@ export class ZombieRenderer {
       this.label(c, e.secured ? '✓' : '!', x, y + 4, e.secured ? '#96efb4' : '#ffd47b', 'bold 12px system-ui');
     }
     for (const cache of z.caches) {
-      if ((!cache.seen && !z.debug?.fogOff) || !cache.amount || !visibility(state, cache.x, cache.y) ||
-          ui.perspective?.survivalHud?.roofs?.has(cache.buildingId)) continue;
+      if ((!cache.seen && !z.debug?.fogOff) || !cache.amount || !visibility(state, cache.x, cache.y, cache.layer ?? 0) ||
+          ui.perspective?.survivalHud?.roofs?.has(cache.buildingId) || !this.onLevel(cache)) continue;
       const x = (cache.x + .5) * TILE, y = (cache.y + .5) * TILE;
       if (!inView(x, y)) continue;
       const color = cache.resource === 'food' ? '#acdc83' : '#f2ba68';
@@ -300,7 +302,8 @@ export class ZombieRenderer {
       counts.caches++;
     }
     for (const group of z.survivors) {
-      if (!['spotted', 'contacted', 'following'].includes(group.state) || !visibility(state, group.x, group.y)) continue;
+      if (!['spotted', 'contacted', 'following'].includes(group.state) || !visibility(state, group.x, group.y, group.layer ?? 0) ||
+          !this.onLevel(group)) continue;
       const x = group.x * TILE, y = group.y * TILE;
       if (!inView(x, y)) continue;
       const following = group.state === 'following';
@@ -317,6 +320,8 @@ export class ZombieRenderer {
       if (!following) counts.clues++;
     }
     const p = z.player, x = p.x * TILE, y = p.y * TILE;
+    // Dimmed while the map shows another storey of the player's building.
+    c.globalAlpha = this.onLevel(p) ? 1 : .4;
     c.translate(x, y);
     c.rotate(p.yaw);
     circle(c, 0, 0, 12, '#112624');
@@ -333,6 +338,7 @@ export class ZombieRenderer {
     c.lineTo(-7, 6);
     c.closePath();
     c.fill();
+    c.globalAlpha = 1;
     c.restore();
     ui.survivalMap = {
       counts, fortress: false,
@@ -1371,8 +1377,8 @@ export class ZombieRenderer {
       const path = chosen.work?.path;
       if (path?.length) {
         c.save(); c.setLineDash([3, 3]); c.strokeStyle = '#ffce70b0'; c.lineWidth = 1.2; c.beginPath(); c.moveTo(chosen.x * TILE, chosen.y * TILE - lift);
-        for (const n of path) { const deck = n >= N ? (this.nav.deckHeight[n % N] || CONFIG.zombie.wallHeight) * HEIGHT_PX : 0; c.lineTo(nodeX(n), nodeY(n) - deck); }
-        c.stroke(); c.setLineDash([]); const end = path.at(-1), endLift = end >= N ? (this.nav.deckHeight[end % N] || CONFIG.zombie.wallHeight) * HEIGHT_PX : 0;
+        for (const n of path) { const deck = levelOf(n) === 1 ? (this.nav.deckHeight[n % N] || CONFIG.zombie.wallHeight) * HEIGHT_PX : 0; c.lineTo(nodeX(n), nodeY(n) - deck); }
+        c.stroke(); c.setLineDash([]); const end = path.at(-1), endLift = levelOf(end) === 1 ? (this.nav.deckHeight[end % N] || CONFIG.zombie.wallHeight) * HEIGHT_PX : 0;
         c.strokeRect(nodeX(end) - 5, nodeY(end) - endLift - 5, 10, 10); c.restore();
       }
       c.strokeStyle = '#ffce70'; c.lineWidth = 1.5; c.beginPath(); c.ellipse(chosen.x * TILE, chosen.y * TILE - lift + 1, 7, 4, 0, 0, TAU); c.stroke();
@@ -1386,7 +1392,7 @@ export class ZombieRenderer {
       c.strokeStyle = '#ffce70c0'; c.lineWidth = 1.2; c.beginPath(); c.ellipse(p.x * TILE, p.y * TILE - lift + 1, 7, 4, 0, 0, TAU); c.stroke();
     }
     if (bodies) {
-      for (const person of state.zombie.civilians ?? []) if (person.alive !== false && !person.sheltered && Number.isFinite(person.x) && Number.isFinite(person.y) && (person.layer === 1 ? 1 : 0) === layer) this.civilian(c, person.x, person.y, person.id, person.evacuation?.blocked || person.work?.warned, person, layer);
+      for (const person of state.zombie.civilians ?? []) if (person.alive !== false && !person.sheltered && Number.isFinite(person.x) && Number.isFinite(person.y) && (person.layer === 1 ? 1 : 0) === layer && this.onLevel(person)) this.civilian(c, person.x, person.y, person.id, person.evacuation?.blocked || person.work?.warned, person, layer);
       return;
     }
     // Routes already carry the simulation's figure cap and cached ground
@@ -1395,7 +1401,7 @@ export class ZombieRenderer {
       const path = route.path; if (!path?.length) continue;
       const length = Math.max(1, path.length - 1), phase = (this.time * 1.2 + route.id * .73) % (length * 2), at = Math.min(path.length - 1, phase <= length ? phase : length * 2 - phase);
       const i = Math.floor(at), a = path[i], b = path[Math.min(path.length - 1, i + 1)], f = at - i;
-      const deck = a >= N ? 1 : 0; if (deck !== layer) continue;
+      const deck = levelOf(a) === 1 ? 1 : 0; if (deck !== layer) continue;
       this.civilian(c, a % N % ZOMBIE_SIZE + .5 + (b % N % ZOMBIE_SIZE - a % N % ZOMBIE_SIZE) * f, Math.floor(a % N / ZOMBIE_SIZE) + .5 + (Math.floor(b % N / ZOMBIE_SIZE) - Math.floor(a % N / ZOMBIE_SIZE)) * f, route.id, false, null, deck);
     }
   }

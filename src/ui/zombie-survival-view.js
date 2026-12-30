@@ -24,7 +24,7 @@ export function promptText(target) {
   switch (type) {
     case 'search': return `Hold E — Search · ${amount} ${resource}`;
     case 'deliver': return 'E — Deliver supplies';
-    case 'clear': return 'Hold E — Clear rubble';
+    case 'clear': return target.reason ? `Hold E — Clear rubble · ${target.reason}` : 'Hold E — Clear rubble';
     case 'build': return 'Hold E — Build';
     case 'repair': return 'Hold E — Repair';
     case 'secure': return target.reason ? `G — ${target.reason}` : `Hold G — Secure entrance · ${cost} salvage`;
@@ -79,8 +79,15 @@ export const STATUS = {
   demolished: { word: 'Demolished', color: '#9aa3a0', icon: '▦' },
 };
 
-export function statusLine(status) {
+// '1st floor', '2nd floor', '3rd floor' (storey 0 is the ground floor).
+export function storeyLabel(storey) {
+  return storey ? `${storey}${['th', 'st', 'nd', 'rd'][storey] ?? 'th'} floor` : 'Ground floor';
+}
+
+// SPEC §21.6: above the ground floor the line names the storey.
+export function statusLine(status, storey = 0) {
   if (!status) return '';
   const word = STATUS[status.status]?.word ?? status.status;
-  return [`${status.name}: ${word}`, ...status.lines.slice(0, 2)].join(' · ');
+  const name = storey ? `${status.name} · ${storeyLabel(storey)}` : status.name;
+  return [`${name}: ${word}`, ...status.lines.slice(0, 2)].join(' · ');
 }

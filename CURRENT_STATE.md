@@ -1,7 +1,42 @@
 # Current State
 
 ## Status
-**Survival city III — demolition and workshop (2026-12-29, latest).**
+**Survival city IV — storeys, stairs, density, fog (2026-12-29, latest).**
+SPEC §21; DESIGN_DECISIONS top entry. **Nothing is committed.**
+- **Fog:** the 3D city no longer darkens with distance or fog
+  (`world.js` recolour). The Tactical map still hides unexplored tiles.
+- **Sim (Codex, accepted):**
+  - up to 4 walkable storeys;
+  - graph level = node / N: 0 ground, 1 roof deck, 2–4 storeys 1–3;
+  - stacked 2×2 switchback cores that the player climbs by walking in;
+  - flights blocked by rubble;
+  - 26–27 buildings, 46–50 % coverage, rooms ≥ 3×3;
+  - save v16.
+- **Presentation (Claude, after the user stopped Codex):**
+  - per-storey interiors and streaming;
+  - stair cores with half-landings;
+  - slab holes;
+  - per-storey facade shells and see-through upper glass;
+  - roof stair houses;
+  - Tactical storey selector and the unexplored-storey fill;
+  - storey-aware unit filtering;
+  - the status line names the storey.
+- **Tests (Apple A18 Pro, Metal):**
+  - `npm run test:zombie` 822/822.
+  - Functional e2e 74/74, including new climb and storey-selector tests.
+    Both new tests were shown to fail on a mutated build.
+  - Survival visual spec 14/14.
+  - New shots: stairs, landing, upper-room window, roof door,
+    first-floor cutaway.
+  - Perf probe: densest district 58.7–60 fps (p95 16.8 ms); stair climb 60
+    fps. These are desktop figures, not Chromebook figures.
+  - 8 Classic visual specs fail. They fail identically on HEAD 875ff5f, so
+    they are pre-existing: zombie-layout ×4, zombie-commander ×2,
+    zombie-active-prep, zombie-wasteland.
+- **Known limit:** first-person stair views are tight. A storey is about
+  2.3 m against a 1.6 m eye height. Not playtested.
+
+**Survival city III — demolition and workshop (2026-12-29).**
 Stage 6 of the city plan (SPEC §20, DESIGN_DECISIONS top entry).
 - **Sim:** `src/sim/zombie/demolition.js` owns the orders, labour, fuse,
   safety hold and rubble payouts. A Habitable warehouse unlocks charges

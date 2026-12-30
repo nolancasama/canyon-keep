@@ -1,11 +1,15 @@
 import * as THREE from '../../../vendor/three/three.module.js';
 import { styles } from './city-exteriors.js';
 import { visibility } from '../../sim/zombie/fog.js';
+import { surfaceHeight } from '../../sim/zombie/graph.js';
 import { CityInteriors } from './city-interiors.js';
 import { propBase } from './scenery.js';
+import { CONFIG } from '../../config.js';
 import {
   flashlightRig, smokeMaterial, smokePuff, sosSheet, survivorFlag
 } from './survival-art.js';
+
+const storeyHeight = CONFIG.zombie.keepHeight / 3;
 
 // A Tactical round trip disposes the world but keeps the same notice object.
 const playedDemolitions = new WeakSet();
@@ -38,7 +42,9 @@ export class SurvivalWorld {
   buildClue(survivor, site) {
     const prop = new THREE.Group();
     this.root.add(prop);
-    const windows = site.layout?.windows ?? [];
+    // SPEC §21.4: a group upstairs signals from a window of its own storey.
+    const level = survivor.layer ?? 0, storeyIndex = level > 1 ? level - 1 : 0;
+    const windows = (site.storeys?.[storeyIndex] ?? site.layout)?.windows ?? [];
     const distance = w => Math.hypot(w.x + .5 - survivor.x, w.y + .5 - survivor.y);
     const window = windows.reduce((best, w) => !best || distance(w) < distance(best) ? w : best, null);
     const [dx, dz] = { n: [0, -1], e: [1, 0], s: [0, 1], w: [-1, 0] }[window?.side ?? site.facing];
@@ -56,7 +62,8 @@ export class SurvivalWorld {
     } else if (survivor.clue === 'flashlight' && window) {
       clue.lamp = flashlightRig();
       const sill = styles[site.archetype].sill;
-      prop.position.set(window.x + .5 + dx * .53 + dz * .16, sill + .03, window.y + .5 + dz * .53 - dx * .16);
+      prop.position.set(window.x + .5 + dx * .53 + dz * .16, storeyIndex * storeyHeight + sill + .03,
+        window.y + .5 + dz * .53 - dx * .16);
       prop.rotation.y = yaw;
       prop.add(clue.lamp.group);
     } else {
@@ -112,12 +119,13 @@ export class SurvivalWorld {
     counts.exteriors = z.city.buildings.filter(b => !b.demolished).length;
     counts.candidates = z.candidates.length;
     counts.caches = z.caches.filter(cache => cache.amount && (cache.seen || z.debug?.fogOff) &&
-      visibility(state, cache.x, cache.y) && this.interiors.streamed.has(cache.buildingId)).length;
+      visibility(state, cache.x, cache.y, cache.layer ?? 0) &&
+      this.interiors.streamed.storeys.has(`${cache.buildingId}:${Math.max(0, (cache.layer ?? 0) - 1)}`)).length;
     counts.sos = counts.flashlights = counts.litFlashlights = counts.smoke = 0;
     for (const { survivor, site, prop, flag, smoke, lamp } of this.clues) {
       prop.visible = ['spotted', 'contacted'].includes(survivor.state);
-      flag.visible = survivor.state === 'contacted' && visibility(state, survivor.x, survivor.y) > 0;
-      if (flag.visible) flag.position.y = propBase(state, survivor.node);
+      flag.visible = survivor.state === 'contacted' && visibility(state, survivor.x, survivor.y, survivor.layer ?? 0) > 0;
+      if (flag.visible) flag.position.y = propBase(state, survivor.node) + surfaceHeight(state, survivor.node);
       if (!prop.visible) continue;
       if (lamp) {
         // Morse SOS, offset per group so two lamps never blink in step.

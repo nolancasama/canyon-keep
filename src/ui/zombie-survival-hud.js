@@ -1,5 +1,6 @@
 import { CONFIG } from '../config.js';
 import { survivorNeed } from '../sim/zombie/survival.js';
+import { N, levelOf } from '../sim/zombie/graph.js';
 import { promptText, needText, useNames, buildingName, demolitionAlert, vignetteDirection, STATUS, statusLine } from './zombie-survival-view.js';
 
 const alternate = { r: 'radio', g: 'secure', c: 'claim' };
@@ -85,18 +86,19 @@ export class SurvivalHud {
     this.fields = Object.fromEntries([...this.hud.querySelectorAll('[data-objective],[data-hp],[data-stamina],[data-carry],[data-followers],[data-clock]')]
       .map(el => [Object.keys(el.dataset)[0], el]));
     this.card = document.getElementById('zombie-inspection');
+    // SPEC §21.6: the cutaway shows the roof (`roofs`) or a chosen storey
+    // (`storeys`, id → storey index); with no choice, the player's storey.
     this.roofs = new Set();
+    this.storeys = new Map();
     const levels = document.createElement('div');
     levels.className = 'survival-levels';
     levels.setAttribute('role', 'group');
     levels.setAttribute('aria-label', 'Tactical map level');
-    for (const level of ['Ground', 'Roof']) {
-      const button = document.createElement('button');
-      button.dataset.level = level.toLowerCase();
-      button.textContent = level;
-      view.listen(button, 'click', () => this.setLevel(button.dataset.level));
-      levels.append(button);
-    }
+    view.listen(levels, 'click', event => {
+      const button = event.target.closest('[data-level]');
+      if (button) this.setLevel(button.dataset.level);
+    });
+    this.levels = levels;
     this.card.querySelector('h2').after(levels);
     view.listen(this.card.querySelector('#zombie-inspection-close'), 'click', () => this.card.close());
     view.listen(this.card, 'close', () => this.ui.syncPause());
@@ -110,6 +112,7 @@ export class SurvivalHud {
   reset() {
     this.card.close();
     this.roofs.clear();
+    this.storeys.clear();
     this.sidebar.hidden = true;
     this.interaction.hidden = true;
     this.notice = null;
@@ -132,11 +135,38 @@ export class SurvivalHud {
     if (target) this.inspectCandidate(target.id);
   }
 
+  // Ground, one button per upper storey and Roof (data-level ground/1/2/3/roof).
+  levelButtons(floors) {
+    const names = ['ground', ...Array.from({ length: floors - 1 }, (_, i) => String(i + 1)), 'roof'];
+    this.levels.replaceChildren(...names.map(level => {
+      const button = document.createElement('button');
+      button.type = 'button';
+      button.dataset.level = level;
+      button.textContent = level === 'ground' ? 'Ground' : level === 'roof' ? 'Roof' : level;
+      return button;
+    }));
+  }
+
+  // The level the card opens on: a choice made before, else the player's own.
+  currentLevel(id) {
+    if (this.roofs.has(id)) return 'roof';
+    const z = this.view.state.zombie, chosen = this.storeys.get(id);
+    const storey = chosen ?? (z.buildingAt[z.player.node % N] === id && levelOf(z.player.node) > 1 ? levelOf(z.player.node) - 1 : 0);
+    return storey ? String(storey) : 'ground';
+  }
+
   setLevel(level) {
     const id = this.inspecting;
     if (id == null) return;
     if (level === 'roof') this.roofs.add(id);
-    else this.roofs.delete(id);
+    else {
+      this.roofs.delete(id);
+      this.storeys.set(id, level === 'ground' ? 0 : Number(level));
+    }
+    this.markLevel(level);
+  }
+
+  markLevel(level) {
     for (const button of this.card.querySelectorAll('[data-level]'))
       button.setAttribute('aria-pressed', String(button.dataset.level === level));
   }
@@ -168,8 +198,9 @@ export class SurvivalHud {
     addRows(building, inspectionRows(c));
     addRows(routes, routeRows(c.nearest, c.archetype));
     stats.replaceChildren(summary, building, routes);
+    this.levelButtons(this.view.state.zombie.city.buildings[id - 1].floors);
     this.card.showModal();
-    this.setLevel(this.roofs.has(id) ? 'roof' : 'ground');
+    this.markLevel(this.currentLevel(id));
     this.card.scrollTop = 0;
     this.ui.syncPause();
   }
@@ -363,7 +394,7 @@ export class SurvivalHud {
     this.inspectButton.hidden = !inspect;
     const options = [];
     const here = z.buildingAt[p.node % z.buildingAt.length];
-    if (here) options.push(statusLine(this.ui.api.buildingStatus(here)));
+    if (here) options.push(statusLine(this.ui.api.buildingStatus(here), levelOf(p.node) > 1 ? levelOf(p.node) - 1 : 0));
     if (this.ui.api.playerInteraction('radio')) options.push('R — Radio');
     const stairs = target?.type === this.stairsAction ? target : this.ui.api.playerInteraction(this.stairsAction);
     if (stairs && target?.type !== stairs.type) options.push(p.layer ? 'F — Descend' : 'F — Ascend to roof');

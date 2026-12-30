@@ -20,23 +20,33 @@ async function waitForProp(page, kind) {
 
 async function faceGroup(page, index) {
   const approach = await readState(page, async index => {
-    const { W, graph, centerOf } = await import('/src/sim/zombie/graph.js');
+    const { W, N, graph, centerOf } = await import('/src/sim/zombie/graph.js');
     const { citySight } = await import('/src/sim/zombie/city-edges.js');
+    const { CONFIG } = await import('/src/config.js');
     const { state } = window.__game;
     const { survivors, city, buildingAt } = state.zombie;
     const group = survivors[index], building = city.buildings[group.buildingId - 1];
     const { walk } = graph(state);
     if (group.clue === 'flashlight') {
+      // SPEC §21.4: a group upstairs signals from a window of its own storey.
+      const storey = (group.layer ?? 0) > 1 ? group.layer - 1 : 0;
+      const windows = (building.storeys?.[storey] ?? building.layout).windows;
       const distance = w => Math.hypot(w.x + .5 - group.x, w.y + .5 - group.y);
-      const bay = building.layout.windows.slice().sort((a, b) => distance(a) - distance(b))[0];
-      if (!bay) return null;
-      const step = { n: -W, s: W, e: 1, w: -1 }[bay.side];
-      const parallel = Math.abs(step) === W ? 1 : W;
-      const node = [3, 2, 1].flatMap(n => [0, -1, 1].map(i => bay.node + n * step + i * parallel))
-        .find(t => walk[t] && !buildingAt[t] && citySight(state, centerOf(t), centerOf(bay.node)));
-      if (node === undefined) return null;
-      const p = centerOf(node);
-      return { node, yaw: Math.atan2(bay.x + .5 - p.x, p.y - bay.y - .5), pitch: -.12 };
+      // The nearest bay with a free street tile in front of it.
+      for (const bay of windows.slice().sort((a, b) => distance(a) - distance(b))) {
+        const step = { n: -W, s: W, e: 1, w: -1 }[bay.side];
+        const parallel = Math.abs(step) === W ? 1 : W;
+        const tile = bay.node % N;
+        // Upstairs, stand straight out from the bay and look up at it.
+        const node = [3, 2, 1].flatMap(n => (storey ? [0] : [0, -1, 1]).map(i => tile + n * step + i * parallel))
+          .find(t => t >= 0 && t < N && walk[t] && !buildingAt[t] &&
+            (storey || citySight(state, centerOf(t), centerOf(bay.node))));
+        if (node === undefined) continue;
+        const p = centerOf(node), across = Math.hypot(bay.x + .5 - p.x, bay.y + .5 - p.y);
+        const rise = storey * CONFIG.zombie.keepHeight / 3 + .45 - CONFIG.zombie.commander.eyeHeight;
+        return { node, yaw: Math.atan2(bay.x + .5 - p.x, p.y - bay.y - .5), pitch: storey ? Math.atan2(rise, across) : -.12 };
+      }
+      return null;
     }
     const node = [2, 1].flatMap(n => [-W, W, -1, 1].map(d => group.node + d * n))
       .find(t => walk[t] && buildingAt[t] === building.id && citySight(state, centerOf(t), group));
@@ -178,6 +188,15 @@ test('Tactical cutaway and the same footprint with its roof restored', async ({ 
   await page.locator('#zombie-inspection-close').click();
   await pollPrecondition(tiles, 'the roof covers the explored floor').toBeLessThan(before);
   await capture(page, testInfo, 'roof');
+  // SPEC §21.6: the same footprint cut away at its first floor.
+  await clickTile(page, choice.door.x, choice.door.y);
+  const first = inspection(page).locator('[data-level="1"]');
+  await precondition(first, 'the inspection offers the first floor').toBeEnabled();
+  await first.click();
+  await page.locator('#zombie-inspection-close').click();
+  await pollPrecondition(() => readState(page, id => window.__survival.counts.levels?.[id], choice.id),
+    'the cutaway shows the first floor').toBe(2);
+  await capture(page, testInfo, 'cutaway-first-floor');
 });
 
 test('headquarters inspection', async ({ page }, testInfo) => {
@@ -259,13 +278,87 @@ test('far skyline from the tallest roof', async ({ page }, testInfo) => {
     const { N, W } = await import('/src/sim/zombie/graph.js');
     const { city } = window.__game.state.zombie;
     const tall = city.buildings.filter(b => b.claimable).sort((a, b) => b.height - a.height || a.id - b.id)[0];
-    const stair = tall.layout.stair, x = stair % W + .5, y = Math.floor(stair / W) + .5;
+    // SPEC §21.5: a stair core's roof door is the standable deck tile.
+    const stair = tall.cores?.[0]?.roofDoor ?? tall.layout.stair, x = stair % W + .5, y = Math.floor(stair / W) + .5;
     // Look across the longest diagonal of the map.
     const tx = x < W / 2 ? W - 4 : 4, ty = y < W / 2 ? W - 4 : 4;
     return { node: stair + N, yaw: Math.atan2(tx - x, y - ty), pitch: -.08 };
   });
   await place(page, view.node, view.yaw, view.pitch);
   await capture(page, testInfo, 'skyline');
+});
+
+// SPEC §21.5-21.6: an intact building of three or more storeys, emptied,
+// with the views of its stair core, an upper room and its roof door.
+async function storeyFixture(page) {
+  return JSON.parse(await readState(page, async () => JSON.stringify(await (async () => {
+    const { W, N, nodeAt, graph, centerOf } = await import('/src/sim/zombie/graph.js');
+    const { citySight } = await import('/src/sim/zombie/city-edges.js');
+    const { state, api } = window.__game, z = state.zombie;
+    const clearFlights = b => b.storeys.every(l => !z.rubble[nodeAt(b.cores[0].up, l.level)]);
+    const b = z.city.buildings.filter(b => b.claimable && b.floors >= 3 && b.cores?.length === 1 &&
+      b.id !== z.hq.candidateId && clearFlights(b))
+      .sort((a, b) => (a.condition === 'intact' ? 0 : 1) - (b.condition === 'intact' ? 0 : 1) || a.id - b.id)[0];
+    if (!b) return { why: z.city.buildings.map(b => [b.archetype, b.floors, b.condition, b.claimable, b.cores?.length]) };
+    api.zombie.debugSweepBuilding(b.id, true);
+    const g = graph(state), core = b.cores[0], dir = core.direction === 'n' ? -1 : 1;
+    const ux = core.up % W + .5, uy = Math.floor(core.up / W) + .5;
+    const look = (node, tx, ty, pitch) => {
+      const p = centerOf(node);
+      return { node, yaw: Math.atan2(tx - p.x, p.y - ty), pitch };
+    };
+    const step = { n: -W, s: W, e: 1, w: -1 };
+    const upper = b.storeys[1];
+    const win = upper.windows.map(w => ({ w, inner: [2, 1].map(n => w.node - n * step[w.side]).find(t => g.walk[t] &&
+      z.buildingAt[t % N] === b.id && citySight(state, centerOf(t), centerOf(w.node), true)) }))
+      .find(c => c.inner !== undefined);
+    const roof = [2, 3].map(n => N + core.down - dir * n * W).find(t => g.roof[t % N] && z.buildingAt[t % N] === b.id);
+    return {
+      id: b.id, floors: b.floors, up: core.up, down: core.down, direction: core.direction,
+      foot: look(nodeAt(core.up, 2), ux, uy + dir, .22),
+      well: look(nodeAt(core.down, 3), ux, uy + dir, -.55),
+      window: win && look(win.inner, win.w.x + .5 + (step[win.w.side] === 1 ? .5 : step[win.w.side] === -1 ? -.5 : 0),
+        win.w.y + .5 + (step[win.w.side] === W ? .5 : step[win.w.side] === -W ? -.5 : 0), -.04),
+      roof: roof !== undefined && look(roof, ux + .5, uy + dir * .5, .08)
+    };
+  })().catch(error => ({ why: String(error.stack) })))));
+}
+
+test('storeys: stair core, half-landing, upper room and roof door', async ({ page }, testInfo) => {
+  await sandbox(page);
+  const f = await storeyFixture(page);
+  precondition(f?.id, 'a building of three or more storeys with clear flights exists').toBeGreaterThan(0);
+  await place(page, f.foot.node, f.foot.yaw, f.foot.pitch);
+  await capture(page, testInfo, 'stairs-foot');
+  await place(page, f.well.node, f.well.yaw, f.well.pitch);
+  await capture(page, testInfo, 'stairs-well');
+  // Freeze a climb halfway: the player stands on the half-landing.
+  await place(page, f.up, 0, 0);
+  await readState(page, async ({ f }) => {
+    const { flightPose, surfaceHeight, graph } = await import('/src/sim/zombie/graph.js');
+    const { state } = window.__game, p = state.zombie.player;
+    const edge = graph(state).adj[f.up].find(e => e.transition === 'city-flight');
+    p.climb = { from: f.up, to: edge.node, total: edge.seconds, remaining: edge.seconds / 2,
+      direction: edge.direction, transition: edge.transition };
+    Object.assign(p, flightPose(p.climb));
+    p.h = surfaceHeight(state, p);
+    // Face the second half-flight, which rises back toward the down column.
+    p.yaw = Math.atan2(.35, f.direction === 'n' ? -1 : 1);
+    p.pitch = .08;
+    state.speed = 0;
+  }, { f });
+  await pollPrecondition(() => readState(page, () => {
+    const { camera, player } = window.__survival;
+    return Math.hypot(camera.x - player.x, camera.y - player.y) < .01 && Math.abs(camera.h - player.h) < .01;
+  }), 'the camera is on the half-landing').toBe(true);
+  await capture(page, testInfo, 'stairs-landing');
+  await readState(page, () => { const { state } = window.__game; delete state.zombie.player.climb; state.speed = 1; });
+  precondition(f.window?.node, 'storey 1 has a window with a free tile inside').toBeGreaterThan(0);
+  await place(page, f.window.node, f.window.yaw, f.window.pitch);
+  await capture(page, testInfo, 'upper-room-window');
+  precondition(f.roof?.node, 'the roof has a standable tile in front of the stair house').toBeGreaterThan(0);
+  await place(page, f.roof.node, f.roof.yaw, f.roof.pitch);
+  await capture(page, testInfo, 'roof-door');
 });
 
 // SPEC §19.3, 19.9: statuses on the Tactical map, from swept, infested,
@@ -316,4 +409,59 @@ test('a worn barricade and the infested card', async ({ page }, testInfo) => {
   await readState(page, id => window.__zombieUi.perspective.inspectCandidate(id), fixture.infested);
   await pollPrecondition(() => readState(page, () => window.__survival.inspecting), 'the infested card is open').toBe(fixture.infested);
   await capture(page, testInfo, 'status-card');
+});
+
+// SPEC §18.9 / §21.6 budget probe: first-person frame times in the densest
+// district (four headings) and while climbing a flight. Logged, not asserted:
+// FPS on the dev machine is a desktop figure, not a Chromebook one.
+async function frameStats(page, seconds) {
+  return page.evaluate(seconds => new Promise(resolve => {
+    const times = [];
+    let last = performance.now();
+    const end = last + seconds * 1000;
+    const tick = now => {
+      times.push(now - last);
+      last = now;
+      if (now < end) requestAnimationFrame(tick);
+      else {
+        const sorted = times.slice(1).sort((a, b) => a - b);
+        const mean = sorted.reduce((a, b) => a + b, 0) / sorted.length;
+        resolve({ fps: 1000 / mean, p95: sorted[Math.floor(sorted.length * .95)], max: sorted.at(-1), n: sorted.length });
+      }
+    };
+    requestAnimationFrame(tick);
+  }), seconds);
+}
+
+test('perf probe: densest district and a stair climb', async ({ page }) => {
+  await sandbox(page);
+  const spot = await readState(page, async () => {
+    const { W, graph, nodeAt } = await import('/src/sim/zombie/graph.js');
+    const { state } = window.__game, z = state.zombie, { walk } = graph(state);
+    let best = null;
+    for (let tile = 0; tile < W * W; tile++) {
+      if (!walk[tile] || z.buildingAt[tile]) continue;
+      const x = tile % W, y = Math.floor(tile / W);
+      const score = z.city.buildings.filter(b => b.claimable &&
+        Math.hypot(b.x + b.w / 2 - x, b.y + b.h / 2 - y) < 12).reduce((sum, b) => sum + b.floors, 0);
+      if (!best || score > best.score) best = { tile, score };
+    }
+    const b = z.city.buildings.find(b => b.claimable && b.floors >= 2 && b.cores?.length === 1 &&
+      b.id !== z.hq.candidateId && b.storeys.every(l => !z.rubble[nodeAt(b.cores[0].up, l.level)]));
+    window.__game.api.zombie.debugSweepBuilding(b.id, true);
+    return { tile: best.tile, up: b.cores[0].up, yaw: b.cores[0].direction === 'n' ? 0 : Math.PI };
+  });
+  for (let heading = 0; heading < 4; heading++) {
+    await place(page, spot.tile, heading * Math.PI / 2, 0);
+    const s = await frameStats(page, 3);
+    console.log(`[perf] densest district, heading ${heading}: fps ${s.fps.toFixed(1)} · p95 ${s.p95.toFixed(1)} ms · max ${s.max.toFixed(1)} ms · n ${s.n}`);
+  }
+  await place(page, spot.up, spot.yaw, .15);
+  await page.keyboard.down('w');
+  try {
+    const s = await frameStats(page, 2.5);
+    console.log(`[perf] stair climb: fps ${s.fps.toFixed(1)} · p95 ${s.p95.toFixed(1)} ms · max ${s.max.toFixed(1)} ms · n ${s.n}`);
+  } finally {
+    await page.keyboard.up('w');
+  }
 });

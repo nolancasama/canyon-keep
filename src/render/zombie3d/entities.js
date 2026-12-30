@@ -185,7 +185,7 @@ export class Entities {
     if (z.campaign === 'survival') {
       for (const group of z.survivors) {
         if (!['spotted', 'contacted', 'following'].includes(group.state) ||
-            !isVisiblePoint(state, group.x, group.y)) continue;
+            !isVisiblePoint(state, group.x, group.y, group.layer ?? 0)) continue;
         this.survivors++;
         const base = group.state === 'following' ? 0 : propBase(state, group.node);
         // Keep the first figure on the group's node for hostile targeting.
@@ -209,7 +209,7 @@ export class Entities {
         this.tracks.delete(id);
         continue;
       }
-      if (track.type === 'zombie' && !isVisiblePoint(state, track.position.x, track.position.z)) {
+      if (track.type === 'zombie' && !isVisiblePoint(state, track.position.x, track.position.z, track.source?.layer ?? 0)) {
         track.position.set(track.x, track.h, track.y);
       }
       counts.set(track.kind, (counts.get(track.kind) ?? 0) + 1);
@@ -241,7 +241,7 @@ export class Entities {
         // A lethal shot can remove the figure in this very tick. Retain a
         // visible impact point for the flight, independent of the live set.
         const victim = unit.lastShot ?? target?.unit ?? z.zombies.find(u => u.id === unit.lastTargetId);
-        track.impact = victim && isVisiblePoint(state, victim.x, victim.y)
+        track.impact = victim && isVisiblePoint(state, victim.x, victim.y, victim.layer ?? 0)
           ? { x: victim.x, y: victim.y, layer: victim.layer, h: surfaceHeight(nav, victim) + .5 } : null;
       }
       const aim = type === 'soldier' ? track.impact : target?.unit;

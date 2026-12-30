@@ -53,10 +53,13 @@ class Instances {
 
   recolor(state) {
     if (!this.colors.length) return;
+    // Survival city (SPEC §19.1): fog hides contents, never the place itself,
+    // so streets, scenery and facades keep their true colour at any distance.
+    const city = !!state.zombie?.city;
     for (let i = 0; i < this.colors.length; i++) {
       const { color, x, z } = this.colors[i];
       this.color.setHex(color);
-      const seen = visibility(state, x, z);
+      const seen = city ? 2 : visibility(state, x, z);
       if (!seen) this.color.multiplyScalar(.24).lerp(veil, .4);
       else if (seen === 1) this.color.multiplyScalar(.72);
       this.mesh.setColorAt(i, this.color);
@@ -168,11 +171,8 @@ export class World {
     if (rebuild) {
       this.rebuild(state);
       this.revision = revision;
-    } else if (this.fogKey !== fogKey) {
+    } else if (this.fogKey !== fogKey && !z.city) {
       for (const group of this.fixed.values()) group.recolor(state);
-    }
-    if (this.cityFixed && this.fogKey !== undefined && this.fogKey !== fogKey) {
-      for (const group of this.cityFixed.values()) group.recolor(state);
     }
     this.fogKey = fogKey;
     // Real-time clock for presentation-only animation (the keep's flag).

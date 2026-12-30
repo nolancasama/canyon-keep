@@ -19,7 +19,7 @@ test('the title opens inside the refuge and the camera follows movement across b
   await startSurvival(page);
   const save = await readState(page, () => window.__game.api.zombie.saveZombie());
   precondition(save, 'the opening campaign is eligible for saving').toBeTruthy();
-  expect(JSON.parse(save).version).toBe(15);
+  expect(JSON.parse(save).version).toBe(16);
   await pollPrecondition(async () => (await player(page)).layer, 'the opening player has a ground pose').toBe(0);
   const opening = await player(page);
   const { refugeId, door } = await readState(page, () => {
@@ -106,18 +106,20 @@ test('interiors stream in near the player and survive the hysteresis band', asyn
   await expect.poll(active).toContain(fixture.id);
 });
 
-test('damaged doors and multistorey stairs explain what blocks the way', async ({ page }) => {
+test('damaged doors and blocked stair flights explain what blocks the way', async ({ page }) => {
   await sandbox(page);
   await calm(page);
-  const { doors, stair } = await readState(page, () => {
-    const { city, zombies } = window.__game.state.zombie;
+  const { doors, flight } = await readState(page, async () => {
+    const { nodeAt } = await import('/src/sim/zombie/graph.js');
+    const { city, zombies, rubble } = window.__game.state.zombie;
     const buildings = city.buildings.filter(b => b.claimable &&
       zombies.every(z => Math.hypot(z.x - b.x - b.w / 2, z.y - b.y - b.h / 2) > 8));
     const doors = buildings.flatMap(b => b.doors);
-    return {
-      doors: ['jammed', 'blocked'].map(state => doors.find(d => d.state === state)),
-      stair: buildings.find(b => b.floors > 1 && b.condition === 'intact')?.layout.stair
-    };
+    // SPEC §21.4: a damaged building's blocked flight is rubble on its first tread.
+    const blocked = city.buildings.filter(b => b.claimable && b.cores?.length).flatMap(b => b.storeys
+      .filter(l => rubble[nodeAt(b.cores[0].up, l.level)])
+      .map(l => ({ id: b.id, stand: nodeAt(b.cores[0].down, l.level) })));
+    return { doors: ['jammed', 'blocked'].map(state => doors.find(d => d.state === state)), flight: blocked[0] };
   });
   for (const door of doors) {
     precondition(door, 'a damaged door is available').toBeTruthy();
@@ -133,11 +135,13 @@ test('damaged doors and multistorey stairs explain what blocks the way', async (
       await expect.poll(() => readState(page, () => window.__survival.prompt)).not.toMatch(/jammed/i);
     }
   }
-  precondition(stair, 'a multistorey stairwell is available').toBeGreaterThan(0);
-  await place(page, stair);
-  await pollPrecondition(() => readState(page, () => window.__game.api.zombie.playerInteraction('ascend')?.reason),
-    'the stair leads past a collapsed landing').toBe('Upper floors: landing collapsed — roof only');
-  await expect(page.locator('.survival-interaction [data-options]')).toContainText('Upper floors: landing collapsed — roof only');
+  precondition(flight?.id, 'a damaged building has a blocked stair flight').toBeGreaterThan(0);
+  await readState(page, id => window.__game.api.zombie.debugSweepBuilding(id, true), flight.id);
+  // The core's foot lies one tile west of its landing door tile.
+  await place(page, flight.stand, -Math.PI / 2);
+  await pollPrecondition(() => readState(page, () => window.__game.api.zombie.playerInteraction('clear')?.reason),
+    'the flight is blocked by rubble').toBe('Stair flight blocked by rubble');
+  await expect(page.locator('.commander-prompt')).toContainText('Stair flight blocked by rubble');
 });
 
 test('three crowbar clicks kill a shambler', async ({ page }) => {
@@ -410,7 +414,7 @@ test('a retired v14 Survival save offers a fresh campaign from the title', async
   await expect(action(page, 'stageSurvival')).toBeEnabled();
   await action(page, 'stageSurvival').click();
   await ready(page);
-  expect(await readState(page, () => window.__game.state.zombie.city.version)).toBe(3);
+  expect(await readState(page, () => window.__game.state.zombie.city.version)).toBe(4);
 });
 
 test('Classic Siege keeps its fortress and Commander when a v13 save is resumed', async ({ page }) => {
@@ -437,4 +441,60 @@ test('Classic Siege keeps its fortress and Commander when a v13 save is resumed'
   expect(result.ok).toBe(true);
   await expect.poll(snapshot).toEqual(keep);
   await expect.poll(() => readState(page, () => window.__game.state.phase)).toBe('live');
+});
+
+// SPEC §21.5: a stair flight is walked with no key, and the view rises with it.
+test('walking into a stair flight climbs to the next storey', async ({ page }) => {
+  await sandbox(page);
+  const f = await readState(page, async () => {
+    const { nodeAt } = await import('/src/sim/zombie/graph.js');
+    const { state, api } = window.__game, z = state.zombie;
+    const b = z.city.buildings.find(b => b.claimable && b.floors >= 2 && b.cores?.length === 1 &&
+      b.id !== z.hq.candidateId && b.storeys.every(l => !z.rubble[nodeAt(b.cores[0].up, l.level)]));
+    if (!b) return null;
+    api.zombie.debugSweepBuilding(b.id, true);
+    const core = b.cores[0];
+    return { id: b.id, up: core.up, arrival: nodeAt(core.down, 2), yaw: core.direction === 'n' ? 0 : Math.PI };
+  });
+  precondition(f?.id, 'a building with a clear stair flight exists').toBeGreaterThan(0);
+  await place(page, f.up, f.yaw, 0);
+  const start = await readState(page, () => window.__survival.camera.h);
+  await page.keyboard.down('w');
+  try {
+    await expect.poll(() => readState(page, () => window.__game.state.zombie.player.node), { timeout: 8000 }).toBe(f.arrival);
+  } finally {
+    await page.keyboard.up('w');
+  }
+  const rise = await readState(page, async () => (await import('/src/config.js')).CONFIG.zombie.keepHeight / 3);
+  await expect.poll(() => readState(page, () => window.__survival.camera.h)).toBeGreaterThan(start + rise * .9);
+  expect(await readState(page, async () => {
+    const { playerStorey } = await import('/src/sim/zombie/survival.js');
+    return playerStorey(window.__game.state).storey;
+  })).toBe(1);
+  await expect(page.locator('body')).toContainText('1st floor');
+});
+
+// SPEC §21.6: the inspection card chooses which storey the Tactical cutaway shows.
+test('the Tactical storey selector switches the cutaway storey', async ({ page }) => {
+  await sandbox(page);
+  const choice = await inspect(page);
+  const card = inspection(page);
+  const first = card.locator('[data-level="1"]'), ground = card.locator('[data-level="ground"]');
+  await precondition(ground, 'the card starts on Ground').toHaveAttribute('aria-pressed', 'true');
+  await precondition(first, 'the card offers the first floor').toBeEnabled();
+  await first.click();
+  await expect(first).toHaveAttribute('aria-pressed', 'true');
+  await expect.poll(() => readState(page, () => window.__survival.storeys)).toMatchObject({ [choice.id]: 1 });
+  await page.locator('#zombie-inspection-close').click();
+  await pollPrecondition(() => readState(page, () => window.__survival.inspecting), 'the inspection is closed').toBeNull();
+  await page.keyboard.press('Tab');
+  await pollPrecondition(() => view(page), 'the Tactical view is active').toBe('tactical');
+  await readState(page, c => window.__zombieUi.centerOn(c), choice);
+  const level = () => readState(page, id => window.__survival.counts.levels?.[id], choice.id);
+  await expect.poll(level).toBe(2);
+  await clickTile(page, choice.door.x, choice.door.y);
+  await expect(inspection(page)).toBeVisible();
+  await expect(first).toHaveAttribute('aria-pressed', 'true');
+  await ground.click();
+  await expect.poll(level).toBe(0);
 });

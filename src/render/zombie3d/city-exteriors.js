@@ -1,6 +1,7 @@
 import * as THREE from '../../../vendor/three/three.module.js';
 import { CONFIG } from '../../config.js';
-import { W } from '../../sim/zombie/graph.js';
+import { W, N } from '../../sim/zombie/graph.js';
+import { coreGeometry, slab } from './city-interiors.js';
 import { surface } from './materials.js';
 import { buildingSign, USE_COLORS } from './survival-art.js';
 
@@ -19,6 +20,7 @@ const trim = surface('concrete', 0xaca99c);
 const iron = surface('metal', 0x394449);
 const boards = surface('timber', 0x885f43);
 const char = surface('concrete', 0x332e2b);
+const glass = surface('plain', 0x5d7479);
 const directions = {
   n: [0, -1, Math.PI], e: [1, 0, Math.PI / 2],
   s: [0, 1, 0], w: [-1, 0, -Math.PI / 2]
@@ -27,9 +29,9 @@ const directions = {
 // Local coordinates are centred on the edge, with positive depth facing out.
 function frame(batch, { x, y, side }) {
   const [dx, dz, yaw] = directions[side];
-  return (u, h, v, width, height, depth, color, roll = 0) =>
+  return (u, h, v, width, height, depth, color, roll = 0, opacity = 1) =>
     batch.box(x + .5 + dx * (.5 + v) + dz * u, h, y + .5 + dz * (.5 + v) - dx * u,
-      width, height, depth, batch.tint(color, x, y), yaw, 0, roll);
+      width, height, depth, batch.tint(color, x, y), yaw, 0, roll, opacity);
 }
 
 export function drawDoorLeaf(batch, door) {
@@ -98,7 +100,8 @@ function windowBay(box, wall, style, level, broken, upper) {
   box(0, level + sill / 2, 0, 1, sill, .1, wall);
   for (const side of [-1, 1]) box(side * (1 + width) / 4, middle, 0, (1 - width) / 2, height, .1, wall);
   box(0, level + sill, 0, width + .04, .037, .17, trim);
-  if (upper) box(0, middle, 0, width, height, .05, broken ? 0x14171a : 0x344449);
+  // Upper panes are glass, so a streamed storey shows through (SPEC §21.6).
+  if (upper && !broken) box(0, middle, 0, width, height, .05, glass, 0, .42);
   if (broken) {
     box(-width * .26, middle - height * .26, .016, width * .44, height * .39, .026, 0x526065, .21);
     box(width * .31, middle + height * .32, .016, width * .3, height * .22, .026, 0x627879, -.29);
@@ -106,6 +109,14 @@ function windowBay(box, wall, style, level, broken, upper) {
     box(0, middle, 0, .027, height, .1, iron);
     if (upper) box(0, middle + height * .2, .03, width, .024, .025, iron);
   }
+}
+
+// Whether an exterior edge holds a window on storey `floor` (SPEC §21.4).
+function windowOn(b, edge, floor) {
+  const layout = b.storeys?.[floor];
+  if (!layout) return true;
+  const tile = edge.node % N;
+  return layout.windows.some(w => w.node % N === tile && w.side === edge.side);
 }
 
 function facade(batch, b, edge, window, door) {
@@ -145,8 +156,10 @@ function facade(batch, b, edge, window, door) {
         // A missing panel exposes the blackened back of the storey.
         box(0, level + .51, -.12, 1, storey - .13, .045, char);
         box(-.27, level + .18, 0, .46, .34, .1, wall, .12);
-      } else {
+      } else if (windowOn(b, edge, floor)) {
         windowBay(box, wall, style, level, damaged && (index + floor) % 4 === 0, true);
+      } else {
+        box(0, level + (storey - .13) / 2, 0, 1, storey - .13, .1, wall);
       }
       if (archetype === 'apartment' && front && index % 2 === 0) {
         box(0, level + .31, .16, .89, .075, .31, trim);
@@ -253,13 +266,37 @@ function addSign(batch, b, signs) {
 }
 
 function darkInterior(batch, b) {
-  // An inset shell stays in the scene. Streaming changes only visibility.
-  const mesh = new THREE.Mesh(batch.geometries.get('box'), shade);
+  // One inset shell per storey stays in the scene; a storey's shell hides
+  // while that storey's interior is streamed (SPEC §21.6).
   const height = b.archetype === 'warehouse' ? storey * 2 : storey;
-  mesh.position.set(b.x + b.w / 2, height / 2, b.y + b.h / 2);
-  mesh.scale.set(b.w - .25, height - .16, b.h - .25);
-  batch.citySigns.add(mesh);
-  batch.dynamic(() => { mesh.visible = !batch.cityStreamed.has(b.id); });
+  const count = b.archetype === 'warehouse' ? 1 : b.floors;
+  for (let s = 0; s < count; s++) {
+    const mesh = new THREE.Mesh(batch.geometries.get('box'), shade);
+    mesh.position.set(b.x + b.w / 2, s * storey + height / 2, b.y + b.h / 2);
+    mesh.scale.set(b.w - .25, height - .16, b.h - .25);
+    batch.citySigns.add(mesh);
+    const key = `${b.id}:${s}`;
+    batch.dynamic(() => { mesh.visible = !batch.cityStreamed.storeys?.has(key); });
+  }
+}
+
+// The stair core's head on the roof: a small stair house over the opening,
+// open through a door frame where the top flight arrives (SPEC §21.5).
+function stairHouse(batch, b, core) {
+  const g = coreGeometry(core), { x0, x1, y0, y1 } = g.hole;
+  const base = b.height, tall = 1.12, wall = styles[b.archetype].wall;
+  const paint = color => batch.tint(color, b.x, b.y);
+  const put = (x, h, z, w, height, d, color) => batch.box(x, h, z, w, height, d, paint(color));
+  put(x0 + .05, base + tall / 2, (y0 + y1) / 2, .1, tall, y1 - y0, wall);
+  put(x1 - .05, base + tall / 2, (y0 + y1) / 2, .1, tall, y1 - y0, wall);
+  put((x0 + x1) / 2, base + tall / 2, g.outer - g.dir * .05, x1 - x0, tall, .1, wall);
+  // The inner face: solid over the up column, a doorway over the down column.
+  const face = g.inner - g.dir * .05;
+  put(x0 + .5, base + tall / 2, face, 1, tall, .1, wall);
+  for (const u of [x0 + 1.06, x1 - .06]) put(u, base + .5, face, .12, 1, .13, iron);
+  put(x0 + 1.5, base + (tall + 1) / 2, face, 1, tall - 1, .12, wall);
+  put(x0 + 1.5, base + 1.01, face, .9, .05, .15, trim);
+  put((x0 + x1) / 2, base + tall + .05, (y0 + y1) / 2, x1 - x0 + .16, .1, y1 - y0 + .16, trim);
 }
 
 export function buildCityExteriors(state, batch) {
@@ -280,8 +317,10 @@ export function buildCityExteriors(state, batch) {
       demolitionMark(batch, entrance, b.demolition.planted);
       if (b.demolition.planted) batch.chargeIds.push(b.id);
     });
-    const roof = surface('roof', 0x666962);
-    batch.box(b.x + b.w / 2, b.height - .065, b.y + b.h / 2, b.w, .13, b.h, batch.tint(roof, b.x, b.y));
+    const roof = surface('roof', 0x666962), cores = b.cores ?? [];
+    slab(batch, { x0: b.x, x1: b.x + b.w, y0: b.y, y1: b.y + b.h }, cores.map(core => coreGeometry(core).hole),
+      b.height, .13, batch.tint(roof, b.x, b.y));
+    for (const core of cores) stairHouse(batch, b, core);
     for (const edge of b.layout.walls) {
       const [dx, dz] = directions[edge.side];
       if (z.buildingAt[edge.node + dx + dz * W] !== b.id) facade(batch, b, edge, false);
