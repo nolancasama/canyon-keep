@@ -1,7 +1,7 @@
 import { CONFIG } from '../../config.js';
 import { N, W, graph, nodeOf } from './graph.js';
 import { lockedTool, unlocked } from './progression.js';
-import { visibleZombies } from './fog.js';
+import { visibleZombies, zombieVisible } from './fog.js';
 
 const rules = CONFIG.zombie.command;
 const sectors = [
@@ -29,7 +29,7 @@ function makeCache(state) {
   return {
     automatic, mask: new Uint16Array(N), counts: new Uint16Array((sectors.length + rules.maxZones) * stride),
     heads: new Int32Array(N), next: new Int32Array(CONFIG.zombie.maxHorde),
-    dangerCounts: new Uint16Array(2 * N), mounted: new Uint8Array(N), losses: new Set(),
+    dangerCounts: new Uint16Array(graph(state).adj.length), mounted: new Uint8Array(N), losses: new Set(),
   };
 }
 
@@ -95,7 +95,7 @@ export function updateZones(state) {
   let compromised = 0;
   for (let i = 0; i < units.length; i++) {
     const unit = units[i];
-    if (unit.hp <= 0 || unit.neutralised) continue;
+    if (unit.hp <= 0 || unit.neutralised || state.zombie.city && !zombieVisible(state, unit)) continue;
     const node = nodeOf(unit);
     if (node < 0) continue;
     const tile = node % N, kind = kindIndex[unit.kind] ?? 1;
@@ -108,7 +108,7 @@ export function updateZones(state) {
     heads[tile] = i;
     dangerCounts[node]++;
     if (unit.climb && unit.climb.to !== node) dangerCounts[unit.climb.to]++;
-    if (node < N || nav.components[node] < 0) continue;
+    if (unit.layer !== 1 || nav.components[node] < 0) continue;
     mounted[nav.components[node]] = 1;
     compromised |= 1 << cache.automatic[tile];
   }

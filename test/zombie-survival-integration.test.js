@@ -41,14 +41,14 @@ test('survival: switching views and pausing leave the body alone until a running
   assert.equal(p.hp, p.maxHp);
 });
 
-test('survival: the route and state of a moving group survive a v15 save', () => {
+test('survival: the route and state of a moving group survive a v16 save', () => {
   const { state } = game(), z = state.zombie, group = z.survivors[0];
   for (const tile of group.need.tiles) clearRubbleTile(state, tile % W, Math.floor(tile / W));
   group.state = 'following';
   stepZombie(state);
   assert.ok(group.work.path.length > 1);
   const save = serializeZombie(state);
-  assert.equal(JSON.parse(save).version, 15);
+  assert.equal(JSON.parse(save).version, 16);
   const copy = deserializeZombie(save);
   assert.deepEqual(copy.zombie.survivors, z.survivors);
   assert.deepEqual(copy.zombie.candidates, z.candidates);
@@ -63,13 +63,12 @@ test('survival: the route and state of a moving group survive a v15 save', () =>
 
 test('survival: relocation moves the graph, shelter and windows and preserves the old building on reload', () => {
   const { state } = game(), z = state.zombie;
-  const old = z.hq.candidateId, choice = z.candidates.find(c => c.archetype === 'office' && c.condition === 'intact' &&
-    !z.zombies.some(a => z.buildingAt[a.node] === c.id));
+  const old = z.hq.candidateId, choice = z.candidates.find(c => c.archetype === 'office' && c.condition === 'intact');
   const before = doorNodes(state);
-  sweep(state, choice.id);
+  sweep(state, choice.id, { vacate: true });
   assert.ok(relocateKeep(state, choice.id).ok);
   assert.notEqual(doorNodes(state).ground, before.ground);
-  assert.ok(shelterTiles(state, 'keep').every(n => z.buildingAt[n] === choice.id));
+  assert.ok(shelterTiles(state, 'keep').every(n => z.buildingAt[n % N] === choice.id));
   assert.equal(dropOffPoints(state)[0], choice.door.node);
   assert.ok(keepRoofNodes(state).includes(choice.hatch.node));
   assert.equal(graph(state).roof[before.roof - N], 1);
@@ -78,7 +77,8 @@ test('survival: relocation moves the graph, shelter and windows and preserves th
   for (const entry of z.hq.entrances) assert.ok(secureEntrance(state, entry.index, cfg.secureSeconds).ok);
   assert.equal(housing(state), z.hq.housing);
   assert.equal(firingPositions(state).length, z.hq.windowPosts);
-  assert.ok(firingPositions(state).every(p => keepRoofNodes(state).includes(p.node)));
+  const windows = z.city.buildings[choice.id - 1].storeys.slice(1).flatMap(l => l.windows);
+  assert.ok(firingPositions(state).every(p => windows.some(w => w.node === p.node)));
   stepZombie(state);
   const copy = deserializeZombie(serializeZombie(state));
   assert.deepEqual(copy.zombie.hq, z.hq);
@@ -96,7 +96,9 @@ test('survival: securing by a civilian, then converting that idle civilian conse
   const person = z.civilians[0], count = population(state), food = z.keep.food;
   assert.equal(api.recruit().ok, false);
   assert.ok(api.orderCivilian(person.id, { kind: 'secure', index: 0 }).ok);
-  for (let i = 0; i < Math.ceil((cfg.secureSeconds + 1) / dt) && !z.hq.established; i++) stepZombie(state);
+  // Walk from the shelter tile across the sales floor before starting work.
+  const travel = (z.keep.w + z.keep.h) / CONFIG.zombie.civilians.speed;
+  for (let i = 0; i < Math.ceil((cfg.secureSeconds + travel) / dt) && !z.hq.established; i++) stepZombie(state);
   assert.ok(z.hq.established);
   assert.equal(z.horde.countdown, cfg.firstHorde);
   assert.equal(api.takeInSurvivor().ok, false);

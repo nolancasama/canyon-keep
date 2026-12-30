@@ -6,6 +6,7 @@ import { ACTIONS, LETTERS, actionTarget, alarmName, fallbackState, groupOf, zomb
 import { updateZones, zoneCount } from './zones.js';
 import { burning, pieceBurning } from './fire.js';
 import { rangeOf } from './combat.js';
+import { visibleZombies } from './fog.js';
 
 // The conditional-order evaluator (SPEC §16.11). Deterministic and driven by
 // the fixed step: every evalSeconds it refreshes the zone counts once, then
@@ -14,6 +15,7 @@ import { rangeOf } from './combat.js';
 // and act through the same movement and structure paths as player orders.
 const rules = CONFIG.zombie.command;
 const alive = a => a.hp > 0;
+const knownZombies = state => state.zombie.city ? visibleZombies(state) : state.zombie.zombies;
 const name = (state, zone) => {
   const sectors = { north: 'North Approach', east: 'East Approach', south: 'South Approach', west: 'West Approach', inner: 'Inner' };
   return sectors[zone] ?? state.zombie.zones?.find(z => z.id === zone)?.name ?? 'zone';
@@ -57,7 +59,7 @@ const keepCentre = state => tileAt({ x: state.zombie.keep.x + state.zombie.keep.
 function zoneLocation(state, zone, snap, kind) {
   const index = snap.indices.get(zone), bit = index === undefined ? 0 : 1 << index;
   if (!bit) return null;
-  for (const z of state.zombie.zombies) if (alive(z) && !z.neutralised && (!kind || z.kind === kind) && snap.mask[nodeOf(z) % N] & bit) return tileAt(z);
+  for (const z of knownZombies(state)) if (alive(z) && !z.neutralised && (!kind || z.kind === kind) && snap.mask[nodeOf(z) % N] & bit) return tileAt(z);
   const custom = state.zombie.zones?.find(z => z.id === zone);
   if (custom) return { x: Math.floor((custom.x0 + custom.x1) / 2), y: Math.floor((custom.y0 + custom.y1) / 2) };
   let x = 0, y = 0, count = 0;
@@ -79,7 +81,7 @@ function conditionLocation(state, group, cond, snap, team) {
     if (fb) return { x: fb.x, y: fb.y };
   }
   const nav = graph(state);
-  for (const z of state.zombie.zombies) if (alive(z) && !z.neutralised) {
+  for (const z of knownZombies(state)) if (alive(z) && !z.neutralised) {
     if (cond.type === 'sectorsCompromised' && z.layer === 1 && nav.components[nodeOf(z)] >= 0) return tileAt(z);
     if (cond.type === 'typeInRange' && z.kind !== cond.kind) continue;
     if (team.some(a => Math.hypot(a.x - z.x, a.y - z.y) <= (cond.type === 'typeInRange' ? rangeOf(a) : CONFIG.zombie.stance.threatSteps))) return tileAt(z);
@@ -163,7 +165,7 @@ function evaluate(state, group, cond, snap, team) {
       let main = -1, most = 0;
       for (const [k, n] of decks) if (n > most || n === most && k < main) { main = k; most = n; }
       if (main >= 0 && snap.mounted[main]) return 'zombies on our walkway';
-      for (const a of team) if (a.layer === 0 && zombiesNear(state, snap, a.x, a.y, rules.compromisedRadius, rules.compromisedCount) >= rules.compromisedCount)
+      for (const a of team) if (a.layer !== 1 && zombiesNear(state, snap, a.x, a.y, rules.compromisedRadius, rules.compromisedCount, a.layer) >= rules.compromisedCount)
         return 'zombies overrunning our position';
       return null;
     }
@@ -174,7 +176,7 @@ function evaluate(state, group, cond, snap, team) {
       return status === 'available' ? null : `${fb.name} ${status === 'lost' ? 'lost' : status === 'blocked' ? 'cut off' : 'compromised'}`;
     }
     case 'typeInRange': {
-      for (const z of state.zombie.zombies) if (alive(z) && !z.neutralised && z.kind === cond.kind)
+      for (const z of knownZombies(state)) if (alive(z) && !z.neutralised && z.kind === cond.kind)
         for (const a of team) if (Math.hypot(z.x - a.x, z.y - a.y) <= rangeOf(a) + 1e-6) return `${kindName(cond.kind)} in range`;
       return null;
     }
@@ -191,7 +193,7 @@ function evaluate(state, group, cond, snap, team) {
         : index !== undefined && validTile(Math.floor(x), Math.floor(y)) && snap.mask[Math.floor(y) * W + Math.floor(x)] & (1 << index);
       for (const s of z.structures) if (pieceBurning(s) && hit(s.x + .5, s.y + .5)) return `our ${isGate(s) ? 'gate' : 'bridge'} is burning`;
       let n = 0;
-      for (const u of z.zombies) if (alive(u) && burning(u) && hit(u.x, u.y)) n++;
+      for (const u of knownZombies(state)) if (alive(u) && burning(u) && hit(u.x, u.y)) n++;
       return n ? `${n} burning in ${cond.zone === 'position' ? 'our position' : name(state, cond.zone)}` : null;
     }
     case 'groupFear': {

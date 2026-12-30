@@ -108,11 +108,12 @@ export function rubbleVariant(state, tile) {
   return Math.floor(noise(branch(state).terrainSeed ?? 0, tile, 0x418df70b) * 4);
 }
 
-export function setRubbleTile(state, x, y, rubble) {
+export function setRubbleTile(state, x, y, rubble, layer = 0) {
   const { width, height } = terrainSize(state), z = branch(state);
   if (!Number.isInteger(x) || !Number.isInteger(y) || x < 0 || y < 0 || x >= width || y >= height) return false;
-  const value = rubble ? 1 : 0, tile = y * width + x;
-  if (!rubble && siteAt(state, x, y)) return false;
+  const value = rubble ? 1 : 0, tile = layer * width * height + y * width + x;
+  if (layer !== 0 && (!z.city || layer === 1 || !Number.isInteger(layer) || layer < 0 || tile >= z.rubble.length)) return false;
+  if (!rubble && !layer && siteAt(state, x, y)) return false;
   if ((z.rubble?.[tile] ?? 0) === value) return false;
   z.rubble ??= new Uint8Array(width * height);
   z.rubble[tile] = value;
@@ -129,8 +130,8 @@ export function setRubbleTile(state, x, y, rubble) {
 }
 
 /** The caller owns any clearance reward. A cleared tile is an idempotent no-op. */
-export function clearRubbleTile(state, x, y) {
-  return setRubbleTile(state, x, y, false);
+export function clearRubbleTile(state, x, y, layer = 0) {
+  return setRubbleTile(state, x, y, false, layer);
 }
 
 export const SITE_VARIANTS = ['scrapyard', 'depot', 'factory', 'warehouse', 'office'];
@@ -250,7 +251,7 @@ export function generateRubble(state, seed, options = {}) {
 
 /** Four binary terrain tiles per hex digit; no DOM/base64 dependencies. */
 export function encodeRubble(state) {
-  const z = branch(state), { width, height } = terrainSize(state), size = width * height;
+  const z = branch(state), { width, height } = terrainSize(state), size = z.city ? z.rubble.length : width * height;
   let result = '';
   for (let tile = 0; tile < size; tile += 4) {
     let nibble = 0;

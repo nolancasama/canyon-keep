@@ -8,14 +8,15 @@ import { orderCivilian, previewClearance } from './work.js';
 
 const fail = reason => ({ ok: false, reason });
 const living = c => c.alive !== false;
-const nodeOf = (c, width, size) => c.node ?? Math.floor(c.y) * width + Math.floor(c.x) + (c.layer === 1 ? size : 0);
+const nodeOf = (c, width, size) => c.node ?? Math.floor(c.y) * width + Math.floor(c.x) + (c.layer ?? 0) * size;
 
 function moveNode(state, x, y, layer) {
   const { width, height } = terrainSize(state), size = width * height;
   if (!Number.isInteger(x) || !Number.isInteger(y) || x < 0 || y < 0 || x >= width || y >= height) return null;
   const tile = y * width + x, nav = friendlyGraph(graph(state));
   if (layer === 1) return nav.decks[tile] || nav.roof[tile] ? size + tile : null;
-  return nav.walk[tile] ? tile : null;
+  const node = layer * size + tile;
+  return nav.walk[node] ? node : null;
 }
 
 /**
@@ -44,8 +45,8 @@ export function civilianActions(state, ids, x, y, layer = 0) {
   }
   const farm = z.structures.find(s => s.type === 'farm' && s.x === x && s.y === y && !s.destroyed && s.hp > 0);
   if (farm) return { actions: [{ kind: 'farm', label: 'Work this farm', order: { kind: 'farm', building: farm.building } }] };
-  if (layer === 0 && !site && previewClearance(state, { mode: 'tile', from: { x, y } }).tiles?.length)
-    return { actions: [{ kind: 'clear', label: 'Clear rubble', order: { kind: 'clear', x, y } }] };
+  if (layer !== 1 && !site && previewClearance(state, { mode: 'tile', layer, from: { x, y } }).tiles?.length)
+    return { actions: [{ kind: 'clear', label: 'Clear rubble', order: { kind: 'clear', x, y, ...(layer && { layer }) } }] };
   const node = moveNode(state, x, y, layer);
   if (node == null) return { actions: [], reason: 'Civilians cannot stand there' };
   // One reachable civilian is enough to offer the move.
@@ -77,10 +78,11 @@ export function orderCivilians(state, ids, order = {}) {
     return r.ok ? { ...r, assigned: [unique[0]], refused: [] } : { ...r, assigned: [], refused: [{ id: unique[0], reason: r.reason }] };
   }
   if (order.kind === 'move' || order.kind === 'clear') {
-    const layer = order.layer === 1 ? 1 : 0, taken = new Set();
+    const layer = state.zombie.city ? order.layer ?? 0 : order.layer === 1 ? 1 : 0, taken = new Set();
+    const { width, height } = terrainSize(state);
     const spots = order.kind === 'move'
       ? ring(order.x, order.y, 3, p => moveNode(state, p.x, p.y, layer) != null)
-      : ring(order.x, order.y, 2, p => !!previewClearance(state, { mode: 'tile', from: p }).tiles?.length || Object.hasOwn(state.zombie.clearance, p.y * terrainSize(state).width + p.x));
+      : ring(order.x, order.y, 2, p => !!previewClearance(state, { mode: 'tile', layer, from: p }).tiles?.length || Object.hasOwn(state.zombie.clearance, layer * width * height + p.y * width + p.x));
     if (!spots.length) return fail(order.kind === 'move' ? 'Civilians cannot stand there' : 'Choose discovered rubble outside a salvage site');
     for (const id of unique) {
       let last = order.kind === 'move' ? 'No free place nearby' : 'No more rubble nearby';

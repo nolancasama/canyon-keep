@@ -311,7 +311,7 @@ function demolitionWarnings(state,pieces) {
   let standingCount = 0, cutOff = 0;
   for(const a of state.zombie.archers) if(a.hp>0) {
     const node = nodeOf(a), piece = tiles.get(node%N);
-    if(piece&&(!isSpan(piece)||node>=N)) standingCount++;
+    if(piece&&node<2*N&&(!isSpan(piece)||node>=N)) standingCount++;
     const post = nodeOf(a.post??a);
     if(fromKeep(state,post)&&!fromKeep(next,post)) cutOff++;
   }

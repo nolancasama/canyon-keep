@@ -27,10 +27,10 @@ function checkLayout(state, b) {
   }
   assert.ok(nodes.includes(b.layout.stair));
   for (const door of b.doors) {
-    assert.ok(nodes.includes(door.node));
-    assert.ok(door.outside >= 0 && door.outside < N);
+    assert.ok(nodes.includes(door.node % N));
+    assert.equal(Math.floor(door.outside / N), door.layer);
     assert.equal(Math.abs(door.node - door.outside), ['n', 's'].includes(door.side) ? W : 1);
-    if (door.kind === 'interior') assert.ok(nodes.includes(door.outside));
+    if (door.kind === 'interior') assert.ok(nodes.includes(door.outside % N));
     else assert.ok(z.roads[door.outside] || !z.buildingAt[door.outside]);
     if (door.state === 'blocked') assert.ok(door.reason);
   }
@@ -41,13 +41,13 @@ function checkLayout(state, b) {
   }
 }
 
-test('city v3 coverage, street reachability, valid interiors and refuge constraints across 24 seeds', () => {
+test('city v4 coverage, street reachability, valid interiors and refuge constraints across 24 seeds', () => {
   const types = new Set(), homes = new Set();
   for (let seed = 0; seed < 24; seed++) {
     const state = start(seed), z = state.zombie, buildings = z.city.buildings;
     const coverage = buildings.reduce((sum, b) => sum + b.w * b.h, 0) / N;
-    assert.ok(coverage >= .45 && coverage <= .55, 'seed ' + seed);
-    assert.equal(z.urbanVersion, 3);
+    assert.ok(coverage >= .40 && coverage <= .50, 'seed ' + seed);
+    assert.equal(z.urbanVersion, 4);
     const standing = buildings.filter(b => b.claimable);
     assert.ok(new Set(standing.map(b => b.archetype)).size >= 4);
     for (const b of buildings) {
@@ -74,19 +74,19 @@ test('city v3 coverage, street reachability, valid interiors and refuge constrai
     }
     assert.ok(z.roads.every((code, tile) => !code || Number.isFinite(dist[tile])));
     assert.ok(standing.filter(b => Number.isFinite(dist[b.doors[0].node])).length >= standing.length * .85);
-    const caches = z.caches.filter(c => approachNodes(state, c.y * W + c.x).some(t => dist[t] <= 15));
+    const caches = z.caches.filter(c => approachNodes(state, c.node).some(t => dist[t] <= 15));
     assert.ok(caches.length >= 2);
     const nearby = standing.filter(b => b !== refuge && b.doors.some(d => d.kind !== 'interior' && dist[d.node] <= 30));
     assert.ok(new Set(nearby.map(b => b.archetype)).size >= 3);
     assert.ok(z.zombies.length > 0);
     for (const a of z.zombies) {
       assert.ok(a.dormant);
-      assert.ok(z.buildingAt[a.node] && z.buildingAt[a.node] !== refuge.id);
+      assert.ok(z.buildingAt[a.node % N] && z.buildingAt[a.node % N] !== refuge.id);
       assert.ok(Math.hypot(a.x - p.x, a.y - p.y) > 8);
     }
     for (const group of z.survivors) {
       const b = buildings[group.buildingId - 1];
-      assert.ok(b.layout.rooms.some(r => tiles(r).includes(group.node)));
+      assert.ok(b.storeys.some(l => l.rooms.some(r => tiles(r).includes(group.node))));
     }
     const first = z.survivors[0];
     assert.ok(first.need.tiles.length >= 2 && first.need.tiles.length <= 4);

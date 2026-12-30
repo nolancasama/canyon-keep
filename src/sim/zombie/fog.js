@@ -2,7 +2,7 @@ import { CONFIG } from '../../config.js';
 import { terrainSize, decodeRubble } from './terrain.js';
 import { discoverSite } from './work.js';
 import { citySight } from './city-edges.js';
-import { centerOf, N } from './graph.js';
+import { centerOf, N, nodeAt } from './graph.js';
 import { markSeen, settlementFunctions } from './clearance.js';
 
 const zOf = state => state.zombie ?? state;
@@ -12,18 +12,16 @@ const indexAt = (state, x, y) => {
   return Number.isFinite(x) && Number.isFinite(y) && x >= 0 && y >= 0 && x < width && y < height ? y * width + x : -1;
 };
 
-export function visibility(state, x, y) {
+export function visibility(state, x, y, layer = 0) {
   const z = zOf(state), tile = indexAt(state, x, y);
   if (tile < 0) return 0;
   if (z.debug?.fogOff) return 2;
-  return z.fog?.visible[tile] ? 2 : z.fog?.explored[tile] ? 1 : 0;
+  if (z.city && layer === 1) return z.fog?.roofVisible?.[tile] ? 2 : 0;
+  const node = z.city ? nodeAt(tile, layer) : tile;
+  return z.fog?.visible[node] ? 2 : z.fog?.explored[node] ? 1 : 0;
 }
-export const isVisiblePoint = (state, x, y) => visibility(state, x, y) === 2;
-export const zombieVisible = (state, zombie) => {
-  const z = zOf(state);
-  if (z.city && zombie.layer === 1 && !z.debug?.fogOff) return !!z.fog?.roofVisible?.[indexAt(state, zombie.x, zombie.y)];
-  return isVisiblePoint(state, zombie.x, zombie.y);
-};
+export const isVisiblePoint = (state, x, y, layer = 0) => visibility(state, x, y, layer) === 2;
+export const zombieVisible = (state, zombie) => isVisiblePoint(state, zombie.x, zombie.y, zombie.layer);
 export const siteDiscovered = (state, site) => !!zOf(state).debug?.fogOff || !!site.discovered;
 export const visibleZombies = state => zOf(state).zombies.filter(zombie => zombie.hp > 0 && !zombie.neutralised && zombieVisible(state, zombie));
 export const seenHeapMass = (state, tile) => zOf(state).debug?.fogOff ? (zOf(state).corpses[tile] ?? 0) : (zOf(state).fog?.heaps[tile] ?? 0);
@@ -51,7 +49,7 @@ function sources(state) {
 }
 
 export function initFog(state, encoded, legacy = false) {
-  const z = zOf(state), { width, height } = terrainSize(state), size = width * height;
+  const z = zOf(state), { width, height } = terrainSize(state), size = z.city ? z.rubble.length : width * height;
   const explored = encoded === undefined ? new Uint8Array(size) : decodeRubble(encoded, size);
   z.fog = { explored, visible: new Uint8Array(size), heaps: Float32Array.from(z.corpses ?? new Float32Array(size)), revision: 0, elapsed: 0, sources: [], signature: null, visibleTiles: [] };
   if (legacy) for (const s of z.structures) for (let y = Math.max(0, s.y - 2); y <= Math.min(height - 1, s.y + 2); y++)
@@ -67,18 +65,20 @@ export function recomputeFog(state, reveal = true) {
   const signature = list.map(s => `${s.id}:${s.x}:${s.y}:${s.radius}` + (z.city ? `:${s.layer ?? 0}` : '')).join('|');
   const changed = signature !== fog.signature;
   if (changed) {
-    const next = new Uint8Array(width * height), tiles = [];
+    const next = new Uint8Array(fog.explored.length), tiles = [];
     if (z.city) fog.roofVisible = new Uint8Array(width * height);
     for (const s of list) {
       const left = Math.max(0, Math.ceil(s.x - s.radius - .5)), right = Math.min(width - 1, Math.floor(s.x + s.radius - .5));
       const top = Math.max(0, Math.ceil(s.y - s.radius - .5)), bottom = Math.min(height - 1, Math.floor(s.y + s.radius - .5));
       for (let y = top; y <= bottom; y++) for (let x = left; x <= right; x++) {
         if ((x + .5 - s.x) ** 2 + (y + .5 - s.y) ** 2 > s.radius ** 2) continue;
-        const tile = y * width + x;
+        let tile = y * width + x;
         if (z.city) {
           const b = z.city.buildings[z.buildingAt[tile] - 1];
           if (s.layer === 1 && b?.claimable) fog.roofVisible[tile] = 1;
-          if (!citySight(state, s, { x: x + .5, y: y + .5, layer: 0 })) continue;
+          const layer = s.layer > 1 && b?.claimable ? s.layer : 0;
+          if (!citySight(state, s, { x: x + .5, y: y + .5, layer })) continue;
+          tile = nodeAt(tile, layer);
           if (reveal && b) {
             b.explored = true;
             if (s.layer !== 1 && (s.id === 'player' || s.id.startsWith('soldier:'))) markSeen(state, b, tile);
@@ -99,7 +99,7 @@ export function recomputeFog(state, reveal = true) {
       if (found) discoverSite(state, site.id);
     }
   }
-  for (const tile of fog.visibleTiles) fog.heaps[tile] = z.corpses?.[tile] ?? 0;
+  for (const tile of fog.visibleTiles) if (tile < fog.heaps.length) fog.heaps[tile] = z.corpses?.[tile] ?? 0;
   return changed;
 }
 export function tickFog(state, dt) {
@@ -118,8 +118,8 @@ export function revealMap(state) {
   if (fog.explored.some(v => !v)) { fog.explored.fill(1); fog.revision++; }
   for (const site of z.sites ?? []) discoverSite(state, site.id);
 }
-export function fogInfo(state, x, y) {
-  const point = { x: Math.floor(x) + .5, y: Math.floor(y) + .5 };
-  return { state: visibility(state, x, y), sources: zOf(state).fog.sources.filter(s =>
+export function fogInfo(state, x, y, layer = 0) {
+  const point = { x: Math.floor(x) + .5, y: Math.floor(y) + .5, layer };
+  return { state: visibility(state, x, y, layer), sources: zOf(state).fog.sources.filter(s =>
     (point.x - s.x) ** 2 + (point.y - s.y) ** 2 <= s.radius ** 2 && citySight(state, s, point)).map(s => ({ ...s })) };
 }

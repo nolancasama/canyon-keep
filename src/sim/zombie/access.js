@@ -1,4 +1,4 @@
-import { W, N, centerOf, graph, friendlyGraph, isGate, isSpan, isWalkway, isStairPiece, isWalkwayStair, keepReach, keepPath, fromKeep, stairEntry, pieceHeight, surfaceHeight } from './graph.js';
+import { W, N, levelOf, centerOf, graph, friendlyGraph, isGate, isSpan, isWalkway, isStairPiece, isWalkwayStair, keepReach, keepPath, fromKeep, stairEntry, pieceHeight, surfaceHeight } from './graph.js';
 
 // Who can get where from the keep, and why not (SPEC §16.9). Read-only: every
 // answer comes from the same graph that units walk in battle.
@@ -31,6 +31,7 @@ export function stairStatus(state, s, dir, layout = graph(state)) {
 /** Why a clicked tile has no standing surface on the intended level. */
 export function missingSurface(state, x, y, layer) {
   if (!valid(x, y)) return 'Outside the map';
+  if (layer > 1 && state.zombie.city) return 'No standing room on this storey';
   const s = state.zombie.structures.find(s => s.x === x && s.y === y);
   if (s?.type === 'drawbridge' && intact(s) && s.raised && layer === 1) return 'Drawbridge is raised: lower it first';
   if (s?.rubble) return 'Rubble: nobody can stand here';
@@ -82,8 +83,9 @@ function whyCut(state, target) {
     if (around.some(p => seen.has(p.tile)) && around.some(p => g.walk[p.tile] && reached(p.tile))) return fail('A locked gate cuts this off from the keep: change it to Automatic or Hold Open', { fix: { x: s.x, y: s.y } });
   }
   if (target < N) return fail('Walls cut this ground off from the keep');
+  if (levelOf(target) > 1) return fail('No open route to this storey');
   // A neighbouring walkway the garrison can reach, at another height.
-  for (const node of queue) if (node >= N) for (const p of sides(node - N)) {
+  for (const node of queue) if (levelOf(node) === 1) for (const p of sides(node - N)) {
     if (g.deckHeight[p.tile] > 0 && !g.roof[p.tile] && g.deckHeight[p.tile] !== g.deckHeight[node - N] && reached(N + p.tile))
       return fail('Standard wall and high wall need a stair transition', { fix: { x: (node - N) % W, y: Math.floor((node - N) / W) } });
   }

@@ -9,6 +9,7 @@ import { clearRubbleTile, isRubble, rubbleSpeedAt, setRubbleTile, terrainSize } 
 import { discoverSite, instantClearDesignated } from './work.js';
 import { revealMap, fogInfo, visibility } from './fog.js';
 import { commanderStandable, setPlayerInput } from './player.js';
+import { tiles as roomTiles } from './city-layout.js';
 import { W, N, graph, invalidate, rampHeight, pileHeight, rampThreshold, isSalvageBuilding, route, doorNodes, centerOf, surfaceHeight, nodeOf } from './graph.js';
 import { refreshStatuses } from './clearance.js';
 
@@ -71,12 +72,12 @@ export function debugApi({ getState, setState, returnToTitle, run, prepareEncoun
     debugPlacePlayer: sandbox((state, node, yaw = 0, pitch = 0) => {
       const player = state.zombie.player;
       if (state.phase !== 'live' || !player?.alive) return fail('Live Survival player only');
-      if (!Number.isInteger(node) || node < 0 || node >= 2 * N ||
+      if (!Number.isInteger(node) || node < 0 || node >= graph(state).adj.length ||
           !Number.isFinite(yaw) || !Number.isFinite(pitch) || !commanderStandable(graph(state), node))
         return fail('Choose a standable node and a finite look direction');
       setPlayerInput(state, {});
       Object.assign(player, centerOf(node), {
-        node, layer: Number(node >= N), h: surfaceHeight(state, node), yaw, pitch,
+        node, climb: null, h: surfaceHeight(state, node), yaw, pitch,
         transition: null, work: null, sprinting: false
       });
       return { ok: true };
@@ -87,7 +88,7 @@ export function debugApi({ getState, setState, returnToTitle, run, prepareEncoun
       const z = state.zombie, b = z.city?.buildings[id - 1];
       if (!b?.claimable) return fail('Choose a standing Survival building');
       if (vacate) z.zombies = z.zombies.filter(a => z.buildingAt[(a.node ?? nodeOf(a)) % N] !== id);
-      b.seen = b.layout.rooms.flatMap(r => { const out = []; for (let y = r.y; y < r.y + r.h; y++) for (let x = r.x; x < r.x + r.w; x++) out.push(y * W + x); return out; });
+      b.seen = b.storeys.flatMap(layout => layout.rooms.flatMap(roomTiles));
       refreshStatuses(state);
       return { ok: true, status: b.status };
     }),

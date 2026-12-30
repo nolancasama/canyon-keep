@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { CONFIG } from '../src/config.js';
 import { createZombieState } from '../src/sim/zombie/zombie.js';
-import { graph, flow, route, centerOf, invalidate, W, N } from '../src/sim/zombie/graph.js';
+import { graph, flow, route, centerOf, invalidate, levelOf, nodeAt, W, N } from '../src/sim/zombie/graph.js';
 import { refreshEdges } from '../src/sim/zombie/city.js';
 import { markEdge } from '../src/sim/zombie/city-layout.js';
 import { citySight, edgeBlocked } from '../src/sim/zombie/city-edges.js';
@@ -41,36 +41,42 @@ test('a zombie can reach a roof only through its timed stairwell or parking ramp
   const state = start(), z = state.zombie, nav = graph(state);
   for (const b of z.city.buildings.filter(b => b.claimable)) {
     const { stair, ramp } = b.layout;
-    for (const node of [stair, ramp]) {
+    for (const node of [b.cores.length ? null : stair, ramp]) {
       if (node == null) continue;
       const climb = nav.adj[node].find(e => e.node === N + node);
       assert.equal(climb.seconds, node === stair ? b.floors * city.stairSeconds : city.rampSeconds);
     }
     const path = route(state, b.doors[0].outside, N + b.doors[0].node, { hostile: true });
+    if (b.storeys.some(l => z.rubble[l.stair])) {
+      assert.equal(path, null);
+      continue;
+    }
     assert.ok(path);
-    const index = path.findIndex(n => n >= N);
-    assert.ok([stair, ramp].includes(path[index - 1]));
-    assert.equal(path[index], path[index - 1] + N);
+    const index = path.findIndex(n => levelOf(n) === 1);
+    const access = b.cores.map(c => nodeAt(c.up, b.storeys.at(-1).level));
+    if (!b.cores.length) access.push(stair);
+    if (ramp != null) access.push(ramp);
+    assert.ok(access.includes(path[index - 1]));
     for (let y = b.y; y < b.y + b.h; y++) for (let x = b.x; x < b.x + b.w; x++) {
       const tile = y * W + x;
-      if (tile === stair || tile === ramp) continue;
-      assert.ok(nav.adj[tile + N].every(e => e.node >= N));
+      if ((!b.cores.length && tile === stair) || tile === ramp || b.cores.some(c => c.roofDoor === tile)) continue;
+      assert.ok(nav.adj[tile + N].every(e => levelOf(e.node) === 1));
     }
   }
 });
 
-test('doors do not move the player between levels, but a stair does', () => {
-  const state = start(), z = state.zombie, b = z.city.buildings.find(b => b.archetype === 'office' && b.claimable);
+test('doors do not move the player between levels, but a one-storey ladder does', () => {
+  const state = start(), z = state.zombie, b = z.city.buildings.find(b => b.archetype === 'warehouse' && b.claimable);
   const p = stand(state, b.doors[0].node, b.doors[0].outside);
   assert.equal(playerInteraction(state, 'ascend'), null);
   const stair = b.layout.stair;
   stand(state, stair, b.doors[0].node);
   const prompt = playerInteraction(state, 'ascend');
-  assert.equal(prompt.reason, city.landingReason);
+  assert.equal(prompt.reason, null);
   assert.ok(usePlayer(state, 'ascend'));
   stepPlayer(state, prompt.duration / 2);
   assert.ok(p.transition);
-  assert.equal(p.h, b.height / 2);
+  assert.ok(Math.abs(p.h - b.height / 2) < 1e-6);
   stepPlayer(state, prompt.duration / 2);
   assert.equal(p.node, stair + N);
   assert.equal(p.transition, null);

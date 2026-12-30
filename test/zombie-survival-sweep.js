@@ -7,7 +7,7 @@ import { refreshStatuses } from '../src/sim/zombie/clearance.js';
 export function sweep(state, id, { vacate = false } = {}) {
   const z = state.zombie, b = z.city.buildings[id - 1];
   if (vacate) z.zombies = z.zombies.filter(a => z.buildingAt[(a.node ?? 0) % (64 * 64)] !== id);
-  b.seen = b.layout.rooms.flatMap(tiles);
+  b.seen = b.storeys.flatMap(l => l.rooms.flatMap(tiles));
   refreshStatuses(state);
   return b;
 }

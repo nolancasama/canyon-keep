@@ -184,7 +184,7 @@ export function generateUrban(state, seed, options = {}) {
 // Saves: one hex digit per road tile; wrecks as a sparse [tile, value] list.
 export const encodeRoads = roads => Array.from(roads, v => v.toString(16)).join('');
 export function decodeRoads(text, size, version = 2) {
-  const max = version === 3 ? ROAD_MAX : ROAD.crossNS;
+  const max = version >= 3 ? ROAD_MAX : ROAD.crossNS;
   if (typeof text !== 'string' || text.length !== size || !new RegExp(`^[0-${max}]+$`).test(text)) throw new Error('Invalid road layer');
   return Uint8Array.from(text, ch => Number(ch));
 }

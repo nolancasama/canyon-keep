@@ -1,5 +1,5 @@
 import { CONFIG } from '../../config.js';
-import { W, N, doorNodes, centerOf, graph, friendlyGraph, route } from './graph.js';
+import { W, N, doorNodes, centerOf, graph, friendlyGraph, route, nodeCount, nodeAt } from './graph.js';
 import { buildings, buildingPieces, standing } from './buildings.js';
 import { logistics, buildingAccess } from './logistics.js';
 import { rubbleSpeedAt } from './terrain.js';
@@ -38,7 +38,7 @@ function groundRoute(state, start, goals) {
   if (!cache) { cache = new Map(); routeCaches.set(nav, cache); }
   const key = `${start}:${goals.join(',')}`;
   if (cache.has(key)) return cache.get(key);
-  const path = goals.length ? route(state, start, goals, { groundOnly: true }) : null;
+  const path = goals.length ? route(state, start, goals, { groundOnly: !state.zombie.city }) : null;
   cache.set(key, path);
   return path;
 }
@@ -51,9 +51,9 @@ export function shelterTiles(state, home) {
   if (home === 'keep' && state.zombie.city) {
     const z = state.zombie, b = z.city.buildings[z.hq.candidateId - 1], nav = friendlyGraph(graph(state));
     const result = [];
-    for (const room of b.layout.rooms) {
+    for (const layout of b.storeys) for (const room of layout.rooms) {
       for (let y = room.y; y < room.y + room.h; y++) for (let x = room.x; x < room.x + room.w; x++) {
-        const node = y * W + x;
+        const node = nodeAt(y * W + x, layout.level);
         if (nav.walk[node] && !room.cutOff && !z.hq.entrances.some(d => d.node === node)) result.push(node);
       }
     }
@@ -376,7 +376,7 @@ export function validateCivilians(state) {
     if (c.carry !== undefined && (!Number.isFinite(c.carry) || c.carry <= 0 || c.carry > CONFIG.zombie.work.load)) throw new Error('Invalid carried salvage');
     const o = c.order;
     if (o !== undefined && (!o || typeof o !== 'object' ||
-      o.kind === 'move' && !(Number.isSafeInteger(o.node) && o.node >= 0 && o.node < 2 * N && c.job === 'idle') ||
+      o.kind === 'move' && !(Number.isSafeInteger(o.node) && o.node >= 0 && o.node < nodeCount(state.zombie) && c.job === 'idle') ||
       o.kind === 'shelter' && c.job !== 'idle' ||
       o.kind === 'clear' && !(Number.isSafeInteger(o.tile) && Object.hasOwn(state.zombie.clearance, o.tile) && c.job === 'clear') ||
       o.kind === 'salvage' && !(c.job === 'salvage' && c.site === o.site) ||

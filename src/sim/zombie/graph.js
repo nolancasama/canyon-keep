@@ -4,13 +4,18 @@ import { edgeBlocked } from './city-edges.js';
 
 export const W = ZOMBIE_SIZE;
 export const N = W * W;
+// Level 1 is always the deck. Only Survival has indoor levels above ground.
+export const nodeAt = (tile, level) => level * N + tile;
+export const levelOf = node => Math.floor(node / N);
+export const storeyOf = node => levelOf(node) === 1 ? null : Math.max(0, levelOf(node) - 1);
+export const nodeCount = z => N * (z.city ? CONFIG.zombie.survival.city.maxStoreys + 1 : 2);
 const cache = new WeakMap();
 const inside = (x, y) => x >= 0 && y >= 0 && x < W && y < W;
 const alive = structure => !structure.destroyed && !structure.rubble && structure.hp > 0;
 const branch = state => state.zombie ?? state;
 const terrainMask = Uint8Array.from({length:N},(_,tile)=>ZOMBIE_MAP.map[Math.floor(tile/W)][tile%W]!=='#');
 
-// Node identity keeps two layers; numeric deck heights describe elevation.
+// Numeric deck heights describe elevation independently of node identity.
 // Low obstacles remain walkable ground and never acquire a deck or anchor.
 export const isSpan = s => s?.type === 'bridge' || s?.type === 'drawbridge';
 // A walkway is a freestanding timber deck (SPEC §16.24). Like a span it is a
@@ -72,7 +77,7 @@ export function rampThreshold(stateOrGraph, tile) {
 }
 
 function neighbours(tile) {
-  const x = tile % W, y = Math.floor(tile / W), result = [];
+  const x = tile % W, y = Math.floor(tile % N / W), result = [];
   if (x < W - 1) result.push(tile + 1);
   if (y < W - 1) result.push(tile + W);
   if (x > 0) result.push(tile - 1);
@@ -96,27 +101,42 @@ export function nodeOf(unit) {
   if (Number.isInteger(unit.node)) return unit.node;
   if (Number.isFinite(unit.x) && Number.isFinite(unit.y)) {
     const x = Math.floor(unit.x), y = Math.floor(unit.y);
-    return inside(x, y) ? (unit.layer === 1 ? N : 0) + y * W + x : -1;
+    return inside(x, y) ? nodeAt(y * W + x, unit.layer ?? 0) : -1;
   }
   return -1;
 }
 
 export function centerOf(node) {
   const tile = node % N;
-  return { x: tile % W + 0.5, y: Math.floor(tile / W) + 0.5, layer: node >= N ? 1 : 0 };
+  return { x: tile % W + 0.5, y: Math.floor(tile / W) + 0.5, layer: levelOf(node) };
+}
+
+// Cross the two flights and the level mid-landing in three equal strides.
+// In reverse the endpoints swap, but the landing is on the same side.
+export function flightPose(climb) {
+  const a = centerOf(climb.from), b = centerOf(climb.to);
+  const step = Math.min(3, Math.max(0, 3 * (1 - climb.remaining / climb.total)));
+  const across = Math.min(1, Math.max(0, step - 1));
+  const out = Math.min(step, 1, 3 - step);
+  return { x: a.x + (b.x - a.x) * across, y: a.y + (climb.direction === 'n' ? -out : out) };
 }
 
 /** Feet height on a standing surface, or interpolated through a timed edge. */
 export function surfaceHeight(stateOrGraph, unitOrNode) {
   const nav = stateOrGraph?.adj ? stateOrGraph : graph(stateOrGraph);
-  const height = node => node >= N ? nav.deckHeight[node % N] : 0 - ditchDepth(nav, node % N);
+  const height = node => node < N ? 0 - ditchDepth(nav, node) : levelOf(node) === 1
+    ? nav.deckHeight[node % N] : storeyOf(node) * CONFIG.zombie.keepHeight / 3;
   if (typeof unitOrNode === 'number') return height(unitOrNode);
-  const climb = unitOrNode?.climb;
+  const climb = unitOrNode?.climb ?? unitOrNode?.work?.climb;
   if (climb) {
     const progress = Math.max(0, Math.min(1, 1 - climb.remaining / climb.total));
     const from = height(climb.from), to = height(climb.to);
     // A vault's feet crest the low stone before returning to ground level.
     if (climb.transition === 'vault') return from + (to - from) * progress + CONFIG.zombie.halfWallHeight * Math.sin(Math.PI * progress);
+    if (climb.transition === 'city-flight') {
+      const step = progress * 3;
+      return from + (to - from) * (Math.min(1, step) + Math.max(0, step - 2)) / 2;
+    }
     return from + (to - from) * progress;
   }
   const node = nodeOf(unitOrNode ?? {});
@@ -214,7 +234,7 @@ function groundEdge(g, tile, other) {
 }
 
 /** A passage can be traversed, but an automatic gateway is never a post. */
-export const canStand = (g, n) => n >= 0 && n < 2 * N && (n < N
+export const canStand = (g, n) => n >= 0 && n < g.adj.length && (levelOf(n) !== 1
   ? !!g.walk[n] && !(isGate(g.decks[n]) && g.decks[n].mode === 'auto')
   : !!(g.decks[n - N] || g.roof[n - N]));
 
@@ -272,7 +292,7 @@ export function groundLayout(state) {
   const zombie = branch(state);
   // `walls` holds ground blockers (bashable, breach edges); `decks` holds
   // every piece with a walkable top, including open gates and bridges.
-  const walk = new Uint8Array(N), walls = new Array(N).fill(null), decks = new Array(N).fill(null);
+  const walk = new Uint8Array(zombie.city ? nodeCount(zombie) : N), walls = new Array(N).fill(null), decks = new Array(N).fill(null);
   const rubble = new Uint8Array(N), roof = new Uint8Array(N), terrain = terrainMask.slice(), tall = new Uint8Array(N);
   const deckHeight = new Float32Array(N), halfwalls = new Array(N).fill(null), ditches = new Array(N).fill(null);
   const keep = zombie.keep ?? ZOMBIE_MAP.keep;
@@ -280,11 +300,21 @@ export function groundLayout(state) {
     terrain.fill(1);
     for (const b of zombie.city.buildings) {
       if (!b.claimable) continue;
+      // A stair core's mid-landing row is the stairwell on every storey (the
+      // half-landings hang there), and the roof is open over the whole core
+      // except the roof door. Nobody stands in the well (SPEC §21.5).
+      const well = new Set((b.cores ?? []).flatMap(core => core.midLanding));
+      const opening = new Set((b.cores ?? []).flatMap(core => [core.up, ...core.midLanding]));
       for (let y = b.y; y < b.y + b.h; y++) for (let x = b.x; x < b.x + b.w; x++) {
         const tile = y * W + x;
-        roof[tile] = 1;
+        roof[tile] = opening.has(tile) ? 0 : 1;
         deckHeight[tile] = b.height;
-        if (zombie.rubble[tile]) terrain[tile] = 0;
+        if (zombie.rubble[tile] || well.has(tile)) terrain[tile] = 0;
+        if (well.has(tile)) continue;
+        for (let s = 1; s < b.floors; s++) {
+          const node = nodeAt(tile, s + 1);
+          if (!zombie.props[node] && !zombie.rubble[node]) walk[node] = 1;
+        }
       }
     }
   } else for (let y = keep.y; y < keep.y + keep.h; y++) for (let x = keep.x; x < keep.x + keep.w; x++) {
@@ -318,7 +348,7 @@ export function groundLayout(state) {
 export function graph(state) {
   const zombie = branch(state), old = cache.get(zombie);
   if (old && old.structureRevision === zombie.structureRevision && old.rampRevision === zombie.rampRevision && old.rubbleRevision === zombie.rubbleRevision) return old;
-  const adj = Array.from({ length: N * 2 }, () => []);
+  const adj = Array.from({ length: nodeCount(zombie) }, () => []);
   const {walk,walls,decks,rubble,roof,terrain,tall,deckHeight,halfwalls,ditches}=groundLayout(state);
   const edge = (a, b, cost = 1, details = {}) => {
     if (!adj[a].some(e => e.node === b)) adj[a].push({ node: b, cost, ...details });
@@ -392,13 +422,28 @@ export function graph(state) {
     const city = CONFIG.zombie.survival.city;
     for (const b of zombie.city.buildings) if (b.claimable) {
       const { stair, ramp } = b.layout;
-      if (walk[stair]) timed(stair, N + stair, city.stairSeconds * b.floors, 'city-stair');
-      if (walk[ramp]) timed(ramp, N + ramp, city.rampSeconds, 'city-ramp');
+      if (!b.cores.length && walk[stair]) timed(stair, N + stair, city.stairSeconds, 'city-stair');
+      if (ramp != null && walk[ramp]) timed(ramp, N + ramp, city.rampSeconds, 'city-ramp');
+      for (const core of b.cores) for (const [s, layout] of b.storeys.entries()) {
+        const from = nodeAt(core.up, layout.level);
+        const next = b.storeys[s + 1]?.level ?? 1;
+        const to = nodeAt(core.down, next);
+        if (walk[from] && (next === 1 || walk[to])) {
+          link(from, to, city.flightSeconds * CONFIG.zombie.zombieSpeed, {
+            climb: true, seconds: city.flightSeconds, transition: 'city-flight', direction: core.direction
+          });
+        }
+      }
+    }
+    for (let node = 2 * N; node < walk.length; node++) if (walk[node]) {
+      for (const other of neighbours(node)) {
+        if (walk[other] && !edgeBlocked(zombie, node, other)) edge(node, other);
+      }
     }
     // Diagonals must have both orthogonal routes, including the far faces.
     const clear = (a, b) => walk[b] && !halfwalls[b] && !ditches[b] && !edgeBlocked(zombie, a, b);
-    for (let tile = 0; tile < N - W; tile++) {
-      if (!walk[tile] || halfwalls[tile] || ditches[tile]) continue;
+    for (let tile = 0; tile < walk.length; tile++) {
+      if (!walk[tile] || halfwalls[tile] || ditches[tile] || tile % N >= N - W) continue;
       for (const dx of [-1, 1]) {
         if (tile % W + dx < 0 || tile % W + dx >= W) continue;
         const a = tile + dx, b = tile + W, end = a + W;
@@ -412,7 +457,7 @@ export function graph(state) {
   }
   // Components deliberately ignore ground/stair edges. Two separate walls
   // never acquire the same battlement identity merely by sharing the plain.
-  const components = new Int32Array(N * 2).fill(-1);
+  const components = new Int32Array(adj.length).fill(-1);
   let componentCount = 0;
   for (let tile = 0; tile < N; tile++) {
     const start = N + tile;
@@ -420,7 +465,7 @@ export function graph(state) {
     const queue = [start]; components[start] = componentCount;
     for (let head = 0; head < queue.length; head++) for (const edge of adj[queue[head]]) {
       // A rising drawbridge is its own walkway: it no longer joins two walls.
-      if (edge.node < N || components[edge.node] >= 0 || edge.climb || deckHeight[queue[head] - N] !== deckHeight[edge.node - N] || unstable[queue[head] - N] !== unstable[edge.node - N]) continue;
+      if (levelOf(edge.node) !== 1 || components[edge.node] >= 0 || edge.climb || deckHeight[queue[head] - N] !== deckHeight[edge.node - N] || unstable[queue[head] - N] !== unstable[edge.node - N]) continue;
       components[edge.node] = componentCount; queue.push(edge.node);
     }
     componentCount++;
@@ -437,18 +482,18 @@ export function graph(state) {
   if (zombie.city) {
     result.edges = zombie.edges;
     result.buildingAt = zombie.buildingAt;
-    result.barricades = zombie.hq?.entrances.filter(e => e.state === 'barricaded') ?? [];
+    result.barricades = zombie.city.buildings.flatMap(b => b.doors.filter(e => e.state === 'barricaded'));
   }
   cache.set(zombie, result);
   return result;
 }
 
 // Neighbours on the same level: no stairs, ramps or keep stair.
-export const levelNeighbours = (g, n) => g.adj[n].filter(edge => (edge.node >= N) === (n >= N) && !edge.stair && !edge.climb).map(edge => edge.node);
+export const levelNeighbours = (g, n) => g.adj[n].filter(edge => levelOf(edge.node) === levelOf(n) && !edge.stair && !edge.climb).map(edge => edge.node);
 
 // The same, staying on one side of every automatic gate: a group told to stand
 // just inside one must not spill out through it.
-export const sectionNeighbours = (g, n) => levelNeighbours(g, n).filter(m => m >= N || canStand(g, m));
+export const sectionNeighbours = (g, n) => levelNeighbours(g, n).filter(m => canStand(g, m));
 
 // Standing nodes of one section (walkway, roof or patch of ground): `node`
 // and up to `limit` more reached along its own level, nearest first.
@@ -480,7 +525,7 @@ export function keepRoofNodes(state) {
 export function keepReach(state) {
   const g = graph(state);
   if (g.keepReach) return g.keepReach;
-  const start = doorNodes(state).ground, dist = new Float64Array(N * 2).fill(Infinity), previous = new Int32Array(N * 2).fill(-1), heap = [[0, start]];
+  const start = doorNodes(state).ground, dist = new Float64Array(g.adj.length).fill(Infinity), previous = new Int32Array(g.adj.length).fill(-1), heap = [[0, start]];
   dist[start] = 0;
   while (heap.length) {
     const [cost, node] = heapPop(heap);
@@ -501,25 +546,25 @@ export function keepPath(state, node) {
   return path.reverse();
 }
 
-// Ground tiles where a player can reach a container or a rubble pile.
+// Neighbours on the same storey where a player can reach a cache or pile.
 export function approachNodes(state, node) {
   const g = graph(state);
   return neighbours(node).filter(n => g.walk[n] && !edgeBlocked(g, n, node));
 }
 
-// Walking distance along ground routes, independent of travel speed.
+// Route distance in tiles including walks up internal stairs, excluding decks.
 export function routeDistances(state, start) {
-  const g = friendlyGraph(graph(state)), dist = new Float64Array(N).fill(Infinity), heap = [];
+  const g = friendlyGraph(graph(state)), dist = new Float64Array(g.walk.length).fill(Infinity), heap = [];
   if (!g.walk[start]) return dist;
   dist[start] = 0;
   heapPush(heap, [0, start]);
   while (heap.length) {
     const [d, tile] = heapPop(heap);
     if (dist[tile] !== d) continue;
-    for (const { node } of g.adj[tile]) {
-      if (node >= N) continue;
+    for (const { node, transition } of g.adj[tile]) {
+      if (levelOf(node) === 1) continue;
       const step = Math.abs(node - tile);
-      const next = d + (step === 1 || step === W ? 1 : Math.SQRT2);
+      const next = d + (transition === 'city-flight' ? 3 : step === 1 || step === W ? 1 : Math.SQRT2);
       if (next >= dist[node]) continue;
       dist[node] = next;
       heapPush(heap, [next, node]);
@@ -532,8 +577,8 @@ export function routeDistances(state, start) {
 // but a soldier plans on the `physical` graph: closed gates are walls to it.
 export function route(state, startNode, goalNodes, { hostile = false, physical = hostile, groundOnly = false, avoidEdge = null } = {}) {
   const base = graph(state), g = physical ? base : friendlyGraph(base), goals = new Set(typeof goalNodes === 'number' ? [goalNodes] : goalNodes);
-  if (startNode < 0 || startNode >= N * 2 || (startNode < N ? !g.walk[startNode] : !g.decks[startNode - N] && !g.roof[startNode - N])) return null;
-  const previous = new Int32Array(N * 2).fill(-1), best = new Float64Array(N * 2).fill(Infinity), heap = [[0, startNode]];
+  if (startNode < 0 || startNode >= g.adj.length || (levelOf(startNode) !== 1 ? !g.walk[startNode] : !g.decks[startNode - N] && !g.roof[startNode - N])) return null;
+  const previous = new Int32Array(g.adj.length).fill(-1), best = new Float64Array(g.adj.length).fill(Infinity), heap = [[0, startNode]];
   previous[startNode] = startNode; best[startNode] = 0;
   while (heap.length) {
     const [cost, node] = heapPop(heap);
@@ -591,7 +636,7 @@ export function flow(state) {
       if (!adj[other].some(edge => edge.node === tile)) adj[other].push({ node: tile, cost: (g.terrainRubble?.[tile] ? 1 / CONFIG.zombie.terrain.rubbleSpeed : 1) + breachCostOf(g.walls[tile]) });
     }
   }
-  const incoming = Array.from({ length: N * 2 }, () => []);
+  const incoming = Array.from({ length: adj.length }, () => []);
   for (let node = 0; node < adj.length; node++) for (const edge of adj[node]) incoming[edge.node].push({ node, cost: edge.cost });
   g.flow = { ...solveField(state, incoming), graph: g, adj, incoming };
   return g.flow;
@@ -621,7 +666,7 @@ export function rampAvoidanceFlow(state, from, to) {
 }
 
 function solveField(state, incoming, penalty = null) {
-  const dist = new Float64Array(N * 2).fill(Infinity), next = new Int32Array(N * 2).fill(-1), goal = new Int32Array(N * 2).fill(-1), heap = [];
+  const dist = new Float64Array(incoming.length).fill(Infinity), next = new Int32Array(incoming.length).fill(-1), goal = new Int32Array(incoming.length).fill(-1), heap = [];
   for (const base of keepBaseNodes(state)) { dist[base] = 0; goal[base] = base; heapPush(heap, [0, base]); }
   // Equally short ways on are common on a grid. Taking whichever the heap
   // offers first gives L-shaped routes that merge whole streams onto one

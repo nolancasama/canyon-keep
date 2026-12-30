@@ -90,7 +90,7 @@ export function tickGatePressure(state, dt) {
   const z = state.zombie, nav = graph(state), houses = gatehouses(nav), p = rules().gatePressure, failed = [];
   if (!houses.length) return failed;
   const mass = new Float32Array(N), bodies = new Uint16Array(N), next = flow(state).next;
-  for (const zombie of z.zombies) if (zombie._push && zombie.hp > 0 && zombie.layer !== 1 && !zombie.climb && !zombie.neutralised) {
+  for (const zombie of z.zombies) if (zombie._push && zombie.hp > 0 && !zombie.layer && !zombie.climb && !zombie.neutralised) {
     const tile = nodeOf(zombie); mass[tile] += massOf(zombie); bodies[tile]++;
   }
   // Tiles in a crush this tick, read by the zombies' next step.

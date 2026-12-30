@@ -1,6 +1,7 @@
 import { CONFIG } from '../../config.js';
 import { createPlayer, stepPlayer, setPlayerInput, playerInteraction, usePlayer, swingPlayer } from './player.js';
-import { startSurvival, stepSurvival, survivalObjectives, inspectCandidate, orderSecureEntrance, restoreHeadquarters } from './survival.js';
+import { startSurvival, stepSurvival, survivalObjectives, inspectCandidate, orderSecureEntrance, restoreHeadquarters,
+  buildingStoreys, stairCores, playerStorey, buildingFog } from './survival.js';
 import { buildingStatus, secureBuildingEntrance, orderSecureBuildingEntrance, repairBarricade, orderClearBuilding, pendingClearMoves, refreshStatuses } from './clearance.js';
 import { demolitionStatus, orderDemolition, cancelDemolition, orderDismantle } from './demolition.js';
 import { restoreCity } from './city.js';
@@ -8,7 +9,7 @@ import { encounterAnnouncement } from '../../data/zombie/sieges.js';
 import { ZOMBIE_MAP } from '../../data/zombie/map.js';
 import { CAMPAIGN_UNLOCK_KEYS, UNLOCKS } from '../../data/zombie/progression.js';
 import { createRng } from '../rng.js';
-import { W, N, nodeOf, centerOf, graph, friendlyGraph, canStand, route, flow, groundReadiness, keepBaseNodes, keepRoofNodes, carriesDeck, blocksGround, pileHeight, keepDoor, doorNodes, doorSecure, levelNeighbours, sectionNeighbours, sectionNodes, isSpan, isThinDeck, isWalkway, isWalkwayStair, isStairPiece, isGate, isConnector, pieceHeight, ditchDepth, stairEntry } from './graph.js';
+import { W, N, nodeOf, centerOf, levelOf, nodeCount, graph, friendlyGraph, canStand, route, flow, groundReadiness, keepBaseNodes, keepRoofNodes, carriesDeck, blocksGround, pileHeight, keepDoor, doorNodes, doorSecure, levelNeighbours, sectionNeighbours, sectionNodes, isSpan, isThinDeck, isWalkway, isWalkwayStair, isStairPiece, isGate, isConnector, pieceHeight, ditchDepth, stairEntry } from './graph.js';
 import { GATE_MODES, setGateMode, gateStatus, settleGates, tickGates } from './gates.js';
 import { accessReport, stairStatus, missingSurface } from './access.js';
 import { resetFire } from './fire.js';
@@ -138,7 +139,7 @@ export function createZombieState(seed=CONFIG.seed,{settlementSeed,mapStyle="urb
     const { spawn, dormant } = startSurvival(state,z.settlementSeed);
     createPlayer(state,spawn);
     for(const {node,home} of dormant) {
-      const zombie=spawnZombie(state,{x:node%W,y:Math.floor(node/W),ambient:'dormant',exact:true});
+      const zombie=spawnZombie(state,{x:node%W,y:Math.floor(node%N/W),layer:levelOf(node),ambient:'dormant',exact:true});
       zombie.node=node;
       zombie.dormant=true;
       zombie.home=home;
@@ -260,7 +261,7 @@ function repairOffer(state,x,y) {
 // 2026-12-21): no repair with a zombie within reach of the structure, no keep
 // repair or upgrade while the keep is being struck. No free emergency repairs.
 function zombieNear(state,tiles,radius) {
-  for(const a of state.zombie.zombies) if(a.hp>0&&!a.neutralised)
+  for(const a of state.zombie.zombies) if(a.hp>0&&!a.neutralised&&!(a.layer>1))
     for(const t of tiles) if(Math.hypot(a.x-(t.x+.5),a.y-(t.y+.5))<=radius+.5) return true;
   return false;
 }
@@ -358,7 +359,7 @@ function supportPreparationPosts(state) {
     if(target>=0) {Object.assign(a,centerOf(target));a.node=target;a.route=null;delete a.climb;delete a._moveTo;}
   }
 }
-function supported(g,n) {return n>=0&&n<2*N&&(n<N?!!g.walk[n]:!!(g.decks[n-N]||g.roof[n-N]));}
+function supported(g,n) {return n>=0&&n<g.adj.length&&(levelOf(n)!==1?!!g.walk[n]:!!(g.decks[n-N]||g.roof[n-N]));}
 function moveToReserve(state,a) {
   const z=state.zombie;
   forgetSoldierMoves(state,a.id);
@@ -369,7 +370,7 @@ function moveToReserve(state,a) {
 function reserveInvalidPosts(state) {
   const z=state.zombie,g=graph(state),occupied=new Set(),houses=new Map();let roof=0;
   for(const a of [...z.archers]) {
-    const n=nodeOf(a.post),house=n>=N?at(state,n%W,Math.floor(n%N/W)):null;
+    const n=nodeOf(a.post),house=levelOf(n)===1?at(state,n%W,Math.floor(n%N/W)):null;
     const count=house?.type==='house'?(houses.get(house.building)??0):0;
     if(!supported(g,n)||occupied.has(n)||isRoof(state,n)&&roof>=rules().roofCapacity||house?.type==='house'&&count>=rules().economy.roofCapacity) {moveToReserve(state,a);continue;}
     occupied.add(n);if(isRoof(state,n)) roof++;
@@ -378,23 +379,22 @@ function reserveInvalidPosts(state) {
   }
 }
 
-// Classic v13 and Survival v14 saves are written whenever no major horde is
+// Classic v13 and Survival v16 saves are written whenever no major horde is
 // in progress, so a reload can never erase one; the previous save stands
 // until it is defeated. Ambient zombies on open ground, corpses and the
-// checkpoint travel with the save. Zombies on decks or mid-climb are not
-// saved (they cannot be revalidated), a rare loss for the wasteland.
+// checkpoint travel with the save. Only Classic drops zombies on decks
+// or mid-climb. Survival retains the current node and active flight.
 const ZOMBIE_SAVED=['id','kind','x','y','hp','maxHp','speed','ambient','group','lane'];
 const SURVIVAL_ZOMBIE_SAVED=[...ZOMBIE_SAVED,'layer','node','climb','_moveTo','survivalTarget','attackReadyAt','roam','stagger','dormant','home','homeNode','idleSince'];
 export function savedZombie(a) {return Object.fromEntries(ZOMBIE_SAVED.filter(key=>a[key]!==undefined).map(key=>[key,a[key]]));}
 export function serializeZombie(state) {
   if(state.stageId!=='zombie'||state.phase!=='live'||state.zombie.debug||state.zombie.horde?.active) return null;
   const survival=state.zombie.campaign==='survival';
-  return JSON.stringify({version:survival?15:13,state},function(key,value) {
+  return JSON.stringify({version:survival?16:13,state},function(key,value) {
     if(survival&&this===state.zombie) {
-      if(['map','windows','props','buildingAt'].includes(key)) return undefined;
-      if(key==='edges') return encodeRoads(value);
+      if(['map','windows','edges','props','buildingAt'].includes(key)) return undefined;
     }
-    if(survival&&key==='layout'&&this.layoutSeed!==undefined) return undefined;
+    if(survival&&['layout','storeys','cores'].includes(key)&&this.layoutSeed!==undefined) return undefined;
     if(this===state&&key==='checkpoint') return value?{label:value.label,siegeIndex:value.siegeIndex,time:value.time,save:serializeZombie(value.state)}:undefined;
     if(this===state.zombie&&key==='zombies') {
       const living=value.filter(a=>a.hp>0&&!a.neutralised&&a.ambient);
@@ -428,14 +428,14 @@ function savedCivilianRecords(state) {
 // Source positions and their work phase must resume together. Resetting a
 // commuter to home on reload would change the scent deposited at the next step.
 function restoreCivilianRuntime(state,version) {
-  const node=n=>Number.isSafeInteger(n)&&n>=0&&n<2*N;
+  const node=n=>Number.isSafeInteger(n)&&n>=0&&n<nodeCount(state.zombie);
   const nonnegative=n=>Number.isFinite(n)&&n>=0;
   const object=value=>value&&typeof value==='object'&&!Array.isArray(value);
   for(const c of state.zombie.civilians) {
     const runtime=c.scentRuntime;delete c.scentRuntime;
     if(version<11||runtime===undefined) continue;
     if(!object(runtime)||Object.keys(runtime).some(key=>!CIVILIAN_RUNTIME.includes(key))||
-      !Number.isFinite(runtime.x)||!Number.isFinite(runtime.y)||runtime.x<0||runtime.y<0||runtime.x>=W||runtime.y>=W||![0,1].includes(runtime.layer)||
+      !Number.isFinite(runtime.x)||!Number.isFinite(runtime.y)||runtime.x<0||runtime.y<0||runtime.x>=W||runtime.y>=W||!validLevel(state,runtime.layer)||
       runtime.node!==undefined&&!node(runtime.node)||runtime.sheltered!==undefined&&typeof runtime.sheltered!=='boolean'||
       runtime.contactSeconds!==undefined&&!nonnegative(runtime.contactSeconds)||runtime.carry!==undefined&&(!nonnegative(runtime.carry)||runtime.carry>rules().work.load)) throw new Error('Invalid saved civilian scent runtime');
     const w=runtime.work;
@@ -449,8 +449,8 @@ function restoreCivilianRuntime(state,version) {
         w.index!==undefined&&(!Number.isSafeInteger(w.index)||w.index<1||w.path&&w.index>w.path.length)) throw new Error('Invalid saved civilian work');
       const target=w.target;
       if(target!=null) {
-        if(!object(target)||!['clear','salvage','build'].includes(target.kind)||!Number.isInteger(target.spot)||target.spot<0||target.spot>=N||
-          target.kind==='clear'&&(!Number.isInteger(target.tile)||target.tile<0||target.tile>=N)||
+        if(!object(target)||!['clear','salvage','build'].includes(target.kind)||!node(target.spot)||levelOf(target.spot)===1||
+          target.kind==='clear'&&(!node(target.tile)||levelOf(target.tile)===1)||
           target.kind==='build'&&!state.zombie.blueprints.some(bp=>bp.id===target.blueprint&&bp.status!=='Complete')||
           target.kind==='salvage'&&!state.zombie.sites.some(site=>site.id===target.site)) throw new Error('Invalid saved civilian work target');
         if(target.kind==='salvage') target.site=state.zombie.sites.find(site=>site.id===target.site);
@@ -465,7 +465,7 @@ function restoreCivilianRuntime(state,version) {
 // A legacy save can contain someone in a building placed over them. Search
 // only the containing footprint for an exit, never through adjacent walls.
 function repairGroundOccupant(state, unit, nav) {
-  if (unit.layer === 1 || !Number.isFinite(unit.x) || !Number.isFinite(unit.y)) return;
+  if ((unit.layer ?? 0) !== 0 || !Number.isFinite(unit.x) || !Number.isFinite(unit.y)) return;
   const start = Math.floor(unit.y) * W + Math.floor(unit.x);
   if (nav.walk[start]) return;
   const piece = at(state, start % W, Math.floor(start / W));
@@ -535,19 +535,19 @@ function validateScentSave(state) {
   if(Object.keys(investigation.spent).some(key=>!seen.has(key))) throw new Error('Invalid investigation log');
 }
 
-// JSON's typed-array object representation is accepted only with exactly N cells.
+const validLevel = (state, layer) => Number.isInteger(layer) && layer >= 0 && layer * N < nodeCount(state.zombie);
 function validateSurvivalSave(state) {
   const z=state.zombie, p=z.player, cfg=rules().survival, k=z.keep;
   const validPosition=unit=>validTile(Math.floor(unit?.x),Math.floor(unit?.y));
   const candidate=z.candidates?.find?.(c=>c.id===z.hq?.candidateId);
   const building=z.city?.buildings?.find?.(b=>b.id===z.hq?.candidateId);
-  if(z.campaign!=='survival'||z.urbanVersion!==3||z.city?.version!==3||!candidate||!building?.claimable||
+  if(z.campaign!=='survival'||z.urbanVersion!==4||z.city?.version!==4||!candidate||!building?.claimable||
     !Object.hasOwn(cfg.city.hq,z.hq.archetype)||building.archetype!==z.hq.archetype||
     typeof z.hq.established!=='boolean'||!Array.isArray(z.hq.entrances)||!z.hq.entrances.length||
     !validTile(k?.x,k?.y)||!validTile(k.x+k.w-1,k.y+k.h-1)||
     ['x','y','w','h'].some(key=>k[key]!==candidate[key]||k[key]!==building[key])||
     !Array.isArray(z.caches)||!Array.isArray(z.survivors)||z.survivors.length!==cfg.groupCount||
-    !validPosition(p)||![0,1].includes(p.layer)||!Number.isInteger(p.node)||p.node<0||p.node>=2*N||
+    !validPosition(p)||!validLevel(state,p.layer)||!Number.isInteger(p.node)||levelOf(p.node)!==p.layer||
     !p.alive||p.maxHp!==cfg.player.hp||p.maxStamina!==cfg.player.stamina||
     ![p.hp,p.stamina,p.yaw,p.pitch,p.carry?.salvage,p.carry?.food].every(Number.isFinite)||
     p.hp<=0||p.hp>p.maxHp||p.stamina<0||p.stamina>p.maxStamina||
@@ -559,8 +559,9 @@ export function deserializeZombie(text) {
   const saved=JSON.parse(text), state=saved?.state;
   // Before v13 every save was a preparation; it becomes the live campaign
   // with the next major horde due in the preparation time that was left.
-  if(![1,2,3,4,5,6,7,8,9,10,11,12,13,14,15].includes(saved?.version)||state?.stageId!=='zombie'||state.phase!==(saved.version<13?'prep':'live')||!state.zombie) throw new Error('Invalid Zombie Siege save');
-  const z=state.zombie,survival=saved.version===15;
+  if(![1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16].includes(saved?.version)||state?.stageId!=='zombie'||state.phase!==(saved.version<13?'prep':'live')||!state.zombie) throw new Error('Invalid Zombie Siege save');
+  const z=state.zombie,survival=saved.version===16;
+  if(saved.version===15&&z.campaign==='survival') throw new Error('This Survival save predates the multi-storey update');
   if(saved.version===14&&z.campaign==='survival') throw new Error('This Survival save predates the city update');
   if(survival) validateSurvivalSave(state);
   else for(const key of ['campaign','player','playerInput','hq','survivors','caches','candidates']) delete z[key];
@@ -594,7 +595,7 @@ export function deserializeZombie(text) {
   if(z.terrainWidth!==undefined&&z.terrainWidth!==W||z.terrainHeight!==undefined&&z.terrainHeight!==W) throw new Error('Invalid rubble dimensions');
   for(const key of ['terrainSeed','settlementSeed']) if(z[key]!==undefined&&(!Number.isInteger(z[key])||z[key]!==(z[key]>>>0))) throw new Error('Invalid terrain seed');
   if(saved.version>=8) {
-    z.rubble=decodeRubble(z.rubble,N);
+    z.rubble=decodeRubble(z.rubble,survival?nodeCount(z):N);
     if(!Number.isSafeInteger(z.rubbleRevision)||z.rubbleRevision<0) throw new Error('Invalid rubble revision');
   } else {
     z.rubble=new Uint8Array(N);z.rubbleRevision=0;
@@ -610,15 +611,13 @@ export function deserializeZombie(text) {
   if(saved.version<13) {delete z.mapStyle;delete z.roads;delete z.wrecks;delete z.urbanVersion;}
   // Version-2 urban maps (buried streets, DESIGN_DECISIONS 2026-12-23); older
   // urban saves keep their map and payouts exactly.
-  if(z.urbanVersion!==undefined&&(z.mapStyle!=='urban'||z.urbanVersion!==(survival?3:2))) throw new Error('Invalid map style');
+  if(z.urbanVersion!==undefined&&(z.mapStyle!=='urban'||z.urbanVersion!==(survival?4:2))) throw new Error('Invalid map style');
   if(z.mapStyle!==undefined) {
     if(z.mapStyle!=='urban') throw new Error('Invalid map style');
     z.roads=decodeRoads(z.roads,N,z.urbanVersion);z.wrecks=decodeWrecks(z.wrecks,N,z.rubble);
   } else if(z.roads!==undefined||z.wrecks!==undefined) throw new Error('Invalid map style');
   if(survival) {
-    const edges=z.edges;
     restoreCity(state);
-    if(encodeRoads(z.edges)!==edges) throw new Error('Invalid city edges');
     restoreHeadquarters(state);
   }
   if(saved.version<6) z.reserve=[];
@@ -699,17 +698,17 @@ export function deserializeZombie(text) {
   if(saved.version<9) {for(const site of z.sites) delete site.building;raiseSiteBuildings(state);}
   validateWork(state);
   for(const a of z.archers) {
-    if(!Number.isSafeInteger(a.id)||ids.has(a.id)||!validTile(Math.floor(a.x),Math.floor(a.y))||![0,1].includes(a.layer)||
+    if(!Number.isSafeInteger(a.id)||ids.has(a.id)||!validTile(Math.floor(a.x),Math.floor(a.y))||!validLevel(state,a.layer)||
       a.kind!==undefined&&!SOLDIER_KINDS.includes(a.kind)||a.targetMode!==undefined&&!sniperModes().includes(a.targetMode)||
-      !Number.isFinite(a.hp)||a.hp<=0||a.hp>maxHpOf(a.kind??'archer')||!a.post||!validTile(Math.floor(a.post.x),Math.floor(a.post.y))||![0,1].includes(a.post.layer)||
+      !Number.isFinite(a.hp)||a.hp<=0||a.hp>maxHpOf(a.kind??'archer')||!a.post||!validTile(Math.floor(a.post.x),Math.floor(a.post.y))||!validLevel(state,a.post.layer)||
       a.hold!==undefined&&typeof a.hold!=='boolean'||a.stance!==undefined&&!STANCES.includes(a.stance)||
       a.returning!==undefined&&typeof a.returning!=='boolean'||a.recallBlocked!==undefined&&typeof a.recallBlocked!=='boolean'||
-      a.fallback!=null&&(!Number.isFinite(a.fallback.x)||!Number.isFinite(a.fallback.y)||!validTile(Math.floor(a.fallback.x),Math.floor(a.fallback.y))||![0,1].includes(a.fallback.layer))) throw new Error('Invalid saved rifleman');
+      a.fallback!=null&&(!Number.isFinite(a.fallback.x)||!Number.isFinite(a.fallback.y)||!validTile(Math.floor(a.fallback.x),Math.floor(a.fallback.y))||!validLevel(state,a.fallback.layer))) throw new Error('Invalid saved rifleman');
     // Saves without standing orders still hold their ground; explicit stances
     // and fallbacks persist, independently of the default for new soldiers.
     if(a.fallback===null) delete a.fallback;
     a.kind??='archer';a.maxHp=maxHpOf(a.kind);supply(a);
-    ids.add(a.id);a.route=null;delete a.climb;resetMorale(a);
+    ids.add(a.id);if(!survival) {a.route=null;delete a.climb;}resetMorale(a);
   }
   for(const a of z.archers) if(a.priorityKind!==undefined&&!Object.hasOwn(rules().kinds,a.priorityKind)) throw new Error('Invalid saved rifleman');
   for(const a of z.reserve) {
@@ -795,6 +794,20 @@ export function deserializeZombie(text) {
   const savedFog=z.fog;
   if(savedFog!==undefined && (!savedFog || typeof savedFog!=='object' || typeof savedFog.explored!=='string')) throw new Error('Invalid fog field');
   restoreCivilianRuntime(state,saved.version);
+  if(survival) {
+    for(const unit of [z.player,...z.archers,...z.zombies,...z.survivors,...z.civilians]) {
+      if(!Number.isFinite(unit.x)) continue;
+      const node=nodeOf(unit), climb=unit.climb??unit.work?.climb;
+      if(!validLevel(state,unit.layer)||!Number.isInteger(node)||levelOf(node)!==unit.layer||
+         unit.layer>1&&!g.walk[node]&&unit.hp!==0&&unit.state!=='joined') throw new Error('Invalid Survival level');
+      if(climb?.transition==='city-flight') {
+        const edge=g.adj[node]?.find(e=>e.node===climb.to&&e.transition==='city-flight');
+        if(!edge||climb.from!==node||climb.direction!==edge.direction||climb.total!==edge.seconds||
+           !Number.isFinite(climb.remaining)||climb.remaining<=0||climb.remaining>climb.total)
+          throw new Error('Invalid Survival stair flight');
+      }
+    }
+  }
   for(const c of z.civilians) if(!c.sheltered) repairGroundOccupant(state,c,g);
   initFog(state,savedFog?.explored,savedFog===undefined);
   resetOrders(state);
@@ -876,7 +889,7 @@ export function stepZombie(state,dt=rules().dt) {
   tickFog(state,dt);
   if(z.player) {
     stepSurvival(state,dt);
-    for(const move of pendingClearMoves(state)) manual(state,move.ids,groupMove(state,move.ids,move.x,move.y,0,false));
+    for(const move of pendingClearMoves(state)) manual(state,move.ids,groupMove(state,move.ids,move.x,move.y,move.layer,false));
     if(z.checkpointRequest) {
       const label=z.checkpointRequest;
       delete z.checkpointRequest;
@@ -1552,11 +1565,11 @@ export function zombieApi(getState,setState,returnToTitle) {
     coverage:run((state,archerId=null)=>coverage(state,archerId)),
     // The full reason one archer can or cannot hit a ground tile: the same
     // geometry the weapons use ('ok'|'drop'|'range'|'blind'|'obstructed').
-    shotAt:run((state,id,x,y,layer=0)=>{const a=state.zombie.archers.find(a=>a.id===id&&alive(a));return a&&validTile(x,y)&&[0,1].includes(layer)?shotCheck(state,a,{x:x+.5,y:y+.5,layer}):null;}),
+    shotAt:run((state,id,x,y,layer=0)=>{const a=state.zombie.archers.find(a=>a.id===id&&alive(a));return a&&validTile(x,y)&&validLevel(state,layer)?shotCheck(state,a,{x:x+.5,y:y+.5,layer}):null;}),
     observations:run(state=>{
       const z=state.zombie,g=graph(state),compromised=new Set();
       for(const a of z.zombies) if(alive(a)&&a.layer===1&&g.components[nodeOf(a)]>=0) compromised.add(g.components[nodeOf(a)]);
-      return {compromisedComponents:[...compromised].sort((a,b)=>a-b),battlementComponents:g.components.slice(N),deckHeight:g.deckHeight.slice(),ditchDepth:Float32Array.from({length:N},(_,t)=>ditchDepth(g,t)),corpses:z.corpses.slice(),pileHeights:pileHeights(state,g),ramps:g.ramps.map(r=>({...r})),entries:structuredClone(z.entries),
+      return {compromisedComponents:[...compromised].sort((a,b)=>a-b),battlementComponents:g.components.slice(N,2*N),deckHeight:g.deckHeight.slice(),ditchDepth:Float32Array.from({length:N},(_,t)=>ditchDepth(g,t)),corpses:z.corpses.slice(),pileHeights:pileHeights(state,g),ramps:g.ramps.map(r=>({...r})),entries:structuredClone(z.entries),
         totalZombies:z.totalZombies,remaining:Math.max(0,z.totalZombies-z.spawned)+z.zombies.filter(a=>alive(a)&&!a.neutralised).length,
         archerCap:garrisonCap(state),
         door:{...doorNodes(state),hp:z.keep.door.hp,maxHp:z.keep.door.maxHp,secure:doorSecure(state)}};
@@ -1598,6 +1611,7 @@ export function zombieApi(getState,setState,returnToTitle) {
     }),
     setPlayerInput:run(setPlayerInput), swingPlayer:run(swingPlayer), usePlayer:run(usePlayer),
     playerInteraction:read(playerInteraction), survivalObjectives:read(survivalObjectives),
+    buildingStoreys:read(buildingStoreys), stairCores:read(stairCores), playerStorey:read(playerStorey), buildingFog:read(buildingFog),
     inspectCandidate:run(inspectCandidate), orderSecureEntrance:run(orderSecureEntrance),
     // SPEC §19: building status, securing any building, barricade repair and soldier sweeps.
     buildingStatus:read((state,id)=>state.zombie.city?buildingStatus(state,id):null),
@@ -1808,7 +1822,7 @@ function fallBackOrder(state,ids) {
     const g=friendlyGraph(graph(state));let section=[];
     if(a.fallback) {
       const target=nodeOf(a.fallback),held=heldNodes(state,ids),ends=new Set(planned.map(p=>p.path.at(-1)));
-      if(destination(state,target%W,Math.floor(target%N/W),target>=N?1:0)!==null) section=sectionNodes(g,target,rules().stance.sectionSearch).filter(n=>canStand(g,n)&&!held.has(n)&&!ends.has(n));
+      if(destination(state,target%W,Math.floor(target%N/W),levelOf(target))!==null) section=sectionNodes(g,target,rules().stance.sectionSearch).filter(n=>canStand(g,n)&&!held.has(n)&&!ends.has(n));
     }
     const target=nodeOf(a.post),exact=route(state,nodeOf(a),[target]);if(exact) return [...section,target];
     const seen=new Set([nodeOf(a)]),queue=[nodeOf(a)];
@@ -1861,14 +1875,14 @@ const ORDER_ACTIONS={
   drawbridge:(state,id,raise)=>operateDrawbridge(state,id,raise),
 };
 function destination(state,x,y,layer) {
-  if(!validTile(x,y)||![0,1].includes(layer)) return null;
+  if(!validTile(x,y)||!validLevel(state,layer)) return null;
   const n=layer*N+y*W+x,g=graph(state);
-  return canStand(g,n)&&(layer===0?g.walk[n]:g.components[n]>=0)?n:null;
+  return canStand(g,n)&&(layer===1?g.components[n]>=0:g.walk[n])?n:null;
 }
 function roofRoom(state,ids,target,planned=[]) {
-  const house=target>=N?at(state,target%W,Math.floor(target%N/W)):null;
+  const house=levelOf(target)===1?at(state,target%W,Math.floor(target%N/W)):null;
   if(house?.type==='house') {
-    const onHouse=n=>Number.isInteger(n)&&n>=N&&at(state,n%W,Math.floor(n%N/W))?.building===house.building;
+    const onHouse=n=>Number.isInteger(n)&&levelOf(n)===1&&at(state,n%W,Math.floor(n%N/W))?.building===house.building;
     const others=state.zombie.archers.filter(a=>alive(a)&&!ids.includes(a.id)&&(onHouse(nodeOf(a))||onHouse(a.route?.at(-1)))).length;
     return others+planned.filter(onHouse).length+1<=rules().economy.roofCapacity;
   }
@@ -1967,7 +1981,7 @@ function unreachableReason(state,a,fallback,target=null) {
     const access=accessReport(state,n);
     if(!access.ok&&/locked gate/i.test(access.reason)) return access.reason;
   }
-  if(here>=N&&!g.adj[here].some(edge=>edge.node<N)) {
+  if(levelOf(here)===1&&!g.adj[here].some(edge=>edge.node<N)) {
     const seen=new Set([here]),queue=[here];
     for(let i=0;i<queue.length;i++) for(const edge of g.adj[queue[i]]) {
       if(edge.node<N) return fallback;
@@ -2006,10 +2020,10 @@ function spread(state,start,count,ids,line=null,reserved=null) {
   const out=[],used=new Set();
   const take=n=>{
     if(out.length>=count||used.has(n)||held.has(n)||!canStand(g,n)) return;
-    const house=n>=N?at(state,n%W,Math.floor(n%N/W)):null;
+    const house=levelOf(n)===1?at(state,n%W,Math.floor(n%N/W)):null;
     if(house?.type==='house') {
       if(reserved) {
-        const same=p=>p>=N&&at(state,p%W,Math.floor(p%N/W))?.building===house.building;
+        const same=p=>levelOf(p)===1&&at(state,p%W,Math.floor(p%N/W))?.building===house.building;
         if([...reserved,...out].filter(same).length>=rules().economy.roofCapacity) return;
       } else if(!roofRoom(state,ids,n,out)) return;
     }

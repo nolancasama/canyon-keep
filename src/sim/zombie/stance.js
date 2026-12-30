@@ -1,5 +1,5 @@
 import { CONFIG } from '../../config.js';
-import { N, nodeOf, graph, friendlyGraph, canStand, route, keepRoofNodes, doorSecure, sectionNodes, heapPush, heapPop, edgeCost } from './graph.js';
+import { N, levelOf, nodeOf, graph, friendlyGraph, canStand, route, keepRoofNodes, doorSecure, sectionNodes, heapPush, heapPop, edgeCost } from './graph.js';
 import { danger, isSafe, roofOccupancy } from './morale.js';
 
 // Standing orders and fallback positions (SPEC §16.5). Hold Ground archers
@@ -25,7 +25,7 @@ export function threatAt(state, node, limit = S().threatSteps) {
   // Search incoming edges: a trench's climb out and drop in differ, and a
   // rising drawbridge is exit-only. Threats must have a route toward us.
   if (!nav.threatIncoming) {
-    nav.threatIncoming = Array.from({ length: 2 * N }, () => []);
+    nav.threatIncoming = Array.from({ length: nav.adj.length }, () => []);
     for (let from = 0; from < nav.adj.length; from++) for (const e of nav.adj[from]) nav.threatIncoming[e.node].push({ ...e, node: from });
   }
   const best = new Map([[node, 0]]), open = [[0, node]];
@@ -62,7 +62,7 @@ function escape(state, start, accept) {
   if (start < 0) return null;
   const physical = graph(state), nav = friendlyGraph(physical), counts = danger(state).counts;
   const penalty = n => { let p = counts[n] * 25; for (const e of physical.adj[n]) p += counts[e.node] * 6; return p; };
-  const best = new Float64Array(2 * N).fill(Infinity), previous = new Int32Array(2 * N).fill(-1), heap = [[0, start]];
+  const best = new Float64Array(nav.adj.length).fill(Infinity), previous = new Int32Array(nav.adj.length).fill(-1), heap = [[0, start]];
   best[start] = 0; previous[start] = start;
   while (heap.length) {
     const [cost, n] = heapPop(heap);
@@ -89,7 +89,7 @@ export const fallbackNode = archer => archer.fallback ? nodeOf(archer.fallback) 
 // within two tiles of it.
 function sectionSeeds(nav, target) {
   if (standing(nav, target)) return [target];
-  const layer = target >= N ? N : 0, tile = target % N, x = tile % 64, y = Math.floor(tile / 64), seeds = [];
+  const layer = levelOf(target) * N, tile = target % N, x = tile % 64, y = Math.floor(tile / 64), seeds = [];
   for (let dy = -2; dy <= 2; dy++) for (let dx = -2; dx <= 2; dx++) {
     const nx = x + dx, ny = y + dy, n = layer + ny * 64 + nx;
     if (nx >= 0 && ny >= 0 && nx < 64 && ny < 64 && standing(nav, n)) seeds.push(n);
@@ -119,7 +119,7 @@ export function withdrawalPath(state, archer) {
   // The nearest place out of reach and calm enough to shoot from: a wall
   // top or the roof first (a defensive position), open ground only if no
   // battlement can be reached.
-  const refuge = escape(state, here, n => n >= N && usable(n) && isSafe(state, n)) ?? escape(state, here, n => usable(n) && isSafe(state, n));
+  const refuge = escape(state, here, n => levelOf(n) === 1 && usable(n) && isSafe(state, n)) ?? escape(state, here, n => usable(n) && isSafe(state, n));
   if (refuge) return { path: refuge, kind: 'refuge' };
   const keep = [...roof].filter(usable), path = roomOnRoof ? safeRoute(state, here, keep) : null;
   return path ? { path, kind: 'keep' } : null;

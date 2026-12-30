@@ -53,15 +53,15 @@ export const fallbackLimit = state => unlocked(state, 'multiFallback') ? rules.m
 export const alarmList = state => [...SECTOR_ALARMS, ...(state.zombie.alarms ?? []).map(a => ({ id: a.id, name: a.name, custom: true }))];
 export const alarmName = (state, id) => alarmList(state).find(a => a.id === id)?.name ?? 'Alarm';
 const intIn = (n, lo, hi) => Number.isInteger(n) && n >= lo && n <= hi;
-const validLayer = layer => layer === 0 || layer === 1;
+const validLayer = (state, layer) => intIn(layer, 0, state.zombie.city ? CONFIG.zombie.survival.city.maxStoreys : 1);
 
 function livingIds(state, ids) {
   if (!Array.isArray(ids) || !ids.length || new Set(ids).size !== ids.length) return null;
   return ids.every(id => state.zombie.archers.some(a => a.id === id && alive(a))) ? ids : null;
 }
-// Standing surface at a tile: open ground, or a deck/roof on layer 1.
+// Standing surface at a tile, including city storeys above the ground.
 export function standingNode(state, x, y, layer) {
-  if (!validCommandTile(x, y) || !validLayer(layer)) return null;
+  if (!validCommandTile(x, y) || !validLayer(state, layer)) return null;
   const g = graph(state), n = layer * N + y * W + x;
   return canStand(g, n) ? n : null;
 }
@@ -123,7 +123,7 @@ export function checkAction(state, action) {
     case 'soundAlarm':
       return alarmList(state).some(a => a.id === action.alarm) ? { ok: true } : fail('Choose an alarm');
     case 'moveTo':
-      return validCommandTile(action.x, action.y) && validLayer(action.layer) ? { ok: true } : fail('Choose a destination');
+      return validCommandTile(action.x, action.y) && validLayer(state, action.layer) ? { ok: true } : fail('Choose a destination');
     case 'fallbackTo':
       if (!LETTERS.includes(action.letter)) return fail('Choose a fallback letter');
       if (action.letter !== 'A') { const l = lockedTool(state, 'multiFallback'); if (l) return l; }
@@ -165,8 +165,8 @@ export function fallbackState(state, group, fb, snapshot = null, routeTo = null)
   if (node === null) return 'lost';
   if (snapshot) {
     const g = graph(state);
-    if (node >= N) { if (snapshot.mounted[g.components[node]]) return 'compromised'; }
-    else if (zombiesNear(state, snapshot, fb.x + .5, fb.y + .5, rules.compromisedRadius) > 0) return 'compromised';
+    if (fb.layer === 1) { if (snapshot.mounted[g.components[node]]) return 'compromised'; }
+    else if (zombiesNear(state, snapshot, fb.x + .5, fb.y + .5, rules.compromisedRadius, Infinity, fb.layer) > 0) return 'compromised';
   }
   if (routeTo) {
     const members = state.zombie.archers.filter(a => alive(a) && group.members.includes(a.id));
@@ -174,15 +174,15 @@ export function fallbackState(state, group, fb, snapshot = null, routeTo = null)
   }
   return 'available';
 }
-// Ground zombies within `radius` of a point, from the per-tile lists.
-export function zombiesNear(state, snapshot, x, y, radius, limit = Infinity) {
+// Zombies on the selected level within `radius`, from the per-tile lists.
+export function zombiesNear(state, snapshot, x, y, radius, limit = Infinity, layer = 0) {
   const units = state.zombie.zombies, r = Math.ceil(radius);
   let count = 0;
   for (let ty = Math.floor(y) - r; ty <= Math.floor(y) + r; ty++) for (let tx = Math.floor(x) - r; tx <= Math.floor(x) + r; tx++) {
     if (!validCommandTile(tx, ty)) continue;
     for (let i = snapshot.heads[ty * W + tx]; i >= 0; i = snapshot.next[i]) {
       const z = units[i];
-      if (z.layer !== 0 || Math.hypot(z.x - x, z.y - y) > radius + 1e-6) continue;
+      if (z.layer !== layer || Math.hypot(z.x - x, z.y - y) > radius + 1e-6) continue;
       if (++count >= limit) return count;
     }
   }
@@ -369,7 +369,7 @@ export function loadCommand(state, ids) {
       g.priorityKind !== undefined && !zombieKinds.includes(g.priorityKind)) throw new Error('Invalid command group');
     ids.add(g.id);
     for (const id of g.members) { if (!archers.has(id) || members.has(id)) throw new Error('Invalid group member'); members.add(id); }
-    for (const fb of g.fallbacks) if (!validCommandTile(fb?.x, fb?.y) || !validLayer(fb.layer) || !validCommandName(fb.name)) throw new Error('Invalid group fallback');
+    for (const fb of g.fallbacks) if (!validCommandTile(fb?.x, fb?.y) || !validLayer(state, fb.layer) || !validCommandName(fb.name)) throw new Error('Invalid group fallback');
     for (const o of g.orders) {
       if (!Number.isSafeInteger(o?.id) || ids.has(o.id) || !checkOrder(state, o).ok) throw new Error('Invalid conditional order');
       ids.add(o.id);

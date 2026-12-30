@@ -1,6 +1,6 @@
 import { CONFIG } from '../../config.js';
 import { random } from '../rng.js';
-import { W, N, nodeOf, centerOf, graph, friendlyAdj, flow, route, invalidate, breachCostOf, carriesDeck, pileHeight, rampHeight, isSalvageBuilding, corpseMass, pileMass, ditchDepth, ditchFillBucket, rampThreshold, surfaceHeight, doorNodes, doorSecure, isDoorEdge, isSpan, isWalkway, isWalkwayStair, isGate, trenchIsTransition, congestedFlow, rampAvoidanceFlow } from './graph.js';
+import { W, N, nodeAt, levelOf, nodeOf, centerOf, flightPose, graph, friendlyAdj, flow, route, invalidate, breachCostOf, carriesDeck, pileHeight, rampHeight, isSalvageBuilding, corpseMass, pileMass, ditchDepth, ditchFillBucket, rampThreshold, surfaceHeight, doorNodes, doorSecure, isDoorEdge, isSpan, isWalkway, isWalkwayStair, isGate, trenchIsTransition, congestedFlow, rampAvoidanceFlow } from './graph.js';
 import { requestGateOpening, tickGates } from './gates.js';
 import { updateMorale, deathShock, fireFactor, danger } from './morale.js';
 import { updateStance, withdrawing } from './stance.js';
@@ -15,7 +15,7 @@ import { positionUnit, syncGarrison, usablePositions } from './garrison.js';
 import { damagePlayer } from './player.js';
 import { damageFollower } from './survival.js';
 import { citySight } from './city-edges.js';
-import { noise, damageBarricade, buildingById } from './clearance.js';
+import { noise, inHearingRange, damageBarricade, buildingById } from './clearance.js';
 
 const directions = [[1, 0], [0, 1], [-1, 0], [0, -1]];
 const rules = () => CONFIG.zombie;
@@ -92,7 +92,7 @@ function checkShot(state, archer, target, opening) {
   const r = rules(), D = distance(archer, target);
   if (D > rangeOf(archer) + 1e-9) return 'range';
   if (state.zombie.city) {
-    const origin = archer.window ? centerOf(archer.node % N) : archer;
+    const origin = archer.window ? centerOf(archer.node) : archer;
     if (!citySight(state, origin, target)) return 'obstructed';
   }
   // Units inside the keep's stair are behind solid walls.
@@ -104,6 +104,9 @@ function checkShot(state, archer, target, opening) {
   const surface = (x, y) => {
     if (x < 0 || y < 0 || x >= W || y >= W) return Infinity;
     const index = y * W + x;
+    // The storey's own walls and furniture were checked by citySight. The
+    // floor below cannot obstruct a shot across a room or out a window.
+    if (archer.layer > 1 && nav.roof[index]) return 0;
     if (!state.zombie.city && onKeep(state, index) || nav.tall[index]) return nav.deckHeight[index];
     if (nav.halfwalls[index]) return r.halfWallHeight;
     // Rock and rubble stop arrows; a bridge deck is a thin span arrows pass under.
@@ -133,7 +136,7 @@ function checkShot(state, archer, target, opening) {
   }
   // The target tile is otherwise exempt from obstruction, but a shot into a
   // trench still has to pass its near rim before reaching the lowered body.
-  if (target.layer !== 1 && ditchDepth(state, endTile) > 0) {
+  if (!target.layer && ditchDepth(state, endTile) > 0) {
     const entry = cells.find(c => c.y * W + c.x === endTile);
     if (entry && heightAt(entry.t0 * D) < -1e-9) return 'obstructed';
   }
@@ -162,7 +165,7 @@ export function canShoot(state, archer, target) {
 
 function sameLayerComponent(nav, a, b) {
   return (a.layer ?? 0) === (b.layer ?? 0) &&
-    ((a.layer ?? 0) === 0 || nav.components[nodeOf(a)] >= 0 && nav.components[nodeOf(a)] === nav.components[nodeOf(b)]);
+    (a.layer !== 1 || nav.components[nodeOf(a)] >= 0 && nav.components[nodeOf(a)] === nav.components[nodeOf(b)]);
 }
 
 // Landings connect different-height sections for pursuit, while melee and
@@ -212,7 +215,7 @@ export function aggroTarget(state, zombie) {
   const roofComponent = nav.components[door.roof];
   let best = null, bestDistance = rules().aggroRange + (scalable || atDoor ? rules().rampAggroBonus : 0);
   for (const archer of state.zombie.archers) {
-    if (!alive(archer) || sheltered(state, archer)) continue;
+    if (!alive(archer) || sheltered(state, archer) || state.zombie.city && !citySight(state, zombie, archer)) continue;
     // A heap against the wall makes the archers above it reachable prey.
     const viaRamp = scalable && archer.layer === 1 && scalable.has(nav.components[nodeOf(archer)]) ||
       atDoor && archer.layer === 1 && onKeep(state, nodeOf(archer) % N) && nav.components[nodeOf(archer)] === roofComponent;
@@ -262,6 +265,8 @@ const wallBase = (nav, tile) => nav.walk[tile] && neighbourIndices(tile).some(i 
 // one fought-over wall section grows a real ramp. A finished ramp overflows
 // to its neighbours and widens. Bodies far from any wall stay where they fell.
 export function addCorpse(state, unit, mass = 1) {
+  // Indoor deaths upstairs cannot fill ditches or create street ramps.
+  if (unit.layer > 1) return null;
   const z = state.zombie, nav = graph(state), r = rules(), index = tileOf(unit);
   const inDitch = !!nav.ditches[index];
   const origins = nav.walk[index] ? [index] : neighbourIndices(index).filter(i => nav.walk[i] && !nav.ditches[i]);
@@ -327,7 +332,7 @@ export function damageZombie(state, zombie, damage, mass = kindOf(zombie).corpse
   addCorpse(state, zombie, mass * burnFactor(zombie));
   state.zombie.killed = (state.zombie.killed ?? 0) + 1;
   zombie.climb = null;
-  if (state.zombie.city) noise(state, zombie.x, zombie.y);
+  if (state.zombie.city) noise(state, zombie.x, zombie.y, zombie.layer);
   return true;
 }
 
@@ -337,7 +342,7 @@ function damageArcher(state, archer, damage, shock = 1) {
   if (!alive(archer)) return;
   archer.hp = Math.max(0, archer.hp - damage);
   if (!alive(archer)) {
-    addCorpse(state, archer); state.zombie.archerMass = (state.zombie.archerMass ?? 0) + 1;
+    if (addCorpse(state, archer)) state.zombie.archerMass = (state.zombie.archerMass ?? 0) + 1;
     archer.route = null; deathShock(state, archer, shock);
   }
 }
@@ -393,7 +398,7 @@ function sniperTarget(state, archer, accept = null) {
 // the aim, and with the same line of sight as a bow.
 export function inCone(state, flamer, unit, aim) {
   const r = rules().flamer, d = distance(flamer, unit);
-  if (d > r.range + 1e-9 || d < 1e-9) return d < 1e-9 && unit !== flamer;
+  if (d > r.range + 1e-9 || d < 1e-9) return d < 1e-9 && unit !== flamer && (!state.zombie.city || canShoot(state, flamer, unit));
   let diff = Math.abs(Math.atan2(unit.y - flamer.y, unit.x - flamer.x) - aim);
   if (diff > Math.PI) diff = 2 * Math.PI - diff;
   return diff <= r.coneDegrees / 2 * Math.PI / 180 + 1e-9 && canShoot(state, flamer, unit);
@@ -446,7 +451,7 @@ const hashUnit = (id, node) => (Math.imul(id * 31 + node, 2654435761) >>> 0) / 4
 export function spotOf(unit, node) {
   const p = centerOf(node);
   if (!unit.lane) return p;
-  const r = node >= N ? rules().laneDeck : rules().laneGround;
+  const r = p.layer === 1 ? rules().laneDeck : rules().laneGround;
   p.x += unit.lane[0] * r; p.y += unit.lane[1] * r;
   return p;
 }
@@ -475,7 +480,7 @@ function spawnTile(state, entry, id) {
   // Counted directly (not the per-tick danger cache), so bodies spawned
   // earlier in the same tick are seen.
   for (const z of state.zombie.zombies) {
-    const tile = z.layer === 1 ? -1 : tileOf(z);
+    const tile = z.layer ? -1 : tileOf(z);
     if (alive(z) && candidates.has(tile)) candidates.set(tile, candidates.get(tile) + 1);
   }
   let best = entry.y * W + entry.x, score = Infinity;
@@ -488,7 +493,7 @@ export function spawnZombie(state, entry) {
   const kind = entry.kind ?? 'shambler', stats = kindOf(entry);
   const hp = stats.hp * zombieHpMultiplier(state.siegeIndex);
   const zombie = {
-    id, kind, x: from.x + .5 + lane[0] * rules().laneGround, y: from.y + .5 + lane[1] * rules().laneGround, layer: 0, lane,
+    id, kind, x: from.x + .5 + lane[0] * rules().laneGround, y: from.y + .5 + lane[1] * rules().laneGround, layer: entry.exact && state.zombie.city ? entry.layer ?? 0 : 0, lane,
     hp, maxHp: hp,
     speed: rules().zombieSpeed * stats.speedMultiplier * (1 + (random(state) * 2 - 1) * rules().speedVariation),
     neutralised: false, noRouteSeconds: 0, idleSeconds: 0, climb: null,
@@ -511,18 +516,17 @@ function neighbourIndices(index) {
 }
 
 function putAt(unit, node) {
-  Object.assign(unit, centerOf(node)); unit.node = node; unit.layer = node >= N ? 1 : 0;
+  Object.assign(unit, centerOf(node)); unit.node = node;
   unit._moveTo = null; unit.climb = null;
 }
 
-// Timed movement keeps x/y on the source. Its interpolated position, including
-// height, is instead given by progress along the committed edge. If the edge
-// disappears, choose a surviving endpoint; never jump to a disconnected deck
-// beside it or land on the solid ground inside a wall.
+// Keep the source node throughout a climb, including a switchback where the
+// unit's x/y position changes. If the edge disappears, choose a surviving
+// endpoint instead of jumping sideways onto a disconnected deck.
 function resolveClimb(state, unit, nav = graph(state), fallingDeck = false) {
   const climb = unit.climb;
   if (!climb || edgeExists(nav, climb.from, climb.to)) return false;
-  const valid = n => n < N ? nav.walk[n] : nav.decks[n - N] || nav.roof[n - N];
+  const valid = n => levelOf(n) === 1 ? nav.decks[n - N] || nav.roof[n - N] : nav.walk[n];
   const progress = 1 - climb.remaining / climb.total;
   const endpoints = progress > .5 ? [climb.to, climb.from] : [climb.from, climb.to];
   let destination = endpoints.find(valid);
@@ -542,8 +546,8 @@ function resolveClimb(state, unit, nav = graph(state), fallingDeck = false) {
 
 function landing(state, unit, nav, excluded = -1) {
   const index = excluded >= 0 ? excluded : nodeOf(unit) % N;
-  let candidates = neighbourIndices(index).map(i => (unit.layer === 1 ? N : 0) + i)
-    .filter(n => n !== excluded && (n < N ? nav.walk[n] : nav.decks[n - N] || nav.roof[n - N]));
+  let candidates = neighbourIndices(index).map(i => nodeAt(i, unit.layer ?? 0))
+    .filter(n => n !== excluded && (levelOf(n) === 1 ? nav.decks[n - N] || nav.roof[n - N] : nav.walk[n]));
   if (!candidates.length) candidates = [index, ...neighbourIndices(index)].filter(i => i !== excluded && nav.walk[i]);
   candidates.sort((a, b) => distance(unit, centerOf(a)) - distance(unit, centerOf(b)) || a - b);
   if (candidates.length) { putAt(unit, candidates[0]); unit.route = null; return true; }
@@ -704,7 +708,7 @@ function tickWalkways(state, dt) {
 function tickHalfWalls(state, dt) {
   const nav = graph(state), wear = new Map();
   for (const zombie of state.zombie.zombies) {
-    if (!alive(zombie) || zombie.neutralised || zombie.layer === 1) continue;
+    if (!alive(zombie) || zombie.neutralised || zombie.layer) continue;
     const tile = (zombie.climb?.transition === 'vault' ? zombie.climb.to : nodeOf(zombie)) % N;
     const wall = nav.halfwalls[tile];
     if (wall) wear.set(wall, (wear.get(wall) ?? 0) + 1);
@@ -741,7 +745,7 @@ export function chargeCount(state, charge) {
   const R = rules().charge.detectRadius, cx = charge.x + .5, cy = charge.y + .5;
   let count = 0;
   for (const z of state.zombie.zombies) {
-    if (!alive(z) || z.neutralised || Math.abs(z.x - cx) > R || Math.abs(z.y - cy) > R) continue;
+    if (!alive(z) || z.neutralised || z.layer > 1 || Math.abs(z.x - cx) > R || Math.abs(z.y - cy) > R) continue;
     if ((z.x - cx) ** 2 + (z.y - cy) ** 2 <= R * R) count++;
   }
   return count;
@@ -779,8 +783,9 @@ export function detonateCharge(state, charge) {
       z.corpses[tile] = mass - loss; stripped += loss;
     }
   if (stripped > 0) { z.corpseLost = (z.corpseLost ?? 0) + stripped; z.rampRevision++; invalidate(state); }
-  // 2. Units on every layer, friend and foe. Blast kills leave little.
+  // 2. Units on ground and decks, friend and foe. Upper floors are enclosed.
   for (const unit of z.zombies) {
+    if (unit.layer > 1) continue;
     const f = alive(unit) ? falloff(unit.x, unit.y) : 0;
     if (f <= 0) continue;
     // d/R = 1 − f: 0.15 of a body at the centre, 0.5 at the rim.
@@ -788,6 +793,7 @@ export function detonateCharge(state, charge) {
     if (!killed) knockback(unit, cx, cy, c.knockback * f);
   }
   for (const unit of z.archers) {
+    if (unit.layer > 1) continue;
     const f = alive(unit) ? falloff(unit.x, unit.y) : 0;
     if (f > 0) damageArcher(state, unit, c.unitDamage * f);
   }
@@ -884,7 +890,7 @@ function arrive(unit, node) {
 
 function travel(state, unit, next, amount, dt, canClimb, friendly = false) {
   const current = nodeOf(unit), nav = graph(state);
-  if (unit.layer !== 1 && next < N) amount *= rubbleSpeedAt(state, unit.x, unit.y);
+  if (!unit.layer && next < N) amount *= rubbleSpeedAt(state, unit.x, unit.y);
   // Friendly planning can include a closed automatic passage, but movement
   // still uses physical edges. Wait on the source node without losing the
   // route or entering the closed tile. Specialists share this same travel.
@@ -914,8 +920,13 @@ function travel(state, unit, next, amount, dt, canClimb, friendly = false) {
       const walk = edge.walk && amount > 0 ? edge.walk * dt / amount : 0;
       const total = (edge.seconds ?? (edge.stair ? rules().stairSeconds : rules().climbSeconds)) + walk;
       unit.climb = { from: current, to: next, remaining: total, total, ...(edge.stair ? { stair: true } : {}), ...(edge.transition ? { transition: edge.transition } : {}) };
+      if (edge.transition === 'city-flight') {
+        unit.node = current;
+        unit.climb.direction = edge.direction;
+      }
     }
     unit.climb.remaining -= dt;
+    if (unit.climb.transition === 'city-flight') Object.assign(unit, flightPose(unit.climb));
     if (unit.climb.remaining <= 1e-9) { arrive(unit, next); return true; }
     return false;
   }
@@ -970,7 +981,8 @@ function tickArchers(state, dt) {
     const bow = withdrawing(state, archer) ? 0 : fireFactor(archer);
     if (!bow) { archer.cooldown = Math.max(archer.cooldown ?? 0, 0); continue; }
     const melee = state.zombie.zombies.some(zombie => alive(zombie) && !zombie.neutralised &&
-      sameLayerComponent(graph(state), archer, zombie) && distance(archer, zombie) <= rules().meleeRadius);
+      sameLayerComponent(graph(state), archer, zombie) && distance(archer, zombie) <= rules().meleeRadius &&
+      citySight(state, archer, zombie, false));
     if (archer.kind === 'flamer') { archer.cooldown = Math.max(0, (archer.cooldown ?? 0) - dt * bow); fireFlamer(state, archer, dt); continue; }
     fireWeapon(state, archer, dt, bow, melee);
   }
@@ -988,6 +1000,10 @@ function fireWeapon(state, archer, dt, bow, melee, accept = null) {
     if (target) {
       archer.lastTargetId = target.id; archer.shots = (archer.shots ?? 0) + 1; archer.ammo--;
       archer.lastShot = { x: target.x, y: target.y, layer: target.layer, t: state.time };
+      if (state.zombie.city) {
+        const source = archer.window ? centerOf(archer.node) : archer;
+        noise(state, source.x, source.y, source.layer);
+      }
       damageZombie(state, target, rules().sniper.damage); archer.cooldown += rules().sniper.seconds;
     }
     return;
@@ -1019,7 +1035,7 @@ function tickGarrison(state, dt) {
     const bow = fireFactor(a);
     if (!p || !bow) { a.cooldown = Math.max(0, (a.cooldown ?? 0) - dt); continue; }
     const unit = positionUnit(a, p);
-    const melee = z.zombies.some(zombie => alive(zombie) && !zombie.neutralised && zombie.layer === 1 &&
+    const melee = z.zombies.some(zombie => alive(zombie) && !zombie.neutralised && zombie.layer === unit.layer &&
       sameLayerComponent(nav, unit, zombie) && distance(unit, zombie) <= rules().meleeRadius);
     fireWeapon(state, unit, dt, bow, melee, zombie => (zombie.x - p.x) * p.nx + (zombie.y - p.y) * p.ny > 0);
     a.cooldown = unit.cooldown;
@@ -1186,11 +1202,9 @@ export function canReachArcher(state, zombie) {
   const key = `${revision(state)}:${goals.join(',')}`;
   let cache = state.zombieArcherReachability;
   if (!cache || cache.key !== key) {
-    const reachable = new Uint8Array(2 * N), queue = [...goals], adj = flow(state).adj;
-    const incoming = Array.from({ length: 2 * N }, () => []);
-    for (let from = 0; from < adj.length; from++) for (const edge of adj[from]) incoming[edge.node].push(from);
+    const { incoming } = flow(state), reachable = new Uint8Array(incoming.length), queue = [...goals];
     for (const goal of goals) reachable[goal] = 1;
-    for (let i = 0; i < queue.length; i++) for (const from of incoming[queue[i]] ?? []) {
+    for (let i = 0; i < queue.length; i++) for (const { node: from } of incoming[queue[i]] ?? []) {
       if (!reachable[from]) { reachable[from] = 1; queue.push(from); }
     }
     cache = hidden(state, 'zombieArcherReachability', { key, reachable });
@@ -1381,16 +1395,17 @@ function notices(state, zombie, unit, d) {
   const r = rules().survival;
   // A sleeping indoor zombie hears only people inside its own building; the
   // street wakes it by sight or a noise event (SPEC §19.2).
-  const hears = !zombie.dormant || state.zombie.buildingAt?.[nodeOf(unit) % N] === zombie.home;
-  if (hears && d <= (unit.sprinting ? r.sprintHearingRange : r.hearingRange)) return true;
+  const radius = unit.sprinting ? r.sprintHearingRange : r.hearingRange;
+  const groundHearing = !zombie.dormant && !zombie.layer && !unit.layer;
+  if (d <= radius && (groundHearing || inHearingRange(state, zombie, unit, radius))) return true;
   return d <= r.noticeRange && citySight(state, zombie, unit) && canShoot(state, zombie, unit);
 }
 
 function tickPursuit(state, zombie, dt, field, people, investigations) {
   const r = rules().survival, current = nodeOf(zombie);
   let target = null, nearest = Infinity, shut = null;
-  for (const person of people) {
-    if (person === state.zombie.player ? !person.alive : person.state !== 'following') continue;
+  for (const person of zombie.home ? people.indoor : people.travelers) {
+    if (person.alive === false || person.hp <= 0) continue;
     const d = distance(zombie, person);
     if (d >= nearest || !notices(state, zombie, person, d)) continue;
     if (pursuitStep(field, current, nodeOf(person), state.tick) == null) {
@@ -1410,7 +1425,10 @@ function tickPursuit(state, zombie, dt, field, people, investigations) {
       if (zombie.investigation) endInvestigation(state, zombie, investigations, false);
     }
     memory.lastContact = state.time;
-    memory.node = nodeOf(target);
+    // A hunter at the stairs follows a person it saw start a flight even
+    // after the ceiling cuts off sight. Never track an unseen destination.
+    const climb = target.climb ?? target.work?.climb;
+    memory.node = climb?.transition === 'city-flight' ? climb.to : nodeOf(target);
   } else if (shut && state.zombie.city && breakIn(state, zombie, dt, field, shut)) {
     return true;
   } else if (!memory || state.time - memory.lastContact >= r.giveUpSeconds - 1e-9) {
@@ -1424,6 +1442,12 @@ function tickPursuit(state, zombie, dt, field, people, investigations) {
     sameLayerComponent(field.graph, zombie, target) && canShoot(state, zombie, target);
   if (inReach) {
     note(zombie, 'attack', memory.node);
+    if (state.zombie.archers.includes(target)) {
+      damageArcher(state, target, rules().unitDps * kindOf(zombie).unitDpsMultiplier * dt);
+      return true;
+    }
+    // Workers already take damage through civilianContact.
+    if (state.zombie.civilians.includes(target)) return true;
     if (state.time - dt < (zombie.attackReadyAt ?? 0) - 1e-9) return true;
     memory.since ??= state.time - dt;
     if (state.time - memory.since >= r.attackWindup - 1e-9) {
@@ -1486,7 +1510,7 @@ function breakIn(state, zombie, dt, field, person) {
 function leash(state, zombie, dt, field) {
   const z = state.zombie, nav = field.graph, current = nodeOf(zombie);
   zombie.idleSince ??= state.time;
-  if (z.buildingAt[current % N] !== zombie.home || current >= N) {
+  if (zombie.climb || z.buildingAt[current % N] !== zombie.home || levelOf(current) !== levelOf(zombie.homeNode)) {
     const next = zombie.climb?.to ?? zombie._moveTo ?? pursuitStep(field, current, zombie.homeNode, state.tick);
     if (next == null) { roam(state, zombie, dt, nav); return; }
     zombie._via = 'home';
@@ -1501,18 +1525,24 @@ function leash(state, zombie, dt, field) {
     note(zombie, 'dormant');
     return;
   }
-  roam(state, zombie, dt, nav, node => z.buildingAt[node] === zombie.home);
+  roam(state, zombie, dt, nav, node => z.buildingAt[node % N] === zombie.home);
 }
 
 function roam(state, zombie, dt, nav, allowed = null) {
+  // A wanderer can lose contact halfway through a flight. Finish that
+  // committed step before picking a new destination on the landing.
+  if (zombie.climb?.transition === 'city-flight') {
+    travel(state, zombie, zombie.climb.to, zombie.speed * dt, dt, true);
+    return;
+  }
   const current = nodeOf(zombie);
   if (!zombie.roam?.length || !edgeExists(nav, current, zombie.roam[0])) {
-    // Sample a short, non-repeating walk on physical ground. A changing
+    // Sample a short, non-repeating walk on this storey. A changing
     // gate or wall invalidates only the blocked step, never the whole crowd.
     const path = zombie.roam = [], seen = new Set([current]);
     let node = current;
     for (let i = 0; i < rules().survival.roamDistance; i++) {
-      const choices = nav.adj[node].filter(edge => edge.node < N && !seen.has(edge.node) && (!allowed || allowed(edge.node)));
+      const choices = nav.adj[node].filter(edge => levelOf(edge.node) === levelOf(node) && !seen.has(edge.node) && (!allowed || allowed(edge.node)));
       if (!choices.length) break;
       node = choices[Math.floor(random(state) * choices.length)].node;
       seen.add(node);
@@ -1562,7 +1592,8 @@ function tickZombie(state, zombie, dt, investigations, people) {
   if (!people && stagger(state, zombie, dt)) { note(zombie, 'stagger'); return; }
   const stats = kindOf(zombie), keepDamage = rules().wallDps * stats.wallDpsMultiplier * dt;
   zombie._prey = target?.id ?? null;
-  if (target && !zombie.climb && distance(zombie, target) <= rules().meleeRadius && sameLayerComponent(nav, zombie, target)) {
+  if (target && !zombie.climb && distance(zombie, target) <= rules().meleeRadius && sameLayerComponent(nav, zombie, target) &&
+      citySight(state, zombie, target, false)) {
     note(zombie, 'melee');
     damageArcher(state, target, rules().unitDps * stats.unitDpsMultiplier * dt); zombie.idleSeconds = (zombie.idleSeconds ?? 0) + dt; return;
   }
@@ -1588,7 +1619,7 @@ function tickZombie(state, zombie, dt, investigations, people) {
     // Cut-off zombies keep walking their parapet while the continuous
     // no-route timer runs. Node parity makes milling deterministic.
     if (next == null && zombie.layer === 1) {
-      const neighbours = nav.adj[current].filter(edge => edge.node >= N);
+      const neighbours = nav.adj[current].filter(edge => levelOf(edge.node) === 1);
       if (neighbours.length) {
         next = neighbours.find(edge => edge.node !== zombie._previousNode)?.node ?? neighbours[0].node;
         zombie._via = 'mill';
@@ -1666,7 +1697,7 @@ function crossingField(state, field) {
   if (!nav.hasDitches) return field;
   const cached = state.zombie._crossing;
   if (cached && cached.base === field && state.time - cached.time < r.trenchCrowdSeconds - 1e-9) return cached.field;
-  const crowd = danger(state).crowd, penalty = new Float32Array(2 * N);
+  const crowd = danger(state).crowd, penalty = new Float32Array(nav.adj.length);
   let congested = false;
   for (let t = 0; t < N; t++) {
     if (!nav.ditches[t]) continue;
@@ -1688,7 +1719,7 @@ function steer(state, zombie, keepField, current) {
   const r = rules(), counts = danger(state).crowd, best = edge.cost + field.dist[preferred], weight = r.crowdWeight;
   let choice = preferred, score = Infinity;
   for (const e of nav.adj[current]) {
-    if (!steerable(e) || (e.node >= N) !== (current >= N)) continue;
+    if (!steerable(e) || levelOf(e.node) !== levelOf(current)) continue;
     const extra = e.cost + field.dist[e.node] - best;
     if (extra > r.steerSlack + 1e-9 || e.node !== preferred && !(field.dist[e.node] < field.dist[current] - 1e-9)) continue;
     // The field's own choice is favoured, so open-ground streams stay a
@@ -1705,7 +1736,7 @@ function steer(state, zombie, keepField, current) {
 function sidestep(nav, field, crowd, current) {
   let best = null, least = Math.min(crowd[current] - 2, rules().crowdFull - 1);
   for (const e of nav.adj[current]) {
-    if (!steerable(e) || (e.node >= N) !== (current >= N) || Math.abs(field.dist[e.node] - field.dist[current]) > 1e-9) continue;
+    if (!steerable(e) || levelOf(e.node) !== levelOf(current) || Math.abs(field.dist[e.node] - field.dist[current]) > 1e-9) continue;
     if (crowd[e.node] <= least) { best = e.node; least = crowd[e.node] - 1; }
   }
   return best;
@@ -1719,21 +1750,21 @@ function sidestep(nav, field, crowd, current) {
 // so separation can never carry it through a wall, gate, ramp or deck edge.
 function separate(state, dt) {
   const r = rules(), zombies = state.zombie.zombies, radius = r.separationRadius, radiusSquared = radius * radius;
-  const head = state.zombie._crowdHead ??= hidden(state.zombie, '_crowdHead', new Int32Array(2 * N));
-  const count = state.zombie._crowdCount ??= hidden(state.zombie, '_crowdCount', new Uint8Array(2 * N));
+  const head = state.zombie._crowdHead ??= hidden(state.zombie, '_crowdHead', new Int32Array(graph(state).adj.length));
+  const count = state.zombie._crowdCount ??= hidden(state.zombie, '_crowdCount', new Uint8Array(head.length));
   head.fill(-1); count.fill(0);
   const next = new Int32Array(zombies.length), live = [];
   for (let i = 0; i < zombies.length; i++) {
     const unit = zombies[i];
     if (!alive(unit) || unit.neutralised || unit.climb || unit.dormant) continue;
     live.push(i);
-    const key = (unit.layer === 1 ? N : 0) + Math.floor(unit.y) * W + Math.floor(unit.x);
-    if (key < 0 || key >= 2 * N || count[key] >= r.separationSamples) continue;
+    const key = nodeAt(tileOf(unit), unit.layer ?? 0);
+    if (key < 0 || key >= count.length || count[key] >= r.separationSamples) continue;
     next[i] = head[key]; head[key] = i; count[key]++;
   }
   const maxStep = r.separationStep, scale = r.separationStrength * dt;
   for (const i of live) {
-    const unit = zombies[i], layer = unit.layer === 1 ? N : 0;
+    const unit = zombies[i], layer = (unit.layer ?? 0) * N;
     if (unit._act === 'stagger' && state.zombie.campaign === 'survival') continue;
     let pushX = 0, pushY = 0;
     const bx = Math.floor(unit.x), by = Math.floor(unit.y);
@@ -1781,7 +1812,14 @@ export function stepCombat(state, dt) {
   tickGarrison(state, dt);
   const investigations = investigationFrame(state);
   const z = state.zombie;
-  const people = z.campaign === 'survival' ? [z.player, ...z.survivors.filter(group => group.state === 'following')] : null;
+  let people = null;
+  if (z.campaign === 'survival') {
+    const travelers = [z.player, ...z.survivors.filter(group => group.state === 'following')];
+    // Indoor zombies must also notice a soldier sweeping their storey or
+    // civilians passing the stairs, even when the player is elsewhere.
+    const indoor = [...travelers, ...z.archers, ...z.civilians.filter(c => !c.sheltered && nodeOf(c) >= 0)];
+    people = { travelers, indoor };
+  }
   for (const zombie of z.zombies) tickZombie(state, zombie, dt, investigations, people);
   if (people) {
     const fields = pursuitFields.get(flow(state));

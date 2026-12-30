@@ -13,7 +13,7 @@ const changed = state => { state.zombie.structureRevision++; invalidate(state); 
 function occupies(unit, tile, active = unit.hp > 0) {
   return active && (nodeOf(unit) === tile || unit._moveTo === tile ||
     unit.climb?.from === tile || unit.climb?.to === tile ||
-    unit.layer !== 1 && Math.floor(unit.y) * W + Math.floor(unit.x) === tile);
+    !unit.layer && Math.floor(unit.y) * W + Math.floor(unit.x) === tile);
 }
 
 function useOf(state, gate) {

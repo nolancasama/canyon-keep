@@ -1,5 +1,5 @@
 import { CONFIG } from '../../config.js';
-import { W, N, nodeOf, graph, friendlyAdj, canStand, keepRoofNodes, doorNodes, doorSecure, surfaceHeight, pileHeight, rampThreshold, edgeCost } from './graph.js';
+import { W, N, levelOf, nodeOf, graph, friendlyAdj, canStand, keepRoofNodes, doorNodes, doorSecure, surfaceHeight, pileHeight, rampThreshold, edgeCost } from './graph.js';
 import { resetStance, fallbackFlight } from './stance.js';
 import { fearMultiplier } from './progression.js';
 import { fireFear } from './fire.js';
@@ -34,7 +34,7 @@ export function resetMorale(archer) {
 export function danger(state) {
   const z = state.zombie;
   if (z._danger?.tick === state.tick && z._danger.revision === revision(state)) return z._danger;
-  const counts = new Uint16Array(2 * N), crowd = new Uint16Array(2 * N);
+  const size = graph(state).adj.length, counts = new Uint16Array(size), crowd = new Uint16Array(size);
   for (const zombie of z.zombies) if (live(zombie)) {
     const n = nodeOf(zombie);
     if (n >= 0) counts[n]++;
@@ -51,14 +51,15 @@ const roofSet = state => new Set(keepRoofNodes(state));
 
 /** Hostile zombies within `radius` that can reach this node without changing layer. */
 function threatsNear(state, nav, counts, node, radius) {
-  const tile = node % N, tx = tile % W, ty = Math.floor(tile / W), layer = node >= N ? 1 : 0;
-  const component = layer ? nav.components[node] : -1, r = Math.ceil(radius);
+  const tile = node % N, tx = tile % W, ty = Math.floor(tile / W), layer = levelOf(node);
+  const component = layer === 1 ? nav.components[node] : -1, r = Math.ceil(radius);
   let total = 0;
   for (let y = Math.max(0, ty - r); y <= Math.min(W - 1, ty + r); y++) for (let x = Math.max(0, tx - r); x <= Math.min(W - 1, tx + r); x++) {
     if (Math.hypot(x - tx, y - ty) > radius) continue;
     const other = layer * N + y * W + x, count = counts[other];
     if (!count) continue;
-    if (layer && nav.components[other] !== component) continue;
+    if (layer === 1 && nav.components[other] !== component) continue;
+    if (layer > 1 && nav.buildingAt[tile] !== nav.buildingAt[other % N]) continue;
     total += count;
   }
   return total;
@@ -69,7 +70,7 @@ export function isSafe(state, node) {
   const nav = graph(state), counts = danger(state).counts;
   if (threatsNear(state, nav, counts, node, M().safeRadius)) return false;
   // With the door down, the horde at the doorway threatens the whole roof.
-  if (node >= N && !doorSecure(state) && roofSet(state).has(node)) {
+  if (levelOf(node) === 1 && !doorSecure(state) && roofSet(state).has(node)) {
     if (threatsNear(state, nav, counts, doorNodes(state).ground, 3)) return false;
   }
   return true;
@@ -95,7 +96,7 @@ export function findRefuge(state, archer) {
     for (const edge of nav.adj[node]) p += counts[edge.node] * 6;
     return p;
   };
-  const best = new Float64Array(2 * N).fill(Infinity), previous = new Int32Array(2 * N).fill(-1);
+  const best = new Float64Array(nav.adj.length).fill(Infinity), previous = new Int32Array(nav.adj.length).fill(-1);
   const heap = [[0, start]]; best[start] = 0; previous[start] = start;
   let popped = 0;
   while (heap.length && popped < 3000) {
@@ -121,24 +122,26 @@ export function findRefuge(state, archer) {
 
 // Fear per second at this archer's position, before damping.
 function fearOf(state, archer) {
-  const m = M(), nav = graph(state), here = nodeOf(archer), layer = archer.layer === 1 ? 1 : 0;
-  const component = layer ? nav.components[here] : -1;
+  const m = M(), nav = graph(state), here = nodeOf(archer), deck = archer.layer === 1;
+  const component = deck ? nav.components[here] : -1;
   let fear = 0, crowd = 0;
   for (const zombie of state.zombie.zombies) {
     if (!live(zombie)) continue;
+    if ((archer.layer > 1 || zombie.layer > 1) && (zombie.layer !== archer.layer ||
+        nav.buildingAt[here % N] !== nav.buildingAt[nodeOf(zombie) % N])) continue;
     const d = dist(archer, zombie);
     if (d > m.neighbourRadius && d > m.sameDeckNearRadius) continue;
     if (d <= m.crowdRadius) crowd++;
-    const zLayer = zombie.layer === 1 ? 1 : 0, zComponent = zLayer ? nav.components[nodeOf(zombie)] : -1;
-    if (layer) {
-      if (zLayer && zComponent === component && component >= 0) fear += d <= m.sameDeckRadius ? m.sameDeck : m.sameDeckNear;
+    const zDeck = zombie.layer === 1, zComponent = zDeck ? nav.components[nodeOf(zombie)] : -1;
+    if (deck) {
+      if (zDeck && zComponent === component && component >= 0) fear += d <= m.sameDeckRadius ? m.sameDeck : m.sameDeckNear;
       else if (zombie.climb && nav.components[zombie.climb.to] === component && component >= 0 && d <= m.climbRadius) fear += m.climbing;
-      else if (zLayer && d <= m.neighbourRadius) fear += m.neighbourCompromised;
-    } else if (!zLayer && d <= m.groundRadius) fear += m.groundNear;
+      else if (zDeck && d <= m.neighbourRadius) fear += m.neighbourCompromised;
+    } else if (!zDeck && d <= m.groundRadius) fear += m.groundNear;
   }
   // A crowd at a wall's foot is far less frightening than one at your feet.
-  fear += Math.max(0, crowd - m.crowdFree) * m.crowd * (layer ? m.crowdBelow : 1);
-  if (layer && component >= 0) {
+  fear += Math.max(0, crowd - m.crowdFree) * m.crowd * (deck ? m.crowdBelow : 1);
+  if (deck && component >= 0) {
     // Heaps closing on this walkway's face: worse the nearer they are to a ramp.
     const tx = Math.floor(archer.x), ty = Math.floor(archer.y), rampAt = rampThreshold(nav, here % N);
     const corpses = state.zombie.corpses;
@@ -236,6 +239,7 @@ export function deathShock(state, fallen, scale = 1) {
   const m = M(), shock = m.deathShock * scale * fearMultiplier(state);
   for (const other of state.zombie.archers) {
     if (other === fallen || !alive(other) || dist(other, fallen) > m.deathRadius) continue;
+    if ((other.layer > 1 || fallen.layer > 1) && other.layer !== fallen.layer) continue;
     if (other.morale === undefined) resetMorale(other);
     other.morale = Math.max(0, other.morale - shock / courageOf(other.id));
   }

@@ -17,16 +17,17 @@ const cfg = CONFIG.zombie.survival;
 const start = () => createZombieState(42, { campaign: 'survival' });
 const stand = (unit, node) => Object.assign(unit, centerOf(node), { node });
 
-test('claim checks both levels, preserves the building and inventory, and secures its real entrances', () => {
+test('claim checks every level, preserves the building and inventory, and secures its real entrances', () => {
   const state = start(), z = state.zombie;
-  const b = z.city.buildings.find(b => b.archetype === 'office' && b.condition === 'intact' &&
-    !z.zombies.some(a => z.buildingAt[a.node] === b.id) && b.doors.filter(d => d.kind !== 'interior').length > 1);
+  const b = z.city.buildings.find(b => b.floors >= 3 && b.condition === 'intact' &&
+    b.doors.filter(d => d.kind !== 'interior').length > 1);
+  z.zombies = z.zombies.filter(a => a.home !== b.id);
   const door = b.doors[0];
   stand(z.player, b.layout.stair);
   const a = spawnZombie(state, { x: door.x, y: door.y, exact: true, ambient: 'wanderer' });
   // SPEC §19.7: a swept building with a zombie inside (ground or roof) is not
   // Cleared, and the reason names no position or count.
-  for (const node of [door.node, door.node + N]) {
+  for (const node of [door.node, door.node + N, ...b.storeys.slice(1).map(l => l.stair)]) {
     stand(a, node);
     sweep(state, b.id);
     assert.deepEqual(claimHQ(state, b.id), { ok: false, reason: 'Clear the building first — hostile activity detected' });
@@ -53,10 +54,10 @@ test('claim checks both levels, preserves the building and inventory, and secure
   }
   assert.equal(state.salvage, before.salvage - z.hq.entrances.length * cfg.secureCost);
   assert.ok(shelterTiles(state, 'keep').length > 0);
-  assert.ok(shelterTiles(state, 'keep').every(n => z.buildingAt[n] === b.id && graph(state).walk[n]));
+  assert.ok(shelterTiles(state, 'keep').every(n => z.buildingAt[n % N] === b.id && graph(state).walk[n]));
   const posts = firingPositions(state);
   assert.equal(posts.length, z.hq.windowPosts);
-  assert.ok(posts.length && posts.every(p => b.layout.windows.some(w => w.node === p.tile)));
+  assert.ok(posts.length && posts.every(p => b.storeys.slice(1).some(l => l.windows.some(w => w.node === p.node))));
   assert.deepEqual(keepBaseNodes(state), z.hq.entrances.map(d => d.outside));
   assert.ok(keepBaseNodes(state).every(n => flow(state).dist[n] === 0));
   const attacker = spawnZombie(state, { ...centerOf(door.outside), exact: true });
@@ -72,10 +73,10 @@ test('claim checks both levels, preserves the building and inventory, and secure
 
 test('supermarket claims grant no food and moving the anchor preserves damage', () => {
   const state = start(), z = state.zombie, refuge = z.city.refugeId;
-  const market = z.candidates.find(c => c.archetype === 'supermarket' && !z.zombies.some(a => z.buildingAt[a.node] === c.id));
+  const market = z.candidates.find(c => c.archetype === 'supermarket');
   const food = z.keep.food;
   z.keep.hp -= 100;
-  sweep(state, market.id);
+  sweep(state, market.id, { vacate: true });
   stand(z.player, market.door.node);
   assert.ok(claimHQ(state, market.id).ok);
   assert.equal(z.keep.food, food);
@@ -113,7 +114,7 @@ test('inspection reports derived facilities, ratings and rounded ground routes',
   for (const stats of types) assert.ok(Object.keys(stats).some(key => types.some(other => other[key] > stats[key])));
 });
 
-test('v15 rebuilds layouts and preserves emptied containers, cleared rubble and door state', () => {
+test('v16 rebuilds layouts and preserves emptied containers, cleared rubble and door state', () => {
   const state = start(), z = state.zombie;
   const cache = z.caches.find(c => c.buildingId === z.city.refugeId);
   const node = cache.y * W + cache.x, from = approachNodes(state, node)[0];
@@ -126,7 +127,7 @@ test('v15 rebuilds layouts and preserves emptied containers, cleared rubble and 
   clearRubbleTile(state, tile % W, Math.floor(tile / W));
   secureEntrance(state, 0, cfg.secureSeconds);
   const saved = JSON.parse(serializeZombie(state));
-  assert.equal(saved.version, 15);
+  assert.equal(saved.version, 16);
   assert.ok(saved.state.zombie.city.buildings.every(b => !b.layout));
   const copy = deserializeZombie(JSON.stringify(saved)).zombie;
   assert.deepEqual(copy.city, z.city);

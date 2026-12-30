@@ -10,13 +10,13 @@
 //     function: {kind: 'housing'|'storage'|'lookout', active, text} | null }
 //   secureBuildingEntrance(state, id, index, dt), orderSecureBuildingEntrance(state, civilianId, id, index),
 //   repairBarricade(state, id, index, dt), orderClearBuilding(state, soldierIds, id),
-//   noise(state, x, y), settlementFunctions(state) -> {housing, storage, lookouts}.
+//   noise(state, x, y, layer), settlementFunctions(state) -> {housing, storage, lookouts}.
 // Status is stored on the building record as `b.status` (refreshed by
 // stepClearance) with `b.seen` (interior tiles seen by the player or a
 // soldier since the last reset), `b.hostileSeen`, `b.cleared`, `b.compromised`.
 // Barricaded exterior doors carry `hp` / `maxHp`.
 import { CONFIG } from '../../config.js';
-import { W, N, centerOf, invalidate, nodeOf } from './graph.js';
+import { W, N, centerOf, graph, invalidate, levelOf, nodeAt, nodeOf, storeyOf } from './graph.js';
 import { tiles } from './city-layout.js';
 import { refreshEdges } from './city.js';
 import { orderCivilian } from './work.js';
@@ -34,7 +34,7 @@ const NAMES = { shop: 'Shop', apartment: 'Apartment block', office: 'Office towe
 
 export const buildingById = (z, id) => z.city?.buildings[id - 1] ?? null;
 export const buildingName = b => b.archetype === 'shop' ? (b.use === 'grocery' ? 'Grocery shop' : 'Hardware shop') : NAMES[b.archetype];
-const rooms = b => b.layout.rooms.filter(room => !room.cutOff);
+const rooms = b => b.storeys.flatMap(layout => layout.rooms);
 const isHQ = (z, b) => z.hq?.candidateId === b.id;
 
 function seenRooms(b) {
@@ -59,16 +59,15 @@ function occupants(z) {
     const node = a.node ?? nodeOf(a), tile = node % N, id = z.buildingAt[tile];
     if (!id) continue;
     inside.set(id, (inside.get(id) ?? 0) + 1);
-    const seen = node >= N ? fog?.roofVisible?.[tile] : fog?.visible?.[tile];
+    const seen = levelOf(node) === 1 ? fog?.roofVisible?.[tile] : fog?.visible?.[node];
     if (seen) visible.set(id, true);
   }
   return { inside, visible };
 }
 
 function repairsNeeded(z, b) {
-  const reachable = new Set(rooms(b).flatMap(tiles));
-  return tiles(b).some(t => z.rubble[t] && reachable.has(t)) ||
-    b.doors.some(d => d.kind === 'interior' && d.state !== 'open' && reachable.has(d.node));
+  return b.doors.some(d => d.kind === 'interior' && d.state !== 'open') ||
+    tiles(b).some(t => b.storeys.some(layout => z.rubble[nodeAt(t, layout.level)]));
 }
 
 function statusOf(z, b) {
@@ -143,7 +142,7 @@ function lines(z, b, status) {
   if (b.cleared) out.push('Building cleared');
   const open = doors.filter(d => !closed(d)).length;
   if (open) out.push(`Entrance unsecured (${open})`);
-  if (doors.some(d => d.state === 'jammed')) out.push('Jammed door');
+  if (b.doors.some(d => d.state === 'jammed')) out.push('Jammed door');
   const damaged = doors.filter(d => d.state === 'barricaded' && d.hp < d.maxHp).length;
   if (damaged) out.push(`Barricade damaged (${damaged})`);
   if (b.cleared && repairsNeeded(z, b)) out.push('Structural repairs required');
@@ -160,12 +159,16 @@ function functionOf(z, b, status) {
   return { kind, value, active, text: isHQ(z, b) && z.hq.established ? `${text} (headquarters)` : text };
 }
 
+export function buildingHousing(b) {
+  const rate = CONFIG.zombie.survival.city.hq[b.archetype];
+  if (rate.housing != null) return rate.housing;
+  const allRooms = rooms(b);
+  return rate.perFlat ? allRooms.filter(room => room.kind === 'flat').length * rate.perFlat : allRooms.length * rate.perRoom;
+}
+
 function functionValue(b, kind) {
   const rate = CONFIG.zombie.survival.city.hq[b.archetype];
-  if (kind === 'housing') {
-    const flats = b.layout.rooms.filter(room => room.kind === 'flat').length;
-    return rate.housing ?? (rate.perFlat ? flats * rate.perFlat : b.layout.rooms.length * rate.perRoom);
-  }
+  if (kind === 'housing') return buildingHousing(b);
   if (kind === 'storage') return b.w * b.h * rate.storage;
   const radius = rules().lookoutRadius + (b.floors - 1) * rules().lookoutPerStorey;
   return Math.round(radius * CONFIG.zombie.survival.city.inspection.metresPerTile);
@@ -182,7 +185,7 @@ export function settlementFunctions(state) {
     const kind = FUNCTIONS[b.archetype];
     if (kind === 'housing' || kind === 'storage') out[kind] += functionValue(b, kind);
     if (kind === 'lookout') {
-      const stair = b.layout.stair;
+      const stair = b.cores[0]?.roofDoor ?? b.layout.stair;
       out.lookouts.push({ id: `lookout:${b.id}`, ...centerOf(stair), layer: 1,
         radius: rules().lookoutRadius + (b.floors - 1) * rules().lookoutPerStorey });
     }
@@ -291,17 +294,38 @@ export function damageBarricade(state, b, door, damage) {
 
 // --- Noise -------------------------------------------------------------------
 
-// A melee hit, a forced door, a shot or a death wakes the dormant zombies of
-// the same building within noiseRadius tiles; it does not chain.
-export function noise(state, x, y) {
+// Floors muffle sound except through the flight shared by two neighbouring
+// storeys. Measure the approach to both ends, including the top roof access.
+export function inHearingRange(state, listener, source, radius) {
+  if (Math.hypot(listener.x - source.x, listener.y - source.y) > radius) return false;
+  const z = state.zombie, from = nodeOf(source), to = nodeOf(listener);
+  const id = z.buildingAt[from % N], b = buildingById(z, id);
+  if (!b?.claimable || z.buildingAt[to % N] !== id) return false;
+  if (levelOf(from) === levelOf(to)) return true;
+  const a = storeyOf(from) ?? b.floors, c = storeyOf(to) ?? b.floors;
+  if (Math.abs(a - c) !== 1) return false;
+  const lower = a < c ? source : listener, upper = a < c ? listener : source;
+  const layout = b.storeys[Math.min(a, c)];
+  const via = (start, end) => {
+    if (z.rubble[nodeAt(start, layout.level)]) return false;
+    const entrance = centerOf(start), exit = centerOf(end);
+    return Math.hypot(lower.x - entrance.x, lower.y - entrance.y) +
+      Math.hypot(upper.x - exit.x, upper.y - exit.y) <= radius;
+  };
+  if (layout.ramp != null && via(layout.ramp, layout.ramp)) return true;
+  return b.cores.length ? b.cores.some(core => via(core.up, core.down)) : via(layout.stair, layout.stair);
+}
+
+// A melee hit, a forced door, a shot or a death makes a single noise event.
+export function noise(state, x, y, layer = 0) {
   const z = state.zombie;
   if (!z.city) return 0;
-  const id = z.buildingAt[Math.floor(y) * W + Math.floor(x)];
+  const source = { x, y, layer }, node = nodeOf(source), id = z.buildingAt[node % N];
   if (!id) return 0;
-  const radius = rules().noiseRadius, node = Math.floor(y) * W + Math.floor(x);
+  const radius = rules().noiseRadius;
   let woken = 0;
   for (const a of z.zombies) {
-    if (!(a.hp > 0) || !a.dormant || a.home !== id || Math.hypot(a.x - x, a.y - y) > radius) continue;
+    if (!(a.hp > 0) || !a.dormant || a.home !== id || !inHearingRange(state, a, source, radius)) continue;
     delete a.dormant;
     delete a.idleSince;
     a.survivalTarget = { id: null, since: null, lastContact: state.time, node };
@@ -335,7 +359,7 @@ export function orderClearBuilding(state, ids, id, move) {
   if (!soldiers.length) return fail('Choose living soldiers');
   const stops = sweepStops(state, b);
   if (!stops.length) return fail('No reachable rooms');
-  const first = move(state, soldiers.map(a => a.id), stops[0] % W, Math.floor(stops[0] / W), 0);
+  const first = move(state, soldiers.map(a => a.id), stops[0] % W, Math.floor(stops[0] % N / W), levelOf(stops[0]));
   if (!first?.ok) return first ?? fail('No route');
   z.clearOrders = (z.clearOrders ?? []).filter(o => !o.ids.some(sid => soldiers.some(a => a.id === sid)));
   z.clearOrders.push({ ids: soldiers.map(a => a.id), buildingId: id, stops, index: 0 });
@@ -344,17 +368,24 @@ export function orderClearBuilding(state, ids, id, move) {
 
 function sweepStops(state, b) {
   const z = state.zombie, door = exterior(b).find(d => d.state === 'open') ?? exterior(b)[0];
+  // A blocked flight or jammed partition must not stop the sweep of other
+  // rooms. Leave inaccessible rooms unseen until the obstruction is cleared.
+  const nav = graph(state), reachable = new Set([door.node]);
+  for (const node of reachable) for (const edge of nav.adj[node]) {
+    if (levelOf(edge.node) !== 1 && z.buildingAt[edge.node % N] === b.id) reachable.add(edge.node);
+  }
   const origin = centerOf(door.node), list = rooms(b).map(room => {
-    const free = tiles(room).filter(t => !z.rubble[t] && !z.props[t] && t !== b.layout.stair);
+    const free = tiles(room).filter(t => reachable.has(t) && t !== b.layout.stair);
     if (!free.length) return null;
     const cx = room.x + room.w / 2, cy = room.y + room.h / 2;
     return free.sort((p, q) => Math.hypot(centerOf(p).x - cx, centerOf(p).y - cy) - Math.hypot(centerOf(q).x - cx, centerOf(q).y - cy) || p - q)[0];
   }).filter(n => n != null);
-  // Nearest-neighbour order from the entrance.
+  // Finish each storey before climbing. Within it, start with the nearest room.
   const out = [];
   let here = origin;
   while (list.length) {
-    list.sort((p, q) => Math.hypot(centerOf(p).x - here.x, centerOf(p).y - here.y) - Math.hypot(centerOf(q).x - here.x, centerOf(q).y - here.y) || p - q);
+    list.sort((p, q) => levelOf(p) - levelOf(q) ||
+      Math.hypot(centerOf(p).x - here.x, centerOf(p).y - here.y) - Math.hypot(centerOf(q).x - here.x, centerOf(q).y - here.y) || p - q);
     const next = list.shift();
     out.push(next);
     here = centerOf(next);
@@ -382,7 +413,7 @@ function stepClearOrders(state) {
 export function pendingClearMoves(state) {
   const out = [];
   for (const order of state.zombie.clearOrders ?? []) if (order.pending != null) {
-    out.push({ ids: order.ids, x: order.pending % W, y: Math.floor(order.pending / W) });
+    out.push({ ids: order.ids, x: order.pending % W, y: Math.floor(order.pending % N / W), layer: levelOf(order.pending) });
     delete order.pending;
   }
   return out;

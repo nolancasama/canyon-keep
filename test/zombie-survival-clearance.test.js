@@ -20,7 +20,7 @@ const start = (seed = 42) => createZombieState(seed, { campaign: 'survival' });
 const stand = (unit, node) => Object.assign(unit, centerOf(node), { node });
 const exterior = b => b.doors.filter(d => d.kind !== 'interior');
 const inside = (z, id) => z.zombies.filter(a => a.hp > 0 && z.buildingAt[a.node % N] === id);
-const roomOf = (b, node) => b.layout.rooms.find(r => tiles(r).includes(node));
+const roomOf = (b, node) => b.storeys.flatMap(l => l.rooms).find(r => tiles(r).includes(node));
 
 // A cleared, vacated building with open entrances whose doors are not jammed.
 function openBuilding(state, test = () => true) {
@@ -57,7 +57,9 @@ test('infestation tiers are seeded, sized and keep a first clearance within reac
       tiers[b.infestation]++;
       const count = inside(z, b.id).length;
       if (b.infestation === 'heavy') assert.ok(b.w * b.h >= city.infestation.heavyArea);
-      const [min, max] = b.infestation === 'none' ? [0, 0] : city.infestation.counts[b.infestation];
+      const extra = ['infested', 'heavy'].includes(b.infestation)
+        ? Math.floor(b.storeys.slice(1).flatMap(l => l.rooms).length / city.infestation.roomsPerExtra) : 0;
+      const max = (city.infestation.counts[b.infestation]?.[1] ?? 0) + extra;
       assert.ok(count <= max && (b.infestation === 'none' || count >= 1), `${b.infestation} holds ${count}`);
       for (const a of inside(z, b.id)) {
         assert.equal(a.home, b.id);
@@ -83,7 +85,7 @@ test('noise wakes only same-building sleepers within the radius; awake zombies l
   const [a, ...rest] = inside(z, b.id);
   const others = z.zombies.filter(o => o.home !== b.id);
   const far = rest.filter(o => Math.hypot(o.x - a.x, o.y - a.y) > rules.noiseRadius);
-  const woken = noise(state, a.x, a.y);
+  const woken = noise(state, a.x, a.y, a.layer);
   assert.ok(woken >= 1);
   assert.ok(!a.dormant);
   assert.ok(far.every(o => o.dormant));
@@ -190,9 +192,22 @@ test('repair restores a damaged barricade for its salvage cost', () => {
 });
 
 test('habitable buildings add their function and lose it when compromised', () => {
-  const state = start(), z = state.zombie;
-  const apartment = openBuilding(state, b => b.archetype === 'apartment' &&
-    !tiles(b).some(t => z.rubble[t]) && b.doors.every(d => d.state === 'open'));
+  // With fewer lots, the three intact buildings need not all be unoccupied
+  // on a particular seed. Pick a city that can exercise all three rewards.
+  const available = (z, types) => b => types.includes(b.archetype) && b.condition === 'intact' &&
+    !z.survivors.some(g => g.buildingId === b.id);
+  const functions = [['apartment'], ['warehouse', 'supermarket'], ['office', 'parking']];
+  let state;
+  for (let seed = 0; seed < 40; seed++) {
+    const next = start(seed);
+    if (functions.every(types => next.zombie.city.buildings.some(available(next.zombie, types)))) {
+      state = next;
+      break;
+    }
+  }
+  assert.ok(state);
+  const z = state.zombie;
+  const apartment = openBuilding(state, available(z, functions[0]));
   const baseHousing = housing(state);
   secureAll(state, apartment);
   refreshStatuses(state);
@@ -206,15 +221,13 @@ test('habitable buildings add their function and lose it when compromised', () =
   refreshStatuses(state);
   assert.equal(housing(state), baseHousing);
 
-  const storage = openBuilding(state, b => ['warehouse', 'supermarket'].includes(b.archetype) &&
-    !tiles(b).some(t => z.rubble[t]) && b.doors.every(d => d.state === 'open'));
+  const storage = openBuilding(state, available(z, functions[1]));
   const baseStorage = stockCapacity(state);
   secureAll(state, storage);
   refreshStatuses(state);
   assert.equal(stockCapacity(state), baseStorage + buildingStatus(state, storage.id).function.value);
 
-  const lookout = openBuilding(state, b => ['office', 'parking'].includes(b.archetype) &&
-    !tiles(b).some(t => z.rubble[t]) && b.doors.every(d => d.state === 'open'));
+  const lookout = openBuilding(state, available(z, functions[2]));
   secureAll(state, lookout);
   refreshStatuses(state);
   assert.equal(settlementFunctions(state).lookouts.length, 1);

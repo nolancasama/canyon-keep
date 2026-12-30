@@ -1,7 +1,7 @@
 import { CONFIG } from '../../config.js';
 import { ZOMBIE_MAP } from '../../data/zombie/map.js';
 import { createRng, random } from '../rng.js';
-import { W, N, graph, invalidate, centerOf, routeDistances, approachNodes } from './graph.js';
+import { W, N, levelOf, graph, invalidate, centerOf, routeDistances, approachNodes } from './graph.js';
 import { ROAD, smooth, packWreck, WRECK_KINDS } from './urban.js';
 import { layoutFor, validateLayout, markEdge, integer, pick, tiles, point } from './city-layout.js';
 
@@ -38,33 +38,34 @@ function streets(z, rng) {
     z.roads[y * W + x] = road;
   }
   const corners = shuffled(rng, ['school', 'warehouse', 'parking', 'supermarket']);
-  const lots = [];
+  const lots = [], { dimensions, buildings } = rules();
+  // Four central blocks and the school keep a single merged lot. Other
+  // blocks can split along their longer axis, with one shared alley.
+  const blocks = xs.blocks.length * ys.blocks.length, eligible = blocks - 5;
+  const paired = integer(rng, buildings[0] - blocks, Math.min(eligible, buildings[1] - blocks));
+  const split = shuffled(rng, Array.from({ length: eligible }, (_, i) => i < paired));
   for (const [j, row] of ys.blocks.entries()) for (const [i, col] of xs.blocks.entries()) {
-    const corner = (j === 0 || j === 3) && (i === 0 || i === 3);
-    const core = (j === 1 || j === 2) && (i === 1 || i === 2);
-    const left = corner ? 7 : integer(rng, Math.max(5, col.size - 9), Math.min(8, col.size - 6));
-    const top = corner ? row.size - 6 : integer(rng, Math.max(5, row.size - 9), Math.min(8, row.size - 6));
-    const splitX = col.start + left, splitY = row.start + top;
-    for (let y = row.start; y < row.start + row.size; y++) z.roads[y * W + splitX] = ROAD.alley;
-    for (let x = col.start; x < col.start + col.size; x++) z.roads[splitY * W + x] = ROAD.alley;
-    const block = [
-      { x: col.start, y: row.start, w: left, h: top },
-      { x: splitX + 1, y: row.start, w: col.size - left - 1, h: top },
-      { x: col.start, y: splitY + 1, w: left, h: row.size - top - 1 },
-      { x: splitX + 1, y: splitY + 1, w: col.size - left - 1, h: row.size - top - 1 },
-    ];
-    if (corner) {
-      block[0].type = corners.pop();
-      if (block[0].type === 'school') {
-        block[2].type = 'school yard';
-        block[2].y--;
-        block[2].h++;
-        for (let x = col.start; x < splitX; x++) z.roads[splitY * W + x] = ROAD.none;
-      }
+    const outerX = i === 0 || i === 3, outerY = j === 0 || j === 3;
+    const block = { x: col.start, y: row.start, w: col.size, h: row.size };
+    const type = outerX && outerY ? corners.pop() : null;
+    if (type) block.type = type;
+    const { x, y, w, h } = block;
+    if (type === 'school') {
+      block.w = dimensions.school.w[1];
+      lots.push(block, { x: x + block.w, y, w: w - block.w, h, type: 'school yard' });
+    } else if (!outerX && !outerY || !split.pop()) {
+      lots.push(block);
+    } else if (outerX) {
+      const min = dimensions[type ?? 'apartment'].w[0];
+      const width = integer(rng, min, w - 1 - dimensions.shop.w[0]);
+      for (let r = y; r < y + h; r++) z.roads[r * W + x + width] = ROAD.alley;
+      lots.push({ ...block, w: width }, { x: x + width + 1, y, w: w - width - 1, h });
+    } else {
+      const height = integer(rng, dimensions.office.h[0], h - 1 - dimensions.shop.h[0]);
+      const top = j === 0 ? height : h - height - 1;
+      z.roads.fill(ROAD.alley, (y + top) * W + x, (y + top) * W + x + w);
+      lots.push({ ...block, h: top }, { x, y: y + top + 1, w, h: h - top - 1 });
     }
-    if (core) pick(rng, block).type = 'shop';
-    if (!core && !corner && random(rng) < 0.5) pick(rng, block).type = 'shop';
-    lots.push(...block);
   }
   return lots;
 }
@@ -95,41 +96,42 @@ function landUse(zone, fits, rng) {
 
 function placeLots(state, rng, lots) {
   const z = state.zombie, cfg = rules(), dimensions = cfg.dimensions;
-  const buildings = [], optional = [], zones = districtsByLot(z, lots);
+  const buildings = [], zones = districtsByLot(z, lots);
   const ground = lot => {
-    lot.kind = lot.type === 'school yard' ? lot.type : pick(rng, ['parking lot', 'park', 'courtyard']);
+    lot.kind = lot.type ?? pick(rng, ['parking lot', 'park', 'courtyard']);
     if (lot.kind !== 'parking lot') for (const t of tiles(lot)) z.fertile[t >> 3] |= 1 << (t & 7);
   };
-  for (const lot of lots) {
+  for (const lot of lots.slice()) {
     if (lot.type === 'school yard') { ground(lot); continue; }
     const fits = Object.keys(dimensions).filter(type => {
       const { w, h } = dimensions[type];
       return type !== 'shop' && lot.w >= w[0] && lot.h >= h[0];
     });
-    const archetype = lot.type ?? landUse(zones.get(lot), fits, rng);
+    const archetype = lot.type ?? (fits.length ? landUse(zones.get(lot), fits, rng) : 'shop');
     const spec = dimensions[archetype];
-    const w = archetype === 'shop' ? integer(rng, ...spec.w) : Math.min(lot.w, spec.w[1]);
-    const h = archetype === 'shop' ? integer(rng, ...spec.h) : Math.min(lot.h, spec.h[1]);
+    const size = k => {
+      const [min, max] = spec[k], bound = Math.min(max, lot[k]);
+      return archetype === 'shop' ? integer(rng, min, bound) : bound;
+    };
+    const w = size('w'), h = size('h');
     const x = lot.x + integer(rng, 0, lot.w - w);
-    const y = lot.y + integer(rng, 0, lot.h - h);
-    const facing = y === 0 ? 's' : y + h === W ? 'n' : pick(rng, ['n', 's']);
-    const floors = archetype === 'shop' ? spec.floors[1] : integer(rng, ...spec.floors);
+    const facing = lot.y === 0 ? 's' : lot.y + lot.h === W ? 'n' : pick(rng, ['n', 's']);
+    const y = facing === 'n' ? lot.y : lot.y + lot.h - h;
+    const floors = integer(rng, ...spec.floors);
     const height = (spec.doubleHeight ? 2 : floors) * CONFIG.zombie.keepHeight / 3;
     const use = archetype === 'shop' ? pick(rng, ['grocery', 'hardware']) : archetype;
-    const building = { archetype, use, x, y, w, h, facing, floors, height, explored: false };
-    buildings.push(building);
-    if (!lot.type) optional.push({ building, lot });
-    lot.kind = 'building';
+    buildings.push({ archetype, use, x, y, w, h, facing, floors, height, explored: false });
+    const spare = [
+      { x: lot.x, y, w: x - lot.x, h },
+      { x: x + w, y, w: lot.x + lot.w - x - w, h },
+      { x: lot.x, y: facing === 'n' ? y + h : lot.y, w: lot.w, h: lot.h - h },
+    ];
+    for (const strip of spare) if (strip.w && strip.h) { ground(strip); lots.push(strip); }
+    Object.assign(lot, { x, y, w, h, kind: 'building' });
   }
-  let covered = buildings.reduce((sum, b) => sum + area(b), 0);
-  const target = integer(rng, Math.ceil(N * cfg.coverage[0]), Math.floor(N * cfg.coverage[1]));
-  for (const { building, lot } of shuffled(rng, optional)) {
-    if (covered - area(building) < target) continue;
-    buildings.splice(buildings.indexOf(building), 1);
-    covered -= area(building);
-    ground(lot);
-  }
-  if (covered < N * cfg.coverage[0] || covered > N * cfg.coverage[1]) return null;
+  const covered = buildings.reduce((sum, b) => sum + area(b), 0);
+  if (buildings.length < cfg.buildings[0] || buildings.length > cfg.buildings[1] ||
+      covered < N * cfg.coverage[0] || covered > N * cfg.coverage[1]) return null;
   return buildings;
 }
 
@@ -186,18 +188,19 @@ function build(state, rng) {
       continue;
     }
     for (let attempt = 0; attempt < 64; attempt++) {
-      const { layout, doors } = layoutFor(z.terrainSeed, b);
-      if (validateLayout(b, layout, doors)) {
-        b.layout = layout;
-        b.doors = doors;
+      const plan = layoutFor(z.terrainSeed, b);
+      if (plan.storeys.every(layout => validateLayout(b, layout))) {
+        Object.assign(b, plan);
         break;
       }
       b.layoutSeed = (b.layoutSeed + 1) >>> 0;
     }
     if (!b.layout) throw new Error('Invalid city layout');
-    for (const node of b.layout.rubble) z.rubble[node] = 1;
-    for (const spec of b.layout.containers) {
-      z.caches.push({ ...spec, id: state.nextId++, buildingId: b.id, seen: false });
+    for (const layout of b.storeys) {
+      for (const node of layout.rubble) z.rubble[node] = 1;
+      for (const spec of layout.containers) {
+        z.caches.push({ ...spec, id: state.nextId++, buildingId: b.id, seen: false });
+      }
     }
   }
 }
@@ -206,7 +209,7 @@ export function refreshEdges(state) {
   const z = state.zombie;
   z.edges = z.windows.slice();
   for (const b of z.city.buildings) if (b.claimable) {
-    for (const wall of b.layout.walls) markEdge(z.edges, wall.node, wall.side);
+    for (const layout of b.storeys) for (const wall of layout.walls) markEdge(z.edges, wall.node, wall.side);
     for (const door of b.doors) if (door.state !== 'open') markEdge(z.edges, door.node, door.side);
   }
   if (z.fog) delete z.fog.signature;
@@ -216,8 +219,8 @@ export function refreshEdges(state) {
 export function indexCity(state) {
   const z = state.zombie;
   z.buildingAt = new Uint16Array(N);
-  z.props = new Uint8Array(N);
-  z.windows = new Uint8Array(N);
+  z.props = new Uint8Array(z.rubble.length);
+  z.windows = new Uint8Array(z.rubble.length);
   for (const b of z.city.buildings) {
     if (b.demolished) continue;
     for (const node of tiles(b)) {
@@ -225,8 +228,10 @@ export function indexCity(state) {
       z.buildingAt[node] = b.id;
     }
     if (!b.claimable) continue;
-    for (const prop of b.layout.props) if (prop.blocking) z.props[prop.y * W + prop.x] = 1;
-    for (const window of b.layout.windows) markEdge(z.windows, window.node, window.side);
+    for (const layout of b.storeys) {
+      for (const prop of layout.props) if (prop.blocking) z.props[prop.node] = 1;
+      for (const window of layout.windows) markEdge(z.windows, window.node, window.side);
+    }
   }
   refreshEdges(state);
 }
@@ -240,7 +245,7 @@ function mapLayer() {
 export function restoreCity(state) {
   const z = state.zombie;
   const invalid = () => { throw new Error('Invalid Survival city'); };
-  if (z.city?.version !== 3 || !Array.isArray(z.city.buildings) || !Array.isArray(z.caches)) invalid();
+  if (z.city?.version !== 4 || !Array.isArray(z.city.buildings) || !Array.isArray(z.caches)) invalid();
   z.map = mapLayer();
   let cacheIndex = 0;
   for (const [i, b] of z.city.buildings.entries()) {
@@ -266,28 +271,31 @@ export function restoreCity(state) {
       if (b.doors.length) invalid();
       continue;
     }
-    const { layout, doors } = layoutFor(z.terrainSeed, b);
-    if (!validateLayout(b, layout, doors) || b.doors.length !== doors.length) invalid();
+    const { storeys, cores, doors } = layoutFor(z.terrainSeed, b);
+    if (!storeys.every(layout => validateLayout(b, layout)) || b.doors.length !== doors.length) invalid();
     for (const [i, door] of doors.entries()) {
       const saved = b.doors[i];
       if (!['open', 'jammed', 'blocked', 'barricaded'].includes(saved.state) ||
-          ['node', 'outside', 'kind', 'side', 'x', 'y'].some(k => saved[k] !== door[k])) invalid();
+          saved.kind === 'interior' && saved.state === 'barricaded' ||
+          ['node', 'outside', 'kind', 'side', 'x', 'y', 'layer'].some(k => saved[k] !== door[k])) invalid();
     }
     // SPEC §19.10 clearance fields (absent in saves made before §19).
-    const footprint = new Set(tiles(b));
+    const footprint = new Set(storeys.flatMap(({ level }) => tiles({ ...b, layer: level })));
     if (b.seen !== undefined && (!Array.isArray(b.seen) || b.seen.some(t => !footprint.has(t))) ||
         b.infestation !== undefined && !TIERS.includes(b.infestation) ||
         b.status !== undefined && !['unexplored', 'investigating', 'infested', 'cleared', 'secured', 'habitable', 'compromised'].includes(b.status) ||
         ['hostileSeen', 'cleared', 'compromised'].some(k => b[k] !== undefined && typeof b[k] !== 'boolean') ||
         b.doors.some(d => d.hp !== undefined && (d.state !== 'barricaded' || !Number.isFinite(d.hp) || !(d.hp > 0) || !(d.hp <= d.maxHp))))
       invalid();
-    for (const container of layout.containers) {
+    for (const container of storeys.flatMap(l => l.containers)) {
       const saved = z.caches[cacheIndex++];
       if (!saved || saved.buildingId !== b.id || !Number.isSafeInteger(saved.id) ||
-          ['x', 'y', 'kind', 'resource'].some(k => saved[k] !== container[k]) ||
+          ['x', 'y', 'kind', 'resource', 'node', 'layer'].some(k => saved[k] !== container[k]) ||
           !Number.isFinite(saved.amount) || saved.amount < 0 || saved.amount > container.amount) invalid();
     }
-    b.layout = layout;
+    // The flat list is the authority for mutable door state.
+    for (const layout of storeys) layout.doors = b.doors.filter(d => d.layer === layout.level);
+    Object.assign(b, { layout: storeys[0], storeys, cores });
   }
   if (cacheIndex !== z.caches.length || !z.city.buildings[z.city.refugeId - 1]?.claimable) invalid();
   if (z.demolitionRubble !== undefined) {
@@ -307,7 +315,7 @@ function qualify(state, b) {
   const z = state.zombie, cfg = rules().refuge;
   const spawn = b.doors[0].node;
   const dist = routeDistances(state, spawn);
-  const cacheCount = z.caches.filter(c => approachNodes(state, c.y * W + c.x).some(t => dist[t] <= cfg.cacheRange)).length;
+  const cacheCount = z.caches.filter(c => approachNodes(state, c.node).some(t => dist[t] <= cfg.cacheRange)).length;
   if (cacheCount < cfg.caches) return false;
   const close = z.city.buildings.filter(other => other !== b && other.claimable &&
     other.doors.some(d => d.kind !== 'interior' && dist[d.node] <= cfg.candidateRange));
@@ -327,12 +335,15 @@ function residents(state, refuge, rng) {
     const choices = [];
     for (const house of houses) {
       if (groups.some(g => g.buildingId === house.id)) continue;
-      for (const room of house.layout.rooms) {
+      // The first rescue teaches ground-level clearance. Later groups
+      // choose from any storey, including the upper flats.
+      const layouts = i === 0 ? [house.layout] : house.storeys;
+      for (const layout of layouts) for (const room of layout.rooms) {
         const interior = tiles(room);
-        if (trapped && (room.door === undefined || interior.includes(house.layout.stair) ||
+        if (trapped && (room.door === undefined || interior.includes(layout.stair) ||
             house.doors.some(d => d.kind !== 'interior' && interior.includes(d.node)))) continue;
-        const free = interior.filter(t => nav.walk[t] && t !== house.layout.stair &&
-          t !== house.layout.ramp && !house.doors.some(d => d.kind !== 'interior' && d.node === t));
+        const free = interior.filter(t => nav.walk[t] && t !== layout.stair &&
+          t !== layout.ramp && !house.doors.some(d => d.kind !== 'interior' && d.node === t));
         if (trapped && free.length <= r.rubbleMin) continue;
         for (const node of free) {
           if (node === room.door) continue;
@@ -351,7 +362,7 @@ function residents(state, refuge, rng) {
         .sort((a, b) => distance(centerOf(a), centerOf(room.door)) - distance(centerOf(b), centerOf(room.door)));
       rubble.push(room.door, ...pile.slice(0, count - 1));
     }
-    groups.push({ buildingId, node, tiles: rubble });
+    groups.push({ buildingId, node, layer: levelOf(node), tiles: rubble });
   }
   return groups;
 }
@@ -362,7 +373,7 @@ function residents(state, refuge, rng) {
 // one survivor building also holds zombies outside the group's own room.
 const TIERS = ['none', 'isolated', 'infested', 'heavy'];
 function roomOf(b, node) {
-  return b.layout.rooms.find(room => tiles(room).includes(node));
+  return b.storeys.find(l => l.level === levelOf(node)).rooms.find(room => tiles(room).includes(node));
 }
 
 function dormantAt(state, refuge, groups, rng) {
@@ -383,9 +394,10 @@ function dormantAt(state, refuge, groups, rng) {
     const group = groups.find(g => g.buildingId === b.id);
     const excluded = new Set(group ? tiles(roomOf(b, group.node) ?? { x: 0, y: 0, w: 0, h: 0 }) : []);
     if (group) for (const t of group.tiles) excluded.add(t);
-    const free = b.layout.rooms.filter(room => !room.cutOff).flatMap(tiles).filter(t => nav.walk[t] &&
-      !excluded.has(t) && t !== b.layout.stair && t !== b.layout.ramp && !b.doors.some(d => d.node === t) &&
-      distance(centerOf(t), centerOf(refuge.doors[0].node)) > safe && distance(centerOf(t), center(refuge)) > safe);
+    const free = b.storeys.map(l => l.rooms.flatMap(tiles).filter(t => nav.walk[t] &&
+      !excluded.has(t) && t !== l.stair && t !== l.ramp && !l.doors.some(d => d.node === t) &&
+      distance(centerOf(t), centerOf(refuge.doors[0].node)) > safe && distance(centerOf(t), center(refuge)) > safe))
+      .filter(nodes => nodes.length);
     if (!free.length) continue;
     const odds = inf.odds[b.condition] ?? inf.odds.intact;
     let roll = random(rng), tier = 0;
@@ -396,11 +408,15 @@ function dormantAt(state, refuge, groups, rng) {
     if (group && !shared && tier === 0) tier = 1;
     if (!tier) continue;
     const [min, max] = inf.counts[TIERS[tier]];
-    const count = Math.min(free.length, integer(rng, min, max));
-    if (!count) continue;
+    const upstairs = b.storeys.slice(1).reduce((sum, l) => sum + l.rooms.length, 0);
+    const count = integer(rng, min, max) + (tier > 1 ? Math.floor(upstairs / inf.roomsPerExtra) : 0);
+    // Cover each eligible floor before doubling up. Small, isolated
+    // infestations keep the original cap for early clearances.
+    const first = shuffled(rng, free.map(nodes => nodes.splice(integer(rng, 0, nodes.length - 1), 1)[0]));
+    const nodes = first.concat(shuffled(rng, free.flat()));
     b.infestation = TIERS[tier];
     if (group) shared = true;
-    for (const node of shuffled(rng, free).slice(0, count)) placed.push({ node, home: b.id });
+    for (const node of nodes.slice(0, count)) placed.push({ node, home: b.id, layer: levelOf(node) });
   }
   return placed;
 }
@@ -408,18 +424,18 @@ function dormantAt(state, refuge, groups, rng) {
 export function generateCity(state, seed) {
   const z = state.zombie, rng = createRng(seed), firstId = state.nextId;
   z.map = mapLayer();
-  Object.assign(z, { mapStyle: 'urban', urbanVersion: 3, terrainSeed: seed >>> 0,
+  Object.assign(z, { mapStyle: 'urban', urbanVersion: 4, terrainSeed: seed >>> 0,
     terrainWidth: W, terrainHeight: W, sites: [] });
   for (let attempt = 0; attempt < 64; attempt++) {
     state.nextId = firstId;
     z.roads = new Uint8Array(N);
-    z.rubble = new Uint8Array(N);
+    z.rubble = new Uint8Array((rules().maxStoreys + 1) * N);
     z.wrecks = new Uint8Array(N);
     z.fertile = new Uint8Array(N / 8);
     const lots = streets(z, rng);
     const buildings = placeLots(state, rng, lots);
     if (!buildings || !districts(z, buildings, rng)) continue;
-    z.city = { version: 3, buildings, lots };
+    z.city = { version: 4, buildings, lots };
     streetDebris(z, rng);
     build(state, rng);
     indexCity(state);

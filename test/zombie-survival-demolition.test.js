@@ -199,10 +199,10 @@ test('a controlled blast wakes a dormant zombie in a nearby building', () => {
   assert.ok(rules.rubbleSalvage.manual > rules.rubbleSalvage.controlled);
 });
 
-test('old v15 saves load and classic mode refuses demolition', () => {
+test('v16 saves load and classic mode refuses demolition', () => {
   const state = start(), old = JSON.parse(serializeZombie(state));
   const restored = deserializeZombie(JSON.stringify(old));
-  assert.equal(restored.zombie.city.version, 3);
+  assert.equal(restored.zombie.city.version, 4);
   const classic = createZombieState(42);
   assert.equal(orderDemolition(classic, 1, 'manual').ok, false);
   assert.equal(orderDismantle(classic, [], 1).ok, false);

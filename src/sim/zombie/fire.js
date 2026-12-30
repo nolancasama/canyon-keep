@@ -3,6 +3,7 @@ import { random } from '../rng.js';
 import { W, N, graph, invalidate, nodeOf, pileHeight, rampThreshold } from './graph.js';
 import { burnFarmTile, damageBuilding } from './buildings.js';
 import { rubbleSpeedAt } from './terrain.js';
+import { zombieVisible } from './fog.js';
 
 // Fire (SPEC §16.12): burning zombies, contact spread, wooden pieces, corpse
 // piles and the rare scream of a burning zombie that seems, for a moment, to
@@ -52,7 +53,8 @@ export function ignite(state, zombie, count = null) {
     zombie.scream = { until: state.time + f.screamSeconds, line };
     zombie.staggerUntil = Math.max(zombie.staggerUntil ?? 0, state.time + f.screamSeconds);
     zombie.staggerAngle ??= random(state.rng) * Math.PI * 2;
-    fire.events.push({ type: 'zombieScream', id: zombie.id, line, x: zombie.x, y: zombie.y, time: state.time });
+    if (!state.zombie.city || zombieVisible(state, zombie))
+      fire.events.push({ type: 'zombieScream', id: zombie.id, line, x: zombie.x, y: zombie.y, time: state.time });
     screamFear(state, zombie);
   }
   return true;
@@ -85,7 +87,7 @@ export function stagger(state, zombie, dt) {
   if (zombie.climb || zombie._moveTo != null) return false;
   const tile = nodeOf(zombie) % N, x0 = tile % W + .08, y0 = Math.floor(tile / W) + .08;
   zombie.staggerAngle += (Math.sin(state.time * 7 + zombie.id) * 2.5) * dt;
-  const step = F().staggerSpeed * (zombie.speed ?? 1) * dt * (zombie.layer === 1 ? 1 : rubbleSpeedAt(state, zombie.x, zombie.y));
+  const step = F().staggerSpeed * (zombie.speed ?? 1) * dt * (zombie.layer ? 1 : rubbleSpeedAt(state, zombie.x, zombie.y));
   let x = zombie.x + Math.cos(zombie.staggerAngle) * step, y = zombie.y + Math.sin(zombie.staggerAngle) * step;
   if (x < x0 || x > x0 + .84) { zombie.staggerAngle = Math.PI - zombie.staggerAngle; x = Math.min(x0 + .84, Math.max(x0, x)); }
   if (y < y0 || y > y0 + .84) { zombie.staggerAngle = -zombie.staggerAngle; y = Math.min(y0 + .84, Math.max(y0, y)); }
@@ -130,7 +132,7 @@ export function tickFire(state, dt, damageZombie, destroyPiece) {
 // and burning bodies on corpse piles.
 function spread(state, step) {
   const z = state.zombie, f = F(), units = z.zombies;
-  const heads = new Int32Array(2 * N).fill(-1), next = new Int32Array(units.length);
+  const heads = new Int32Array(graph(state).adj.length).fill(-1), next = new Int32Array(units.length);
   const hot = new Set();
   let count = 0;
   for (let i = 0; i < units.length; i++) {
@@ -143,7 +145,7 @@ function spread(state, step) {
   for (const node of [...hot]) for (let i = heads[node]; i >= 0; i = next[i]) {
     const u = units[i]; if (!burning(u) || count >= f.maxBurning) continue;
     if (random(state.rng) >= f.spreadChance) continue;
-    const tile = node % N, layer = node >= N ? N : 0, tx = tile % W, ty = Math.floor(tile / W);
+    const tile = node % N, layer = node - tile, tx = tile % W, ty = Math.floor(tile / W);
     let lit = false;
     for (let dy = -1; dy <= 1 && !lit; dy++) for (let dx = -1; dx <= 1 && !lit; dx++) {
       const x = tx + dx, y = ty + dy; if (x < 0 || y < 0 || x >= W || y >= W) continue;
@@ -155,7 +157,7 @@ function spread(state, step) {
     }
   }
   // Wooden pieces: a burning zombie on or beside one for pieceIgnite seconds.
-  const tiles = new Set([...hot].map(n => n % N));
+  const tiles = new Set([...hot].filter(n => n < 2 * N).map(n => n % N));
   let burningPieces = z.structures.filter(pieceBurning).length;
   for (const s of z.structures) {
     if (!f.combustible.includes(s.type) || s.destroyed || s.hp <= 0) continue;
@@ -193,8 +195,9 @@ export function fireFear(state, archer) {
   const f = F(), z = state.zombie;
   if (!z.fire?.active) return 0;
   let n = 0;
-  for (const u of z.zombies) if (alive(u) && burning(u) && Math.hypot(u.x - archer.x, u.y - archer.y) <= f.fearRadius) n++;
+  for (const u of z.zombies) if (alive(u) && burning(u) && (u.layer === archer.layer || !(u.layer > 1 || archer.layer > 1))
+    && Math.hypot(u.x - archer.x, u.y - archer.y) <= f.fearRadius) n++;
   let fear = Math.min(f.fearCap, n * f.fearEach);
-  if (z.structures.some(s => pieceBurning(s) && Math.hypot(s.x + .5 - archer.x, s.y + .5 - archer.y) <= f.pieceFearRadius)) fear += f.pieceFear;
+  if (!(archer.layer > 1) && z.structures.some(s => pieceBurning(s) && Math.hypot(s.x + .5 - archer.x, s.y + .5 - archer.y) <= f.pieceFearRadius)) fear += f.pieceFear;
   return fear;
 }

@@ -21,12 +21,22 @@ export function citySight(state, from, to, windows = true) {
   const goal = gy * W + gx;
   if (![x, y, gx, gy].every(v => v >= 0 && v < W)) return false;
   const standing = t => z.city.buildings[z.buildingAt[t] - 1]?.claimable;
+  // A ray stays in its source storey. It may leave through an upstairs
+  // window to see the street, but never enter another interior from there.
+  const source = from.layer ?? 0, target = to.layer ?? 0;
+  const upper = source > 1, building = z.buildingAt[tile];
+  if (target > 1 && (source !== target || z.buildingAt[goal] !== building)) return false;
+  if (upper && (!standing(tile) || target === 1 || target === 0 && standing(goal))) return false;
+  const offset = upper ? source * W * W : 0;
   if (from.layer === 1 && to.layer === 1) return true;
   const elevated = from.layer === 1 || to.layer === 1;
   if (elevated && (from.layer !== 1 && standing(tile) || to.layer !== 1 && standing(goal))) return false;
   const roof = elevated ? z.buildingAt[from.layer === 1 ? tile : goal] : 0;
-  const pass = (a, b) => elevated ? !standing(b) || z.buildingAt[b] === roof :
-    !edgeBlocked(z, a, b, windows) && (!z.props[b] || b === goal);
+  const pass = (a, b) => {
+    if (elevated) return !standing(b) || z.buildingAt[b] === roof;
+    if (upper && z.buildingAt[b] !== building && standing(b)) return false;
+    return !edgeBlocked(z, offset + a, offset + b, windows) && (!z.props[offset + b] || b === goal);
+  };
   let tx = sx ? (x + (sx > 0 ? 1 : 0) - from.x) / dx : Infinity;
   let ty = sy ? (y + (sy > 0 ? 1 : 0) - from.y) / dy : Infinity;
   while (tile !== goal) {

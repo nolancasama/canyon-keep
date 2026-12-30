@@ -4,7 +4,7 @@
 // that soldier's own weapon, cooldown and rounds (combat.js tickGarrison).
 // The rest of the reserve waits inside and fills a position when one frees.
 import { CONFIG } from '../../config.js';
-import { W, N, graph } from './graph.js';
+import { W, N, graph, levelOf, storeyOf } from './graph.js';
 
 const rules = () => CONFIG.zombie.garrison;
 const alive = unit => unit.hp > 0;
@@ -24,6 +24,10 @@ export function canMan(soldier) {
 }
 
 const cache = new Map();
+// Only windows opening onto the map can serve as firing positions (§21.4).
+export const upperWindows = b => b.storeys.slice(1).flatMap(layout => layout.windows)
+  .filter(({ x, y, side }) => ({ n: y > 0, e: x < W - 1, s: y < W - 1, w: x > 0 })[side]);
+
 /**
  * Positions spread evenly round the keep's perimeter, starting over the door
  * on the south face and running clockwise (west, north, east). Each stands
@@ -34,12 +38,12 @@ export function firingPositions(state) {
   if (state.zombie.city) {
     if (!count) return [];
     const b = state.zombie.city.buildings[state.zombie.hq.candidateId - 1];
-    const windows = b.layout.windows;
+    const windows = upperWindows(b);
     return Array.from({ length: count }, (_, index) => {
       const { x, y, side, node } = windows[Math.floor(index * windows.length / count)];
       const [nx, ny, face] = { n: [0, -1, 'north'], e: [1, 0, 'east'], s: [0, 1, 'south'], w: [-1, 0, 'west'] }[side];
       return { index, x: x + .5 + nx * (.5 + out), y: y + .5 + ny * (.5 + out),
-        h: b.height - b.height / b.floors, layer: 1, node: N + node, tile: node, nx, ny, face, window: true };
+        h: storeyOf(node) * CONFIG.zombie.keepHeight / 3, layer: levelOf(node), node, tile: node % N, nx, ny, face, window: true };
     });
   }
   const key = `${k.x},${k.y},${k.w},${k.h},${count},${out},${h}`;
@@ -62,7 +66,7 @@ export function firingPositions(state) {
 /** Positions whose keep tile still has a roof node. */
 export function usablePositions(state) {
   const roof = graph(state).roof;
-  return firingPositions(state).map(p => roof[p.node - N] ? p : null);
+  return firingPositions(state).map(p => roof[p.tile] ? p : null);
 }
 
 /**
@@ -99,7 +103,7 @@ export function syncGarrison(state) {
 
 /** The shooter a manned position presents to the shared firing rules. */
 export function positionUnit(a, p) {
-  return { id: a.id, kind: a.kind ?? 'archer', x: p.x, y: p.y, layer: 1, node: p.node, window: true, standHeight: p.h, cooldown: a.cooldown ?? 0, ammo: a.ammo, targetMode: a.targetMode, shots: a.shots, lastTargetId: a.lastTargetId, lastShot: a.lastShot };
+  return { id: a.id, kind: a.kind ?? 'archer', x: p.x, y: p.y, layer: p.layer, node: p.node, window: true, standHeight: p.h, cooldown: a.cooldown ?? 0, ammo: a.ammo, targetMode: a.targetMode, shots: a.shots, lastTargetId: a.lastTargetId, lastShot: a.lastShot };
 }
 
 /** Presentation-only flag derived from occupied, usable positions. */

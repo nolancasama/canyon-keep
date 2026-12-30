@@ -1,6 +1,6 @@
 // Survival city reclamation (SPEC §20).
 import { CONFIG } from '../../config.js';
-import { W } from './graph.js';
+import { W, nodeAt } from './graph.js';
 import { tiles } from './city-layout.js';
 import { indexCity } from './city.js';
 import { buildingById, buildingStatus, settlementFunctions, blastNoise } from './clearance.js';
@@ -102,8 +102,14 @@ function complete(state, b) {
   reconcileSupports(state);
   collapseUnsupported(state);
   z.caches = z.caches.filter(c => c.buildingId !== b.id);
+  z.candidates = z.candidates.filter(c => c.id !== b.id);
   Object.assign(b, { demolished: method, condition: 'collapsed', claimable: false, doors: [], status: 'demolished' });
-  delete b.layout; delete b.demolition; delete b.demolitionProgress;
+  for (const { level } of b.storeys.slice(1)) for (const tile of footprint) {
+    const node = nodeAt(tile, level);
+    z.rubble[node] = z.fog.visible[node] = z.fog.explored[node] = 0;
+    delete z.clearance[node];
+  }
+  delete b.layout; delete b.storeys; delete b.cores; delete b.demolition; delete b.demolitionProgress;
   z.demolitionRubble ??= {};
   for (const tile of footprint) { z.rubble[tile] = 1; z.demolitionRubble[tile] = method; }
   z.rubbleRevision++; z.structureRevision++;

@@ -334,10 +334,14 @@ CONFIG.zombie = {
   hordes: { first: 300, interval: 300 },
   survival: {
     city: {
-      coverage: [0.45, 0.55], intactShare: 0.4, damagedShare: 0.4,
+      coverage: [0.4, 0.5], buildings: [26, 36], intactShare: 0.4, damagedShare: 0.4,
       districtSize: 16, roadCover: 0.18, roadVariation: 0.12,
-      forceSeconds: 3, stairSeconds: 1.2, rampSeconds: 3,
-      landingReason: 'Upper floors: landing collapsed — roof only',
+      maxStoreys: 4, forceSeconds: 3, stairSeconds: 1.2, flightSeconds: 1.6, rampSeconds: 3,
+      landingReason: 'Stair flight blocked by rubble', blockedFlightChance: 0.5,
+      windowChance: 0.4, fixtureSpacing: [3, 4], furnishedShare: 2 / 3,
+      // Furniture plus containers per walkable storey area, excluding
+      // stock / parking grids, which use the fixture spacing above.
+      blockingDensity: 0.05,
       refuge: { cacheRange: 15, caches: 2, candidateRange: 30, archetypes: 3, safeRadius: 8 },
       // SPEC §19.2 infestation tiers: odds of none/isolated/infested/heavy by
       // condition; footprints ≥ largeArea roll one tier up with largeBump;
@@ -345,7 +349,7 @@ CONFIG.zombie = {
       infestation: {
         odds: { intact: [0.5, 0.32, 0.15, 0.03], damaged: [0.22, 0.36, 0.3, 0.12] },
         counts: { isolated: [1, 2], infested: [3, 5], heavy: [6, 9] },
-        largeArea: 48, largeBump: 0.3, heavyArea: 36,
+        largeArea: 48, largeBump: 0.3, heavyArea: 36, roomsPerExtra: 2,
       },
       // SPEC §19.2-19.5: noise wakes dormant zombies of the same building within
       // noiseRadius tiles; an awake indoor zombie with nothing to chase returns
@@ -368,13 +372,13 @@ CONFIG.zombie = {
         commercial: { office: 3, apartment: 1, supermarket: 2 },
         industrial: { warehouse: 5, parking: 3, office: 1 } },
       dimensions: {
-        shop: { w: [3, 4], h: [3, 5], floors: [1, 2] },
-        apartment: { w: [5, 7], h: [5, 8], floors: [3, 5] },
-        office: { w: [5, 7], h: [5, 8], floors: [4, 7] },
-        warehouse: { w: [5, 8], h: [6, 10], floors: [1, 1], doubleHeight: true },
-        supermarket: { w: [7, 8], h: [7, 10], floors: [1, 1] },
-        school: { w: [7, 9], h: [9, 11], floors: [2, 2] },
-        parking: { w: [6, 8], h: [8, 10], floors: [2, 2] },
+        shop: { w: [4, 6], h: [5, 7], floors: [1, 2] },
+        apartment: { w: [7, 9], h: [9, 12], floors: [3, 4] },
+        office: { w: [7, 9], h: [8, 11], floors: [3, 4] },
+        warehouse: { w: [9, 11], h: [10, 13], floors: [1, 1], doubleHeight: true },
+        supermarket: { w: [9, 11], h: [10, 13], floors: [1, 1] },
+        school: { w: [9, 11], h: [12, 14], floors: [2, 2] },
+        parking: { w: [8, 10], h: [10, 12], floors: [1, 1] },
       },
       containers: {
         grocery: [['shelf', 'food', 12], ['fridge', 'food', 8]],

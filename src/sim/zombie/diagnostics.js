@@ -15,7 +15,7 @@ export const isStuck = zombie => WAITING.has(zombie._act) && !zombie.climb && !(
 // on, a zombie may sidestep to a less crowded tile and rejoin it there.
 function fieldPath(field, from) {
   const path = [];
-  for (let node = from; node >= 0 && path.length <= 2 * N; node = field.next[node]) path.push(node);
+  for (let node = from; node >= 0 && path.length <= field.next.length; node = field.next[node]) path.push(node);
   return path;
 }
 

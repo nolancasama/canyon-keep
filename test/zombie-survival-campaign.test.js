@@ -9,7 +9,7 @@ import {
   claimHQ, contactSurvivor, deposit, inspectCandidate, radioReveal, relocateKeep,
   secureEntrance, stepSurvival, survivorReady, survivalObjectives, orderSecureEntrance
 } from '../src/sim/zombie/survival.js';
-import { W, centerOf, doorNodes, graph, keepRoofNodes } from '../src/sim/zombie/graph.js';
+import { W, centerOf, doorNodes, graph } from '../src/sim/zombie/graph.js';
 import { firingPositions } from '../src/sim/zombie/garrison.js';
 import { shelterTiles } from '../src/sim/zombie/civilians.js';
 import { dropOffPoints } from '../src/sim/zombie/work.js';
@@ -47,7 +47,7 @@ test('Survival uses the seeded urban generator, a shop anchor and five distinct 
   const state = start(), z = state.zombie;
   assert.deepEqual(z, start().zombie);
   assert.notDeepEqual(z.survivors, start(123).zombie.survivors);
-  assert.equal(z.urbanVersion, 3);
+  assert.equal(z.urbanVersion, 4);
   assert.equal(z.buildingAt[z.player.node], z.city.refugeId);
   assert.equal(z.player.weapon, 'crowbar');
   assert.equal(z.hq.archetype, 'shop');
@@ -82,17 +82,16 @@ test('Claims move the anchor and all its graph clients, restore the shop and res
   const state = start(), z = state.zombie;
   const old = doorNodes(state), refuge = z.candidates[0], original = { housing: housing(state), storage: stockCapacity(state) };
   const choice = z.candidates.find(c => c.archetype === 'apartment' && c.condition === 'intact' &&
-    z.city.buildings[c.id - 1].doors.filter(d => d.kind !== 'interior').length > 1 &&
-    !z.zombies.some(a => z.buildingAt[a.node] === c.id));
+    z.city.buildings[c.id - 1].doors.filter(d => d.kind !== 'interior').length > 1);
   assert.equal(claimHQ(state, choice.id).ok, false);
-  sweep(state, choice.id);
+  sweep(state, choice.id, { vacate: true });
   stand(state, choice.door.node);
   ok(claimHQ(state, choice.id));
   assert.deepEqual(doorNodes(state), { ground: choice.door.node, roof: choice.hatch.node });
   assert.equal(z.keep.hp, z.keep.maxHp);
   assert.equal(graph(state).roof[old.roof % (W * W)], 1);
   assert.equal(z.buildingAt[old.roof % (W * W)], refuge.id);
-  assert.ok(shelterTiles(state, 'keep').every(node => z.buildingAt[node] === choice.id));
+  assert.ok(shelterTiles(state, 'keep').every(node => z.buildingAt[node % (W * W)] === choice.id));
   assert.deepEqual(dropOffPoints(state), z.hq.entrances.map(d => d.node));
   assert.equal(housing(state), original.housing);
   assert.equal(stockCapacity(state), original.storage);
@@ -110,7 +109,7 @@ test('Claims move the anchor and all its graph clients, restore the shop and res
   assert.equal(stockCapacity(state), z.hq.storage);
   assert.equal(z.horde.countdown, 360);
   assert.ok(unlocked(state, 'wall'));
-  assert.ok(firingPositions(state).every(p => keepRoofNodes(state).includes(p.node)));
+  assert.equal(firingPositions(state).length, 0, 'single-storey warehouses have no upstairs windows');
   assert.equal(relocateKeep(state, refuge.id).ok, false);
   const restored = deserializeZombie(serializeZombie(state));
   assert.deepEqual(restored.zombie.hq, z.hq);
@@ -188,7 +187,7 @@ test('Survival objectives react to the rescue, inspection, claim, staffing and f
   objective('Give your survivor a job (Tactical)');
   ok(api.setBuilderCrew(1));
   objective('Plan a wall');
-  const load = { salvage: 1000, food: 10 };
+  const load = { salvage: stockCapacity(state), food: 10 };
   ok(deposit(state, load));
   assert.equal(state.salvage + z.keep.food, stockCapacity(state));
   assert.ok(load.salvage > 0);

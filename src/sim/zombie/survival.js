@@ -1,14 +1,26 @@
+// Read-only Survival presentation API (SPEC §21). Layouts and fog are
+// snapshots in ascending storey order. Nodes encode level × N + map tile.
+//   buildingStoreys(state, id) -> [{level, rooms, doors, walls, windows,
+//     edges, props, containers, rubble, ...}]. Edges are movement masks
+//     in footprint row order. Rubble and containers reflect current state.
+//   stairCores(state, id) -> [{tiles, up, down, direction, midLanding,
+//     roofDoor}]. Ground tile indices repeat on each storey. The flight
+//     follows tiles in order, returning along the other half of the core.
+//   playerStorey(state) -> {level, storey, eyeHeight}, null storey on deck.
+//   buildingFog(state, id) -> [{level, explored, visible}], footprint
+//     row order. Use this to gate presentation of undiscovered contents.
 import { CONFIG } from '../../config.js';
 import { createRng, random } from '../rng.js';
-import { W, N, centerOf, nodeOf, doorNodes, invalidate, routeDistances, approachNodes } from './graph.js';
+import { W, N, centerOf, nodeAt, storeyOf, doorNodes, invalidate, routeDistances, approachNodes } from './graph.js';
+import { tiles } from './city-layout.js';
 import { generateCity, refreshEdges } from './city.js';
 import { citySight } from './city-edges.js';
 import { zombieVisible } from './fog.js';
 import { isFertile } from './terrain.js';
-import { syncGarrison } from './garrison.js';
+import { syncGarrison, upperWindows } from './garrison.js';
 import { orderCivilian, setPath, walk } from './work.js';
 import { stockCapacity } from './economy.js';
-import { secureDoor, stepClearance } from './clearance.js';
+import { secureDoor, stepClearance, buildingHousing } from './clearance.js';
 import { stepDemolition } from './demolition.js';
 
 const rules = () => CONFIG.zombie.survival;
@@ -18,21 +30,49 @@ const integer = (rng, min, max) => min + Math.floor(random(rng) * (max - min + 1
 const cityRules = () => rules().city;
 const entrances = building => building.doors.filter(d => d.kind !== 'interior');
 const buildingOf = (z, id) => z.city.buildings.find(b => b.id === id);
+const roofDoor = b => b.cores[0]?.roofDoor ?? b.layout.stair;
+
+export function buildingStoreys(state, id) {
+  const z = state.zombie, b = z.city?.buildings[id - 1];
+  if (!b?.claimable) return [];
+  return b.storeys.map(layout => {
+    const nodes = tiles(b).map(t => nodeAt(t, layout.level));
+    return structuredClone({ ...layout, edges: nodes.map(n => z.edges[n]),
+      containers: z.caches.filter(c => c.buildingId === id && c.layer === layout.level),
+      rubble: nodes.filter(n => z.rubble[n]) });
+  });
+}
+
+export function stairCores(state, id) {
+  return structuredClone(state.zombie.city?.buildings[id - 1]?.cores ?? []);
+}
+
+export function playerStorey(state) {
+  const p = state.zombie.player;
+  return p ? { level: p.layer, storey: storeyOf(p.node), eyeHeight: p.h + CONFIG.zombie.commander.eyeHeight } : null;
+}
+
+export function buildingFog(state, id) {
+  const z = state.zombie, b = z.city?.buildings[id - 1];
+  if (!b?.claimable) return [];
+  return b.storeys.map(({ level }) => {
+    const nodes = tiles(b).map(t => nodeAt(t, level));
+    return { level, explored: nodes.map(n => z.fog.explored[n]), visible: nodes.map(n => z.fog.visible[n]) };
+  });
+}
 
 export function buildingStats(building) {
-  const rate = cityRules().hq[building.archetype], { rooms, windows } = building.layout;
-  const flats = rooms.filter(room => room.kind === 'flat').length;
-  const housing = rate.housing ?? (rate.perFlat ? flats * rate.perFlat : rooms.length * rate.perRoom);
+  const rate = cityRules().hq[building.archetype];
   return {
-    housing, storage: building.w * building.h * rate.storage,
-    windowPosts: Math.min(rate.posts, windows.length * (building.floors - 1)),
+    housing: buildingHousing(building), storage: building.w * building.h * rate.storage,
+    windowPosts: Math.min(rate.posts, upperWindows(building).length),
     vision: (building.floors - 1) * cityRules().inspection.visionPerStorey,
   };
 }
 
 function candidate(building) {
   const { id, archetype, use, x, y, w, h, floors, condition, height } = building;
-  const door = entrances(building)[0], stair = building.layout.stair;
+  const door = entrances(building)[0], stair = roofDoor(building);
   return { id, archetype, use, x, y, w, h, floors, height, condition,
     door: { x: door.x, y: door.y, node: door.node, outside: door.outside, side: door.side },
     hatch: { x: stair % W, y: Math.floor(stair / W), node: stair + N },
@@ -47,7 +87,7 @@ function anchor(state, choice) {
   const { x, y, w, h } = building;
   const share = building.condition === 'damaged' ? cityRules().inspection.damagedHpShare : 1;
   Object.assign(k, { x, y, w, h, hp: choice.hp ?? Math.round(k.maxHp * share),
-    door: { ...choice.door, stair: building.layout.stair, hp: k.door.hp, maxHp: k.door.maxHp } });
+    door: { ...choice.door, stair: roofDoor(building), hp: k.door.hp, maxHp: k.door.maxHp } });
   choice.claimed = true;
   z.hq = { ...buildingStats(building), entrances: doors, archetype: building.archetype,
     candidateId: choice.id, established: false };
@@ -79,11 +119,8 @@ export function startSurvival(state, seed) {
   z.candidates = [home, ...z.candidates.filter(c => c !== home)];
   anchor(state, home);
   // The survivor has been living in the refuge: it starts Cleared (SPEC §19.7).
-  Object.assign(refuge, { seen: refuge.layout.rooms.flatMap(room => {
-    const out = [];
-    for (let y = room.y; y < room.y + room.h; y++) for (let x = room.x; x < room.x + room.w; x++) out.push(y * W + x);
-    return out;
-  }), cleared: true, hostileSeen: false, compromised: false, status: 'cleared' });
+  Object.assign(refuge, { seen: refuge.storeys.flatMap(l => l.rooms.flatMap(tiles)),
+    cleared: true, hostileSeen: false, compromised: false, status: 'cleared' });
   z.survivors = groups.map((placement, index) => groupAt(state, placement, index, rng));
   z.joinedSurvivors = 0;
   z.secureOrders = [];
@@ -100,7 +137,7 @@ export function restoreHeadquarters(state) {
     door.index !== i || door.secured !== ['blocked', 'barricaded'].includes(door.state) ||
     !Number.isFinite(door.progress) || door.progress < 0 || door.progress > rules().secureSeconds) ||
     hq.established !== doors.every(d => d.secured) || z.keep.door.node !== doors[0].node ||
-    z.keep.door.stair !== building.layout.stair) throw new Error('Invalid Survival headquarters');
+    z.keep.door.stair !== roofDoor(building)) throw new Error('Invalid Survival headquarters');
   Object.assign(hq, buildingStats(building), { entrances: doors });
 }
 
@@ -122,7 +159,7 @@ function nearestSources(state, building) {
   }
   for (const cache of z.caches) {
     if (!cache.amount) continue;
-    const node = cache.y * W + cache.x;
+    const node = cache.node;
     const tiles = Math.min(...approachNodes(state, node).map(n => dist[n]));
     consider(cache.resource, node, { id: cache.id, buildingId: cache.buildingId, kind: cache.kind }, tiles);
   }
@@ -240,9 +277,9 @@ export function claimHQ(state, id) {
   const reason = claimReason(state, id);
   if (reason) return fail(reason);
   const p = z.player, building = buildingOf(z, choice.id);
-  const inside = z.buildingAt[p.node] === id;
+  const inside = p.layer !== 1 && z.buildingAt[p.node % N] === id;
   const atDoor = entrances(building).some(d => p.node === d.outside && d.state === 'open');
-  if (p.layer !== 0 || !inside && !atDoor) return fail('Stand at an entrance or inside');
+  if (!inside && !atDoor) return fail('Stand at an entrance or inside');
   return relocateKeep(state, id);
 }
 
@@ -390,13 +427,14 @@ export function stepSurvival(state, dt) {
   if (!p?.alive || state.phase !== 'live') return;
   const radius = p.layer === 1 ? rules().elevatedVision : rules().vision;
   for (const cache of z.caches) {
-    const point = centerOf(cache.y * W + cache.x);
+    const point = centerOf(cache.node);
     if (!cache.seen && distance(p, point) <= radius && citySight(state, p, point)) cache.seen = true;
   }
   for (const group of z.survivors) {
     if (group.state === 'hidden' && distance(p, group) <= radius) {
       const b = buildingOf(z, group.buildingId);
-      const clues = group.clue === 'flashlight' ? b.layout.windows.map(w => centerOf(w.node)) : [centerOf(group.node + N)];
+      const clues = group.clue === 'flashlight' ? b.storeys[storeyOf(group.node)].windows.map(w => centerOf(w.node % N))
+        : [centerOf(group.node % N + N)];
       if (citySight(state, p, group) || clues.some(clue => citySight(state, p, clue))) reveal(state, group, group.clue);
     }
     if (group.state === 'following') {

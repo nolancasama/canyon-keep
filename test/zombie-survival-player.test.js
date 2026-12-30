@@ -36,17 +36,17 @@ function field(state, suitable = () => true) {
 }
 
 test('Survival body moves on sim ticks only, including the timed roof transition', () => {
-  const { api, state, p } = campaign();
-  const door = doorNodes(state), stair = door.roof - N;
+  const { api, state, p } = campaign({ calm: true });
+  const stair = state.zombie.city.buildings.find(b => b.claimable && !b.cores.length).layout.stair;
   assert.equal(p.layer, 0);
   assert.equal(api.playerInteraction('ascend'), null);
   stand(state, stair);
   const initial = structuredClone(p);
-  const duration = state.zombie.city.buildings[state.zombie.city.refugeId - 1].floors * CONFIG.zombie.survival.city.stairSeconds;
-  assert.equal(api.playerInteraction().type, 'ascend');
+  const duration = CONFIG.zombie.survival.city.stairSeconds;
+  assert.equal(api.playerInteraction('ascend').type, 'ascend');
   assert.equal(api.returnHome, undefined);
   api.pause();
-  api.usePlayer();
+  api.usePlayer('ascend');
   api.step(2);
   assert.deepEqual(p, initial);
   api.pause();
@@ -55,7 +55,7 @@ test('Survival body moves on sim ticks only, including the timed roof transition
   damagePlayer(state, 8, p);
   assert.equal(p.hp, 92);
   api.step(duration - .5);
-  assert.equal(p.node, door.roof);
+  assert.equal(p.node, stair + N);
   assert.equal(p.transition, null);
   api.usePlayer('descend');
   api.step(duration);

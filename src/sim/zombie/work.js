@@ -1,6 +1,6 @@
 import { CONFIG } from '../../config.js';
 import { stockCapacity } from './economy.js';
-import { graph, friendlyGraph, route, doorNodes, keepRoofNodes, isGate, approachNodes } from './graph.js';
+import { graph, friendlyGraph, route, doorNodes, keepRoofNodes, isGate, approachNodes, flightPose } from './graph.js';
 import { requestGateOpening, tickGates } from './gates.js';
 import { terrainSize, rubbleAt, rubbleSpeedAt, clearRubbleTile, siteAt, SITE_VARIANTS } from './terrain.js';
 import { assignHomes, shelterTiles, civilianContact, standingHouseIds, nearestGround } from './civilians.js';
@@ -14,8 +14,8 @@ export const workJob = c => c.job === 'clear' || c.job === 'salvage' || c.job ==
 const fail = reason => ({ ok: false, reason });
 const caches = new WeakMap();
 const revision = state => `${state.zombie.structureRevision}:${state.zombie.rampRevision}:${state.zombie.rubbleRevision}`;
-const point = (node, width, size) => ({ x: node % size % width + .5, y: Math.floor(node % size / width) + .5, layer: node >= size ? 1 : 0 });
-const nodeOf = (c, width, size) => c.node ?? Math.floor(c.y) * width + Math.floor(c.x) + (c.layer === 1 ? size : 0);
+const point = (node, width, size) => ({ x: node % size % width + .5, y: Math.floor(node % size / width) + .5, layer: Math.floor(node / size) });
+const nodeOf = (c, width, size) => c.node ?? Math.floor(c.y) * width + Math.floor(c.x) + (c.layer ?? 0) * size;
 
 function salvageGatherSeconds(state, site) {
   const building = site.building == null ? null : state.zombie.structures.find(s => s.type === 'salvagebuilding' && s.building === site.building);
@@ -25,7 +25,7 @@ function salvageGatherSeconds(state, site) {
 }
 
 /** Same horizontal-then-vertical tile line as construction drags. */
-export function previewClearance(state, { mode, from, to = from } = {}, dimensions = terrainSize(state)) {
+export function previewClearance(state, { mode, from, to = from, layer = from?.layer ?? 0 } = {}, dimensions = terrainSize(state)) {
   if (state.phase !== 'live') return { ...fail('Live campaign only'), tiles: [], skipped: 0 };
   const { width, height } = dimensions;
   const valid = p => p && Number.isInteger(p.x) && Number.isInteger(p.y) && p.x >= 0 && p.y >= 0 && p.x < width && p.y < height;
@@ -43,7 +43,8 @@ export function previewClearance(state, { mode, from, to = from } = {}, dimensio
   }
   // Undiscovered ground cannot be designated (SPEC §16.31): only explored tiles.
   const explored = tile => !state.zombie.fog || state.zombie.debug?.fogOff || state.zombie.fog.explored[tile];
-  const tiles = candidates.filter(p => rubbleAt(state, p.y * width + p.x) && !siteAt(state, p.x, p.y) && !state.zombie.structures.some(s => s.x === p.x && s.y === p.y && (s.type === 'stairs' || s.type === 'highstairs')) && explored(p.y * width + p.x)).map(p => p.y * width + p.x);
+  const node = p => layer * width * height + p.y * width + p.x;
+  const tiles = candidates.filter(p => rubbleAt(state, node(p)) && !siteAt(state, p.x, p.y) && !state.zombie.structures.some(s => s.x === p.x && s.y === p.y && (s.type === 'stairs' || s.type === 'highstairs')) && explored(node(p))).map(node);
   const fresh = tiles.filter(tile => !Object.hasOwn(state.zombie.clearance, tile)).length;
   return { ok: true, tiles, skipped: candidates.length - tiles.length, fresh, yield: tiles.reduce((sum, t) => sum + clearPayout(state, typeof t === 'number' ? t : t.y * width + t.x), 0) };
 }
@@ -114,6 +115,7 @@ function warnUnreachable(state, c) {
 
 export function setPath(state, c, goals, status, width, size) {
   const w = c.work, path = cachedRoute(state, nodeOf(c, width, size), goals);
+  delete w.climb;
   w.path = path; w.index = 1; w.transition = null; w.revision = revision(state); w.state = status; w.goals = goals;
   if (path && (status === 'retreating' || status === 'evacuating')) delete w.cutOffCause;
   return !!path;
@@ -160,11 +162,19 @@ export function walk(state, c, dt, width, size) {
     if (edge.seconds != null) {
       w.transition ??= edge.seconds + (edge.walk ?? 0) / CONFIG.zombie.civilians.speed + (edge.gateWaitSeconds ?? 0);
       const elapsed = Math.min(seconds, w.transition); w.transition -= elapsed; seconds -= elapsed;
-      if (w.transition > 1e-9) return false;
+      if (w.transition > 1e-9) {
+        if (edge.transition === 'city-flight') {
+          w.climb = { from, to: next, remaining: w.transition, total: edge.seconds,
+            transition: edge.transition, direction: edge.direction };
+          Object.assign(c, flightPose(w.climb));
+        }
+        return false;
+      }
+      delete w.climb;
       Object.assign(c, target); c.node = next; w.index++; w.transition = null;
       continue;
     }
-    const speed = CONFIG.zombie.civilians.speed * (c.layer === 1 ? 1 : rubbleSpeedAt(state, c.x, c.y)) / (edge.movementCost ?? edge.cost);
+    const speed = CONFIG.zombie.civilians.speed * (c.layer ? 1 : rubbleSpeedAt(state, c.x, c.y)) / (edge.movementCost ?? edge.cost);
     const dx = target.x - c.x, dy = target.y - c.y, length = Math.hypot(dx, dy), elapsed = length / speed;
     if (elapsed <= seconds + 1e-9) { Object.assign(c, target); c.node = next; seconds -= elapsed; w.index++; }
     else { c.x += dx / length * speed * seconds; c.y += dy / length * speed * seconds; seconds = 0; }
@@ -175,10 +185,11 @@ export function walk(state, c, dt, width, size) {
 const near = (z, x, y, radius) => (z.x - x) ** 2 + (z.y - y) ** 2 <= radius ** 2;
 function unsafe(target, threats, width) {
   if (!target) return false;
-  if (target.tiles) return target.tiles.some(p => threats.some(z => z.layer !== 1 && near(z, p.x + .5, p.y + .5, rules().dangerRadius)));
+  if (target.tiles) return target.tiles.some(p => threats.some(z => !z.layer && near(z, p.x + .5, p.y + .5, rules().dangerRadius)));
   const site = target.site;
-  const x = target.tile % width + .5, y = Math.floor(target.tile / width) + .5;
-  return threats.some(z => z.layer !== 1 && (site
+  const layer = site ? 0 : Math.floor(target.tile / (width * width));
+  const x = target.tile % width + .5, y = Math.floor(target.tile / width) % width + .5;
+  return threats.some(z => (z.layer ?? 0) === layer && (site
     ? near(z, Math.max(site.x + .5, Math.min(site.x + site.w - .5, z.x)), Math.max(site.y + .5, Math.min(site.y + site.h - .5, z.y)), rules().dangerRadius)
     : near(z, x, y, rules().dangerRadius)));
 }
@@ -423,7 +434,7 @@ export function stepWork(state, dt, { zombies = state.zombie.zombies, width, hei
       w.state = 'walking'; w.path = null; w.target = null; c.sheltered = false;
       if (w.load > 0) setPath(state, c, dropOffPoints(state), 'carrying', width, size);
     }
-    const threatened = !c.sheltered && threats.some(a => (c.layer !== 1 || a.layer === 1) && near(a, c.x, c.y, r.threatRadius));
+    const threatened = !c.sheltered && threats.some(a => (z.city ? (c.layer ?? 0) === (a.layer ?? 0) : c.layer !== 1 || a.layer === 1) && near(a, c.x, c.y, r.threatRadius));
     if (w.state !== 'retreating' && (threatened || c.job !== 'builder' && jobUnsafe(state, c, threats, width))) retreat(state, c, width, size);
     if (w.state === 'retreating') {
       if (walk(state, c, dt, width, size)) { c.sheltered = true; w.state = 'sheltered'; w.safeFor = 0; }
@@ -532,7 +543,7 @@ export function stepWork(state, dt, { zombies = state.zombie.zombies, width, hei
       if (w.load > 0 && w.load + payout > r.load) { w.target = null; setPath(state, c, dropOffPoints(state), 'carrying', width, size); continue; }
       z.clearance[tile] = Math.min(1, z.clearance[tile] + dt / r.clearSeconds);
       if (z.clearance[tile] >= 1 - 1e-9) {
-        if (clearRubbleTile(state, tile % width, Math.floor(tile / width))) { w.load += payout; z.workTotals.rubbleCleared++; }
+        if (clearRubbleTile(state, tile % width, Math.floor(tile % size / width), Math.floor(tile / size))) { w.load += payout; z.workTotals.rubbleCleared++; }
         delete z.clearance[tile]; clearanceCount--; w.target = null; w.path = null; w.state = 'walking';
       }
     } else {
@@ -585,7 +596,7 @@ export function orderCivilian(state, id, order = {}) {
   const restaff = () => { if (state.phase === 'live') assignHomes(state); };
   // A civilian without a body yet takes orders from where it stands (or its shelter).
   if (!c.work && order.kind !== 'auto') {
-    const start = Number.isFinite(c.x) ? Math.floor(c.y) * width + Math.floor(c.x) : shelterTiles(state, c.home)[0] ?? doorNodes(state).ground;
+    const start = Number.isFinite(c.x) ? nodeOf(c, width, size) : shelterTiles(state, c.home)[0] ?? doorNodes(state).ground;
     Object.assign(c, point(start, width, size)); c.node = start; delete c.evacuation;
     c.work = { state: c.sheltered ? 'sheltered' : 'walking', target: null, load: 0, path: null, index: 1, safeFor: 0, gather: 0, warned: false };
   }
@@ -635,10 +646,12 @@ export function orderCivilian(state, id, order = {}) {
       return { ok: true, id, kind: 'deliver', load };
     }
     case 'move': {
-      const layer = order.layer === 1 ? 1 : 0;
+      const layer = z.city ? order.layer ?? 0 : order.layer === 1 ? 1 : 0;
       if (!inside(order.x, order.y)) return fail('Choose a map tile');
       const node = layer * size + order.y * width + order.x, nav = friendlyGraph(graph(state));
-      if (layer === 0 ? !nav.walk[node] : !nav.decks[node - size] && !nav.roof[node - size]) return fail('Civilians can only go to open ground, walkways and roofs');
+      if (!Number.isInteger(layer) || (layer !== 1 ? !nav.walk[node] : !nav.decks[node - size] && !nav.roof[node - size])) return fail('Civilians can only go to open ground, walkways and roofs');
+      const building = z.city?.buildings[z.buildingAt[node % size] - 1];
+      if (building?.claimable && !building.cleared) return fail('Clear the building first');
       const from = c.work ? nodeOf(c, width, size) : doorNodes(state).ground;
       if (from !== node && !route(state, from, [node])) return fail('No route there');
       const back = resume();
@@ -647,9 +660,12 @@ export function orderCivilian(state, id, order = {}) {
     }
     case 'clear': {
       if (!inside(order.x, order.y)) return fail('Choose a map tile');
-      const tile = order.y * width + order.x;
+      const layer = z.city ? order.layer ?? 0 : 0;
+      const tile = layer * size + order.y * width + order.x;
+      const building = z.city?.buildings[z.buildingAt[tile % size] - 1];
+      if (building?.claimable && !building.cleared) return fail('Clear the building first');
       if (!Object.hasOwn(z.clearance, tile)) {
-        const designated = designateClearance(state, { mode: 'tile', from: { x: order.x, y: order.y } });
+        const designated = designateClearance(state, { mode: 'tile', layer, from: { x: order.x, y: order.y } });
         if (!designated.ok || !designated.tiles.includes(tile)) return fail('Choose discovered rubble outside a salvage site');
       }
       c.order = { kind: 'clear', tile }; c.job = 'clear'; c.site = null;
@@ -677,7 +693,7 @@ export function civilianInfo(state, id) {
   const z = state.zombie, c = z.civilians.find(p => p.id === id && living(p));
   if (!c) return null;
   const w = c.work, { width } = terrainSize(state), size = width * width;
-  const tileXY = tile => tile == null ? null : { x: tile % size % width, y: Math.floor(tile % size / width), layer: tile >= size ? 1 : 0 };
+  const tileXY = tile => tile == null ? null : { x: tile % size % width, y: Math.floor(tile % size / width), layer: Math.floor(tile / size) };
   const site = c.job === 'salvage' ? z.sites.find(s => s.id === c.site) : null;
   const occupation = c.job === 'farm' ? 'Farmer' : c.job === 'clear' ? 'Rubble clearer' : c.job === 'salvage' ? 'Salvager' : c.job === 'builder' ? 'Builder' : 'Idle';
   const task = c.order ? { move: w?.state === 'holding' ? 'Ordered: wait here' : 'Ordered: move', clear: 'Ordered: clear rubble', salvage: 'Ordered: gather salvage', shelter: 'Ordered: shelter', farm: 'Ordered: work the farm', build: 'Ordered: help build' }[c.order.kind]
@@ -694,11 +710,11 @@ export function civilianInfo(state, id) {
 }
 
 export function instantClearDesignated(state) {
-  const { width } = terrainSize(state); let cleared = 0, salvage = 0;
+  const { width, height } = terrainSize(state), size = width * height; let cleared = 0, salvage = 0;
   for (const key of Object.keys(state.zombie.clearance)) {
     const tile = Number(key);
     const payout = clearPayout(state, tile);
-    if (clearRubbleTile(state, tile % width, Math.floor(tile / width))) { cleared++; salvage += payout; }
+    if (clearRubbleTile(state, tile % width, Math.floor(tile % size / width), Math.floor(tile / size))) { cleared++; salvage += payout; }
     delete state.zombie.clearance[tile];
   }
 
@@ -734,6 +750,6 @@ export function validateWork(state) {
   }
   for (const [key, progress] of Object.entries(z.clearance)) {
     const tile = Number(key);
-    if (!Number.isSafeInteger(tile) || String(tile) !== key || tile < 0 || tile >= width * height || !rubbleAt(state, tile) || tiles.has(tile) || !Number.isFinite(progress) || progress < 0 || progress > 1) throw new Error('Invalid clearance designation');
+    if (!Number.isSafeInteger(tile) || String(tile) !== key || tile < 0 || tile >= (z.city ? z.rubble.length : width * height) || !rubbleAt(state, tile) || tiles.has(tile) || !Number.isFinite(progress) || progress < 0 || progress > 1) throw new Error('Invalid clearance designation');
   }
 }

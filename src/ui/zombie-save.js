@@ -27,7 +27,7 @@ export const zombieSave={
         try{
           const game=createGame({stage:'zombie'});
           const result=game.api.zombie.loadZombie(text);
-          if(result.reason==='This Survival save predates the city update') retiredMessage=result.reason;
+          if(result.reason==='This Survival save predates the city update'||result.reason==='This Survival save predates the multi-storey update') retiredMessage=result.reason;
           if(result.ok){
             const s=game.state;
             continueLabel=s.zombie.player?'Continue · Survival':campaignStage(s)==='endless'?`Continue · ${siegeTitle(s)}`:'Continue';

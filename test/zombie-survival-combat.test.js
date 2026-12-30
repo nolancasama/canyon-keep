@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { performance } from 'node:perf_hooks';
 import { CONFIG } from '../src/config.js';
 import { createZombieState, deserializeZombie, restoreCheckpoint, serializeZombie, stepZombie } from '../src/sim/zombie/zombie.js';
-import { centerOf, doorNodes, graph, W } from '../src/sim/zombie/graph.js';
+import { centerOf, graph, W } from '../src/sim/zombie/graph.js';
 import { spawnZombie } from '../src/sim/zombie/combat.js';
 import { initializeAmbient, stepAmbient } from '../src/sim/zombie/ambient.js';
 import { setPlayerInput } from '../src/sim/zombie/player.js';
@@ -76,16 +76,16 @@ test('survival: a wall blocks sight but a sprint can be heard around it', () => 
   assert.equal(unit.survivalTarget.node, start);
 });
 
-test('survival: the roof is accessible to a hunter through the stairwell', () => {
+test('survival: the single-storey roof is accessible to a hunter through its ladder', () => {
   const state = createZombieState(123, { campaign: 'survival' });
-  const { roof } = doorNodes(state);
-  const stair = roof - W * W;
+  const stair = state.zombie.city.buildings.find(b => b.claimable && !b.cores.length).layout.stair;
+  const roof = stair + W * W;
   place(state.zombie.player, roof);
   const unit = wanderer(state, stair);
   advance(state, .5);
   assert.equal(unit.climb.to, roof);
   assert.equal(unit.climb.transition, 'city-stair');
-  advance(state, 2);
+  advance(state, r.city.stairSeconds - .5);
   assert.equal(unit.layer, 1);
   assert.equal(state.zombie.player.hp, state.zombie.player.maxHp);
 });

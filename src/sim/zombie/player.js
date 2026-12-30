@@ -1,7 +1,7 @@
 import { CONFIG } from '../../config.js';
 import {
   graph, doorNodes, centerOf, nodeOf, surfaceHeight, isGate, isStairPiece,
-  isWalkwayStair, stairEntry, trenchIsTransition, W, N
+  isWalkwayStair, stairEntry, trenchIsTransition, flightPose, levelOf, nodeAt, W, N
 } from './graph.js';
 import { damageZombie } from './combat.js';
 import { clearRubbleTile, siteAt } from './terrain.js';
@@ -27,7 +27,7 @@ export function roofPose(state, door) {
 }
 
 export function commanderStandable(nav, node) {
-  if (node >= N) {
+  if (levelOf(node) === 1) {
     const tile = node - N;
     return !!(nav.roof[tile] || nav.decks[tile] && !nav.unstable[tile]);
   }
@@ -40,11 +40,11 @@ export function commanderStandable(nav, node) {
 function commanderEdge(nav, from, edge) {
   const to = edge.node;
   if (!commanderStandable(nav, to)) return false;
-  if (from < N && to < N) return !edge.climb || trenchIsTransition(edge);
+  if (levelOf(from) === levelOf(to) && levelOf(from) !== 1) return !edge.climb || trenchIsTransition(edge);
   if (edge.transition === 'stair') {
     return isStairPiece(nav.decks[from - N]) || isStairPiece(nav.decks[to - N]);
   }
-  return from >= N && to >= N && (!edge.climb || edge.transition === 'keep-join');
+  return levelOf(from) === 1 && levelOf(to) === 1 && (!edge.climb || edge.transition === 'keep-join');
 }
 
 function neighbour(nav, node, offset) {
@@ -76,7 +76,7 @@ function moveAxis(nav, pose, axis, stride, position) {
   } else {
     // A wall end or a furniture corner can be closer than the face ahead.
     // Clip to the tangent of the body's circle before entering the seam.
-    if (nav.edges && pose.node < N && next < N) {
+    if (nav.edges && levelOf(pose.node) !== 1 && levelOf(next) === levelOf(pose.node)) {
       const cross = axis === 'x' ? 'y' : 'x';
       const delta = pose[cross] - centerOf(pose.node)[cross];
       const gap = .5 - Math.abs(delta), radius = settings.bodyRadius;
@@ -126,7 +126,7 @@ export function clampCommander(state, from, to) {
 function relocationNode(nav, node, previous, fallback) {
   const tile = node % N;
   const queue = [node], seen = new Set(queue);
-  let ground = node >= N && commanderStandable(nav, tile) ? tile : null;
+  let ground = levelOf(node) === 1 && commanderStandable(nav, tile) ? tile : null;
   // A headless caller may only have the new graph. A removed tile then
   // has no outgoing edges, so check its immediate faces for an exit.
   if (!previous.adj[node].length) {
@@ -139,7 +139,7 @@ function relocationNode(nav, node, previous, fallback) {
   for (let i = 0; i < queue.length; i++) {
     const current = queue[i];
     if (commanderStandable(nav, current)) {
-      if ((current >= N) === (node >= N)) return current;
+      if (levelOf(current) === levelOf(node)) return current;
       ground ??= current;
     }
     const source = i === 0 ? previous : nav;
@@ -248,13 +248,13 @@ export function setPlayerInput(state, input = {}) {
 }
 
 export function swingPlayer(state) {
-  if (!active(state) || state.zombie.player.swing || state.zombie.player.transition) return false;
+  if (!active(state) || state.zombie.player.swing || state.zombie.player.transition || state.zombie.player.climb) return false;
   state.zombie.playerInput.swing = true;
   return true;
 }
 
 export function usePlayer(state, action = true) {
-  if (!active(state) || state.zombie.player.transition) return false;
+  if (!active(state) || state.zombie.player.transition || state.zombie.player.climb) return false;
   const input = state.zombie.playerInput;
   input.release = action === false;
   input.action = action || null;
@@ -293,7 +293,7 @@ function strike(state, swing) {
   const targets = zombies.filter(a => a.hp > 0 && !a.neutralised && a.layer === p.layer &&
     distance(p, a) <= m.range && faces(p, a, cosine) && citySight(state, p, a, false));
   targets.sort((a, b) => distance(p, a) - distance(p, b) || a.id - b.id);
-  if (targets.length) noise(state, p.x, p.y);
+  if (targets.length) noise(state, p.x, p.y, p.layer);
   for (const a of targets.slice(0, m.targets)) {
     a.hitAt = state.time;
     if (damageZombie(state, a, swing.damage)) continue;
@@ -306,7 +306,7 @@ function strike(state, swing) {
     const pose = clampCommander(state, { ...a, node: nodeOf(a) }, {
       x: a.x + dx * m.knockback, y: a.y + dy * m.knockback
     });
-    if ((pose.node >= N) === (p.layer === 1)) {
+    if (levelOf(pose.node) === p.layer) {
       a.x = pose.x;
       a.y = pose.y;
       a.node = pose.node;
@@ -331,7 +331,7 @@ function tickSwing(state, dt, requested) {
 }
 
 const room = p => rules().carry - p.carry.salvage - p.carry.food;
-const tileCentre = tile => ({ x: tile.x + .5, y: tile.y + .5 });
+const tileCentre = tile => ({ x: tile.x + .5, y: tile.y + .5, layer: tile.layer ?? 0 });
 const nearby = (p, target) => distance(p, target) <= rules().reach && faces(p, target, .3);
 
 const doorKey = door => 4 * door.node + 'nesw'.indexOf(door.side);
@@ -340,16 +340,16 @@ function buildingInteractions(state, action, offer) {
   const z = state.zombie, p = z.player, city = CONFIG.zombie.survival.city;
   const nav = graph(state), current = z.buildingAt[p.node % N];
   const building = z.city.buildings[current - 1];
-  if (building?.claimable) {
-    for (const node of [building.layout.stair, building.layout.ramp]) {
+  if (building?.claimable && p.layer <= 1) {
+    for (const node of [building.cores.length ? null : building.layout.stair, building.layout.ramp]) {
       if (node == null || distance(p, centerOf(node)) > settings.hatchRadius) continue;
       const to = node + (p.layer ? 0 : N);
       const edge = nav.adj[node + p.layer * N].find(e => e.node === to);
       if (edge) offer(p.layer ? 'descend' : 'ascend', building.id, centerOf(node), edge.seconds, 0,
-        { to, reason: node === building.layout.stair && building.floors > 1 ? city.landingReason : null });
+        { to, reason: null });
     }
   }
-  if (p.layer) return;
+  if (p.layer === 1) return;
   for (const candidate of z.candidates) {
     const b = z.city.buildings[candidate.id - 1], home = b.id === z.hq.candidateId;
     if (!b.claimable) continue;
@@ -400,7 +400,7 @@ function buildingInteractions(state, action, offer) {
 // shared door controls, such as the radio and the stairs.
 export function playerInteraction(state, action) {
   const z = state.zombie, p = z.player;
-  if (!active(state) || p.transition) return null;
+  if (!active(state) || p.transition || p.climb) return null;
   const choices = [];
   const offer = (type, id, target, duration = 0, progress = 0, details = {}) => {
     if (action && action !== type) return;
@@ -415,21 +415,28 @@ export function playerInteraction(state, action) {
     if (type !== 'give' || group.need.amount)
       offer(type, group.id, group, 0, 0, { need: survivorNeed(state, group) });
   }
-  if (!p.layer) {
+  if (p.layer !== 1) {
     for (const cache of z.caches) {
+      if (cache.layer !== p.layer) continue;
       const point = tileCentre(cache);
       if (cache.amount > 0 && room(p) > 0 && nearby(p, point) && citySight(state, p, point, false))
         offer('search', cache.id, point, rules().searchSeconds, 0, { resource: cache.resource, amount: cache.amount });
     }
   }
   buildingInteractions(state, action, offer);
-  if (!p.layer) {
+  if (p.layer !== 1) {
     const nav = graph(state), radius = Math.ceil(rules().reach);
     for (let y = Math.max(0, Math.floor(p.y) - radius); y <= Math.min(W - 1, Math.floor(p.y) + radius); y++) {
       for (let x = Math.max(0, Math.floor(p.x) - radius); x <= Math.min(W - 1, Math.floor(p.x) + radius); x++) {
-        const tile = y * W + x, point = centerOf(tile);
+        const tile = nodeAt(y * W + x, p.layer), point = centerOf(tile);
         if (!nearby(p, point) || !citySight(state, p, point, false)) continue;
-        if (z.rubble[tile] && !siteAt(state, x, y)) offer('clear', tile, point, rules().clearSeconds);
+        if (z.rubble[tile] && !siteAt(state, x, y)) {
+          const b = z.city.buildings[z.buildingAt[tile % N] - 1];
+          const flight = b?.cores?.some(core => core.up === tile % N);
+          offer('clear', tile, point, rules().clearSeconds, 0,
+            flight ? { reason: CONFIG.zombie.survival.city.landingReason } : {});
+        }
+        if (p.layer !== 0) continue;
         const piece = nav.walls[tile] ?? nav.decks[tile] ?? nav.halfwalls[tile] ?? nav.ditches[tile];
         if (piece?.hp < piece?.maxHp) offer('repair', tile, point);
         if (z.buildingAt[tile] === z.hq.candidateId && z.keep.hp < z.keep.maxHp) offer('repair', null, point);
@@ -508,7 +515,7 @@ function tickWork(state, dt, repair) {
     door.state = 'open';
     door.reason = null;
     refreshEdges(state);
-    noise(state, door.x + .5, door.y + .5);
+    noise(state, door.x + .5, door.y + .5, p.layer);
   } else if (work.type === 'search') {
     const cache = z.caches.find(c => c.id === work.id);
     const amount = Math.min(cache.amount, room(p));
@@ -517,7 +524,7 @@ function tickWork(state, dt, repair) {
     z.suppliesFound = true;
   } else {
     const tile = work.id, payout = clearPayout(state, tile);
-    if (clearRubbleTile(state, tile % W, Math.floor(tile / W))) {
+    if (clearRubbleTile(state, tile % W, Math.floor(tile % N / W), levelOf(tile))) {
       p.carry.salvage += Math.min(payout, room(p));
       if (payout > 0) z.suppliesFound = true;
       delete z.clearance[tile];
@@ -525,6 +532,34 @@ function tickWork(state, dt, repair) {
     }
   }
   p.work = null;
+}
+
+// Walk into either half-flight from its foot. Carry held movement through
+// the landing without immediately taking the same flight in reverse.
+function walkFlight(state, p, input, dt) {
+  if (p.transition) return false;
+  const dx = (input.forward || 0) * Math.sin(p.yaw) + (input.strafe || 0) * Math.cos(p.yaw);
+  const dy = (input.strafe || 0) * Math.sin(p.yaw) - (input.forward || 0) * Math.cos(p.yaw);
+  if (!p.climb) {
+    const along = Math.abs(dy) > Math.abs(dx);
+    if (!along || p.node !== p.arrivedByFlight) delete p.arrivedByFlight;
+    if (!along || p.node === p.arrivedByFlight) return false;
+    const edge = graph(state).adj[p.node].find(e => e.transition === 'city-flight' &&
+      (e.direction === 'n' ? dy < 0 : dy > 0));
+    if (!edge) return false;
+    p.climb = { from: p.node, to: edge.node, remaining: edge.seconds, total: edge.seconds,
+      direction: edge.direction, transition: edge.transition };
+    p.work = null;
+  }
+  const climb = p.climb;
+  climb.remaining -= dt;
+  if (climb.remaining <= 1e-9) {
+    Object.assign(p, centerOf(climb.to), { node: climb.to, h: surfaceHeight(state, climb.to), arrivedByFlight: climb.to });
+    delete p.climb;
+  } else {
+    Object.assign(p, flightPose(climb), { h: surfaceHeight(state, p) });
+  }
+  return true;
 }
 
 export function stepPlayer(state, dt, repair) {
@@ -546,15 +581,16 @@ export function stepPlayer(state, dt, repair) {
   delete input.swing;
   delete input.action;
   delete input.release;
-  p.sprinting = !p.transition && moving && input.sprint && p.stamina > 0;
+  p.sprinting = !p.transition && !p.climb && moving && input.sprint && p.stamina > 0;
   if (p.sprinting) spendStamina(state, dt * r.sprintDrain);
   if (state.time - (p.spentAt ?? -Infinity) >= r.staminaDelay)
     p.stamina = Math.min(p.maxStamina, p.stamina + r.staminaRegen * dt);
   if (state.time - (p.hurt?.time ?? -Infinity) >= r.hpDelay)
     p.hp = Math.min(p.maxHp, p.hp + r.hpRegen * dt);
+  if (walkFlight(state, p, input, dt)) return;
   const speed = r.walkSpeed * (p.sprinting ? r.sprintFactor : 1);
   const { x, y, node, h, yaw, pitch, transition } = walkPose(state, p,
     input.forward ?? 0, input.strafe ?? 0, speed, dt, graph(state), r.transitionSeconds);
-  Object.assign(p, { x, y, node, h, yaw, pitch, layer: node >= N ? 1 : 0, transition: transition ?? null });
+  Object.assign(p, { x, y, node, h, yaw, pitch, layer: levelOf(node), transition: transition ?? null });
   if (p.work) tickWork(state, dt, repair);
 }
