@@ -4756,3 +4756,133 @@ Heavy machinery and fuel; multi-storey interiors (graph layers per storey);
 exterior LOD tiers (only if the §18.9 budget fails); a larger Survival map
 with T-junctions; supermarket hauling, medical facilities and school
 community functions; rooftop links; delegated civilian exploration.
+
+## 21. Survival city IV: walkable storeys, real stairs, fewer and larger buildings (2026-12-29)
+
+Survival only; Classic Siege is unchanged (graph of exactly 2N nodes, saves,
+behaviour). Supersedes, for Survival: §18.1 "two navigable levels", the §18.3
+footprint/floors table, the §18.4 stairwell and room minimums, and §19.11's
+block filling. DESIGN_DECISIONS 2026-12-29 "Survival city IV" records why.
+Numbers live in `CONFIG.zombie.survival.city`.
+
+### 21.1 Fog does not darken the city (done)
+In Survival the 3D world never darkens ground, scenery or facades by fog
+state (`src/render/zombie3d/world.js`). Fog hides only contents (§19.1).
+Classic keeps its darkening; the Tactical map keeps its fog.
+
+### 21.2 Fewer, larger buildings
+- **26–36 buildings** (standing + collapsed) per map, down from about 56;
+  footprint coverage **40–50 %**. A block holds 1–2 buildings: lots merge,
+  and the cross-alley exists only where a block keeps 2 lots. Spare land
+  becomes yards, parking lots, courtyards and small parks.
+- Footprints (tiles, 1 tile = 2 m) and storeys:
+
+| Archetype | Footprint | Storeys |
+|---|---|---|
+| shop | 4×5–6×7 | 1–2 |
+| apartment | 7×9–9×12 | 3–4 |
+| office | 7×8–9×11 | 3–4 |
+| warehouse | 9×10–11×13 | 1 (double height) |
+| supermarket | 9×10–11×13 | 1 |
+| school | 9×12–11×14 | 2 |
+| parking | 8×10–10×12 | ground + roof deck |
+
+- Where a lot cannot take an archetype's range, the generator picks another
+  archetype; it never shrinks one below its range. Ranges may move by ±1 tile
+  if a 20-seed measurement needs it; the final numbers go in config and here.
+- §18.2 and §18.5 guarantees still hold: connected streets, entrances of
+  ≥ 85 % of enterable buildings reachable, refuge rules, every archetype
+  present across seeds.
+
+### 21.3 Fewer, larger rooms
+- Rooms are **≥ 3×3 tiles** (6×6 m). Exceptions: the stair core (§21.5) and
+  at most one small service room (toilet, closet, storeroom) per storey, at
+  least 2×2. Corridors stay 1 tile wide.
+- Per-storey templates:
+  - **Apartment:** ground = lobby + stair core + one flat; upper = landing
+    corridor + two flats (living room with kitchen corner, bedroom).
+  - **Office:** ground = lobby/reception + stair core + one open room; upper
+    = open workspace + one meeting room.
+  - **School:** corridor with 2–3 classrooms and an office per storey; gym on
+    the ground storey if ≥ 11 tiles wide.
+  - **Shop:** sales floor + back room; a second storey is one flat or
+    storeroom.
+  - **Warehouse, supermarket:** as §18.3, with larger rooms.
+- Blocking props about a third fewer per area than §18. The total number of
+  containers per building stays as it is, spread over its storeys.
+
+### 21.4 Walkable storeys
+- **Every storey is walkable.** The exterior's storey count always equals the
+  walkable storeys (at most 4). The intact-building prompt "Upper floors:
+  landing collapsed — roof only" is gone. A damaged building may block one
+  stair flight with visible rubble (clearable with E like interior rubble);
+  the storeys above are cut off until it is cleared.
+- **Layouts:** each building has one layout per storey (rooms, interior
+  doors, wall and window edges, props, containers, rubble), still a pure
+  function of `(terrainSeed, building)`, never saved, validated per storey.
+  The ground storey keeps `zombie.edges` and `windows`; upper storeys keep
+  their own edge arrays (Survival only).
+- **Graph node encoding (frozen):** `node = level × N + tile`. Level 0 =
+  ground, level 1 = roof deck (its meaning everywhere is unchanged), levels
+  2–4 = storeys 1–3 (storey s ↔ level s + 1). Survival allocates the extra
+  levels; Classic stays 2N. `graph.js` exports `levelOf(node)`,
+  `storeyOf(node)` (0 for ground, s for upper storeys, null for the deck)
+  and `nodeAt(tile, level)`. Every use of `node >= N`, `layer === 1` and
+  `n < 2 * N` is audited: an upper-storey node is **indoors**. It is not
+  outdoor ground and not the elevated deck (no deck firing lines, no
+  elevated vision, no walkway joins).
+- **Sight:** floors and ceilings block sight; there is no sight between
+  storeys. Upper-storey windows pass sight outward (a player at an upper
+  window sees the street; garrison window posts use them), but outside
+  agents do not see into upper storeys. Fog stores explored/visible per
+  storey for building tiles.
+- **Infestation (§19.2):** zombies are seeded on every storey, with counts
+  scaled by rooms. A zombie wakes on noise from its own storey or an
+  adjacent one via the stair core, and uses the stairs to hunt and return.
+- **Status, security, demolition (§19.3–§20):** Cleared needs every room on
+  every storey half-seen and empty. Securing stays entrance-based.
+  Demolition holds for, and kills, anyone on any storey. Housing counts rooms
+  on every storey; window posts come from real upper-storey windows.
+
+### 21.5 Stairs
+- Every building with more than one storey, or with roof access through a
+  core, has **one stair core**: a 2×2-tile room with a door onto a corridor,
+  lobby or landing, at the same (x, y) on every storey, continuing to the
+  roof. Schools ≥ 11 tiles long have two, one at each end of the corridor.
+- **Switchback:** a half-flight up one half of the core, a mid landing, and a
+  half-flight back along the other half. Two half-flights rise one storey
+  (`keepHeight / 3`).
+- **Walked, not teleported:** no key press between storeys. The graph joins
+  the core's tiles across levels with climb edges timed as walking (about
+  1.6 s per storey at zombie speed). The player's height follows the flight
+  continuously from sim-owned state; the renderer only reads it.
+- **Roof:** the top storey's core ends in a roof door onto the deck, walked
+  through. Single-storey buildings with roof access (warehouse, supermarket,
+  one-storey shop) keep a ladder or hatch with today's timed transition and
+  prompt. Parking keeps its vehicle ramp and uses the same 2×2 core.
+- Zombies, civilians, soldiers and survivors use the same stairs. Stair-core
+  doors are interior doors; there is no new barricading.
+
+### 21.6 Presentation
+- Interiors stream per storey: the player's storey and the ones next to it
+  (seen up and down the stair core) within the §18.9 radius. Other storeys of
+  nearby buildings show the cheap dark window interior.
+- Stair cores are modelled (treads, rail, mid landing, roof door) and read
+  from both storeys. Each storey has a first-person ceiling, and the camera
+  height follows the stairs.
+- Tactical: the inspection card's Ground/Roof toggle becomes a storey
+  selector (Ground, 1, 2, 3, Roof), with a cutaway per storey. Agents are
+  drawn on the storey shown.
+- Blocked flights name their cause in the prompt.
+- §18.9's budget still holds: ≥ 55 fps first-person in the densest district
+  at 1366×768 on the dev Mac, and no streaming frame over 50 ms.
+
+### 21.7 Save
+Survival saves are **v16**: per-storey door states, containers, rubble and
+fog, and agents' levels. v15 Survival saves are retired with the §18.10
+pattern ("This Survival save predates the multi-storey update") and a new
+Survival game is offered. Classic saves load unchanged.
+
+### 21.8 Roadmap
+Sight between storeys through stair voids; barricading stair doors; more
+than 4 storeys; a larger Survival map with T-junctions.

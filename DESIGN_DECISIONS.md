@@ -1,5 +1,91 @@
 # Design Decisions
 
+## 2026-12-29 — Survival city IV: storeys, stairs, density, fog (SPEC §21)
+
+The user found the city cramped and busy, that only the ground floor can be
+explored, and that "things light up when I get closer". They asked for every
+floor, logical stairs, and fewer rooms or larger buildings.
+**Decided:**
+- **Fog no longer darkens the 3D city.** The cause was the Classic darkening
+  (unseen ×0.24, explored ×0.72) still applied to every instance, with
+  facades keyed to one corner tile, against §19.1. Survival now keeps true
+  colours. Rejected: a softer darkening, because the Tactical map already
+  shows what is undiscovered.
+- **Every storey is walkable, capped at 4.** This supersedes the 2026-12-29
+  "two navigable levels" amendment. Offices (4–7) and apartments (3–5) drop
+  to 3–4 storeys, so the exterior never promises floors that cannot be
+  entered. The user did not answer the cap question; 4 is the default chosen.
+  Rejected: decorative upper floors, and 7-storey offices of repeated empty
+  floors.
+- **Extra graph levels, Survival only (`node = level × N + tile`, levels
+  2–4 = storeys 1–3).** `n % N` still gives the tile, and level 1 keeps
+  meaning the roof deck everywhere, so Classic is untouched. Rejected: an
+  N-layer generalisation of the shared graph (risks Classic), and
+  per-building local graphs (indoor-outdoor chases would cross two path
+  systems).
+- **Stairs are a stacked 2×2 switchback core, walked rather than
+  teleported.** The same position on every storey makes the building
+  legible, and the core is a natural choke point. One-storey roofs keep the
+  ladder.
+- **Fewer, larger buildings and rooms:** 26–36 buildings, coverage 40–50 %,
+  rooms ≥ 3×3 tiles, a third fewer props. Storeys take the rooms that
+  crowded the ground floor. The map stays 64×64 (unanswered question;
+  default kept). Rejected: a larger map now (`ZOMBIE_SIZE` is global and
+  affects Classic and performance).
+
+### Decided during implementation
+
+- An agent's `layer` is the graph level. Survival stores movement masks,
+  rubble and fog in contiguous map-sized slices indexed by node. The deck
+  keeps its separate visibility mask. Classic keeps its original allocation.
+- Storey layouts and stair geometry regenerate from the seed. The ground
+  layout remains available as `layout`. A flat list of doors holds mutable
+  state, with the corresponding records shared by each storey's layout.
+- A flight connects the foot of one run to the opposite landing one level
+  higher. The two runs and the turn take equal time, with height constant
+  through the turn. Walking toward the turn starts a flight. A pile on the
+  first tread blocks ascent while keeping the lower landing accessible.
+  Only buildings with one core can have this obstruction.
+- Parking has one walkable interior and a deck one storey up, with both
+  the vehicle ramp and the switchback. A stair core is circulation space
+  and does not earn housing or count as a room to clear. The furniture
+  budget includes searchable containers. Larger rooms use corners first,
+  while shelves and pillars use a wider grid.
+- The first trapped group stays on the ground to teach rubble clearing.
+  Other groups can occupy upper rooms. Infested and heavy buildings add
+  one occupant per two upstairs rooms and distribute occupants over
+  eligible storeys first. Isolated buildings retain the early-clearance cap.
+- The four central blocks and the school block stay merged. Splitting
+  ten or eleven of the other blocks leaves enough space for all seven
+  archetypes within the frozen footprint ranges. Seeds 0–19 measured
+  26–27 buildings and 46.19–49.78% coverage. No footprint changes were needed.
+
+### Decided during presentation (Claude; the user stopped the Codex run)
+
+- **Stairwell tiles are not walkable.** The half-landing row of a core is a
+  stairwell on every level. The roof is open over the up column and the
+  well, so the climb reads as a hole in each slab, not a floor tile.
+- **Per-storey streaming.** Interiors are built and keyed per storey. The
+  building the player is in streams their storey ±1. Other buildings
+  stream storeys 0–1. Rejected: streaming whole buildings, which multiplies
+  draw cost by four on towers for floors nobody can see.
+- **Facades:** each storey has its own dark shell, hidden while that storey
+  is streamed. Upper-storey glass is see-through, so a lit upper room and
+  a survivor's flashlight read from the street. A stair house with a
+  doorway marks each roof door.
+- **Tactical:** the inspection card offers Ground / 1st / 2nd / 3rd / Roof
+  for the building's real storey count. With no choice made, the map shows
+  the player's own storey inside their building and the ground elsewhere.
+  Units on other storeys are hidden. Units on the roof deck always show.
+  The player marker dims when it is not on the shown storey. An unexplored
+  storey draws dark and hatched, not as its roof, so choosing "1st floor"
+  never looks like choosing "Roof".
+- The first-person status line names the storey ("Office tower · 1st
+  floor: …"). A blocked flight's prompt gives its reason.
+- **Known limit:** a storey is about 2.3 m against a 1.6 m eye height, so
+  first-person stair views are tight. Raising storey height changes every
+  facade and the skyline, so it is left for a separate decision.
+
 ## 2026-12-29 — Survival city III: reclamation (SPEC §20)
 
 The user re-sent the 16-section city plan ("analyze, implement, push to
